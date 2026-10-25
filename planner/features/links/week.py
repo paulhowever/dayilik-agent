@@ -159,6 +159,8 @@ class WeekBoard:
             await self.refresh(ctx)
 
     async def refresh(self, ctx: AppContext) -> int:
+        if not await ctx.kv.get("week_board"):
+            return 0
         async with self._lock:
             self.dirty = False
             text = await render_week(ctx)

@@ -48,9 +48,16 @@ async def _calendar_retry_job(ctx: AppContext) -> None:
     await ctx.calendar.retry_pending()
 
 
+async def _pinned_job(ctx: AppContext) -> None:
+    from planner.services.pinned import sync_pinned
+
+    await sync_pinned(ctx)
+
+
 CORE_JOBS = [
     JobSpec("core.outbox", _outbox_job, interval_seconds=300),
     JobSpec("core.calendar_retry", _calendar_retry_job, interval_seconds=300),
+    JobSpec("core.pinned", _pinned_job, schedule="07:00"),
 ]
 
 

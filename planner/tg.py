@@ -5,7 +5,7 @@ from typing import Protocol
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.types import ForceReply, InlineKeyboardMarkup, ReactionTypeEmoji, ReplyParameters
+from aiogram.types import ForceReply, InlineKeyboardMarkup, Message, ReactionTypeEmoji, ReplyParameters
 
 Markup = InlineKeyboardMarkup | ForceReply | None
 
@@ -29,6 +29,8 @@ class Messenger(Protocol):
     async def pin(self, msg_id: int, *, chat_id: int | None = None) -> None: ...
 
     async def react(self, msg_id: int, emoji: str, *, chat_id: int | None = None) -> None: ...
+
+    async def get_pinned(self, *, chat_id: int | None = None) -> Message | None: ...
 
     async def delete(self, msg_id: int, *, chat_id: int | None = None) -> None: ...
 
@@ -93,6 +95,11 @@ class BotMessenger:
             )
         except TelegramBadRequest:
             pass
+
+    async def get_pinned(self, *, chat_id: int | None = None) -> Message | None:
+        """The chat's most recent pinned message (the owner's plan in summary)."""
+        chat = await self.bot.get_chat(self._chat(chat_id))
+        return chat.pinned_message
 
     async def delete(self, msg_id: int, *, chat_id: int | None = None) -> None:
         try:

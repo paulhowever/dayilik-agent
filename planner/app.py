@@ -56,6 +56,12 @@ async def main() -> None:
     for feature in ctx.features:
         jobs += feature.jobs()
     await scheduler.start(jobs)
+    try:  # the owner's pinned plan may predate the bot: read it once at start (edits arrive live)
+        from planner.services.pinned import sync_pinned
+
+        await sync_pinned(ctx)
+    except Exception:
+        log.exception("reading the pinned message failed")
     log.info("planner bot started: %d features, %d jobs, setup_mode=%s",
              len(ctx.features), len(jobs), settings.setup_mode)
     try:

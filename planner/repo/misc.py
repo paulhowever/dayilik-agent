@@ -40,6 +40,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "weekly_rhythm_time": "sun 18:30",
     "me_review_time": "sat 12:00",
     "week_pin_msg_id": None,
+    "week_board": False,
     "market_morning": True,
     "market_crypto": ["bitcoin", "ethereum"],
     "market_currencies": ["USD"],
@@ -112,7 +113,7 @@ def validate_setting(key: str, value: Any) -> Any:
         if not 0.5 <= pct <= 50:
             raise ValueError("процент от 0,5 до 50")
         return pct
-    if key in {"auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask"}:
+    if key in {"auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask", "week_board"}:
         return _flag(value)
     if key in {"itmo_day", "lab_day"}:
         return None if value in (None, "", "null", "none") else _weekday(value)

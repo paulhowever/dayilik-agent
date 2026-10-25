@@ -32,6 +32,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "training_time": "19:00",  # trainings without a time
     "deadline_offsets": [7, 3, 1, 0],
     "lab_day": None,
+    "confirm_cards": False,
+    "classes_question_time": "sun 17:30",
+    # Fixed classes. every: "week" = weekly recurring event; "irregular" = every 2-3 weeks, asked on Sunday.
+    "classes": [],
     "weekly_rhythm_time": "sun 18:30",
     "me_review_time": "sat 12:00",
     "week_pin_msg_id": None,
@@ -46,7 +50,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 
 _SCHEDULE_KEYS = {
     "morning_time", "deadlines_time", "evening_time", "weekly_time", "mail_time", "rhythm_question_time",
-    "weekly_rhythm_time", "me_review_time", "training_time",
+    "weekly_rhythm_time", "me_review_time", "training_time", "classes_question_time",
 }
 _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _RU_WEEKDAYS = {"пн": "mon", "вт": "tue", "ср": "wed", "чт": "thu", "пт": "fri", "сб": "sat", "вс": "sun"}
@@ -107,7 +111,7 @@ def validate_setting(key: str, value: Any) -> Any:
         if not 0.5 <= pct <= 50:
             raise ValueError("процент от 0,5 до 50")
         return pct
-    if key in {"auto_delete_inbox", "ask_mood", "market_morning"}:
+    if key in {"auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards"}:
         return _flag(value)
     if key in {"itmo_day", "lab_day"}:
         return None if value in (None, "", "null", "none") else _weekday(value)

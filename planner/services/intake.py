@@ -58,11 +58,12 @@ class Intake:
         segments = self._segment(msg)
         result = await self.ctx.parser.parse(msg, segments, list(segments))
         await self._notice_fallback(result.fallback)
+        silent = await self._silent()
         # Items and the segment snapshot are saved together: a crash never leaves lines without cards.
         async with self.ctx.actions.group("create", actor="bot") as g:
-            items = [await g.save(None, d.item) for d in result.drafts]
+            items = [await g.save(None, self._initial(d.item, silent)) for d in result.drafts]
             await self.ctx.messages.replace_segments(msg.chat_id, msg.msg_id, segments)
-        await self.show_cards(msg, items)
+        await self.show_cards(msg, items, fallback=result.fallback)
         return items
 
 
@@ -88,6 +89,7 @@ class Intake:
                 drafts_by_seg.setdefault(d.segment.idx, []).append(d)
 
         new_items: list[Item] = []
+        silent = await self._silent()
         async with self.ctx.actions.group("edit", actor="bot") as g:
             for seg in diff.removed + [o for o, _ in diff.closed]:
                 for item in await self.ctx.items.by_line(msg.chat_id, msg.msg_id, seg.hash):
@@ -101,12 +103,12 @@ class Intake:
             for old_seg, new_seg in diff.changed:
                 # Without the LLM a changed line keeps its items as they are (only the link moves).
                 drafts = [] if fallback else drafts_by_seg.get(new_seg.idx, [])
-                new_items += await self._apply_change(g, msg, old_seg, new_seg, drafts)
+                new_items += await self._apply_change(g, msg, old_seg, new_seg, drafts, silent)
             for seg in diff.added:
                 for d in drafts_by_seg.get(seg.idx, []):
-                    new_items.append(await g.save(None, d.item, "create"))
+                    new_items.append(await g.save(None, self._initial(d.item, silent), "create"))
             await self.ctx.messages.replace_segments(msg.chat_id, msg.msg_id, new)
-        await self.show_cards(msg, new_items)
+        await self.show_cards(msg, new_items, fallback=fallback)
 
     # --- helpers --------------------------------------------------------------
 
@@ -152,7 +154,18 @@ class Intake:
         await self.ctx.kv.set("budget_notice_day", day)
         await self.ctx.tg.send(BUDGET_NOTICE, thread_id=await self.ctx.topics.thread_for("summary"))
 
-    async def show_cards(self, msg: IncomingMessage, items: list[Item]) -> None:
+    async def _silent(self) -> bool:
+        return not await self.ctx.kv.get("confirm_cards")
+
+    @staticmethod
+    def _initial(item: Item, silent: bool) -> Item:
+        return item.copy(status=ItemStatus.ACTIVE) if silent else item
+
+    async def show_cards(self, msg: IncomingMessage, items: list[Item], fallback: str | None = None) -> None:
+        if await self._silent():
+            if items:
+                await self.ctx.tg.react(msg.msg_id, "🤔" if fallback else "👌", chat_id=msg.chat_id)
+            return
         for item in items:
             assert item.id is not None
             auto = await self.ctx.cards.auto_enabled(item.category)
@@ -180,7 +193,7 @@ class Intake:
             await g.save(item, item.copy(source_line_hash=new.hash), "edit")
 
     async def _apply_change(
-        self, g: Group, msg: IncomingMessage, old: Segment, new: Segment, drafts: list[Draft]
+        self, g: Group, msg: IncomingMessage, old: Segment, new: Segment, drafts: list[Draft], silent: bool = False
     ) -> list[Item]:
         existing = [i for i in await self.ctx.items.by_line(msg.chat_id, msg.msg_id, old.hash)
                     if i.status != ItemStatus.DROPPED]
@@ -201,7 +214,7 @@ class Intake:
                 updated.meta["confidence"] = d.meta.get("confidence")
                 await g.save(item, updated, "edit")
             else:
-                created.append(await g.save(None, draft.item, "create"))
+                created.append(await g.save(None, self._initial(draft.item, silent), "create"))
         for item in existing[len(drafts):]:
             await self._close(g, item)
         return created

@@ -5,7 +5,7 @@ from typing import Protocol
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.types import ForceReply, InlineKeyboardMarkup, ReplyParameters
+from aiogram.types import ForceReply, InlineKeyboardMarkup, ReactionTypeEmoji, ReplyParameters
 
 Markup = InlineKeyboardMarkup | ForceReply | None
 
@@ -27,6 +27,8 @@ class Messenger(Protocol):
     ) -> int: ...
 
     async def pin(self, msg_id: int, *, chat_id: int | None = None) -> None: ...
+
+    async def react(self, msg_id: int, emoji: str, *, chat_id: int | None = None) -> None: ...
 
     async def delete(self, msg_id: int, *, chat_id: int | None = None) -> None: ...
 
@@ -82,6 +84,15 @@ class BotMessenger:
 
     async def pin(self, msg_id: int, *, chat_id: int | None = None) -> None:
         await self.bot.pin_chat_message(chat_id=self._chat(chat_id), message_id=msg_id, disable_notification=True)
+
+    async def react(self, msg_id: int, emoji: str, *, chat_id: int | None = None) -> None:
+        """Quiet acknowledgement instead of a message; chats with reactions disabled are ignored."""
+        try:
+            await self.bot.set_message_reaction(
+                chat_id=self._chat(chat_id), message_id=msg_id, reaction=[ReactionTypeEmoji(emoji=emoji)]
+            )
+        except TelegramBadRequest:
+            pass
 
     async def delete(self, msg_id: int, *, chat_id: int | None = None) -> None:
         try:

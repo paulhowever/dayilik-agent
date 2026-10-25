@@ -15,6 +15,8 @@ from planner.bot.convert import resolve_topic, thread_of
 from planner.context import AppContext
 from planner.repo.misc import DEFAULT_SETTINGS, validate_setting
 from planner.text.glossary import parse_glossary
+from planner.models import ItemStatus
+from planner.text.dates import fmt_when
 from planner.topics import topic_role
 
 log = logging.getLogger(__name__)
@@ -25,6 +27,7 @@ CORE_HELP = [
     "/topic <имя> — назначить текущему топику роль (summary, itmo, gym, …)",
     "/topics — известные топики",
     "/undo — откатить последнее действие",
+    "/what — ответом на своё сообщение: что бот из него понял",
     "/glossary — ответом на сообщение: взять словарь сокращений из него; без ответа — показать",
     "/settings [ключ значение] — настройки (время рассылок, лимиты, тихие часы)",
     "/mute <топик> [часы] и /unmute <топик> — тишина для проактивных сообщений",
@@ -89,6 +92,24 @@ async def undo(message: Message, ctx: AppContext) -> None:
         return
     titles = ", ".join(f"«{escape(i.title)}»" for i in restored[:5])
     await message.reply(f"↩️ Откатил: {titles}")
+
+
+@router.message(Command("what"))
+async def what(message: Message, ctx: AppContext) -> None:
+    """What the bot understood from a message (silent mode has no cards to look at)."""
+    source = message.reply_to_message
+    if source is None or source.forum_topic_created is not None:
+        await message.reply("Ответь командой /what на своё сообщение с задачами.")
+        return
+    items = [i for i in await ctx.items.by_source(source.chat.id, source.message_id) if i.status != ItemStatus.DROPPED]
+    if not items:
+        await message.reply("Из этого сообщения задач не понял.")
+        return
+    today = ctx.clock.today()
+    marks = {ItemStatus.DONE: "✔️ ", ItemStatus.PROPOSED: "❔ "}
+    lines = [f"{marks.get(i.status, '')}{escape(i.title)} — {fmt_when(i.start_at, i.end_at, i.all_day, today)}"
+             for i in items]
+    await message.reply("\n".join(lines) + "\n\nНе так — поправь своё сообщение, бот перечитает строки. /undo — откат.")
 
 
 @router.message(Command("glossary"))

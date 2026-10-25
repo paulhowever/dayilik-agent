@@ -80,7 +80,8 @@ def stuck_line(ctx: AppContext, item: Item) -> str:
 
 async def build_evening(ctx: AppContext, day: date) -> Prompt | None:
     """Today's active items (recurring series excluded: «Сделано» would close the whole series)."""
-    items = [i for _, i in await active_between(ctx, day, day + timedelta(days=1), recurring=False)]
+    items = [i for _, i in await active_between(ctx, day, day + timedelta(days=1), recurring=False)
+             if not i.meta.get("schedule_key")]  # classes from the timetable are not to-dos
     rolled = {i.id for i in items if await store.autorolled(ctx.db, i.id or 0)}
     offers = [Offer(i.id, "evening", evening_line(ctx, i, rolled=i.id in rolled)) for i in items if i.id]
     offers += [Offer(i.id, "stuck", stuck_line(ctx, i)) for i in await stuck_items(ctx, day) if i.id]

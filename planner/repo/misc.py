@@ -34,6 +34,12 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "weekly_rhythm_time": "sun 18:30",
     "me_review_time": "sat 12:00",
     "week_pin_msg_id": None,
+    "market_morning": True,
+    "market_crypto": ["bitcoin", "ethereum"],
+    "market_currencies": ["USD"],
+    "market_shares": [],
+    "market_alert_pct": 5,
+    "market_alert_crypto_pct": 8,
 }
 
 
@@ -88,7 +94,19 @@ def validate_setting(key: str, value: Any) -> Any:
         if not 0 <= limit <= 50:
             raise ValueError("нужно число от 0 до 50")
         return limit
-    if key in {"auto_delete_inbox", "ask_mood"}:
+    if key in {"market_crypto", "market_currencies", "market_shares"}:
+        items = value if isinstance(value, list) else str(value).replace(" ", "").split(",")
+        cleaned = [str(v).strip() for v in items if str(v).strip()]
+        return [v.lower() for v in cleaned] if key == "market_crypto" else [v.upper() for v in cleaned]
+    if key in {"market_alert_pct", "market_alert_crypto_pct"}:
+        try:
+            pct = float(str(value).replace(",", "."))
+        except ValueError as exc:
+            raise ValueError("нужен процент, например 5") from exc
+        if not 0.5 <= pct <= 50:
+            raise ValueError("процент от 0,5 до 50")
+        return pct
+    if key in {"auto_delete_inbox", "ask_mood", "market_morning"}:
         return _flag(value)
     if key in {"itmo_day", "lab_day"}:
         return None if value in (None, "", "null", "none") else _weekday(value)

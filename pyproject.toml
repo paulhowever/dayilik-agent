@@ -1,0 +1,34 @@
+[project]
+name = "planner-bot"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "aiogram>=3.13",
+    "aiosqlite>=0.22.1",
+    "anthropic>=1.0",
+    "apscheduler>=3.10,<4",
+    "caldav>=3.5.0",
+    "httpx>=0.28.1",
+    "icalendar>=7.3.0",
+    "openpyxl>=3.1.5",
+    "pandas>=3.0.6",
+    "pydantic-settings>=2.16.0",
+    "tzdata>=2026.5",
+]
+
+[project.optional-dependencies]
+voice = [
+    "faster-whisper>=1.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+    "pytest-asyncio>=1.4.0",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["."]

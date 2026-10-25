@@ -1,0 +1,82 @@
+"""Journal: every bot-visible change to an item, grouped per user action, for audit and undo."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import Any
+
+from planner.clock import Clock
+from planner.db import Database
+
+
+@dataclass
+class JournalEntry:
+    id: int
+    ts: str
+    group_id: str
+    action: str
+    item_id: int | None
+    before: dict[str, Any] | None
+    after: dict[str, Any] | None
+    actor: str
+    undone: bool
+
+
+def _entry(row: object) -> JournalEntry:
+    r = dict(row)  # type: ignore[call-overload]
+    return JournalEntry(
+        id=r["id"], ts=r["ts"], group_id=r["group_id"], action=r["action"], item_id=r["item_id"],
+        before=json.loads(r["before"]) if r["before"] else None,
+        after=json.loads(r["after"]) if r["after"] else None,
+        actor=r["actor"], undone=bool(r["undone"]),
+    )
+
+
+class JournalRepo:
+    def __init__(self, db: Database, clock: Clock) -> None:
+        self.db = db
+        self.clock = clock
+
+    async def add(
+        self,
+        group_id: str,
+        action: str,
+        item_id: int | None,
+        before: dict[str, Any] | None,
+        after: dict[str, Any] | None,
+        actor: str = "user",
+    ) -> int:
+        return await self.db.execute(
+            "INSERT INTO journal (ts, group_id, action, item_id, before, after, actor) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                self.clock.now().isoformat(), group_id, action, item_id,
+                json.dumps(before, ensure_ascii=False) if before is not None else None,
+                json.dumps(after, ensure_ascii=False) if after is not None else None,
+                actor,
+            ),
+        )
+
+    async def last_group(self, item_id: int | None = None) -> str | None:
+        if item_id is None:
+            row = await self.db.fetchone(
+                "SELECT group_id FROM journal WHERE undone = 0 AND action != 'undo' ORDER BY id DESC LIMIT 1"
+            )
+        else:
+            row = await self.db.fetchone(
+                "SELECT group_id FROM journal WHERE undone = 0 AND action != 'undo' AND item_id = ?"
+                " ORDER BY id DESC LIMIT 1",
+                (item_id,),
+            )
+        return row[0] if row else None
+
+    async def entries(self, group_id: str) -> list[JournalEntry]:
+        rows = await self.db.fetchall("SELECT * FROM journal WHERE group_id = ? ORDER BY id", (group_id,))
+        return [_entry(r) for r in rows]
+
+    async def for_item(self, item_id: int) -> list[JournalEntry]:
+        rows = await self.db.fetchall("SELECT * FROM journal WHERE item_id = ? ORDER BY id", (item_id,))
+        return [_entry(r) for r in rows]
+
+    async def mark_undone(self, group_id: str) -> None:
+        await self.db.execute("UPDATE journal SET undone = 1 WHERE group_id = ?", (group_id,))

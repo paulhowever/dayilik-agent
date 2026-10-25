@@ -1,0 +1,216 @@
+"""Every change to an item goes through here: journaled in groups, synced to the calendar, undoable."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import date, datetime, time, timedelta
+from typing import TYPE_CHECKING, Any
+from uuid import uuid4
+
+from planner.models import Item, ItemStatus, Stage
+from planner.services.bus import ItemEvent
+from planner.text.dates import TimeInput
+
+if TYPE_CHECKING:
+    from planner.context import AppContext
+
+NEXT_STAGE = {Stage.DO.value: Stage.DEFEND.value, Stage.DEFEND.value: Stage.UPLOAD.value}
+_VOLATILE = {"updated_at", "created_at"}
+
+
+class ItemNotFound(LookupError):
+    pass
+
+
+def _same(a: Item, b: Item) -> bool:
+    sa, sb = a.snapshot(), b.snapshot()
+    return {k: v for k, v in sa.items() if k not in _VOLATILE} == {k: v for k, v in sb.items() if k not in _VOLATILE}
+
+
+def _planned_for(item: Item) -> date | None:
+    return item.start_at.date() if item.start_at else None
+
+
+class Group:
+    """One user-visible action. All item writes inside share a journal group_id."""
+
+    def __init__(self, ctx: AppContext, action: str, actor: str) -> None:
+        self.ctx = ctx
+        self.id = uuid4().hex
+        self.action = action
+        self.actor = actor
+        self.changes: list[tuple[str, Item | None, Item]] = []
+
+    async def save(self, before: Item | None, after: Item, action: str | None = None) -> Item:
+        kind = action or self.action
+        if before is None:
+            saved = await self.ctx.items.insert(after)
+        elif _same(before, after):
+            return before
+        else:
+            saved = await self.ctx.items.update(after)
+        await self.ctx.journal.add(
+            self.id, kind, saved.id, before.snapshot() if before else None, saved.snapshot(), self.actor
+        )
+        self.changes.append((kind, before, saved))
+        return saved
+
+    async def restore(self, target: Item) -> Item:
+        saved = await self.ctx.items.restore(target)
+        await self.ctx.journal.add(self.id, "undo", saved.id, None, saved.snapshot(), self.actor)
+        self.changes.append(("undo", None, saved))
+        return saved
+
+
+class Actions:
+    def __init__(self, ctx: AppContext) -> None:
+        self.ctx = ctx
+
+    @asynccontextmanager
+    async def group(self, action: str, actor: str = "user") -> AsyncIterator[Group]:
+        g = Group(self.ctx, action, actor)
+        async with self.ctx.db.transaction():
+            yield g
+        await self._after(g)
+
+    async def _after(self, g: Group) -> None:
+        """Side effects outside the DB transaction: calendar, cards, bus."""
+        latest: dict[int, tuple[str, Item | None, Item]] = {}
+        for kind, before, item in g.changes:
+            assert item.id is not None
+            first_before = latest[item.id][1] if item.id in latest else before
+            latest[item.id] = (kind, first_before, item)
+        for kind, before, item in latest.values():
+            item = await self.ctx.calendar.reconcile(item)
+            await self.ctx.cards.refresh(item)
+            await self.ctx.bus.publish(ItemEvent(kind, item, before))
+
+    async def get(self, item_id: int) -> Item:
+        item = await self.ctx.items.get(item_id)
+        if item is None:
+            raise ItemNotFound(item_id)
+        return item
+
+    # --- lifecycle ------------------------------------------------------------
+
+    async def propose(self, drafts: list[Item], actor: str = "bot") -> list[Item]:
+        async with self.group("create", actor) as g:
+            created = [await g.save(None, d) for d in drafts]
+        return created
+
+    async def _set_status(self, item_id: int, status: ItemStatus, action: str, actor: str) -> Item:
+        async with self.group(action, actor) as g:
+            item = await self.get(item_id)
+            saved = await g.save(item, item.copy(status=status))
+        return saved
+
+    async def accept(self, item_id: int, actor: str = "user") -> Item:
+        return await self._set_status(item_id, ItemStatus.ACTIVE, "accept", actor)
+
+    async def reject(self, item_id: int, actor: str = "user") -> Item:
+        return await self._set_status(item_id, ItemStatus.DROPPED, "reject", actor)
+
+    async def reopen(self, item_id: int, actor: str = "user") -> Item:
+        return await self._set_status(item_id, ItemStatus.ACTIVE, "reopen", actor)
+
+    async def done(self, item_id: int, actor: str = "user") -> Item:
+        async with self.group("done", actor) as g:
+            item = await self.get(item_id)
+            if item.stage in NEXT_STAGE and item.status == ItemStatus.ACTIVE:
+                saved = await g.save(item, item.copy(stage=NEXT_STAGE[item.stage]), "stage")
+                await self.ctx.plan_events.add(
+                    "stage_changed", item.id, _planned_for(item), {"from": item.stage, "to": saved.stage}
+                )
+            else:
+                saved = await g.save(item, item.copy(status=ItemStatus.DONE))
+                if item.status == ItemStatus.ACTIVE:
+                    await self.ctx.plan_events.add("day_closed", item.id, _planned_for(item))
+        return saved
+
+    async def drop(self, item_id: int, actor: str = "user") -> Item:
+        async with self.group("drop", actor) as g:
+            item = await self.get(item_id)
+            saved = await g.save(item, item.copy(status=ItemStatus.DROPPED))
+            if item.status == ItemStatus.ACTIVE:
+                await self.ctx.plan_events.add("dropped", item.id, _planned_for(item))
+        return saved
+
+    # --- dates ----------------------------------------------------------------
+
+    def _at(self, day: date, t: time | None) -> datetime:
+        return datetime.combine(day, t or time(), tzinfo=self.ctx.clock.tz)
+
+    async def set_date(self, item_id: int, day: date, actor: str = "user") -> Item:
+        async with self.group("set_date", actor) as g:
+            item = await self.get(item_id)
+            if item.start_at is None:
+                changed = item.copy(start_at=self._at(day, None), all_day=True, end_at=None)
+            else:
+                start = self.ctx.clock.local(item.start_at)
+                delta = self._at(day, start.timetz().replace(tzinfo=None)) - start
+                changed = item.copy(
+                    start_at=start + delta, end_at=item.end_at + delta if item.end_at else None
+                )
+            saved = await g.save(item, changed)
+        return saved
+
+    async def set_time(self, item_id: int, ti: TimeInput, actor: str = "user") -> Item:
+        async with self.group("set_time", actor) as g:
+            item = await self.get(item_id)
+            day = self.ctx.clock.local(item.start_at).date() if item.start_at else self.ctx.clock.today()
+            if ti.all_day:
+                changed = item.copy(start_at=self._at(day, None), end_at=None, all_day=True)
+            else:
+                changed = item.copy(
+                    start_at=self._at(day, ti.start), end_at=self._at(day, ti.end) if ti.end else None, all_day=False
+                )
+            saved = await g.save(item, changed)
+        return saved
+
+    async def postpone(self, item_id: int, days: int = 1, actor: str = "user") -> Item:
+        async with self.group("postpone", actor) as g:
+            item = await self.get(item_id)
+            if item.start_at is None:
+                changed = item.copy(start_at=self._at(self.ctx.clock.today() + timedelta(days=days), None),
+                                    all_day=True)
+            else:
+                shift = timedelta(days=days)
+                changed = item.copy(start_at=item.start_at + shift,
+                                    end_at=item.end_at + shift if item.end_at else None)
+            changed.meta["rolled_over"] = int(item.meta.get("rolled_over", 0)) + 1
+            saved = await g.save(item, changed)
+            await self.ctx.plan_events.add("rolled_over", item.id, _planned_for(item), {"days": days})
+        return saved
+
+    async def update(self, item_id: int, actor: str = "user", action: str = "update", **changes: Any) -> Item:
+        async with self.group(action, actor) as g:
+            item = await self.get(item_id)
+            saved = await g.save(item, item.copy(**changes))
+        return saved
+
+    # --- undo -----------------------------------------------------------------
+
+    async def undo(self, *, group_id: str | None = None, item_id: int | None = None) -> list[Item]:
+        gid = group_id or await self.ctx.journal.last_group(item_id)
+        if gid is None:
+            return []
+        entries = await self.ctx.journal.entries(gid)
+        restored: dict[int, Item] = {}
+        async with self.group("undo", "user") as g:
+            for entry in reversed(entries):
+                if entry.item_id is None or entry.undone:
+                    continue
+                current = await self.ctx.items.get(entry.item_id)
+                if entry.before is None:
+                    if current is not None:
+                        restored[entry.item_id] = await g.save(current, current.copy(status=ItemStatus.DROPPED), "undo")
+                    continue
+                target = Item.from_snapshot(entry.before)
+                if current is None:
+                    restored[entry.item_id] = await g.restore(target)
+                    continue
+                target.calendar_uid = current.calendar_uid
+                restored[entry.item_id] = await g.save(current, target, "undo")
+            await self.ctx.journal.mark_undone(gid)
+        return list(restored.values())

@@ -1,0 +1,185 @@
+
+CREATE TABLE IF NOT EXISTS items (
+    id INTEGER PRIMARY KEY,
+    uid TEXT NOT NULL UNIQUE,
+    type TEXT NOT NULL CHECK (type IN ('event', 'deadline', 'task', 'note')),
+    title TEXT NOT NULL,
+    topic TEXT,
+    subject TEXT,
+    stage TEXT,
+    start_at TEXT,
+    end_at TEXT,
+    all_day INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL CHECK (status IN ('proposed', 'active', 'done', 'dropped')),
+    source_chat_id INTEGER,
+    source_msg_id INTEGER,
+    source_thread_id INTEGER,
+    source_line_hash TEXT,
+    calendar_uid TEXT,
+    meta TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS items_source ON items (source_chat_id, source_msg_id);
+CREATE INDEX IF NOT EXISTS items_status_start ON items (status, start_at);
+
+CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY,
+    chat_id INTEGER NOT NULL,
+    msg_id INTEGER NOT NULL,
+    thread_id INTEGER,
+    topic TEXT,
+    date TEXT NOT NULL,
+    edited_date TEXT,
+    kind TEXT NOT NULL CHECK (kind IN ('text', 'voice', 'video_note', 'photo', 'doc', 'forward')),
+    text_hash TEXT,
+    transcript TEXT,
+    text TEXT,
+    source TEXT NOT NULL DEFAULT 'live' CHECK (source IN ('live', 'import')),
+    UNIQUE (chat_id, msg_id)
+);
+CREATE INDEX IF NOT EXISTS messages_date ON messages (date);
+
+-- Every edit timestamp (rhythm metrics need edit times, not only the last one).
+CREATE TABLE IF NOT EXISTS message_edits (
+    id INTEGER PRIMARY KEY,
+    chat_id INTEGER NOT NULL,
+    msg_id INTEGER NOT NULL,
+    edited_date TEXT NOT NULL,
+    UNIQUE (chat_id, msg_id, edited_date)
+);
+
+-- Last known segmentation of a message, the basis of line-by-line edit diffs.
+CREATE TABLE IF NOT EXISTS segments (
+    chat_id INTEGER NOT NULL,
+    msg_id INTEGER NOT NULL,
+    idx INTEGER NOT NULL,
+    line_hash TEXT NOT NULL,
+    text TEXT NOT NULL,
+    context TEXT,
+    day TEXT,
+    struck INTEGER NOT NULL DEFAULT 0,
+    heading INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (chat_id, msg_id, idx)
+);
+
+CREATE TABLE IF NOT EXISTS cards (
+    id INTEGER PRIMARY KEY,
+    chat_id INTEGER NOT NULL,
+    bot_msg_id INTEGER NOT NULL,
+    item_id INTEGER NOT NULL REFERENCES items (id),
+    state TEXT NOT NULL CHECK (state IN ('shown', 'accepted', 'rejected')),
+    category TEXT NOT NULL,
+    auto INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (chat_id, bot_msg_id)
+);
+CREATE INDEX IF NOT EXISTS cards_item ON cards (item_id);
+
+CREATE TABLE IF NOT EXISTS journal (
+    id INTEGER PRIMARY KEY,
+    ts TEXT NOT NULL,
+    group_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    item_id INTEGER,
+    before TEXT,
+    after TEXT,
+    actor TEXT NOT NULL CHECK (actor IN ('user', 'bot')),
+    undone INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS journal_group ON journal (group_id);
+CREATE INDEX IF NOT EXISTS journal_item ON journal (item_id);
+
+CREATE TABLE IF NOT EXISTS glossary (
+    short TEXT PRIMARY KEY,
+    full TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'seed'
+);
+
+CREATE TABLE IF NOT EXISTS plan_events (
+    id INTEGER PRIMARY KEY,
+    ts TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('day_closed', 'rolled_over', 'dropped', 'training_done', 'stage_changed')),
+    item_id INTEGER,
+    planned_for TEXT,
+    meta TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS plan_events_ts ON plan_events (ts);
+
+CREATE TABLE IF NOT EXISTS rhythm_facts (
+    id INTEGER PRIMARY KEY,
+    text TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('pattern', 'preference')),
+    status TEXT NOT NULL CHECK (status IN ('hypothesis', 'confirmed', 'rejected', 'unknown')),
+    evidence TEXT,
+    confidence REAL,
+    key TEXT,
+    effect TEXT,
+    created_at TEXT NOT NULL,
+    recheck_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+-- thread_id 0 = General (Telegram sends no message_thread_id there).
+CREATE TABLE IF NOT EXISTS topics (
+    thread_id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    role TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS llm_usage (
+    day TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    calls INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, provider)
+);
+
+CREATE TABLE IF NOT EXISTS proactive_log (
+    id INTEGER PRIMARY KEY,
+    ts TEXT NOT NULL,
+    day TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    sent INTEGER NOT NULL,
+    reason TEXT
+);
+CREATE INDEX IF NOT EXISTS proactive_day ON proactive_log (day, sent);
+
+-- Proactive messages that hit quiet hours wait here until the quiet window ends.
+CREATE TABLE IF NOT EXISTS outbox (
+    id INTEGER PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    topic TEXT NOT NULL,
+    text TEXT NOT NULL,
+    kb TEXT,
+    mute_topic TEXT
+);
+
+-- Bot prompts waiting for a typed reply (time, date, free-form answers).
+CREATE TABLE IF NOT EXISTS pending_inputs (
+    id INTEGER PRIMARY KEY,
+    chat_id INTEGER NOT NULL,
+    prompt_msg_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    item_id INTEGER,
+    payload TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    UNIQUE (chat_id, prompt_msg_id)
+);
+
+CREATE TABLE IF NOT EXISTS mutes (
+    topic TEXT PRIMARY KEY,
+    until TEXT
+);
+
+-- Optional evening self-rating 1-5 (setting ask_mood); written by proactive, read by rhythm.
+CREATE TABLE IF NOT EXISTS day_scores (
+    day TEXT PRIMARY KEY,
+    score INTEGER NOT NULL CHECK (score BETWEEN 1 AND 5),
+    ts TEXT NOT NULL
+);

@@ -1,0 +1,95 @@
+
+from __future__ import annotations
+
+from typing import Protocol
+
+from aiogram import Bot
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.types import ForceReply, InlineKeyboardMarkup, ReplyParameters
+
+Markup = InlineKeyboardMarkup | ForceReply | None
+
+
+class Messenger(Protocol):
+    chat_id: int | None
+
+    async def send(
+        self, text: str, *, thread_id: int | None = None, kb: Markup = None, reply_to: int | None = None,
+        chat_id: int | None = None,
+    ) -> int: ...
+
+    async def edit(
+        self, msg_id: int, text: str, *, kb: InlineKeyboardMarkup | None = None, chat_id: int | None = None
+    ) -> None: ...
+
+    async def copy(
+        self, from_chat_id: int, msg_id: int, *, thread_id: int | None = None, chat_id: int | None = None
+    ) -> int: ...
+
+    async def pin(self, msg_id: int, *, chat_id: int | None = None) -> None: ...
+
+    async def delete(self, msg_id: int, *, chat_id: int | None = None) -> None: ...
+
+    async def download(self, file_id: str) -> bytes: ...
+
+
+class BotMessenger:
+    def __init__(self, bot: Bot, chat_id: int | None) -> None:
+        self.bot = bot
+        self.chat_id = chat_id
+
+    def _chat(self, chat_id: int | None) -> int:
+        target = chat_id or self.chat_id
+        if target is None:
+            raise RuntimeError("PLANNER_CHAT_ID is not configured")
+        return target
+
+    async def send(
+        self, text: str, *, thread_id: int | None = None, kb: Markup = None, reply_to: int | None = None,
+        chat_id: int | None = None,
+    ) -> int:
+        msg = await self.bot.send_message(
+            chat_id=self._chat(chat_id),
+            text=text,
+            message_thread_id=thread_id,
+            reply_markup=kb,
+            reply_parameters=ReplyParameters(message_id=reply_to, allow_sending_without_reply=True)
+            if reply_to
+            else None,
+        )
+        return msg.message_id
+
+    async def edit(
+        self, msg_id: int, text: str, *, kb: InlineKeyboardMarkup | None = None, chat_id: int | None = None
+    ) -> None:
+        try:
+            await self.bot.edit_message_text(text=text, chat_id=self._chat(chat_id), message_id=msg_id, reply_markup=kb)
+        except TelegramBadRequest as exc:
+            if "not modified" not in str(exc):
+                raise
+
+    async def copy(
+        self, from_chat_id: int, msg_id: int, *, thread_id: int | None = None, chat_id: int | None = None
+    ) -> int:
+        result = await self.bot.copy_message(
+            chat_id=self._chat(chat_id), from_chat_id=from_chat_id, message_id=msg_id, message_thread_id=thread_id
+        )
+        return result.message_id
+
+    async def pin(self, msg_id: int, *, chat_id: int | None = None) -> None:
+        await self.bot.pin_chat_message(chat_id=self._chat(chat_id), message_id=msg_id, disable_notification=True)
+
+    async def delete(self, msg_id: int, *, chat_id: int | None = None) -> None:
+        try:
+            await self.bot.delete_message(chat_id=self._chat(chat_id), message_id=msg_id)
+        except TelegramBadRequest:
+            pass
+
+    async def download(self, file_id: str) -> bytes:
+        file = await self.bot.get_file(file_id)
+        if file.file_path is None:
+            raise RuntimeError("Telegram returned no file path (file over 20 MB?)")
+        buffer = await self.bot.download_file(file.file_path)
+        if buffer is None:
+            raise RuntimeError("download failed")
+        return buffer.read()

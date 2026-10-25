@@ -1,0 +1,253 @@
+"""Segments -> item drafts via the paid LLM (structured output), with code-side date validation."""
+
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+from typing import TYPE_CHECKING, Any
+
+from planner.llm.base import BudgetExceeded, LLMError
+from planner.models import IncomingMessage, Item, ItemStatus, ItemType, Stage
+from planner.text.dates import WEEKDAY_SHORT, calendar_table, plan_day_date, roll_forward_if_past
+from planner.text.glossary import glossary_prompt
+from planner.text.segment import Segment
+from planner.topics import KNOWN_ROLES
+
+if TYPE_CHECKING:
+    from planner.clock import Clock
+    from planner.llm.base import LLM
+    from planner.repo.misc import GlossaryRepo
+
+log = logging.getLogger(__name__)
+
+_NULLABLE_STR = {"anyOf": [{"type": "string"}, {"type": "null"}]}
+
+PARSE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "segment": {"type": "integer"},
+                    "type": {"type": "string", "enum": ["event", "deadline", "task", "note"]},
+                    "title": {"type": "string"},
+                    "date": _NULLABLE_STR,
+                    "start_time": _NULLABLE_STR,
+                    "end_date": _NULLABLE_STR,
+                    "end_time": _NULLABLE_STR,
+                    "topic_guess": {"type": "string"},
+                    "subject": _NULLABLE_STR,
+                    "stage": {"anyOf": [{"type": "string", "enum": ["do", "defend", "upload"]}, {"type": "null"}]},
+                    "confidence": {"type": "number"},
+                },
+                "required": [
+                    "segment", "type", "title", "date", "start_time", "end_date", "end_time",
+                    "topic_guess", "subject", "stage", "confidence",
+                ],
+                "additionalProperties": False,
+            },
+        },
+        "skipped": {"type": "array", "items": {"type": "integer"}},
+    },
+    "required": ["items", "skipped"],
+    "additionalProperties": False,
+}
+
+SYSTEM_PROMPT = """Ты разбираешь сообщения из личного планера в Telegram. Пользователь пишет коротко, \
+сокращениями, списками; одно сообщение часто содержит несколько дел. Код уже разрезал сообщение на \
+пронумерованные сегменты. Для каждого сегмента из списка «Разбери сегменты» верни пункты планера \
+или укажи номер сегмента в skipped.
+
+Типы:
+…
+…
+- task — дело без жёсткого срока, иногда с днём, когда его сделать (купить, позвонить, рега, залить);
+- note — мысль, идея или информация без действия.
+
+Поля:
+- segment: номер сегмента;
+…
+- date: дата в формате YYYY-MM-DD или null, если дата не названа и не следует из контекста;
+- start_time, end_time: HH:MM или null; end_date: YYYY-MM-DD или null;
+…
+- subject: полное название учебного предмета по словарю сокращений (для учёбы), иначе null;
+- stage: для учебных задач стадия «сделать» = do, «задефать/защитить» = defend, «залить/загрузить» = upload, иначе null;
+- confidence: от 0 до 1, насколько ты уверен в типе и дате.
+
+Правила дат:
+- относительные даты («завтра», «в среду», «на этой неделе») считай от даты сообщения;
+- дата без года означает ближайшую будущую такую дату;
+- для сегментов с пометкой [день плана: …] используй эту дату, если в самом сегменте нет другой явной даты;
+- день недели определяй только по таблице «Календарь», не вычисляй сам;
+- если в сегменте нет даты и её нельзя вывести, date = null.
+
+…
+пунктов, только если в нём явно несколько дел с разными сроками."""
+
+_DATE_IN_TEXT_RE = re.compile(r"…", re.IGNORECASE)
+_HHMM_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
+
+
+@dataclass
+class Draft:
+    segment: Segment
+    item: Item
+    confidence: float
+
+
+@dataclass
+class ParseResult:
+    drafts: list[Draft]
+    fallback: str | None = None
+
+
+def _parse_date(value: Any) -> date | None:
+    if not value or not isinstance(value, str):
+        return None
+    try:
+        return date.fromisoformat(value[:10])
+    except ValueError:
+        return None
+
+
+def _parse_time(value: Any) -> time | None:
+    if not value or not isinstance(value, str):
+        return None
+    m = _HHMM_RE.match(value.strip())
+    if not m or int(m[1]) > 23 or int(m[2]) > 59:
+        return None
+    return time(int(m[1]), int(m[2]))
+
+
+class Parser:
+    def __init__(self, *, llm: LLM, glossary: GlossaryRepo, clock: Clock) -> None:
+        self.llm = llm
+        self.glossary = glossary
+        self.clock = clock
+
+    def build_content(self, msg: IncomingMessage, segments: list[Segment], targets: list[Segment],
+                      glossary: dict[str, str]) -> str:
+        local = self.clock.local(msg.when)
+        week_start = local.date() - timedelta(days=local.weekday())
+        lines = [
+            f"Дата и время сообщения: {local:%Y-%m-%d %H:%M}, {WEEKDAY_SHORT[local.weekday()]}. "
+            "Часовой пояс Europe/Moscow.",
+            f"Топик: {msg.topic or 'general'}",
+        ]
+        if msg.forward_from:
+            lines.append(f"Переслано от: {msg.forward_from}")
+        lines += ["", "Календарь:", calendar_table(week_start, 35), "", "Словарь сокращений:",
+                  glossary_prompt(glossary) or "(пусто)", "", "Сегменты сообщения:"]
+        for seg in segments:
+            marks = ""
+            if seg.day is not None:
+                d = plan_day_date(seg.day, local.date())
+                marks += f" [день плана: {WEEKDAY_SHORT[d.weekday()]} {d:%d.%m.%Y}]"
+            if seg.heading:
+                marks += " [заголовок]"
+            if seg.struck:
+                marks += " [зачёркнуто]"
+            lines.append(f"[{seg.idx}] {seg.text}{marks}")
+        lines += ["", "Разбери сегменты: " + ", ".join(str(s.idx) for s in targets)]
+        return "\n".join(lines)
+
+    async def parse(self, msg: IncomingMessage, segments: list[Segment], targets: list[Segment]) -> ParseResult:
+        targets = [s for s in targets if not s.struck]
+        if not targets:
+            return ParseResult([])
+        glossary = await self.glossary.all()
+        try:
+            data = await self.llm.complete(
+                "parse", PARSE_SCHEMA, "text",
+                system=SYSTEM_PROMPT,
+                content=self.build_content(msg, segments, targets, glossary),
+                effort="low",
+            )
+        except BudgetExceeded:
+            return ParseResult(self.fallback_drafts(msg, targets), fallback="budget")
+        except LLMError as exc:
+            log.warning("parse failed: %s", type(exc).__name__)
+            return ParseResult(self.fallback_drafts(msg, targets), fallback="error")
+        return ParseResult(self.to_drafts(data, msg, targets))
+
+    def _base_item(self, msg: IncomingMessage, seg: Segment) -> Item:
+        meta: dict[str, Any] = {}
+        if msg.forward_from:
+            meta["forward_from"] = msg.forward_from
+        return Item(
+            type=ItemType.TASK, title=seg.text[:200], status=ItemStatus.PROPOSED, topic=msg.topic,
+            source_chat_id=msg.chat_id, source_msg_id=msg.msg_id, source_thread_id=msg.thread_id,
+            source_line_hash=seg.hash, meta=meta,
+        )
+
+    def _plan_date(self, msg: IncomingMessage, seg: Segment) -> date | None:
+        if seg.day is None:
+            return None
+        return plan_day_date(seg.day, self.clock.local(msg.when).date())
+
+    def fallback_drafts(self, msg: IncomingMessage, targets: list[Segment]) -> list[Draft]:
+        """Without the LLM every segment becomes a plain task card the user can date with buttons."""
+        drafts = []
+        for seg in targets:
+            if seg.heading:
+                continue
+            item = self._base_item(msg, seg)
+            plan = self._plan_date(msg, seg)
+            if plan is not None:
+                item.start_at = datetime.combine(plan, time(), tzinfo=self.clock.tz)
+                item.all_day = True
+            item.meta["confidence"] = 0.0
+            drafts.append(Draft(seg, item, 0.0))
+        return drafts
+
+    def to_drafts(self, data: dict[str, Any], msg: IncomingMessage, targets: list[Segment]) -> list[Draft]:
+        by_idx = {s.idx: s for s in targets}
+        msg_day = self.clock.local(msg.when).date()
+        drafts: list[Draft] = []
+        for raw in data.get("items", []):
+            seg = by_idx.get(raw.get("segment"))
+            if seg is None:
+                continue
+            item = self._base_item(msg, seg)
+            try:
+                item.type = ItemType(raw.get("type"))
+            except ValueError:
+                item.type = ItemType.TASK
+            title = str(raw.get("title") or "").strip()
+            item.title = (title or seg.text)[:200]
+
+            day = _parse_date(raw.get("date"))
+            plan = self._plan_date(msg, seg)
+            if plan is not None and (day is None or not _DATE_IN_TEXT_RE.search(seg.text)):
+                day = plan
+            if day is not None and plan is None:
+                day = roll_forward_if_past(day, msg_day, seg.text)
+            start_t = _parse_time(raw.get("start_time"))
+            end_t = _parse_time(raw.get("end_time"))
+            end_day = _parse_date(raw.get("end_date"))
+            if day is not None:
+                item.all_day = start_t is None
+                item.start_at = datetime.combine(day, start_t or time(), tzinfo=self.clock.tz)
+                if end_t is not None or end_day is not None:
+                    end = datetime.combine(end_day or day, end_t or time(), tzinfo=self.clock.tz)
+                    if end > item.start_at or (item.all_day and end_day and end_day >= day):
+                        item.end_at = end
+
+            guess = str(raw.get("topic_guess") or "").strip().lower()
+            if guess in KNOWN_ROLES and guess != "general" and msg.topic in (None, "general", "summary"):
+                item.topic = guess
+            subject = raw.get("subject")
+            item.subject = str(subject)[:100] if subject else None
+            stage = raw.get("stage")
+            item.stage = stage if stage in {s.value for s in Stage} else None
+            try:
+                confidence = max(0.0, min(1.0, float(raw.get("confidence", 0.5))))
+            except (TypeError, ValueError):
+                confidence = 0.5
+            item.meta["confidence"] = round(confidence, 2)
+            drafts.append(Draft(seg, item, confidence))
+        return drafts

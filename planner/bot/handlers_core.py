@@ -1,0 +1,140 @@
+
+from __future__ import annotations
+
+import json
+from datetime import timedelta
+from html import escape
+
+from aiogram import Router
+from aiogram.filters import Command, CommandObject
+from aiogram.types import Message
+
+from planner.bot.convert import resolve_topic, thread_of
+from planner.context import AppContext
+from planner.repo.misc import DEFAULT_SETTINGS
+from planner.text.glossary import parse_glossary
+from planner.topics import topic_role
+
+router = Router(name="core-commands")
+
+CORE_HELP = [
+    "/whoami — chat_id, thread_id и user_id для настройки",
+    "/topic <имя> — назначить текущему топику роль (summary, itmo, gym, …)",
+    "/topics — известные топики",
+    "/undo — откатить последнее действие",
+    "/glossary — ответом на сообщение: взять словарь сокращений из него; без ответа — показать",
+    "/settings [ключ значение] — настройки (время рассылок, лимиты, тихие часы)",
+    "/mute <топик> [часы] и /unmute <топик> — тишина для проактивных сообщений",
+]
+
+
+@router.message(Command("whoami"))
+async def whoami(message: Message, ctx: AppContext) -> None:
+    topic = await resolve_topic(ctx, message) if ctx.settings.planner_chat_id else None
+    user = message.from_user
+    lines = [
+        f"chat_id: <code>{message.chat.id}</code>",
+        f"thread_id: <code>{thread_of(message)}</code>",
+        f"user_id: <code>{user.id if user else None}</code>",
+    ]
+    if topic:
+        lines.append(f"роль топика: {escape(topic)}")
+    await message.reply("\n".join(lines))
+
+
+@router.message(Command("help", "start"))
+async def help_(message: Message, ctx: AppContext) -> None:
+    lines = list(CORE_HELP)
+    for feature in ctx.features:
+        lines += feature.help()
+    await message.reply("\n".join(escape(line) for line in lines))
+
+
+@router.message(Command("topic"))
+async def bind_topic(message: Message, command: CommandObject, ctx: AppContext) -> None:
+    name = (command.args or "").strip()
+    if not name:
+        await message.reply("Напиши роль: /topic itmo")
+        return
+    topic = await ctx.topics.upsert(thread_of(message), name, topic_role(name))
+    await message.reply(f"Топик привязан к роли «{escape(topic.role)}».")
+
+
+@router.message(Command("topics"))
+async def list_topics(message: Message, ctx: AppContext) -> None:
+    topics = await ctx.topics.all()
+    if not topics:
+        await message.reply("Пока не знаю ни одного топика: напиши что-нибудь в каждом или используй /topic.")
+        return
+    await message.reply("\n".join(f"{t.thread_id}: {escape(t.name)} → {escape(t.role)}" for t in topics))
+
+
+@router.message(Command("undo"))
+async def undo(message: Message, ctx: AppContext) -> None:
+    restored = await ctx.actions.undo()
+    if not restored:
+        await message.reply("Нечего откатывать.")
+        return
+    titles = ", ".join(f"«{escape(i.title)}»" for i in restored[:5])
+    await message.reply(f"↩️ Откатил: {titles}")
+
+
+@router.message(Command("glossary"))
+async def glossary(message: Message, ctx: AppContext) -> None:
+    source = message.reply_to_message
+    if source is not None and (source.text or source.caption) and source.forum_topic_created is None:
+        entries = parse_glossary(source.text or source.caption or "")
+        if not entries:
+            await message.reply("В этом сообщении нет строк вида «вычгем = вычислительная геометрия».")
+            return
+        await ctx.glossary.upsert_many(entries, source="pinned")
+        await ctx.kv.set("glossary_msg_id", source.message_id)
+        await message.reply(f"…{len(entries)}…")
+        return
+    entries = await ctx.glossary.all()
+    await message.reply("\n".join(f"{escape(k)} = {escape(v)}" for k, v in entries.items()) or "Словарь пуст.")
+
+
+@router.message(Command("settings"))
+async def settings_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
+    args = (command.args or "").strip()
+    if not args:
+        current = await ctx.kv.all()
+        lines = [f"{k} = {json.dumps(v, ensure_ascii=False)}" for k, v in sorted(current.items())
+                 if k in DEFAULT_SETTINGS]
+        await message.reply("<pre>" + escape("\n".join(lines)) + "</pre>")
+        return
+    key, _, raw = args.partition(" ")
+    if key not in DEFAULT_SETTINGS:
+        await message.reply(f"Нет такой настройки: {escape(key)}")
+        return
+    raw = raw.strip()
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError:
+        value = raw
+    await ctx.kv.set(key, value)
+    if ctx.scheduler is not None:
+        await ctx.scheduler.reschedule()
+    await message.reply(f"{escape(key)} = {escape(json.dumps(value, ensure_ascii=False))}")
+
+
+@router.message(Command("mute"))
+async def mute(message: Message, command: CommandObject, ctx: AppContext) -> None:
+    parts = (command.args or "").split()
+    if not parts:
+        await message.reply("Пример: /mute gym 24 (часы; без числа — пока не /unmute)")
+        return
+    role = topic_role(parts[0])
+    until = None
+    if len(parts) > 1 and parts[1].isdigit():
+        until = ctx.clock.now() + timedelta(hours=int(parts[1]))
+    await ctx.mutes.mute(role, until)
+    await message.reply(f"Тишина для «{escape(role)}»" + (f" до {until:%d.%m %H:%M}" if until else "") + ".")
+
+
+@router.message(Command("unmute"))
+async def unmute(message: Message, command: CommandObject, ctx: AppContext) -> None:
+    role = topic_role((command.args or "").strip() or "summary")
+    await ctx.mutes.unmute(role)
+    await message.reply(f"«{escape(role)}» снова говорит.")

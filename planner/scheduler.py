@@ -1,0 +1,100 @@
+"""APScheduler wiring: cron jobs from JobSpecs; times come from runtime settings and can change live."""
+
+from __future__ import annotations
+
+import logging
+from typing import TYPE_CHECKING, Any
+
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
+
+from planner.features.base import JobSpec
+
+if TYPE_CHECKING:
+    from planner.context import AppContext
+
+log = logging.getLogger(__name__)
+
+_DAYS = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
+
+
+def parse_schedule(spec: str) -> dict[str, Any]:
+    """'08:30' -> daily; 'sun 18:00' / 'mon,thu 09:00' -> on those weekdays."""
+    parts = spec.strip().lower().split()
+    if len(parts) == 1:
+        days, hhmm = None, parts[0]
+    elif len(parts) == 2:
+        days, hhmm = parts
+        if not set(days.split(",")) <= _DAYS:
+            raise ValueError(f"bad weekdays in {spec!r}")
+    else:
+        raise ValueError(f"bad schedule {spec!r}")
+    hour, minute = (int(x) for x in hhmm.split(":"))
+    if not (0 <= hour < 24 and 0 <= minute < 60):
+        raise ValueError(f"bad time in {spec!r}")
+    kwargs: dict[str, Any] = {"hour": hour, "minute": minute}
+    if days:
+        kwargs["day_of_week"] = days
+    return kwargs
+
+
+async def _outbox_job(ctx: AppContext) -> None:
+    await ctx.notifier.flush_outbox()
+
+
+async def _calendar_retry_job(ctx: AppContext) -> None:
+    await ctx.calendar.retry_pending()
+
+
+CORE_JOBS = [
+    JobSpec("core.outbox", _outbox_job, interval_seconds=300),
+    JobSpec("core.calendar_retry", _calendar_retry_job, interval_seconds=300),
+]
+
+
+class Scheduler:
+    def __init__(self, ctx: AppContext) -> None:
+        self.ctx = ctx
+        self.sched = AsyncIOScheduler(timezone=ctx.clock.tz)
+        self.jobs: list[JobSpec] = []
+
+    def _runner(self, job: JobSpec):  # noqa: ANN202
+        async def run() -> None:
+            try:
+                await job.func(self.ctx)
+            except Exception:
+                log.exception("job %s failed", job.id)
+
+        return run
+
+    async def _trigger(self, job: JobSpec) -> CronTrigger | IntervalTrigger:
+        if job.interval_seconds:
+            return IntervalTrigger(seconds=job.interval_seconds, timezone=self.ctx.clock.tz)
+        spec = job.schedule
+        if job.schedule_setting:
+            spec = await self.ctx.kv.get(job.schedule_setting) or spec
+        if not spec:
+            raise ValueError(f"job {job.id} has no schedule")
+        return CronTrigger(timezone=self.ctx.clock.tz, **parse_schedule(spec))
+
+    async def start(self, jobs: list[JobSpec]) -> None:
+        self.jobs = list(jobs)
+        for job in self.jobs:
+            self.sched.add_job(
+                self._runner(job), await self._trigger(job), id=job.id, replace_existing=True,
+                misfire_grace_time=120, coalesce=True, max_instances=1,
+            )
+        self.sched.start()
+
+    async def reschedule(self) -> None:
+        for job in self.jobs:
+            if job.schedule_setting:
+                try:
+                    self.sched.reschedule_job(job.id, trigger=await self._trigger(job))
+                except ValueError:
+                    log.warning("invalid schedule for %s, keeping the previous one", job.id)
+
+    def shutdown(self) -> None:
+        if self.sched.running:
+            self.sched.shutdown(wait=False)

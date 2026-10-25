@@ -1,0 +1,194 @@
+"""Russian date formatting and parsing for cards, buttons and weekly plans."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+
+WEEKDAY_SHORT = ("пн", "вт", "ср", "чт", "пт", "сб", "вс")
+WEEKDAY_UPPER = ("ПОНЕДЕЛЬНИК", "ВТОРНИК", "СРЕДА", "ЧЕТВЕРГ", "ПЯТНИЦА", "СУББОТА", "ВОСКРЕСЕНЬЕ")
+WEEKDAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+MONTH_SHORT = ("янв", "февр", "марта", "апр", "мая", "июня", "июля", "авг", "сент", "окт", "нояб", "дек")
+
+_WEEKDAY_WORDS = {
+    "пн": 0, "понедельник": 0, "пон": 0,
+    "вт": 1, "вторник": 1,
+    "ср": 2, "среда": 2, "среду": 2,
+    "чт": 3, "четверг": 3,
+    "пт": 4, "пятница": 4, "пятницу": 4,
+    "сб": 5, "суббота": 5, "субботу": 5,
+    "вс": 6, "воскресенье": 6, "вскр": 6,
+}
+_MONTH_STEMS = (
+    ("янв", 1), ("фев", 2), ("мар", 3), ("апр", 4), ("мая", 5), ("май", 5), ("июн", 6), ("июл", 7),
+    ("авг", 8), ("сен", 9), ("окт", 10), ("ноя", 11), ("дек", 12),
+)
+
+
+def weekday_index(word: str) -> int | None:
+    w = word.strip().lower().rstrip(".")
+    if w in _WEEKDAY_WORDS:
+        return _WEEKDAY_WORDS[w]
+    if w in WEEKDAY_KEYS:
+        return WEEKDAY_KEYS.index(w)
+    return None
+
+
+def month_index(word: str) -> int | None:
+    w = word.strip().lower()
+    for stem, num in _MONTH_STEMS:
+        if w.startswith(stem):
+            return num
+    return None
+
+
+def plan_week_monday(msg_day: date) -> date:
+    """Weekly plans name days without dates: a plan written on Sat/Sun is for next week."""
+    monday = msg_day - timedelta(days=msg_day.weekday())
+    if msg_day.weekday() >= 5:
+        monday += timedelta(days=7)
+    return monday
+
+
+def plan_day_date(weekday: int, msg_day: date) -> date:
+    return plan_week_monday(msg_day) + timedelta(days=weekday)
+
+
+def nearest_future(month: int, day: int, today: date) -> date | None:
+    """A date without a year means the nearest one that is not in the past."""
+    for year in (today.year, today.year + 1, today.year + 2):
+        try:
+            candidate = date(year, month, day)
+        except ValueError:
+            continue
+        if candidate >= today:
+            return candidate
+    return None
+
+
+def fmt_day(d: date | datetime, today: date | None = None) -> str:
+    """'пн, 9 нояб' (year added when it differs from today's)."""
+    if isinstance(d, datetime):
+        d = d.date()
+    text = f"{WEEKDAY_SHORT[d.weekday()]}, {d.day} {MONTH_SHORT[d.month - 1]}"
+    if today is not None and d.year != today.year:
+        text += f" {d.year}"
+    return text
+
+
+def fmt_when(start: datetime | None, end: datetime | None, all_day: bool, today: date | None = None) -> str:
+    if start is None:
+        return "без даты"
+    if all_day:
+        if end is not None and end.date() != start.date():
+            return f"{fmt_day(start, today)} – {fmt_day(end, today)}, весь день"
+        return f"{fmt_day(start, today)}, весь день"
+    text = f"{fmt_day(start, today)}, {start:%H:%M}"
+    if end is not None:
+        if end.date() == start.date():
+            text += f"–{end:%H:%M}"
+        else:
+            text += f" – {fmt_day(end, today)}, {end:%H:%M}"
+    return text
+
+
+def calendar_table(start: date, days: int = 21) -> str:
+    """Lines like 'пн 19.10.2026' — given to the LLM so it never has to compute weekdays itself."""
+    return "\n".join(
+        f"{WEEKDAY_SHORT[d.weekday()]} {d:%d.%m.%Y}" for d in (start + timedelta(days=i) for i in range(days))
+    )
+
+
+@dataclass(frozen=True)
+class TimeInput:
+    start: time | None
+    end: time | None
+    all_day: bool = False
+
+
+_TIME = r"(\d{1,2})(?:[:.](\d{2}))?"
+_RANGE_RE = re.compile(rf"^(?:с\s*)?{_TIME}\s*(?:[-–—]|до)\s*{_TIME}$")
+_SINGLE_RE = re.compile(rf"^(?:в\s*)?{_TIME}$")
+
+
+def _mk_time(h: str, m: str | None) -> time | None:
+    hour, minute = int(h), int(m or 0)
+    if hour > 23 or minute > 59:
+        return None
+    return time(hour, minute)
+
+
+def parse_time_input(text: str) -> TimeInput | None:
+    t = text.strip().lower()
+    if t in {"весь день", "целый день", "без времени"}:
+        return TimeInput(None, None, all_day=True)
+    m = _RANGE_RE.match(t)
+    if m:
+        start, end = _mk_time(m[1], m[2]), _mk_time(m[3], m[4])
+        if start and end and end > start:
+            return TimeInput(start, end)
+        return None
+    m = _SINGLE_RE.match(t)
+    if m:
+        start = _mk_time(m[1], m[2])
+        return TimeInput(start, None) if start else None
+    return None
+
+
+_NUMERIC_DATE_RE = re.compile(r"^(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?$")
+_WORD_DATE_RE = re.compile(r"^(\d{1,2})\s+([а-яё]+)\.?(?:\s+(\d{4}))?$")
+_PLUS_RE = re.compile(r"^(?:\+|через\s+)(\d{1,3})(?:\s*(?:дн|день|дня|дней|d))?\.?$")
+
+
+def parse_date_input(text: str, today: date) -> date | None:
+    t = re.sub(r"\s+", " ", text.strip().lower())
+    t = t.removeprefix("в ").removeprefix("во ").removeprefix("на ")
+    if t == "сегодня":
+        return today
+    if t == "завтра":
+        return today + timedelta(days=1)
+    if t == "послезавтра":
+        return today + timedelta(days=2)
+    m = _PLUS_RE.match(t)
+    if m:
+        return today + timedelta(days=int(m[1]))
+    wd = weekday_index(t)
+    if wd is not None:
+        return today + timedelta(days=(wd - today.weekday()) % 7)
+    m = _NUMERIC_DATE_RE.match(t)
+    if m:
+        day, month = int(m[1]), int(m[2])
+        if m[3]:
+            year = int(m[3])
+            year = year + 2000 if year < 100 else year
+            try:
+                return date(year, month, day)
+            except ValueError:
+                return None
+        return nearest_future(month, day, today) if 1 <= month <= 12 else None
+    m = _WORD_DATE_RE.match(t)
+    if m:
+        month = month_index(m[2])
+        if month is None:
+            return None
+        if m[3]:
+            try:
+                return date(int(m[3]), month, int(m[1]))
+            except ValueError:
+                return None
+        return nearest_future(month, int(m[1]), today)
+    return None
+
+
+_YEAR_RE = re.compile(r"\b20\d{2}\b|\.\d{2,4}\b")
+
+
+def roll_forward_if_past(d: date, msg_day: date, source_text: str) -> date:
+    """Guard against an LLM picking last year's date: without an explicit year, a date more than a
+    week before the message moves to its nearest future occurrence."""
+    if _YEAR_RE.search(source_text):
+        return d
+    if (msg_day - d).days > 7:
+        return nearest_future(d.month, d.day, msg_day) or d
+    return d

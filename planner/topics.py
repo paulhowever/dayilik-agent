@@ -1,0 +1,57 @@
+"""Forum topic names -> stable roles the bot logic keys on."""
+
+from __future__ import annotations
+
+import re
+
+GENERAL_THREAD = 0  # topics table key for General (Telegram sends no thread id there)
+
+KNOWN_ROLES = {
+    "summary", "itmo", "gym", "work", "it", "docs", "fam", "me", "general", "rhythm",
+    "yt", "eng", "lve", "check_list",
+}
+
+ALIASES = {
+    "study": "itmo",
+    "итмо": "itmo",
+    "учеба": "itmo",
+    "учёба": "itmo",
+    "ритм": "rhythm",
+    "general": "general",
+    "главное": "summary",
+    "семья": "fam",
+    "работа": "work",
+    "документы": "docs",
+    "спорт": "gym",
+    "checklist": "check_list",
+}
+
+NOTE_ROLES = {"me"}
+# Topics whose content never reaches an LLM.
+NO_LLM_ROLES = {"docs"}
+
+
+def topic_role(name: str) -> str:
+    """'itmo (study)' -> 'itmo', 'check list' -> 'check_list', 'ритм' -> 'rhythm'."""
+    base = re.sub(r"\(.*?\)", " ", name).strip().lower()
+    base = re.sub(r"[^\w\s-]", " ", base)
+    base = re.sub(r"\s+", " ", base).strip()
+    if not base:
+        return "general"
+    slug = base.replace(" ", "_")
+    if slug in KNOWN_ROLES:
+        return slug
+    if base in ALIASES:
+        return ALIASES[base]
+    first = base.split(" ")[0]
+    if first in KNOWN_ROLES:
+        return first
+    return ALIASES.get(first, slug)
+
+
+def thread_key(thread_id: int | None) -> int:
+    return GENERAL_THREAD if thread_id is None else thread_id
+
+
+def thread_from_key(key: int | None) -> int | None:
+    return None if not key else key

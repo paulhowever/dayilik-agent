@@ -1,0 +1,125 @@
+"""Items: one row per planner entry (event, deadline, task, note)."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import datetime
+
+from planner.clock import Clock
+from planner.db import Database
+from planner.models import Item, ItemStatus, ItemType
+
+_COLUMNS = (
+    "uid", "type", "title", "topic", "subject", "stage", "start_at", "end_at", "all_day", "status",
+    "source_chat_id", "source_msg_id", "source_thread_id", "source_line_hash", "calendar_uid", "meta",
+)
+
+
+class ItemsRepo:
+    def __init__(self, db: Database, clock: Clock) -> None:
+        self.db = db
+        self.clock = clock
+
+    async def insert(self, item: Item) -> Item:
+        now = self.clock.now()
+        row = item.to_row()
+        cols = ", ".join(_COLUMNS)
+        marks = ", ".join("?" for _ in _COLUMNS)
+        item_id = await self.db.execute(
+            f"INSERT INTO items ({cols}, created_at, updated_at) VALUES ({marks}, ?, ?)",
+            [row[c] for c in _COLUMNS] + [now.isoformat(), now.isoformat()],
+        )
+        return item.copy(id=item_id, created_at=now, updated_at=now)
+
+    async def update(self, item: Item) -> Item:
+        if item.id is None:
+            raise ValueError("update() needs an item with id")
+        now = self.clock.now()
+        row = item.to_row()
+        sets = ", ".join(f"{c} = ?" for c in _COLUMNS)
+        await self.db.execute(
+            f"UPDATE items SET {sets}, updated_at = ? WHERE id = ?",
+            [row[c] for c in _COLUMNS] + [now.isoformat(), item.id],
+        )
+        return item.copy(updated_at=now)
+
+    async def restore(self, item: Item) -> Item:
+        """Write a journal snapshot back, re-creating the row if it is gone."""
+        if item.id is not None and await self.get(item.id) is not None:
+            return await self.update(item)
+        now = self.clock.now()
+        row = item.to_row()
+        cols = ", ".join(_COLUMNS)
+        marks = ", ".join("?" for _ in _COLUMNS)
+        created = (item.created_at or now).isoformat()
+        item_id = await self.db.execute(
+            f"INSERT INTO items (id, {cols}, created_at, updated_at) VALUES (?, {marks}, ?, ?)",
+            [item.id] + [row[c] for c in _COLUMNS] + [created, now.isoformat()],
+        )
+        return item.copy(id=item_id, updated_at=now)
+
+    async def get(self, item_id: int) -> Item | None:
+        row = await self.db.fetchone("SELECT * FROM items WHERE id = ?", (item_id,))
+        return Item.from_row(row) if row else None
+
+    async def by_uid(self, uid: str) -> Item | None:
+        row = await self.db.fetchone("SELECT * FROM items WHERE uid = ?", (uid,))
+        return Item.from_row(row) if row else None
+
+    async def by_source(self, chat_id: int, msg_id: int) -> list[Item]:
+        rows = await self.db.fetchall(
+            "SELECT * FROM items WHERE source_chat_id = ? AND source_msg_id = ? ORDER BY id",
+            (chat_id, msg_id),
+        )
+        return [Item.from_row(r) for r in rows]
+
+    async def by_line(self, chat_id: int, msg_id: int, line_hash: str) -> list[Item]:
+        rows = await self.db.fetchall(
+            "SELECT * FROM items WHERE source_chat_id = ? AND source_msg_id = ? AND source_line_hash = ?"
+            " ORDER BY id",
+            (chat_id, msg_id, line_hash),
+        )
+        return [Item.from_row(r) for r in rows]
+
+    async def query(
+        self,
+        *,
+        statuses: Iterable[ItemStatus] | None = None,
+        types: Iterable[ItemType] | None = None,
+        topic: str | None = None,
+        start_from: datetime | None = None,
+        start_before: datetime | None = None,
+        undated: bool | None = None,
+    ) -> list[Item]:
+        where: list[str] = []
+        params: list[object] = []
+        if statuses is not None:
+            sts = [s.value for s in statuses]
+            where.append(f"status IN ({', '.join('?' for _ in sts)})")
+            params += sts
+        if types is not None:
+            tps = [t.value for t in types]
+            where.append(f"type IN ({', '.join('?' for _ in tps)})")
+            params += tps
+        if topic is not None:
+            where.append("topic = ?")
+            params.append(topic)
+        if start_from is not None:
+            where.append("start_at >= ?")
+            params.append(start_from.isoformat())
+        if start_before is not None:
+            where.append("start_at < ?")
+            params.append(start_before.isoformat())
+        if undated is True:
+            where.append("start_at IS NULL")
+        elif undated is False:
+            where.append("start_at IS NOT NULL")
+        sql = "SELECT * FROM items"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY start_at IS NULL, start_at, id"
+        rows = await self.db.fetchall(sql, params)
+        return [Item.from_row(r) for r in rows]
+
+    async def open_items(self, topic: str | None = None) -> list[Item]:
+        return await self.query(statuses=[ItemStatus.PROPOSED, ItemStatus.ACTIVE], topic=topic)

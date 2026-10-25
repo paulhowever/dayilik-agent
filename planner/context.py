@@ -1,0 +1,164 @@
+"""AppContext wires settings, storage, ports and services together; tests build it with fakes."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Awaitable, Callable
+from datetime import date
+from typing import TYPE_CHECKING, Any
+
+from planner.cal.client import CalDAVCalendar, CalendarPort
+from planner.cal.sync import CalendarSync
+from planner.clock import Clock
+from planner.config import Settings
+from planner.db import Database
+from planner.features.base import Feature
+from planner.models import Item
+from planner.repo import (
+    CardsRepo,
+    GlossaryRepo,
+    ItemsRepo,
+    JournalRepo,
+    KVSettings,
+    MessagesRepo,
+    MutesRepo,
+    PendingRepo,
+    PlanEventsRepo,
+    TopicsRepo,
+    UsageRepo,
+)
+from planner.services.actions import Actions
+from planner.services.bus import EventBus, ItemEvent
+from planner.services.cards import CardService
+from planner.services.dispatch import CORE_PENDING, PendingHandler
+from planner.services.intake import Intake
+from planner.services.notify import Notifier
+from planner.services.parse import Parser
+from planner.text.glossary import SEED
+from planner.tg import Messenger
+
+if TYPE_CHECKING:
+    from planner.llm.base import LLM
+    from planner.scheduler import Scheduler
+
+log = logging.getLogger(__name__)
+
+_DEFAULT = object()
+
+
+class AppContext:
+    settings: Settings
+    db: Database
+    clock: Clock
+    tg: Messenger
+    llm: LLM
+    calendar_port: CalendarPort | None
+    items: ItemsRepo
+    cards_repo: CardsRepo
+    journal: JournalRepo
+    messages: MessagesRepo
+    glossary: GlossaryRepo
+    kv: KVSettings
+    topics: TopicsRepo
+    usage: UsageRepo
+    pending: PendingRepo
+    mutes: MutesRepo
+    plan_events: PlanEventsRepo
+    calendar: CalendarSync
+    bus: EventBus
+    notifier: Notifier
+    cards: CardService
+    actions: Actions
+    parser: Parser
+    intake: Intake
+    features: list[Feature]
+    pending_handlers: dict[str, PendingHandler]
+    scheduler: Scheduler | None
+    extras: dict[str, Any]  # per-feature shared objects (e.g. a whisper model), keyed by feature name
+    morning_sections: list[Callable[[AppContext, date], Awaitable[str | None]]]
+    reminder_rules: list[Callable[[AppContext, Item, date], Awaitable[bool | None]]]
+
+    @property
+    def chat_id(self) -> int | None:
+        return self.settings.planner_chat_id
+
+    async def thread_for(self, role: str) -> int | None:
+        return await self.topics.thread_for(role)
+
+
+async def build_context(
+    settings: Settings,
+    *,
+    tg: Messenger,
+    llm: LLM | None = None,
+    calendar_port: Any = _DEFAULT,
+    clock: Clock | None = None,
+    features: list[Feature] | None = None,
+    db: Database | None = None,
+) -> AppContext:
+    ctx = AppContext()
+    ctx.settings = settings
+    ctx.clock = clock or Clock(settings.tz)
+    if db is None:
+        db = Database(settings.db_path)
+        await db.connect()
+    ctx.db = db
+    ctx.tg = tg
+
+    ctx.items = ItemsRepo(db, ctx.clock)
+    ctx.cards_repo = CardsRepo(db, ctx.clock)
+    ctx.journal = JournalRepo(db, ctx.clock)
+    ctx.messages = MessagesRepo(db)
+    ctx.glossary = GlossaryRepo(db)
+    ctx.kv = KVSettings(db)
+    ctx.topics = TopicsRepo(db)
+    ctx.usage = UsageRepo(db)
+    ctx.pending = PendingRepo(db, ctx.clock)
+    ctx.mutes = MutesRepo(db)
+    ctx.plan_events = PlanEventsRepo(db, ctx.clock)
+
+    if llm is None:
+        from planner.llm import build_llm
+
+        llm = build_llm(settings, ctx.usage, ctx.clock)
+    ctx.llm = llm
+
+    if calendar_port is _DEFAULT:
+        if settings.calendar_configured:
+            calendar_port = CalDAVCalendar(
+                settings.caldav_url, settings.icloud_username or "", settings.icloud_app_password or "",
+                settings.calendar_name, settings.tz,
+            )
+        else:
+            log.warning("iCloud credentials are not set: calendar sync is off")
+            calendar_port = None
+    ctx.calendar_port = calendar_port
+    ctx.calendar = CalendarSync(calendar_port, ctx.items, ctx.clock)
+
+    ctx.bus = EventBus()
+    ctx.notifier = Notifier(tg=tg, kv=ctx.kv, mutes=ctx.mutes, topics=ctx.topics, db=db, clock=ctx.clock)
+    ctx.cards = CardService(ctx)
+    ctx.actions = Actions(ctx)
+    ctx.parser = Parser(llm=llm, glossary=ctx.glossary, clock=ctx.clock)
+    ctx.intake = Intake(ctx)
+    ctx.pending_handlers = dict(CORE_PENDING)
+    ctx.scheduler = None
+    ctx.extras = {}
+    ctx.morning_sections = []
+    ctx.reminder_rules = []
+
+    if features is None:
+        from planner.features import load_features
+
+        features = load_features()
+    ctx.features = features
+
+    await ctx.glossary.seed(SEED)
+    for feature in features:
+        await feature.on_startup(ctx)
+
+        async def forward(event: ItemEvent, f: Feature = feature) -> None:
+            await f.on_item_event(ctx, event)
+
+        ctx.bus.subscribe(forward)
+    return ctx

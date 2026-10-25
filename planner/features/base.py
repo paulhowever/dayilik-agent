@@ -1,0 +1,49 @@
+"""Feature plug-in contract. Each feature lives in planner/features/<name>/ and exposes `feature`."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from aiogram import Router
+
+if TYPE_CHECKING:
+    from planner.context import AppContext
+    from planner.models import IncomingMessage
+    from planner.services.bus import ItemEvent
+
+JobFunc = Callable[["AppContext"], Awaitable[None]]
+
+
+@dataclass
+class JobSpec:
+
+    id: str
+    func: JobFunc
+    schedule_setting: str | None = None
+    schedule: str | None = None
+    interval_seconds: int | None = None
+
+
+class Feature:
+    name = "feature"
+
+    def router(self) -> Router | None:
+        return None
+
+    def jobs(self) -> list[JobSpec]:
+        return []
+
+    def help(self) -> list[str]:
+        """Lines for /help, e.g. '/mute <топик> — тишина в топике'."""
+        return []
+
+    async def on_startup(self, ctx: AppContext) -> None:
+        """Create tables (ctx.db.apply_schema), register pending handlers (ctx.pending_handlers[kind])."""
+
+    async def pre_intake(self, ctx: AppContext, msg: IncomingMessage) -> bool:
+        return False
+
+    async def on_item_event(self, ctx: AppContext, event: ItemEvent) -> None:
+        """Called after every item change (accept, edit, done, undo, ...)."""

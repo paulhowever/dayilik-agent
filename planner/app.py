@@ -12,6 +12,7 @@ from aiogram.types import LinkPreviewOptions
 
 from planner.bot import handlers_cards, handlers_core, handlers_messages
 from planner.bot.middleware import AccessMiddleware
+from planner.bot.quiet import QuietTopics
 from planner.config import Settings
 from planner.context import build_context
 from planner.scheduler import CORE_JOBS, Scheduler
@@ -39,6 +40,7 @@ async def main() -> None:
     )
     ctx = await build_context(settings, tg=BotMessenger(bot, settings.planner_chat_id))
 
+    bot.session.middleware(QuietTopics(ctx))  # never post into summary/itmo
     dp = Dispatcher()
     dp["ctx"] = ctx
     dp.update.outer_middleware(AccessMiddleware(settings))

@@ -8,7 +8,7 @@ GENERAL_THREAD = 0  # topics table key for General (Telegram sends no thread id 
 
 KNOWN_ROLES = {
     "summary", "itmo", "gym", "work", "it", "docs", "fam", "me", "general", "rhythm",
-    "yt", "eng", "lve", "check_list",
+    "yt", "eng", "lve", "check_list", "bot",
 }
 
 ALIASES = {
@@ -17,6 +17,7 @@ ALIASES = {
     "учеба": "itmo",
     "учёба": "itmo",
     "ритм": "rhythm",
+    "бот": "bot",
     "general": "general",
     "главное": "summary",
     "семья": "fam",

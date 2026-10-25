@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import random
+import re
 from datetime import datetime, timedelta
 from html import escape
 from pathlib import Path
@@ -49,10 +50,40 @@ ROLE = """Ты — ассистент внутри личного Telegram-бо�
 - у тебя нет интернета: про свежие новости и курсы, которых нет в данных ниже, честно скажи, что не знаешь;
 - не давай персональных инвестиционных рекомендаций (купить/продать конкретную бумагу), можно объяснять и \
 рассуждать в общем;
-…"""
+- оформление — только HTML-теги Telegram: <b>жирный</b> для заголовков и дней, <i>курсив</i> для пометок,
+  <code>моноширинный</code> для кода и команд; списки — строками с «•»; 1–2 уместных эмодзи можно;
+  длинный план — блоками по дням с пустой строкой между ними; без markdown (звёздочек, решёток)."""
 
 GUEST_ROLE = """…
+…
 …"""
+
+_ALLOWED_TAGS = ("b", "i", "u", "s", "code", "blockquote")
+_TAGS = "|".join(_ALLOWED_TAGS)
+_ESCAPED_TAG_RE = re.compile(rf"&lt;(/?)({_TAGS})&gt;")
+_TAG_RE = re.compile(rf"<(/?)({_TAGS})>")
+_MD_BOLD_RE = re.compile(r"\*\*(.+?)\*\*|__(.+?)__")
+_MD_CODE_RE = re.compile(r"`([^`\n]+)`")
+_MD_HEADING_RE = re.compile(r"(?m)^#{1,6}\s*(.+?)\s*#*$")
+_MD_BULLET_RE = re.compile(r"(?m)^(\s*)[-*]\s+")
+
+
+def to_html(text: str) -> str:
+    text = _MD_HEADING_RE.sub(r"<b>\1</b>", text)
+    text = _MD_BOLD_RE.sub(lambda m: f"<b>{m.group(1) or m.group(2)}</b>", text)
+    text = _MD_CODE_RE.sub(r"<code>\1</code>", text)
+    text = _MD_BULLET_RE.sub(r"\1• ", text)
+    html = _ESCAPED_TAG_RE.sub(lambda m: f"<{m.group(1)}{m.group(2)}>", escape(text, quote=False))
+    stack: list[str] = []
+    for closing, tag in _TAG_RE.findall(html):
+        if not closing:
+            stack.append(tag)
+        elif not stack or stack.pop() != tag:
+            stack.append("broken")
+            break
+    if stack:
+        return escape(_TAG_RE.sub("", text), quote=False)
+    return html
 
 REFUSALS = (
     "…",
@@ -223,7 +254,7 @@ async def answer(ctx: AppContext, question: str, *, chat_id: int, thread_id: int
         text = text[:MAX_ANSWER].rsplit(" ", 1)[0] + "…"
     await _remember(ctx, chat_id, thread_id, "user", question)
     await _remember(ctx, chat_id, thread_id, "assistant", text)
-    return escape(text)
+    return to_html(text)
 
 
 async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None, reply_to: int | None,

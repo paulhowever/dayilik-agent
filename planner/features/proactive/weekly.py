@@ -12,6 +12,7 @@ from planner.features.proactive import store
 from planner.features.proactive.common import Target, active_between, day_start, deliver, hhmm, one_line, week_range
 from planner.llm.base import LLMError
 from planner.models import STAGE_LABELS, Item, ItemStatus, ItemType
+from planner.services.dedupe import unique
 from planner.text.dates import WEEKDAY_KEYS, WEEKDAY_UPPER, plan_week_monday
 from planner.text.segment import normalize, segment_message
 from planner.topics import NO_LLM_ROLES
@@ -50,12 +51,14 @@ class WeekStats:
     dropped: list[Item] = field(default_factory=list)
     open: list[Item] = field(default_factory=list)
     trainings: int = 0
+    classes: int = 0
     stages: int = 0
     mood: float | None = None
 
     @property
     def empty(self) -> bool:
-        return not (self.done or self.rolled or self.dropped or self.open or self.trainings or self.stages)
+        return not (self.done or self.rolled or self.dropped or self.open or self.trainings or self.classes
+                    or self.stages)
 
 
 async def week_stats(ctx: AppContext, today: date) -> WeekStats:
@@ -74,6 +77,14 @@ async def week_stats(ctx: AppContext, today: date) -> WeekStats:
     stats = WeekStats(monday, await load("day_closed"), await load("rolled_over"), await load("dropped"))
     stats.open = [i for _, i in await active_between(ctx, monday, monday + timedelta(days=7), recurring=False)]
     stats.trainings = sum(1 for e in events if e["kind"] == "training_done")
+    if await ctx.kv.get("evening_check"):
+        by_day: dict[date, list[Item]] = {}
+        for day, item in await active_between(ctx, monday, today + timedelta(days=1), types=(ItemType.EVENT,)):
+            by_day.setdefault(day, []).append(item)
+        happened = [i for items in by_day.values() for i in unique(ctx, items, one_day=True)]
+        stats.trainings = max(stats.trainings, sum(1 for i in happened if i.topic == GYM))
+        stats.classes = sum(1 for i in happened if i.meta.get("schedule_key"))
+        stats.open = [i for i in stats.open if i.type != ItemType.EVENT]
     stats.stages = sum(1 for e in events if e["kind"] == "stage_changed")
     mood = await ctx.db.fetchval(
         "SELECT AVG(score) FROM day_scores WHERE day >= ? AND day <= ?", (monday.isoformat(), today.isoformat())
@@ -89,6 +100,8 @@ def stats_text(stats: WeekStats) -> str:
     ]
     if stats.trainings:
         lines.append(f"Тренировок: {stats.trainings}")
+    if stats.classes:
+        lines.append(f"Пар: {stats.classes}")
     if stats.stages:
         lines.append(f"Стадий учёбы пройдено: {stats.stages}")
     lines.append(f"Не закрыто из плана недели: {len(stats.open)}")
@@ -103,7 +116,7 @@ def llm_content(stats: WeekStats) -> str:
     lines = [
         f"Неделя: {stats.monday:%d.%m}–{sunday:%d.%m.%Y}",
         f"Сделано: {len(stats.done)}", f"Перенесено: {len(stats.rolled)}", f"Снято: {len(stats.dropped)}",
-        f"Не закрыто из плана недели: {len(stats.open)}", f"Тренировок: {stats.trainings}",
+        f"Не закрыто из плана недели: {len(stats.open)}", f"Тренировок: {stats.trainings}", f"Пар: {stats.classes}",
         f"Стадий учёбы пройдено: {stats.stages}",
     ]
     for title, items in (("Сделано", stats.done), ("Перенесено", stats.rolled), ("Снято", stats.dropped),
@@ -174,6 +187,8 @@ async def build_draft(ctx: AppContext, monday: date) -> WeekDraft:
     for day, item in await active_between(ctx, monday, monday + timedelta(days=7)):
         wd = (day - monday).days
         (trainings if item.topic == GYM else lines)[wd].append(item)
+    trainings = [unique(ctx, day_items, one_day=True) for day_items in trainings]
+    lines = [unique(ctx, day_items, one_day=True) for day_items in lines]
     lab_day = await ctx.kv.get("lab_day")
     if isinstance(lab_day, str) and lab_day.strip().lower() in WEEKDAY_KEYS:
         undated = await ctx.items.query(statuses=[ItemStatus.ACTIVE], types=[ItemType.TASK], topic=STUDY,
@@ -203,12 +218,15 @@ async def build_draft(ctx: AppContext, monday: date) -> WeekDraft:
     return WeekDraft(monday, plain, entries)
 
 
-def summary_text(stats: WeekStats, comment: str | None, draft: WeekDraft) -> str:
+def summary_text(stats: WeekStats, comment: str | None, draft: WeekDraft, check: bool = False) -> str:
     parts = [stats_text(stats)]
     if comment:
         parts.append(escape(comment))
     if draft.empty:
         parts.append(f"На {week_range(draft.monday)} пока ничего не запланировано.")
+    elif check:  # the owner's pinned plan is the truth: the draft is only what the bot knows
+        parts.append(f"Ниже {week_range(draft.monday)} так, как её видит бот. Если что-то не так, "
+                     "поправь свой закреп — бот перечитает его сам.")
     else:
         parts.append(f"…{week_range(draft.monday)}…"
                      "…")
@@ -221,7 +239,7 @@ async def run_weekly(ctx: AppContext, target: Target | None = None) -> tuple[int
     draft = await build_draft(ctx, plan_week_monday(today))
     if target is None and stats.empty and draft.empty:
         return None, None
-    text = summary_text(stats, await week_comment(ctx, stats), draft)
+    text = summary_text(stats, await week_comment(ctx, stats), draft, bool(await ctx.kv.get("evening_check")))
     first = await deliver(ctx, "weekly", text, target=target)
     second = None
     if not draft.empty:

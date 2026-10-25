@@ -13,7 +13,7 @@ from planner.topics import thread_from_key, thread_key, topic_role
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "morning_time": "10:00",
-    "deadlines_time": "10:05",
+    "deadlines_time": "10:05",  # right after the morning plan
     "evening_time": "22:00",
     "weekly_time": "sun 18:00",
     "mail_time": "mon,thu 10:30",

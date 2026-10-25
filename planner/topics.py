@@ -29,6 +29,7 @@ ALIASES = {
 NOTE_ROLES = {"me"}
 # Topics whose content never reaches an LLM.
 NO_LLM_ROLES = {"docs"}
+IGNORED_ROLES = {"yt", "eng", "lve", "check_list"}
 
 
 def topic_role(name: str) -> str:

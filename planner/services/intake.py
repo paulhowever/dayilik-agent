@@ -11,7 +11,7 @@ from planner.services.parse import Draft
 from planner.text.diff import diff_segments
 from planner.text.glossary import is_glossary_message, parse_glossary
 from planner.text.segment import Segment, segment_message
-from planner.topics import NO_LLM_ROLES, NOTE_ROLES
+from planner.topics import IGNORED_ROLES, NO_LLM_ROLES, NOTE_ROLES
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -117,6 +117,8 @@ class Intake:
         return segment_message(msg.text, msg.struck, whole=msg.topic in NOTE_ROLES)
 
     async def _consumed(self, msg: IncomingMessage) -> bool:
+        if msg.topic in IGNORED_ROLES:
+            return True
         for feature in self.ctx.features:
             if await feature.pre_intake(self.ctx, msg):
                 return True

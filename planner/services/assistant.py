@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from planner.llm.base import BudgetExceeded, LLMError
 from planner.models import Item, ItemStatus, ItemType
-from planner.text.dates import WEEKDAY_SHORT, fmt_day
+from planner.text.dates import WEEKDAY_UPPER, fmt_day
 from planner.topics import NO_LLM_ROLES
 
 if TYPE_CHECKING:
@@ -72,8 +72,10 @@ def _when(ctx: AppContext, item: Item) -> str:
     if item.start_at is None:
         return "без даты"
     local = ctx.clock.local(item.start_at)
-    day = f"{WEEKDAY_SHORT[local.weekday()]} {fmt_day(local.date())}"
-    return day if item.all_day else f"{day} {local:%H:%M}"
+    left = (local.date() - ctx.clock.today()).days
+    rel = {0: "сегодня", 1: "завтра", -1: "вчера"}.get(left, f"через {left} дн." if left > 0 else f"{-left} дн. назад")
+    day = fmt_day(local.date())
+    return f"{day} ({rel})" if item.all_day else f"{day} {local:%H:%M} ({rel})"
 
 
 def _line(ctx: AppContext, item: Item) -> str:
@@ -157,7 +159,8 @@ async def _remember(ctx: AppContext, chat_id: int, thread_id: int | None, role: 
 async def build_content(ctx: AppContext, question: str, history: list[tuple[str, str]], *, guest: bool,
                         quoted: str | None = None) -> str:
     now = ctx.clock.now()
-    lines = [f"…{now:%Y-%m-%d %H:%M}, {WEEKDAY_SHORT[now.weekday()]}…"]
+    lines = [f"Сегодня {WEEKDAY_UPPER[now.weekday()].lower()}, {now:%d.%m.%Y}, сейчас {now:%H:%M} "
+             "по Москве. Дни недели бери только отсюда и из дат в плане, сам не вычисляй."]
     if not guest:
         lines += ["", await plan_text(ctx)]
         quotes = await markets_text(ctx)

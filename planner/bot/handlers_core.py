@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import timedelta
 from html import escape
 
 from aiogram import Router
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
 
@@ -15,6 +17,7 @@ from planner.repo.misc import DEFAULT_SETTINGS, validate_setting
 from planner.text.glossary import parse_glossary
 from planner.topics import topic_role
 
+log = logging.getLogger(__name__)
 router = Router(name="core-commands")
 
 CORE_HELP = [
@@ -41,7 +44,14 @@ async def whoami(message: Message, ctx: AppContext) -> None:
     ]
     if topic:
         lines.append(f"роль топика: {escape(topic)}")
-    await message.reply("\n".join(lines))
+    # Ids are not message text: also print them, so setup works even when the bot can't answer here.
+    log.info("whoami: chat_id=%s thread_id=%s user_id=%s", message.chat.id, thread_of(message),
+             user.id if user else None)
+    try:
+        await message.reply("\n".join(lines))
+    except TelegramBadRequest as exc:
+        hint = "топик закрыт: сделай бота админом группы" if "TOPIC_CLOSED" in str(exc) else str(exc)
+        log.warning("whoami: can't reply in chat %s (%s); ids are in the line above", message.chat.id, hint)
 
 
 @router.message(Command("help", "start"))

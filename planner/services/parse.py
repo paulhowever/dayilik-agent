@@ -24,7 +24,7 @@ from planner.topics import KNOWN_ROLES, NO_LLM_ROLES
 if TYPE_CHECKING:
     from planner.clock import Clock
     from planner.llm.base import LLM
-    from planner.repo.misc import GlossaryRepo
+    from planner.repo.misc import GlossaryRepo, KVSettings
 
 log = logging.getLogger(__name__)
 
@@ -76,7 +76,8 @@ SYSTEM_PROMPT = """Ты разбираешь сообщения из лично�
 
 Поля:
 - segment: номер сегмента;
-…
+- title: текст сегмента словами пользователя, только без даты и времени. Не перефразируй, не исправляй и
+  не расшифровывай сокращения («стату деф» остаётся «стату деф»);
 - date: дата в формате YYYY-MM-DD или null, если дата не названа и не следует из контекста;
 - start_time, end_time: HH:MM или null; end_date: YYYY-MM-DD или null;
 …
@@ -95,6 +96,27 @@ SYSTEM_PROMPT = """Ты разбираешь сообщения из лично�
 пунктов, только если в нём явно несколько дел с разными сроками."""
 
 _HHMM_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
+
+
+_WORD_RE = re.compile(r"\w+")
+_TRAINING_WORDS = {"тренировка", "тренировки", "трен", "трень", "зал", "качалка", "gym"}
+
+
+def _words(text: str) -> list[str]:
+    return _WORD_RE.findall(text.lower().replace("ё", "е"))
+
+
+def user_words_title(title: str, segment_text: str) -> str:
+    words = _words(title)
+    source = set(_words(segment_text))
+    if not words or any(w not in source for w in words):
+        return segment_text
+    return title.strip()
+
+
+def is_training(title: str) -> bool:
+    words = _words(title)
+    return bool(words) and (words[0] in _TRAINING_WORDS or words[0].startswith("тренир"))
 
 
 @dataclass
@@ -129,10 +151,12 @@ def _parse_time(value: Any) -> time | None:
 
 
 class Parser:
-    def __init__(self, *, llm: LLM, glossary: GlossaryRepo, clock: Clock) -> None:
+    def __init__(self, *, llm: LLM, glossary: GlossaryRepo, clock: Clock, kv: KVSettings | None = None) -> None:
         self.llm = llm
         self.glossary = glossary
         self.clock = clock
+        self.kv = kv
+        self.training_time = time(19, 0)
 
     def build_content(self, msg: IncomingMessage, segments: list[Segment], targets: list[Segment],
                       glossary: dict[str, str]) -> str:
@@ -167,6 +191,8 @@ class Parser:
         targets = [s for s in targets if not s.struck]
         if not targets or msg.topic in NO_LLM_ROLES:  # docs content never reaches an LLM, whoever calls
             return ParseResult([])
+        if self.kv is not None:
+            self.training_time = _parse_time(await self.kv.get("training_time")) or self.training_time
         glossary = await self.glossary.all()
         try:
             data = await self.llm.complete(
@@ -218,8 +244,19 @@ class Parser:
                 item.start_at = datetime.combine(plan, time(), tzinfo=self.clock.tz)
                 item.all_day = True
             item.meta["confidence"] = 0.0
+            self._training_defaults(msg, item)
             drafts.append(Draft(seg, item, 0.0))
         return drafts
+
+    def _training_defaults(self, msg: IncomingMessage, item: Item) -> None:
+        if not is_training(item.title) or item.start_at is None or not item.all_day:
+            return
+        item.start_at = datetime.combine(item.start_at.date(), self.training_time, tzinfo=self.clock.tz)
+        item.end_at = item.start_at + timedelta(minutes=90)
+        item.all_day = False
+        item.type = ItemType.EVENT
+        if msg.topic in (None, "general", "summary"):
+            item.topic = "gym"
 
     def to_drafts(self, data: dict[str, Any], msg: IncomingMessage, targets: list[Segment]) -> list[Draft]:
         by_idx = {s.idx: s for s in targets}
@@ -234,8 +271,7 @@ class Parser:
                 item.type = ItemType(raw.get("type"))
             except ValueError:
                 item.type = ItemType.TASK
-            title = str(raw.get("title") or "").strip()
-            item.title = (title or seg.text)[:200]
+            item.title = user_words_title(str(raw.get("title") or ""), seg.text)[:200]
 
             day = _parse_date(raw.get("date"))
             plan = self._plan_date(msg, seg)
@@ -266,5 +302,6 @@ class Parser:
             except (TypeError, ValueError):
                 confidence = 0.5
             item.meta["confidence"] = round(confidence, 2)
+            self._training_defaults(msg, item)
             drafts.append(Draft(seg, item, confidence))
         return drafts

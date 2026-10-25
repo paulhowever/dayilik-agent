@@ -29,6 +29,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "glossary_msg_id": None,
     "gym_days": [],
     "gym_goal_date": None,
+    "training_time": "19:00",  # trainings without a time
     "deadline_offsets": [7, 3, 1, 0],
     "lab_day": None,
     "weekly_rhythm_time": "sun 18:30",
@@ -45,7 +46,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 
 _SCHEDULE_KEYS = {
     "morning_time", "deadlines_time", "evening_time", "weekly_time", "mail_time", "rhythm_question_time",
-    "weekly_rhythm_time", "me_review_time",
+    "weekly_rhythm_time", "me_review_time", "training_time",
 }
 _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _RU_WEEKDAYS = {"пн": "mon", "вт": "tue", "ср": "wed", "чт": "thu", "пт": "fri", "сб": "sat", "вс": "sun"}

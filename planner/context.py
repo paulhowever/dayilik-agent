@@ -139,7 +139,7 @@ async def build_context(
     ctx.notifier = Notifier(tg=tg, kv=ctx.kv, mutes=ctx.mutes, topics=ctx.topics, db=db, clock=ctx.clock)
     ctx.cards = CardService(ctx)
     ctx.actions = Actions(ctx)
-    ctx.parser = Parser(llm=llm, glossary=ctx.glossary, clock=ctx.clock)
+    ctx.parser = Parser(llm=llm, glossary=ctx.glossary, clock=ctx.clock, kv=ctx.kv)
     ctx.intake = Intake(ctx)
     ctx.pending_handlers = dict(CORE_PENDING)
     ctx.scheduler = None

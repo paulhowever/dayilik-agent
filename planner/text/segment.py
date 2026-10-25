@@ -159,6 +159,10 @@ def segment_message(
             lead = len(body) - len(body.lstrip())
             body = body.strip()
             base = line_start + cut + lead
+            if not line.strip():
+                day = None
+                context = None
+                continue
             if not body or not _has_content(body):
                 continue
 

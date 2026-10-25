@@ -14,7 +14,8 @@ if TYPE_CHECKING:
 
 async def ask_job(ctx: AppContext) -> None:
     await service.sync_weekly(ctx)
-    await service.ask(ctx)
+    if await ctx.kv.get("classes_ask"):
+        await service.ask(ctx)
 
 
 class ScheduleFeature(Feature):

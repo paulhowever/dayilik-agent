@@ -34,6 +34,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "lab_day": None,
     "confirm_cards": False,
     "classes_question_time": "sun 17:30",
+    "classes_ask": False,
     # Fixed classes. every: "week" = weekly recurring event; "irregular" = every 2-3 weeks, asked on Sunday.
     "classes": [],
     "weekly_rhythm_time": "sun 18:30",
@@ -111,7 +112,7 @@ def validate_setting(key: str, value: Any) -> Any:
         if not 0.5 <= pct <= 50:
             raise ValueError("процент от 0,5 до 50")
         return pct
-    if key in {"auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards"}:
+    if key in {"auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask"}:
         return _flag(value)
     if key in {"itmo_day", "lab_day"}:
         return None if value in (None, "", "null", "none") else _weekday(value)

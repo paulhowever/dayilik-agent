@@ -264,7 +264,7 @@ class Parser:
         drafts: list[Draft] = []
         for raw in data.get("items", []):
             seg = by_idx.get(raw.get("segment"))
-            if seg is None:
+            if seg is None or seg.heading:  # «сделать:», «эта неделя»: context for the lines below, never an item
                 continue
             item = self._base_item(msg, seg)
             try:
@@ -278,7 +278,10 @@ class Parser:
             if plan is not None and (day is None or not has_explicit_date(seg.text)):
                 day = plan
             if day is not None and plan is None:
-                day = roll_forward_if_past(day, msg_day, seg.text)
+                if (msg_day - day).days > 7 and not has_explicit_date(seg.text):
+                    day = None
+                else:
+                    day = roll_forward_if_past(day, msg_day, seg.text)
             start_t = _parse_time(raw.get("start_time"))
             end_t = _parse_time(raw.get("end_time"))
             end_day = _parse_date(raw.get("end_date"))

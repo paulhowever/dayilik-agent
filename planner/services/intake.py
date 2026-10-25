@@ -7,6 +7,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from planner.models import IncomingMessage, Item, ItemStatus
+from planner.services.dedupe import find_twin
 from planner.services.parse import Draft
 from planner.text.diff import diff_segments
 from planner.text.glossary import is_glossary_message, parse_glossary
@@ -60,11 +61,17 @@ class Intake:
         await self._notice_fallback(result.fallback)
         silent = await self._silent()
         # Items and the segment snapshot are saved together: a crash never leaves lines without cards.
+        created: list[Item] = []
+        tracked: list[Item] = []
         async with self.ctx.actions.group("create", actor="bot") as g:
-            items = [await g.save(None, self._initial(d.item, silent)) for d in result.drafts]
+            for d in result.drafts:
+                item, new = await self._create_or_adopt(g, d.item, silent)
+                tracked.append(item)
+                if new:
+                    created.append(item)
             await self.ctx.messages.replace_segments(msg.chat_id, msg.msg_id, segments)
-        await self.show_cards(msg, items, fallback=result.fallback)
-        return items
+        await self.show_cards(msg, created, fallback=result.fallback, tracked=tracked)
+        return created
 
 
     async def _edit(self, msg: IncomingMessage) -> None:
@@ -89,6 +96,7 @@ class Intake:
                 drafts_by_seg.setdefault(d.segment.idx, []).append(d)
 
         new_items: list[Item] = []
+        adopted: list[Item] = []
         silent = await self._silent()
         async with self.ctx.actions.group("edit", actor="bot") as g:
             for seg in diff.removed + [o for o, _ in diff.closed]:
@@ -106,9 +114,10 @@ class Intake:
                 new_items += await self._apply_change(g, msg, old_seg, new_seg, drafts, silent)
             for seg in diff.added:
                 for d in drafts_by_seg.get(seg.idx, []):
-                    new_items.append(await g.save(None, self._initial(d.item, silent), "create"))
+                    item, created = await self._create_or_adopt(g, d.item, silent, "create")
+                    (new_items if created else adopted).append(item)
             await self.ctx.messages.replace_segments(msg.chat_id, msg.msg_id, new)
-        await self.show_cards(msg, new_items, fallback=fallback)
+        await self.show_cards(msg, new_items, fallback=fallback, tracked=new_items + adopted)
 
     # --- helpers --------------------------------------------------------------
 
@@ -161,9 +170,11 @@ class Intake:
     def _initial(item: Item, silent: bool) -> Item:
         return item.copy(status=ItemStatus.ACTIVE) if silent else item
 
-    async def show_cards(self, msg: IncomingMessage, items: list[Item], fallback: str | None = None) -> None:
+    async def show_cards(
+        self, msg: IncomingMessage, items: list[Item], fallback: str | None = None, tracked: list[Item] | None = None
+    ) -> None:
         if await self._silent():
-            if items:
+            if items or tracked:
                 await self.ctx.tg.react(msg.msg_id, "🤔" if fallback else "👌", chat_id=msg.chat_id)
             return
         for item in items:
@@ -177,6 +188,20 @@ class Intake:
                 refreshed = await self.ctx.items.get(item.id)
                 if refreshed is not None:
                     await self.ctx.cards.refresh(refreshed)
+
+    async def _create_or_adopt(
+        self, g: Group, item: Item, silent: bool, action: str | None = None
+    ) -> tuple[Item, bool]:
+        twin = await find_twin(self.ctx, item)
+        if twin is None:
+            return await g.save(None, self._initial(item, silent), action), True
+        moved = twin.copy(
+            source_chat_id=item.source_chat_id, source_msg_id=item.source_msg_id,
+            source_thread_id=item.source_thread_id, source_line_hash=item.source_line_hash,
+        )
+        if twin.all_day and not item.all_day and item.start_at is not None:  # the copy names the time
+            moved = moved.copy(start_at=item.start_at, end_at=item.end_at, all_day=False, type=item.type)
+        return await g.save(twin, moved, "edit"), False
 
     async def _close(self, g: Group, item: Item) -> None:
         if item.status == ItemStatus.PROPOSED:

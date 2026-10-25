@@ -26,6 +26,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "inbox_thread_id": 0,
     "auto_delete_inbox": False,
     "ask_mood": True,
+    "evening_check": True,
     "glossary_msg_id": None,
     "gym_days": [],
     "gym_goal_date": None,
@@ -116,7 +117,8 @@ def validate_setting(key: str, value: Any) -> Any:
         if not 0.5 <= pct <= 50:
             raise ValueError("процент от 0,5 до 50")
         return pct
-    if key in {"auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask", "week_board"}:
+    if key in {"auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask", "week_board",
+               "evening_check"}:
         return _flag(value)
     if key in {"itmo_day", "lab_day"}:
         return None if value in (None, "", "null", "none") else _weekday(value)

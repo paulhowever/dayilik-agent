@@ -20,6 +20,11 @@ _HEADER_RE = re.compile(
 _BULLET_RE = re.compile(r"^\s*(?:[-–—•*·▪●○◦►▶➤]+\s+|\d{1,2}[.)]\s+|\[[ xXхХ]?\]\s*|[☐☑✅✔]️?\s*)")
 _CONTENT_RE = re.compile(r"[0-9a-zа-яё]", re.IGNORECASE)
 _SEPARATORS = ":-–—"
+_LABEL_WORDS = {
+    "сделать", "задефать", "защитить", "залить", "загрузить", "сдать", "дополнительно", "доп", "когда", "то",
+    "эта", "этой", "след", "следующая", "неделя", "неделе", "разовые", "дела", "потом", "срочно",
+}
+_LABEL_WORD_RE = re.compile(r"[а-яё]+")
 
 
 @dataclass(frozen=True)
@@ -68,13 +73,32 @@ def _split_parts(line: str) -> list[tuple[int, str]]:
     return result
 
 
-def _is_plain_heading(line: str) -> bool:
+def is_plain_heading(line: str) -> bool:
     if len(line) > 40 or any(ch.isdigit() for ch in line):
         return False
     if line.endswith(":"):
         return True
+    words = _LABEL_WORD_RE.findall(line.lower())
+    if words and all(w in _LABEL_WORDS for w in words) and not re.search(r"[a-z]", line, re.IGNORECASE):
+        return True
     letters = [ch for ch in line if ch.isalpha()]
     return len(letters) >= 3 and all(ch.isupper() for ch in letters)
+
+
+def _indent(line: str) -> int:
+    return len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
+
+
+def _opens_block(line: str, rest: list[str]) -> bool:
+    """An unindented line whose next line is indented: «эта неделя» over «    го - дз4»."""
+    if _indent(line) > 0:
+        return False
+    nxt = next((r for r in rest if r.strip()), None)
+    return nxt is not None and _indent(nxt) > 0 and rest[0].strip() != ""
+
+
+def _label_like(line: str) -> bool:
+    return len(line) <= 30 and not any(ch.isdigit() for ch in line) and len(line.split()) <= 3
 
 
 def _parse_day_header(line: str) -> tuple[int, list[tuple[int, str]]] | None:
@@ -150,7 +174,8 @@ def segment_message(
         day: int | None = None
         context: str | None = None
         pos = 0
-        for line in text.split("\n"):
+        lines = text.split("\n")
+        for n, line in enumerate(lines):
             line_start = pos
             pos += len(line) + 1
             bullet = _BULLET_RE.match(line)
@@ -176,7 +201,7 @@ def segment_message(
                         raw.append((part, day, context, _struck_ratio(mask, a, a + len(part), text) >= 0.8, False))
                 continue
 
-            if _is_plain_heading(body):
+            if is_plain_heading(body) or (not bullet and _opens_block(line, lines[n + 1:]) and _label_like(body)):
                 day = None
                 context = body
                 raw.append((body, None, None, _struck_ratio(mask, base, base + len(body), text) >= 0.8, True))

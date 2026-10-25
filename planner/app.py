@@ -59,8 +59,10 @@ async def main() -> None:
         jobs += feature.jobs()
     await scheduler.start(jobs)
     try:  # the owner's pinned plan may predate the bot: read it once at start (edits arrive live)
+        from planner.services.dedupe import merge_existing
         from planner.services.pinned import sync_pinned
 
+        await merge_existing(ctx)
         await sync_pinned(ctx)
     except Exception:
         log.exception("reading the pinned message failed")

@@ -12,6 +12,8 @@ from planner.features.proactive.prompts import send_prompt
 from planner.features.proactive.store import Offer, Prompt
 from planner.models import Item, ItemStatus, ItemType
 from planner.services.actions import ItemNotFound
+from planner.services.dedupe import unique
+from planner.text.similar import close_title
 from planner.text.dates import fmt_day
 
 if TYPE_CHECKING:
@@ -78,8 +80,45 @@ def stuck_line(ctx: AppContext, item: Item) -> str:
     return f"{escape(one_line(item.title))}{f' — с {fmt_day(planned)}' if planned else ''}"
 
 
+def _event_brief(ctx: AppContext, item: Item) -> str:
+    t = hhmm(ctx, item)
+    return f"{escape(one_line(item.title))}{f' {t}' if t else ''}"
+
+
+async def forgotten(ctx: AppContext, day: date) -> list[Item]:
+    """One-off events the bot added itself (no owner message) on `day` that the owner's plan lacks."""
+    on_day = [i for _, i in await active_between(ctx, day, day + timedelta(days=1))]
+    owner = [i for i in on_day if i.source_msg_id is not None]
+    bot_made = [i for i in on_day if i.source_msg_id is None and not i.meta.get("rrule")
+                and i.type == ItemType.EVENT]
+    return [i for i in bot_made if not any(close_title(i.title, o.title) for o in owner)]
+
+
+async def build_check(ctx: AppContext, day: date) -> Prompt | None:
+    today = unique(ctx, [i for _, i in await active_between(ctx, day, day + timedelta(days=1))], one_day=True)
+    events = [i for i in today if i.type == ItemType.EVENT]
+    todo = [i for i in today if i.type != ItemType.EVENT and not i.meta.get("rrule") and i.id]
+    missing = await forgotten(ctx, day + timedelta(days=1))
+    mood = 0 if await ctx.kv.get("ask_mood") else None
+    if not todo and not events and not missing and mood is None:
+        return None
+    header = f"🌙 <b>Вечер, {fmt_day(day)}</b>"
+    if events:
+        header += "\nБыло: " + " · ".join(_event_brief(ctx, i) for i in events)
+    if todo:
+        header += "…"
+    footer = ""
+    if missing:
+        footer = "\n<b>Не забыли?</b> Завтра, а в твоём плане нет:\n" + "\n".join(
+            f"• {_event_brief(ctx, i)}" for i in missing)
+    offers = [Offer(i.id, "check", evening_line(ctx, i)) for i in todo if i.id]
+    return Prompt(kind="evening", day=day, header=header, offers=offers, footer=footer, mood=mood)
+
+
 async def build_evening(ctx: AppContext, day: date) -> Prompt | None:
     """Today's active items (recurring series excluded: «Сделано» would close the whole series)."""
+    if await ctx.kv.get("evening_check"):
+        return await build_check(ctx, day)
     items = [i for _, i in await active_between(ctx, day, day + timedelta(days=1), recurring=False)
              if not i.meta.get("schedule_key")]  # classes from the timetable are not to-dos
     rolled = {i.id for i in items if await store.autorolled(ctx.db, i.id or 0)}

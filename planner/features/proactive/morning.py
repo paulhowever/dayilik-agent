@@ -18,7 +18,9 @@ from planner.features.proactive.common import (
 )
 from planner.features.proactive.evening import rollover_unanswered
 from planner.models import Item, ItemType
+from planner.services.dedupe import unique
 from planner.text.dates import fmt_day
+from planner.text.similar import close_title
 
 if TYPE_CHECKING:
     from planner.cal.client import CalEvent
@@ -53,17 +55,24 @@ async def _calendar_lines(ctx: AppContext, day: date, skip_uids: set[str]) -> li
         return None
     events = [e for e in events if e.uid not in skip_uids and not e.summary.startswith("✓")]
     events.sort(key=lambda e: (not e.all_day, e.start, e.summary))
-    return [_event_line(e, day) for e in events]
+    kept: list[CalEvent] = []
+    for ev in events:  # copies of one plan line, if any reached the calendar, are shown once
+        if not any(k.start == ev.start and k.all_day == ev.all_day and close_title(k.summary, ev.summary)
+                   for k in kept):
+            kept.append(ev)
+    return [_event_line(e, day) for e in kept]
 
 
 async def deadlines_ahead(ctx: AppContext, day: date) -> list[tuple[Item, int]]:
     """Active deadlines due from `day` to `day` + DEADLINE_HORIZON, with days left."""
     found = await active_between(ctx, day, day + timedelta(days=DEADLINE_HORIZON + 1), types=(ItemType.DEADLINE,))
-    return [(item, (d - day).days) for d, item in found]
+    kept = {id(i) for i in unique(ctx, [i for _, i in found])}
+    return [(item, (d - day).days) for d, item in found if id(item) in kept]
 
 
 async def trainings_on(ctx: AppContext, day: date) -> list[Item]:
-    return [i for _, i in await active_between(ctx, day, day + timedelta(days=1)) if i.topic == GYM]
+    return unique(ctx, [i for _, i in await active_between(ctx, day, day + timedelta(days=1)) if i.topic == GYM],
+                  one_day=True)
 
 
 async def build_morning(ctx: AppContext, day: date) -> str | None:
@@ -76,7 +85,10 @@ async def build_morning(ctx: AppContext, day: date) -> str | None:
     sections: list[str] = []
     today_lines = await _calendar_lines(ctx, day, {i.calendar_uid for i in shown if i.calendar_uid})
     if today_lines is None:
-        items = [i for _, i in await active_between(ctx, day, day + timedelta(days=1)) if i.id not in shown_ids]
+        # Deadlines and trainings have their own sections (their twins too, hence by kind, not by id).
+        items = unique(ctx, [i for _, i in await active_between(ctx, day, day + timedelta(days=1))
+                             if i.id not in shown_ids and i.type != ItemType.DEADLINE and i.topic != GYM],
+                       one_day=True)
         items.sort(key=lambda i: (not i.all_day, hhmm(ctx, i) or ""))
         today_lines = [_item_line(ctx, i) for i in items]
     if today_lines:

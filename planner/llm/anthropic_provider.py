@@ -13,14 +13,23 @@ class AnthropicProvider:
     name = "anthropic"
     paid = True
 
-    def __init__(self, default_model: str, client: anthropic.AsyncAnthropic | None = None) -> None:
+    def __init__(
+        self,
+        default_model: str,
+        client: anthropic.AsyncAnthropic | None = None,
+        *,
+        api_key: str | None = None,
+        task_models: dict[str, str] | None = None,
+    ) -> None:
         self.default_model = default_model
+        self.task_models = task_models or {}
+        self.api_key = api_key
         self._client = client
 
     @property
     def client(self) -> anthropic.AsyncAnthropic:
         if self._client is None:
-            self._client = anthropic.AsyncAnthropic(timeout=60.0, max_retries=2)
+            self._client = anthropic.AsyncAnthropic(api_key=self.api_key, timeout=60.0, max_retries=2)
         return self._client
 
     async def complete(self, req: LLMRequest) -> dict[str, Any]:
@@ -29,7 +38,7 @@ class AnthropicProvider:
             output_config["effort"] = req.effort
         try:
             response = await self.client.messages.create(
-                model=req.model or self.default_model,
+                model=req.model or self.task_models.get(req.task) or self.default_model,
                 max_tokens=req.max_tokens,
                 system=[{"type": "text", "text": req.system, "cache_control": {"type": "ephemeral"}}],
                 messages=[{"role": "user", "content": req.content}],

@@ -44,6 +44,9 @@ class LLMRequest:
     model: str | None = None
 
 
+PAID_ALIASES = {"paid", "anthropic", "gigachat"}
+
+
 class Provider(Protocol):
     name: str
     paid: bool
@@ -75,14 +78,19 @@ class LLM:
         paid_daily_limit: int,
         task_models: dict[str, str] | None = None,
         audit_path: Path | None = None,
+        paid_order: list[str] | None = None,
     ) -> None:
         self.providers = providers
         self.chain = chain
         self.usage = usage
         self.clock = clock
         self.paid_daily_limit = paid_daily_limit
-        self.task_models = task_models or {}
+        self.task_models = task_models or {}  # explicit per-task overrides; providers map tasks to models too
         self.audit_path = audit_path
+        # Paid providers in preference order: the first is primary, the rest are fallbacks.
+        self.paid_order = [n for n in (paid_order or []) if n in providers] or [
+            n for n, p in providers.items() if p.paid
+        ]
 
     async def paid_calls_today(self) -> int:
         today = self.clock.today()
@@ -108,6 +116,7 @@ class LLM:
         model: str | None = None,
     ) -> dict[str, Any]:
         req = LLMRequest(task, system, content, schema, max_tokens, effort, model or self.task_models.get(task))
+        # (providers resolve their own model per task when req.model is None)
         if data_class == "text":
             req.content = redact_content(content)
             return await self._paid(req)
@@ -119,10 +128,12 @@ class LLM:
         failed: list[str] = []
         for name in self.chain:
             provider = self.providers.get(name)
+            if (provider is not None and provider.paid) or (provider is None and name in PAID_ALIASES):
+                if not self.paid_order:
+                    continue
+                return await self._paid(req)
             if provider is None:
                 continue
-            if provider.paid:
-                return await self._paid(req, provider)
             self._audit(name, task, content)
             try:
                 result = await provider.complete(req)
@@ -134,14 +145,21 @@ class LLM:
             return result
         raise ProviderUnavailable(f"all providers failed: {failed}")
 
-    async def _paid(self, req: LLMRequest, provider: Provider | None = None) -> dict[str, Any]:
-        provider = provider or next((p for p in self.providers.values() if p.paid), None)
-        if provider is None:
+    async def _paid(self, req: LLMRequest) -> dict[str, Any]:
+        """Primary paid provider, then the fallbacks when it is unavailable (429, 5xx, network)."""
+        if not self.paid_order:
             raise LLMError("paid provider is not configured")
-        if await self.budget_exhausted():
-            raise BudgetExceeded(f"{self.paid_daily_limit} paid calls used today")
-        await self.usage.incr(self.clock.today(), provider.name)
-        return await provider.complete(req)
+        failed: list[str] = []
+        for name in self.paid_order:
+            if await self.budget_exhausted():
+                raise BudgetExceeded(f"{self.paid_daily_limit} paid calls used today")
+            await self.usage.incr(self.clock.today(), name)
+            try:
+                return await self.providers[name].complete(req)
+            except ProviderUnavailable as exc:
+                log.warning("paid provider %s failed for %s: %s", name, req.task, type(exc).__name__)
+                failed.append(name)
+        raise ProviderUnavailable(f"paid providers failed: {failed}")
 
     def _audit(self, provider: str, task: str, payload: Any) -> None:
         if self.audit_path is None:

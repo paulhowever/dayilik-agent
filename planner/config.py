@@ -20,11 +20,22 @@ class Settings(BaseSettings):
     db_path: str = "data/planner.db"
     data_dir: str = "data"
 
-    parse_model: str = "claude-haiku-5-5"
-    review_model: str = "claude-sonnet-5-5"
+    paid_provider: str = "gigachat"
     paid_daily_limit: int = 300
 
-    free_chain: str = "groq,openrouter,gemini,anthropic"
+    anthropic_api_key: str | None = None
+    parse_model: str = "claude-haiku-5-5"
+    review_model: str = "claude-sonnet-5-5"
+
+    # Sber GigaChat (free Freemium tier for individuals, works from Russia; key from developers.sber.ru)
+    gigachat_auth_key: str | None = None
+    gigachat_scope: str = "GIGACHAT_API_PERS"
+    gigachat_model: str = "GigaChat-2-Max"
+    gigachat_review_model: str = "GigaChat-2-Max"
+    gigachat_base_url: str = "https://api.giga.chat/v1"
+    gigachat_ca_bundle: str | None = None  # default: bundled Russian Trusted Root CA
+
+    free_chain: str = "groq,openrouter,gemini,paid"
     groq_api_key: str | None = None
     groq_model: str = "openai/gpt-oss-120b"
     openrouter_api_key: str | None = None

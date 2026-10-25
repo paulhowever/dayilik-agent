@@ -1,0 +1,276 @@
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import logging
+import re
+import ssl
+import time
+import uuid
+from collections.abc import Callable
+from copy import deepcopy
+from pathlib import Path
+from typing import Any
+
+import certifi
+import httpx
+
+from planner.llm.base import LLMError, LLMRefused, LLMRequest, ProviderUnavailable
+
+log = logging.getLogger(__name__)
+
+DEFAULT_CA = Path(__file__).with_name("certs") / "russian_trusted_root_ca.pem"
+DEFAULT_BASE_URL = "https://api.giga.chat/v1"
+DEFAULT_OAUTH_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
+_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
+_EMPTY_HINT = {
+    "string": "Пустая строка, если значения нет.",
+    "integer": "0, если значения нет.",
+    "number": "0, если значения нет.",
+    "object": "Объект с пустыми строками, если значения нет.",
+}
+
+Path_ = tuple[str, ...]
+
+
+def ssl_context(ca_bundle: str | None = None) -> ssl.SSLContext:
+    """Public CAs plus the Russian Trusted Root CA — scoped to this client, not the whole system."""
+    ctx = ssl.create_default_context(cafile=certifi.where())
+    ctx.load_verify_locations(cafile=ca_bundle or str(DEFAULT_CA))
+    return ctx
+
+
+
+
+def _allow_empty(node: dict[str, Any]) -> None:
+    if node.get("type") == "string" and "enum" in node and "" not in node["enum"]:
+        node["enum"] = [*node["enum"], ""]
+    for sub in (node.get("properties") or {}).values():
+        if isinstance(sub, dict):
+            _allow_empty(sub)
+
+
+def adapt_schema(schema: dict[str, Any]) -> tuple[dict[str, Any], list[Path_]]:
+    nullable: list[Path_] = []
+
+    def conv(node: Any, path: Path_) -> Any:
+        if not isinstance(node, dict):
+            return node
+        if "anyOf" in node:
+            options = [o for o in node["anyOf"] if isinstance(o, dict)]
+            non_null = [o for o in options if o.get("type") != "null"]
+            base = conv(deepcopy(non_null[0] if non_null else options[0]), path)
+            if len(non_null) < len(options):
+                kind = base.get("type", "string")
+                desc = " ".join(x for x in (node.get("description"), base.get("description"), _EMPTY_HINT.get(kind)) if x)
+                base["description"] = desc
+                _allow_empty(base)
+                nullable.append(path)
+            return base
+        out: dict[str, Any] = {}
+        for key, value in node.items():
+            if key == "properties" and isinstance(value, dict):
+                out[key] = {name: conv(sub, (*path, name)) for name, sub in value.items()}
+            elif key == "items":
+                out[key] = conv(value, (*path, "*"))
+            else:
+                out[key] = deepcopy(value)
+        return out
+
+    return conv(deepcopy(schema), ()), nullable
+
+
+def _is_empty(value: Any) -> bool:
+    if value is None or value == "" or (isinstance(value, (int, float)) and not isinstance(value, bool) and value == 0):
+        return True
+    if isinstance(value, dict):
+        return all(_is_empty(v) for v in value.values())
+    return False
+
+
+def restore_nulls(data: Any, paths: list[Path_]) -> Any:
+    def walk(node: Any, path: Path_) -> None:
+        if not path or node is None:
+            return
+        head, rest = path[0], path[1:]
+        if head == "*":
+            if isinstance(node, list):
+                for item in node:
+                    walk(item, rest)
+            return
+        if not isinstance(node, dict) or head not in node:
+            return
+        if rest:
+            walk(node[head], rest)
+        elif _is_empty(node[head]):
+            node[head] = None
+
+    for p in sorted(paths, key=len, reverse=True):  # inner fields first, then their parents
+        walk(data, p)
+    return data
+
+
+# --- provider -----------------------------------------------------------------------
+
+
+class GigaChatProvider:
+    name = "gigachat"
+    paid = True
+
+    def __init__(
+        self,
+        auth_key: str,
+        *,
+        scope: str = "GIGACHAT_API_PERS",
+        model: str = "GigaChat-2-Max",
+        task_models: dict[str, str] | None = None,
+        base_url: str = DEFAULT_BASE_URL,
+        oauth_url: str = DEFAULT_OAUTH_URL,
+        ca_bundle: str | None = None,
+        client: httpx.AsyncClient | None = None,
+        now: Callable[[], float] = time.time,
+    ) -> None:
+        self.auth_key = auth_key
+        self.scope = scope
+        self.model = model
+        self.task_models = task_models or {}
+        self.base_url = base_url.rstrip("/")
+        self.oauth_url = oauth_url
+        self.ca_bundle = ca_bundle
+        self._client = client
+        self._now = now
+        self._token: str | None = None
+        self._expires = 0.0
+        self._lock = asyncio.Lock()
+
+    @property
+    def client(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = httpx.AsyncClient(timeout=90.0, verify=ssl_context(self.ca_bundle))
+        return self._client
+
+    # --- auth ---
+
+    async def _access_token(self, force: bool = False) -> str:
+        async with self._lock:
+            if self._token and not force and self._expires - 60 > self._now():
+                return self._token
+            try:
+                resp = await self.client.post(
+                    self.oauth_url,
+                    headers={
+                        "Authorization": f"Basic {self.auth_key}",
+                        "RqUID": str(uuid.uuid4()),
+                        "Accept": "application/json",
+                        "Content-Type": "application/x-www-form-urlencoded",
+                    },
+                    data={"scope": self.scope},
+                )
+            except httpx.HTTPError as exc:
+                raise ProviderUnavailable(f"gigachat oauth: {type(exc).__name__}") from exc
+            if resp.status_code in (400, 401, 403):
+                raise LLMError(f"gigachat oauth rejected the authorization key ({resp.status_code})")
+            if resp.status_code >= 400:
+                raise ProviderUnavailable(f"gigachat oauth status {resp.status_code}")
+            data = resp.json()
+            expires = float(data.get("expires_at") or 0)
+            if expires > 1e12:  # docs show seconds, older answers used milliseconds
+                expires /= 1000
+            self._token = data["access_token"]
+            self._expires = expires or self._now() + 25 * 60
+            return self._token
+
+    async def _call(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        for attempt in (1, 2):
+            token = await self._access_token(force=attempt == 2)
+            headers = {"Authorization": f"Bearer {token}", "Accept": "application/json", **kwargs.pop("headers", {})}
+            try:
+                resp = await self.client.request(method, f"{self.base_url}{path}", headers=headers, **kwargs)
+            except httpx.HTTPError as exc:
+                raise ProviderUnavailable(f"gigachat: {type(exc).__name__}") from exc
+            if resp.status_code == 401 and attempt == 1:
+                continue  # token expired early: refresh once
+            if resp.status_code == 429 or resp.status_code >= 500:
+                raise ProviderUnavailable(f"gigachat status {resp.status_code}")
+            if resp.status_code >= 400:
+                raise LLMError(f"gigachat status {resp.status_code}")
+            return resp
+        raise LLMError("gigachat: unauthorized after token refresh")
+
+    # --- files (photos, PDFs) ---
+
+    async def _upload(self, block: dict[str, Any]) -> str:
+        source = block.get("source") or {}
+        if source.get("type") != "base64":
+            raise LLMError("gigachat: only base64 file blocks are supported")
+        media_type = source.get("media_type", "application/octet-stream")
+        ext = media_type.rsplit("/", 1)[-1].replace("jpeg", "jpg")
+        resp = await self._call(
+            "POST", "/files",
+            files={"file": (f"upload.{ext}", base64.b64decode(source["data"]), media_type)},
+            data={"purpose": "general"},
+        )
+        return resp.json()["id"]
+
+    async def _delete_file(self, file_id: str) -> None:
+        try:
+            await self._call("POST", f"/files/{file_id}/delete")
+        except LLMError:
+            log.info("gigachat: could not delete an uploaded file")
+
+    async def _user_message(self, content: Any) -> tuple[dict[str, Any], list[str]]:
+        if isinstance(content, str):
+            return {"role": "user", "content": content}, []
+        if isinstance(content, dict):
+            return {"role": "user", "content": json.dumps(content, ensure_ascii=False)}, []
+        texts: list[str] = []
+        uploaded: list[str] = []
+        for block in content:
+            if block.get("type") == "text":
+                texts.append(block["text"])
+            elif block.get("type") in ("image", "document") and not uploaded:
+                uploaded.append(await self._upload(block))
+        message: dict[str, Any] = {"role": "user", "content": "\n\n".join(texts)}
+        if uploaded:
+            message["attachments"] = uploaded
+        return message, uploaded
+
+    # --- completion ---
+
+    async def complete(self, req: LLMRequest) -> dict[str, Any]:
+        schema, nullable = adapt_schema(req.schema)
+        user, uploaded = await self._user_message(req.content)
+        body = {
+            "model": req.model or self.task_models.get(req.task) or self.model,
+            "messages": [{"role": "system", "content": req.system}, user],
+            "response_format": {"type": "json_schema", "schema": schema, "strict": True},
+            "max_tokens": min(req.max_tokens, 8000),
+            "temperature": 0.1,
+        }
+        try:
+            resp = await self._call("POST", "/chat/completions", json=body)
+        finally:
+            for file_id in uploaded:
+                await self._delete_file(file_id)
+        try:
+            choice = resp.json()["choices"][0]
+        except (KeyError, IndexError, ValueError) as exc:
+            raise LLMError(f"{req.task}: unexpected gigachat response") from exc
+        finish = choice.get("finish_reason")
+        if finish == "blacklist":
+            raise LLMRefused(req.task)
+        if finish == "length":
+            raise LLMError(f"{req.task}: output truncated")
+        text = (choice.get("message") or {}).get("content") or ""
+        try:
+            data = json.loads(_FENCE_RE.sub("", text.strip()))
+        except ValueError as exc:
+            raise LLMError(f"{req.task}: invalid JSON from gigachat") from exc
+        if not isinstance(data, dict):
+            raise LLMError(f"{req.task}: gigachat returned {type(data).__name__}, not an object")
+        missing = [k for k in req.schema.get("required", []) if k not in data]
+        if missing:
+            raise LLMError(f"{req.task}: gigachat output misses {missing}")
+        return restore_nulls(data, nullable)

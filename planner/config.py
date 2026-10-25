@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     owner_id: int | None = None
     planner_chat_id: int | None = None
     rhythm_chat_id: int | None = None
+    allowed_users: str = ""
 
     # Storage / time
     tz: str = "Europe/Moscow"
@@ -64,6 +65,11 @@ class Settings(BaseSettings):
     @property
     def calendar_configured(self) -> bool:
         return bool(self.icloud_username and self.icloud_app_password)
+
+    @property
+    def guest_ids(self) -> set[int]:
+        ids = {int(x) for x in self.allowed_users.replace(" ", "").split(",") if x.lstrip("-").isdigit()}
+        return ids - {self.owner_id} if self.owner_id is not None else ids
 
     @property
     def setup_mode(self) -> bool:

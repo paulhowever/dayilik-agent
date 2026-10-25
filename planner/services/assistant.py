@@ -1,0 +1,204 @@
+
+from __future__ import annotations
+
+import logging
+import random
+from datetime import timedelta
+from html import escape
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from planner.llm.base import BudgetExceeded, LLMError
+from planner.models import Item, ItemStatus, ItemType
+from planner.text.dates import WEEKDAY_SHORT, fmt_day
+from planner.topics import NO_LLM_ROLES
+
+if TYPE_CHECKING:
+    from planner.context import AppContext
+
+log = logging.getLogger(__name__)
+
+ANSWER_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"text": {"type": "string"}},
+    "required": ["text"],
+    "additionalProperties": False,
+}
+HISTORY_TURNS = 6  # a question and an answer are two
+HISTORY_WINDOW = timedelta(hours=3)
+PLAN_DAYS = 14
+LIST_LIMIT = 40
+MAX_ANSWER = 3800  # Telegram allows 4096
+
+ROLE = """Ты — ассистент внутри личного Telegram-бота-планера владельца. Бот сам ведёт его план: читает \
+закреплённое сообщение с планом недели и задачи по учёбе, присылает утренний план, вечернюю сводку, итог \
+недели и котировки. Ты отвечаешь на сообщения владельца в отдельном топике «бот».
+
+Как отвечать:
+…
+- про его дела, сроки и загрузку — только по данным ниже, ничего не придумывай; если данных нет, так и скажи;
+…
+…
+- у тебя нет интернета: про свежие новости и курсы, которых нет в данных ниже, честно скажи, что не знаешь;
+- не давай персональных инвестиционных рекомендаций (купить/продать конкретную бумагу), можно объяснять и \
+рассуждать в общем;
+…"""
+
+GUEST_ROLE = """…
+…"""
+
+REFUSALS = (
+    "…",
+    "…",
+    "…",
+    "…",
+    "…",
+)
+
+
+def refusal() -> str:
+    return random.choice(REFUSALS)
+
+
+def about_text(ctx: AppContext) -> str:
+    path = Path(ctx.settings.data_dir) / "about.md"
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _when(ctx: AppContext, item: Item) -> str:
+    if item.start_at is None:
+        return "без даты"
+    local = ctx.clock.local(item.start_at)
+    day = f"{WEEKDAY_SHORT[local.weekday()]} {fmt_day(local.date())}"
+    return day if item.all_day else f"{day} {local:%H:%M}"
+
+
+def _line(ctx: AppContext, item: Item) -> str:
+    kind = {ItemType.DEADLINE: " (дедлайн)", ItemType.EVENT: " (событие)"}.get(item.type, "")
+    return f"- {_when(ctx, item)}: {' '.join(item.title.split())}{kind}"
+
+
+async def facts(ctx: AppContext) -> str:
+    kv = await ctx.kv.all()
+    lines = [f"- тренировки обычно в {kv.get('training_time')}"]
+    if kv.get("lab_day"):
+        lines.append(f"- лабы делает по дню: {kv['lab_day']}")
+    for c in kv.get("classes") or []:
+        every = "каждую неделю" if c.get("every", "week") == "week" else "раз в 2–3 недели"
+        lines.append(f"- пара «{c.get('title')}»: {c.get('day')} {c.get('start')}–{c.get('end')}, {every}")
+    return "\n".join(lines)
+
+
+async def plan_text(ctx: AppContext) -> str:
+    from planner.features.proactive.common import active_between
+    from planner.services.dedupe import unique
+
+    today = ctx.clock.today()
+    dated = [(d, i) for d, i in await active_between(ctx, today - timedelta(days=7), today + timedelta(days=PLAN_DAYS))
+             if i.topic not in NO_LLM_ROLES and (d >= today or i.type == ItemType.DEADLINE)]
+    items = unique(ctx, [i for _, i in dated])
+    undated = [i for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE], undated=True)
+               if i.topic not in NO_LLM_ROLES and i.type != ItemType.NOTE]
+    lines = [f"План на {PLAN_DAYS} дней:"]
+    lines += [_line(ctx, i) for i in items[:LIST_LIMIT]] or ["- пусто"]
+    if undated:
+        lines += ["", "Задачи без даты:"] + [_line(ctx, i) for i in undated[:LIST_LIMIT]]
+    return "\n".join(lines)
+
+
+async def markets_text(ctx: AppContext) -> str | None:
+    feature = next((f for f in ctx.features if f.name == "markets"), None)
+    service = getattr(feature, "service", None)
+    if service is None:
+        return None
+    try:
+        quotes, _ = await service.stored(ctx)
+    except Exception:  # noqa: BLE001 - quotes are a bonus, never a reason to fail the answer
+        return None
+    if not quotes:
+        return None
+    lines = []
+    for q in quotes:
+        change = f" ({q.change_pct:+.1f}%)" if q.change_pct is not None else ""
+        lines.append(f"- {q.label}: {q.price:g} {q.unit}".rstrip() + change)
+    return "…" + "\n".join(lines)
+
+
+async def system_prompt(ctx: AppContext, *, guest: bool) -> str:
+    if guest:
+        return GUEST_ROLE
+    parts = [ROLE]
+    about = about_text(ctx)
+    if about:
+        parts.append("О владельце:\n" + about)
+    parts.append("Постоянное расписание:\n" + await facts(ctx))
+    return "\n\n".join(parts)
+
+
+async def _history(ctx: AppContext, chat_id: int, thread_id: int | None) -> list[tuple[str, str]]:
+    since = (ctx.clock.now() - HISTORY_WINDOW).isoformat()
+    rows = await ctx.db.fetchall(
+        "SELECT role, text FROM assistant_turns WHERE chat_id = ? AND thread_id IS ? AND created_at >= ?"
+        " ORDER BY id DESC LIMIT ?", (chat_id, thread_id, since, HISTORY_TURNS),
+    )
+    return [(r[0], r[1]) for r in reversed(rows)]
+
+
+async def _remember(ctx: AppContext, chat_id: int, thread_id: int | None, role: str, text: str) -> None:
+    await ctx.db.execute(
+        "INSERT INTO assistant_turns (chat_id, thread_id, role, text, created_at) VALUES (?, ?, ?, ?, ?)",
+        (chat_id, thread_id, role, text, ctx.clock.now().isoformat()),
+    )
+
+
+async def build_content(ctx: AppContext, question: str, history: list[tuple[str, str]], *, guest: bool,
+                        quoted: str | None = None) -> str:
+    now = ctx.clock.now()
+    lines = [f"…{now:%Y-%m-%d %H:%M}, {WEEKDAY_SHORT[now.weekday()]}…"]
+    if not guest:
+        lines += ["", await plan_text(ctx)]
+        quotes = await markets_text(ctx)
+        if quotes:
+            lines += ["", quotes]
+    if history:
+        lines += ["", "Предыдущие сообщения этого диалога:"]
+        lines += [f"{'Собеседник' if role == 'user' else 'Ты'}: {text}" for role, text in history]
+    if quoted:
+        lines += ["", f"Он отвечает на сообщение: «{quoted}»"]
+    lines += ["", f"Новое сообщение: {question}"]
+    return "\n".join(lines)
+
+
+async def answer(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None, guest: bool = False,
+                 quoted: str | None = None) -> str:
+    """Ask the model, remember the turn, return the reply (HTML-escaped)."""
+    history = await _history(ctx, chat_id, thread_id)
+    try:
+        data = await ctx.llm.complete(
+            "assistant", ANSWER_SCHEMA, "text",
+            system=await system_prompt(ctx, guest=guest),
+            content=await build_content(ctx, question, history, guest=guest, quoted=quoted),
+            max_tokens=1500,
+        )
+        text = str(data.get("text") or "").strip() if isinstance(data, dict) else ""
+    except BudgetExceeded:
+        return "на сегодня лимит запросов к модели всё, завтра продолжим"
+    except LLMError as exc:
+        log.warning("assistant failed: %s", type(exc).__name__)
+        return "модель сейчас не отвечает, попробуй чуть позже"
+    if not text:
+        return "хм, модель промолчала. переформулируй?"
+    if len(text) > MAX_ANSWER:
+        text = text[:MAX_ANSWER].rsplit(" ", 1)[0] + "…"
+    await _remember(ctx, chat_id, thread_id, "user", question)
+    await _remember(ctx, chat_id, thread_id, "assistant", text)
+    return escape(text)
+
+
+async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None, reply_to: int | None,
+                guest: bool = False, quoted: str | None = None) -> int:
+    text = await answer(ctx, question, chat_id=chat_id, thread_id=thread_id, guest=guest, quoted=quoted)
+    return await ctx.tg.send(text, thread_id=thread_id, reply_to=reply_to, chat_id=chat_id)

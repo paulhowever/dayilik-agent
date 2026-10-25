@@ -190,3 +190,13 @@ CREATE TABLE IF NOT EXISTS handled_replies (
     msg_id INTEGER NOT NULL,
     PRIMARY KEY (chat_id, msg_id)
 );
+
+CREATE TABLE IF NOT EXISTS assistant_turns (
+    id INTEGER PRIMARY KEY,
+    chat_id INTEGER NOT NULL,
+    thread_id INTEGER,
+    role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS assistant_turns_chat ON assistant_turns (chat_id, thread_id, id);

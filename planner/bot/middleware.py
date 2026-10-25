@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -11,6 +12,8 @@ from aiogram.types import TelegramObject
 from planner.config import Settings
 
 log = logging.getLogger(__name__)
+
+THROTTLE = 600.0
 
 
 def is_allowed(
@@ -32,6 +35,7 @@ def is_allowed(
 class AccessMiddleware(BaseMiddleware):
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self._refused: dict[int, float] = {}
 
     async def __call__(
         self,
@@ -51,5 +55,31 @@ class AccessMiddleware(BaseMiddleware):
             text=text,
         ):
             return await handler(event, data)
+        if message is not None and chat is not None and chat.type == "private" and user is not None \
+                and not self.settings.setup_mode:
+            if getattr(event, "edited_message", None) is None:
+                await self._outsider(message, user.id, data.get("ctx"))
+            return None
         log.debug("update dropped by access control")
         return None
+
+    async def _outsider(self, message: Any, user_id: int, ctx: Any) -> None:
+        from planner.services import assistant
+
+        if ctx is None:
+            return
+        text = (message.text or "").strip()
+        if user_id in self.settings.guest_ids:
+            if text and not text.startswith("/"):
+                await assistant.reply(ctx, text, chat_id=message.chat.id, thread_id=None,
+                                      reply_to=message.message_id, guest=True)
+            elif text.startswith("/"):
+                await ctx.tg.send("…", chat_id=message.chat.id)
+            return
+        now = time.monotonic()
+        if now - self._refused.get(user_id, -THROTTLE) < THROTTLE:
+            return
+        self._refused[user_id] = now
+        log.info("refused a private message from a stranger")
+        await ctx.tg.send(assistant.refusal(), chat_id=message.chat.id)
+

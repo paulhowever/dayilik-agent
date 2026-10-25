@@ -144,6 +144,9 @@ class GigaChatProvider:
         self._token: str | None = None
         self._expires = 0.0
         self._lock = asyncio.Lock()
+        # Freemium allows one request at a time: a second concurrent one gets 429. Queue them instead.
+        self._one_stream = asyncio.Lock()
+        self.retry_delay = 2.0  # one retry after a 429 (another process or a burst)
 
     @property
     def client(self) -> httpx.AsyncClient:
@@ -183,19 +186,27 @@ class GigaChatProvider:
             return self._token
 
     async def _call(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        resp = await self._call_once(method, path, **kwargs)
+        if resp.status_code == 429:
+            await asyncio.sleep(self.retry_delay)
+            resp = await self._call_once(method, path, **kwargs)
+        if resp.status_code == 429 or resp.status_code >= 500:
+            raise ProviderUnavailable(f"gigachat status {resp.status_code}")
+        if resp.status_code >= 400:
+            raise LLMError(f"gigachat status {resp.status_code}")
+        return resp
+
+    async def _call_once(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        extra = kwargs.pop("headers", {})
         for attempt in (1, 2):
             token = await self._access_token(force=attempt == 2)
-            headers = {"Authorization": f"Bearer {token}", "Accept": "application/json", **kwargs.pop("headers", {})}
+            headers = {"Authorization": f"Bearer {token}", "Accept": "application/json", **extra}
             try:
                 resp = await self.client.request(method, f"{self.base_url}{path}", headers=headers, **kwargs)
             except httpx.HTTPError as exc:
                 raise ProviderUnavailable(f"gigachat: {type(exc).__name__}") from exc
             if resp.status_code == 401 and attempt == 1:
                 continue  # token expired early: refresh once
-            if resp.status_code == 429 or resp.status_code >= 500:
-                raise ProviderUnavailable(f"gigachat status {resp.status_code}")
-            if resp.status_code >= 400:
-                raise LLMError(f"gigachat status {resp.status_code}")
             return resp
         raise LLMError("gigachat: unauthorized after token refresh")
 
@@ -240,6 +251,10 @@ class GigaChatProvider:
     # --- completion ---
 
     async def complete(self, req: LLMRequest) -> dict[str, Any]:
+        async with self._one_stream:
+            return await self._complete(req)
+
+    async def _complete(self, req: LLMRequest) -> dict[str, Any]:
         schema, nullable = adapt_schema(req.schema)
         user, uploaded = await self._user_message(req.content)
         body = {

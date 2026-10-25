@@ -10,7 +10,7 @@ from planner.features.media.files import TOO_BIG, FileRef, reply
 from planner.features.media.transcribe import Transcriber
 from planner.features.media.voice import handle_voice
 from planner.services.dispatch import dispatch_text
-from planner.topics import NO_LLM_ROLES
+from planner.topics import IGNORED_ROLES, NO_LLM_ROLES
 
 if TYPE_CHECKING:
     from aiogram import Router
@@ -46,6 +46,8 @@ class MediaFeature(Feature):
 
     async def handle(self, ctx: AppContext, msg: IncomingMessage, file: FileRef) -> None:
         """One media message. msg.text is the caption; msg.kind is voice, video_note, photo or doc."""
+        if msg.topic in IGNORED_ROLES:
+            return
         if msg.topic in NO_LLM_ROLES:
             await docs.index_file(ctx, msg, file)
             return

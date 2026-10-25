@@ -53,6 +53,8 @@ class Intake:
 
 
     async def _new(self, msg: IncomingMessage) -> list[Item]:
+        if msg.topic in IGNORED_ROLES:
+            return []
         await self._store(msg)
         if await self._consumed(msg):
             return []
@@ -75,6 +77,8 @@ class Intake:
 
 
     async def _edit(self, msg: IncomingMessage) -> None:
+        if msg.topic in IGNORED_ROLES:
+            return
         await self._store(msg)
         if await self._consumed(msg):
             return

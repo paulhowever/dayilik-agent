@@ -8,7 +8,7 @@ from planner.features.links.common import linked
 from planner.llm.base import LLMError
 from planner.models import IncomingMessage
 from planner.text.links import message_link
-from planner.topics import NO_LLM_ROLES
+from planner.topics import IGNORED_ROLES, NO_LLM_ROLES
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -94,7 +94,8 @@ async def route(ctx: AppContext, msg: IncomingMessage) -> bool:
     text = (msg.text or msg.transcript or "").strip()
     if not text:
         return False
-    known = {t.role: t for t in await ctx.topics.all() if t.thread_id is not None and t.role != GENERAL}
+    known = {t.role: t for t in await ctx.topics.all()
+             if t.thread_id is not None and t.role != GENERAL and t.role not in IGNORED_ROLES}
     if msg.thread_id is not None:
         known.pop(msg.topic or "", None)
     if not known:

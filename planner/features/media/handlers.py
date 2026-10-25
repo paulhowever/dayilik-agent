@@ -14,7 +14,7 @@ from planner.context import AppContext
 from planner.features.media import docs
 from planner.features.media.files import file_of
 from planner.services.actions import ItemNotFound
-from planner.topics import NO_LLM_ROLES
+from planner.topics import IGNORED_ROLES, NO_LLM_ROLES
 
 if TYPE_CHECKING:
     from planner.features.media import MediaFeature
@@ -43,7 +43,8 @@ def build_router(feature: MediaFeature) -> Router:
 
     @router.edited_message(F.caption, F.document | F.photo)
     async def on_caption_edit(message: Message, ctx: AppContext) -> None:
-        if await resolve_topic(ctx, message) in NO_LLM_ROLES:
+        topic = await resolve_topic(ctx, message)
+        if topic in NO_LLM_ROLES and topic not in IGNORED_ROLES:
             await docs.update_tags(ctx, message.chat.id, message.message_id, message.caption)
 
     @router.callback_query(F.data.startswith("m:"))

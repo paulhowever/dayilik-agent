@@ -19,7 +19,7 @@ from planner.text.dates import (
 )
 from planner.text.glossary import glossary_prompt
 from planner.text.segment import Segment
-from planner.topics import KNOWN_ROLES, NO_LLM_ROLES
+from planner.topics import KNOWN_ROLES, NO_LLM_ROLES, NOTE_ROLES
 
 if TYPE_CHECKING:
     from planner.clock import Clock
@@ -119,6 +119,18 @@ def is_training(title: str) -> bool:
     return bool(words) and (words[0] in _TRAINING_WORDS or words[0].startswith("тренир"))
 
 
+_WHEN_RE = re.compile(
+    r"\b\d{1,2}[:.]\d{2}\b|(?<![а-яё])(?:сегодня|завтра|послезавтра|пн|вт|ср|чт|пт|сб|вс|понедельник\w*|вторник\w*|"
+    r"…",
+    re.IGNORECASE,
+)
+
+
+def mentions_when(text: str) -> bool:
+    """A date, a time or a day word: worth a model call even in a notes topic."""
+    return has_explicit_date(text) or bool(_WHEN_RE.search(text))
+
+
 @dataclass
 class Draft:
     segment: Segment
@@ -191,6 +203,8 @@ class Parser:
         targets = [s for s in targets if not s.struck]
         if not targets or msg.topic in NO_LLM_ROLES:  # docs content never reaches an LLM, whoever calls
             return ParseResult([])
+        if msg.topic in NOTE_ROLES and not any(mentions_when(s.text) for s in targets):
+            return ParseResult(self.note_drafts(msg, targets))
         if self.kv is not None:
             self.training_time = _parse_time(await self.kv.get("training_time")) or self.training_time
         glossary = await self.glossary.all()
@@ -231,6 +245,15 @@ class Parser:
             return None
         # The plan week is fixed by when the plan was written, not by later edits.
         return plan_day_date(seg.day, self.clock.local(msg.date).date())
+
+    def note_drafts(self, msg: IncomingMessage, targets: list[Segment]) -> list[Draft]:
+        drafts = []
+        for seg in targets:
+            item = self._base_item(msg, seg)
+            item.type = ItemType.NOTE
+            item.meta["confidence"] = 1.0
+            drafts.append(Draft(seg, item, 1.0))
+        return drafts
 
     def fallback_drafts(self, msg: IncomingMessage, targets: list[Segment]) -> list[Draft]:
         """Without the LLM every segment becomes a plain task card the user can date with buttons."""

@@ -27,10 +27,12 @@ ALIASES = {
     "checklist": "check_list",
 }
 
-NOTE_ROLES = {"me"}
+# Topics whose messages are free-form notes: the whole message is one note the bot remembers (no tasks).
+# it / work: ideas and improvements, vacancies; me: own ideas and wishes. The «бот» chat can develop them.
+NOTE_ROLES = {"me", "it", "work"}
 # Topics whose content never reaches an LLM.
 NO_LLM_ROLES = {"docs"}
-IGNORED_ROLES = {"yt", "eng", "lve", "check_list"}
+IGNORED_ROLES = {"yt", "eng", "lve", "check_list", "docs"}
 
 
 def topic_role(name: str) -> str:

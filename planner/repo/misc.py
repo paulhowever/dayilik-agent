@@ -41,7 +41,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "weekly_rhythm_time": "sun 18:30",
     "me_review_time": "sat 12:00",
     "week_pin_msg_id": None,
-    # The bot never posts into these topics; its messages go to the bot topic (role bot, else General).
     "quiet_topics": ["summary", "itmo", "it", "work", "me", "gym", "docs"],
     "bot_topic": "bot",
     "week_board": False,

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import random
-from datetime import timedelta
+from datetime import datetime, timedelta
 from html import escape
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -28,6 +28,10 @@ HISTORY_TURNS = 6  # a question and an answer are two
 HISTORY_WINDOW = timedelta(hours=3)
 PLAN_DAYS = 14
 LIST_LIMIT = 40
+NOTE_ROLES_SHOWN = ("it", "work", "me")
+NOTES_LIMIT = 20
+NOTES_DAYS = 90
+NOTE_CHARS = 500
 MAX_ANSWER = 3800  # Telegram allows 4096
 
 ROLE = """Ты — ассистент внутри личного Telegram-бота-планера владельца. Бот сам ведёт его план: читает \
@@ -37,6 +41,8 @@ ROLE = """Ты — ассистент внутри личного Telegram-бо�
 Как отвечать:
 …
 - про его дела, сроки и загрузку — только по данным ниже, ничего не придумывай; если данных нет, так и скажи;
+- сколько дней до срока, уже посчитано в скобках («через 4 дн.»): бери оттуда и не пересчитывай;
+- его заметки из топиков it, work и me — это идеи и мысли; если просит развить идею, опирайся на них;
 …
 …
 - у тебя нет интернета: про свежие новости и курсы, которых нет в данных ниже, честно скажи, что не знаешь;
@@ -111,6 +117,24 @@ async def plan_text(ctx: AppContext) -> str:
     return "\n".join(lines)
 
 
+async def notes_text(ctx: AppContext) -> str | None:
+    since = (ctx.clock.now() - timedelta(days=NOTES_DAYS)).isoformat()
+    marks = ", ".join("?" for _ in NOTE_ROLES_SHOWN)
+    rows = await ctx.db.fetchall(
+        f"SELECT topic, date, text FROM messages WHERE topic IN ({marks}) AND text IS NOT NULL AND text != ''"
+        " AND date >= ? ORDER BY date DESC LIMIT ?", (*NOTE_ROLES_SHOWN, since, NOTES_LIMIT),
+    )
+    if not rows:
+        return None
+    lines = []
+    for topic, when, text in rows:
+        body = " ".join(str(text).split())
+        if len(body) > NOTE_CHARS:
+            body = body[:NOTE_CHARS].rsplit(" ", 1)[0] + "…"
+        lines.append(f"- [{topic}, {ctx.clock.local(datetime.fromisoformat(when)):%d.%m}] {body}")
+    return "Его последние заметки:\n" + "\n".join(lines)
+
+
 async def markets_text(ctx: AppContext) -> str | None:
     feature = next((f for f in ctx.features if f.name == "markets"), None)
     service = getattr(feature, "service", None)
@@ -163,9 +187,9 @@ async def build_content(ctx: AppContext, question: str, history: list[tuple[str,
              "по Москве. Дни недели бери только отсюда и из дат в плане, сам не вычисляй."]
     if not guest:
         lines += ["", await plan_text(ctx)]
-        quotes = await markets_text(ctx)
-        if quotes:
-            lines += ["", quotes]
+        for extra in (await notes_text(ctx), await markets_text(ctx)):
+            if extra:
+                lines += ["", extra]
     if history:
         lines += ["", "Предыдущие сообщения этого диалога:"]
         lines += [f"{'Собеседник' if role == 'user' else 'Ты'}: {text}" for role, text in history]

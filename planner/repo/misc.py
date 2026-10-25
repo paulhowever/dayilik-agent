@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
@@ -34,6 +35,86 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "me_review_time": "sat 12:00",
     "week_pin_msg_id": None,
 }
+
+
+_SCHEDULE_KEYS = {
+    "morning_time", "deadlines_time", "evening_time", "weekly_time", "mail_time", "rhythm_question_time",
+    "weekly_rhythm_time", "me_review_time",
+}
+_WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_RU_WEEKDAYS = {"пн": "mon", "вт": "tue", "ср": "wed", "чт": "thu", "пт": "fri", "сб": "sat", "вс": "sun"}
+
+
+def _weekday(value: Any) -> str:
+    key = str(value).strip().lower()
+    key = _RU_WEEKDAYS.get(key, key)
+    if key not in _WEEKDAYS:
+        raise ValueError("день недели: mon..sun или пн..вс")
+    return key
+
+
+def _flag(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if text in {"true", "1", "да", "on", "вкл"}:
+        return True
+    if text in {"false", "0", "нет", "off", "выкл"}:
+        return False
+    raise ValueError("нужно true или false")
+
+
+def validate_setting(key: str, value: Any) -> Any:
+    if key not in DEFAULT_SETTINGS:
+        raise ValueError("нет такой настройки")
+    if key in _SCHEDULE_KEYS:
+        from planner.scheduler import parse_schedule
+
+        try:
+            parse_schedule(str(value))
+        except ValueError as exc:
+            raise ValueError("формат: 08:30, sun 18:00 или mon,thu 09:00") from exc
+        return str(value).strip().lower()
+    if key == "quiet_hours":
+        m = re.fullmatch(r"(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})", str(value).strip())
+        if not m or int(m[1]) > 23 or int(m[3]) > 23 or int(m[2]) > 59 or int(m[4]) > 59:
+            raise ValueError("формат: 23:30-08:00")
+        return str(value).strip()
+    if key == "push_limit":
+        try:
+            limit = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("нужно число от 0 до 50") from exc
+        if not 0 <= limit <= 50:
+            raise ValueError("нужно число от 0 до 50")
+        return limit
+    if key in {"auto_delete_inbox", "ask_mood"}:
+        return _flag(value)
+    if key in {"itmo_day", "lab_day"}:
+        return None if value in (None, "", "null", "none") else _weekday(value)
+    if key == "gym_days":
+        items = value if isinstance(value, list) else str(value).replace(" ", "").split(",")
+        return [_weekday(v) for v in items if str(v)]
+    if key == "deadline_offsets":
+        items = value if isinstance(value, list) else str(value).replace(" ", "").split(",")
+        try:
+            offsets = sorted({int(v) for v in items if str(v)}, reverse=True)
+        except ValueError as exc:
+            raise ValueError("список дней, например 7,3,1,0") from exc
+        if any(not 0 <= v <= 60 for v in offsets):
+            raise ValueError("дни от 0 до 60")
+        return offsets
+    if key == "gym_goal_date":
+        try:
+            return date.fromisoformat(str(value)).isoformat()
+        except ValueError as exc:
+            raise ValueError("дата в формате 2026-12-31") from exc
+    if key == "inbox_thread_id":
+        try:
+            return max(0, int(value))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("…") from exc
+    return value
 
 
 class KVSettings:

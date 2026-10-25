@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING
 
@@ -22,32 +23,51 @@ BUDGET_NOTICE = (
     "Дневной лимит вызовов LLM исчерпан, до завтра работаю в режиме «только календарь»: "
     "…"
 )
+_MAX_LOCKS = 500
 
 
 class Intake:
     def __init__(self, ctx: AppContext) -> None:
         self.ctx = ctx
+        self._locks: dict[tuple[int, int], asyncio.Lock] = {}
+
+    def _lock(self, msg: IncomingMessage) -> asyncio.Lock:
+        """aiogram handles updates as concurrent tasks: a message and its quick edits must not interleave."""
+        if len(self._locks) > _MAX_LOCKS:
+            self._locks = {k: v for k, v in self._locks.items() if v.locked()}
+        return self._locks.setdefault((msg.chat_id, msg.msg_id), asyncio.Lock())
 
     # --- entry points ---------------------------------------------------------
 
     async def handle_message(self, msg: IncomingMessage) -> list[Item]:
-        await self.ctx.messages.upsert(msg)
+        async with self._lock(msg):
+            return await self._new(msg)
+
+    async def handle_edit(self, msg: IncomingMessage) -> None:
+        async with self._lock(msg):
+            if await self.ctx.messages.get(msg.chat_id, msg.msg_id) is None:
+                await self._new(msg)
+            else:
+                await self._edit(msg)
+
+
+    async def _new(self, msg: IncomingMessage) -> list[Item]:
+        await self._store(msg)
         if await self._consumed(msg):
             return []
         segments = self._segment(msg)
-        await self.ctx.messages.replace_segments(msg.chat_id, msg.msg_id, segments)
         result = await self.ctx.parser.parse(msg, segments, list(segments))
         await self._notice_fallback(result.fallback)
-        items = await self.ctx.actions.propose([d.item for d in result.drafts])
-        await self._show_cards(msg, items)
+        # Items and the segment snapshot are saved together: a crash never leaves lines without cards.
+        async with self.ctx.actions.group("create", actor="bot") as g:
+            items = [await g.save(None, d.item) for d in result.drafts]
+            await self.ctx.messages.replace_segments(msg.chat_id, msg.msg_id, segments)
+        await self.show_cards(msg, items)
         return items
 
-    async def handle_edit(self, msg: IncomingMessage) -> None:
-        stored = await self.ctx.messages.get(msg.chat_id, msg.msg_id)
-        if stored is None:
-            await self.handle_message(msg)
-            return
-        await self.ctx.messages.upsert(msg)
+
+    async def _edit(self, msg: IncomingMessage) -> None:
+        await self._store(msg)
         if await self._consumed(msg):
             return
         old = await self.ctx.messages.segments(msg.chat_id, msg.msg_id)
@@ -59,9 +79,11 @@ class Intake:
 
         to_parse = [n for _, n in diff.changed] + diff.added
         drafts_by_seg: dict[int, list[Draft]] = {}
+        fallback: str | None = None
         if to_parse:
             result = await self.ctx.parser.parse(msg, new, to_parse)
-            await self._notice_fallback(result.fallback)
+            fallback = result.fallback
+            await self._notice_fallback(fallback)
             for d in result.drafts:
                 drafts_by_seg.setdefault(d.segment.idx, []).append(d)
 
@@ -77,14 +99,19 @@ class Intake:
                     if item.status in (ItemStatus.DONE, ItemStatus.DROPPED):
                         await g.save(item, item.copy(status=ItemStatus.ACTIVE, source_line_hash=new_seg.hash), "reopen")
             for old_seg, new_seg in diff.changed:
-                new_items += await self._apply_change(g, msg, old_seg, new_seg, drafts_by_seg.get(new_seg.idx, []))
+                # Without the LLM a changed line keeps its items as they are (only the link moves).
+                drafts = [] if fallback else drafts_by_seg.get(new_seg.idx, [])
+                new_items += await self._apply_change(g, msg, old_seg, new_seg, drafts)
             for seg in diff.added:
                 for d in drafts_by_seg.get(seg.idx, []):
                     new_items.append(await g.save(None, d.item, "create"))
-        await self.ctx.messages.replace_segments(msg.chat_id, msg.msg_id, new)
-        await self._show_cards(msg, new_items)
+            await self.ctx.messages.replace_segments(msg.chat_id, msg.msg_id, new)
+        await self.show_cards(msg, new_items)
 
     # --- helpers --------------------------------------------------------------
+
+    async def _store(self, msg: IncomingMessage) -> None:
+        await self.ctx.messages.upsert(msg, store_text=msg.topic not in NO_LLM_ROLES)
 
     def _segment(self, msg: IncomingMessage) -> list[Segment]:
         return segment_message(msg.text, msg.struck, whole=msg.topic in NOTE_ROLES)
@@ -123,15 +150,16 @@ class Intake:
         await self.ctx.kv.set("budget_notice_day", day)
         await self.ctx.tg.send(BUDGET_NOTICE, thread_id=await self.ctx.topics.thread_for("summary"))
 
-    async def _show_cards(self, msg: IncomingMessage, items: list[Item]) -> None:
+    async def show_cards(self, msg: IncomingMessage, items: list[Item]) -> None:
         for item in items:
+            assert item.id is not None
             auto = await self.ctx.cards.auto_enabled(item.category)
             await self.ctx.cards.show(item, chat_id=msg.chat_id, thread_id=msg.thread_id, reply_to=msg.msg_id)
             if auto:
-                await self.ctx.actions.accept(item.id, actor="bot")  # type: ignore[arg-type]
-                for card in await self.ctx.cards_repo.for_item(item.id):  # type: ignore[arg-type]
+                await self.ctx.actions.accept(item.id, actor="bot")
+                for card in await self.ctx.cards_repo.for_item(item.id):
                     await self.ctx.db.execute("UPDATE cards SET auto = 1 WHERE id = ?", (card.id,))
-                refreshed = await self.ctx.items.get(item.id)  # type: ignore[arg-type]
+                refreshed = await self.ctx.items.get(item.id)
                 if refreshed is not None:
                     await self.ctx.cards.refresh(refreshed)
 
@@ -163,9 +191,10 @@ class Intake:
             if i < len(existing):
                 item = existing[i]
                 d = draft.item
+                dates = {"start_at": d.start_at, "end_at": d.end_at, "all_day": d.all_day} if d.start_at else {}
                 updated = item.copy(
-                    type=d.type, title=d.title, start_at=d.start_at, end_at=d.end_at, all_day=d.all_day,
-                    subject=d.subject or item.subject, stage=item.stage or d.stage, source_line_hash=new.hash,
+                    type=d.type, title=d.title, subject=d.subject or item.subject, stage=item.stage or d.stage,
+                    source_line_hash=new.hash, **dates,
                 )
                 updated.meta["confidence"] = d.meta.get("confidence")
                 await g.save(item, updated, "edit")

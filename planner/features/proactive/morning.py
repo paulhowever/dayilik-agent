@@ -1,0 +1,119 @@
+
+from __future__ import annotations
+
+import logging
+from datetime import date, timedelta
+from html import escape
+from typing import TYPE_CHECKING
+
+from planner.features.proactive.common import (
+    Target,
+    active_between,
+    day_start,
+    deliver,
+    hhmm,
+    left_text,
+    one_line,
+    planned_day,
+)
+from planner.features.proactive.evening import rollover_unanswered
+from planner.models import Item, ItemType
+from planner.text.dates import fmt_day
+
+if TYPE_CHECKING:
+    from planner.cal.client import CalEvent
+    from planner.context import AppContext
+
+log = logging.getLogger(__name__)
+
+DEADLINE_HORIZON = 3
+GYM = "gym"
+EMPTY = "На сегодня в плане пусто."
+
+
+def _item_line(ctx: AppContext, item: Item) -> str:
+    t = hhmm(ctx, item)
+    return f"• {t + ' ' if t else ''}{escape(one_line(item.title))}"
+
+
+def _event_line(ev: CalEvent, day: date) -> str:
+    timed = not ev.all_day and ev.start.date() == day
+    return f"• {ev.start:%H:%M} {escape(one_line(ev.summary))}" if timed else f"• {escape(one_line(ev.summary))}"
+
+
+async def _calendar_lines(ctx: AppContext, day: date, skip_uids: set[str]) -> list[str] | None:
+    """Lines from the calendar, or None when there is no calendar or it failed (fall back to items)."""
+    if ctx.calendar_port is None:
+        return None
+    start = day_start(ctx, day)
+    try:
+        events = await ctx.calendar_port.events_between(start, start + timedelta(days=1))
+    except Exception as exc:  # noqa: BLE001 - any calendar failure falls back to items
+        log.warning("morning plan: calendar unavailable (%s), using items", type(exc).__name__)
+        return None
+    events = [e for e in events if e.uid not in skip_uids and not e.summary.startswith("✓")]
+    events.sort(key=lambda e: (not e.all_day, e.start, e.summary))
+    return [_event_line(e, day) for e in events]
+
+
+async def deadlines_ahead(ctx: AppContext, day: date) -> list[tuple[Item, int]]:
+    """Active deadlines due from `day` to `day` + DEADLINE_HORIZON, with days left."""
+    found = await active_between(ctx, day, day + timedelta(days=DEADLINE_HORIZON + 1), types=(ItemType.DEADLINE,))
+    return [(item, (d - day).days) for d, item in found]
+
+
+async def trainings_on(ctx: AppContext, day: date) -> list[Item]:
+    return [i for _, i in await active_between(ctx, day, day + timedelta(days=1)) if i.topic == GYM]
+
+
+async def build_morning(ctx: AppContext, day: date) -> str | None:
+    """HTML text of the morning plan for `day`, or None when every section is empty."""
+    deadlines = await deadlines_ahead(ctx, day)
+    trainings = await trainings_on(ctx, day)
+    shown = [i for i, _ in deadlines] + trainings
+    shown_ids = {i.id for i in shown}
+
+    sections: list[str] = []
+    today_lines = await _calendar_lines(ctx, day, {i.calendar_uid for i in shown if i.calendar_uid})
+    if today_lines is None:
+        items = [i for _, i in await active_between(ctx, day, day + timedelta(days=1)) if i.id not in shown_ids]
+        items.sort(key=lambda i: (not i.all_day, hhmm(ctx, i) or ""))
+        today_lines = [_item_line(ctx, i) for i in items]
+    if today_lines:
+        sections.append("<b>Сегодня</b>\n" + "\n".join(today_lines))
+    if deadlines:
+        lines = []
+        for item, left in deadlines:
+            due = planned_day(ctx, item) or day
+            when = left_text(left) if left <= 1 else f"{left_text(left)}, {fmt_day(due)}"
+            t = hhmm(ctx, item)
+            lines.append(f"• {escape(one_line(item.title))} — {when}{f' до {t}' if t else ''}")
+        sections.append("<b>Дедлайны</b>\n" + "\n".join(lines))
+    if trainings:
+        sections.append("<b>Тренировка</b>\n" + "\n".join(_item_line(ctx, i) for i in trainings))
+    for provider in ctx.morning_sections:
+        try:
+            extra = await provider(ctx, day)
+        except Exception:
+            log.exception("morning section %s failed", getattr(provider, "__name__", provider))
+            continue
+        if extra and extra.strip():
+            sections.append(extra.strip())
+    if not sections:
+        return None
+    return f"…{fmt_day(day)}</b>\n\n" + "\n\n".join(sections)
+
+
+async def run_morning(ctx: AppContext, target: Target | None = None) -> int | None:
+    """Scheduled run (target=None) also auto-rolls last evening's unanswered items, so they show up today.
+    An empty plan is not sent proactively; /today answers with a short "пусто"."""
+    if target is None:
+        await rollover_unanswered(ctx)
+    text = await build_morning(ctx, ctx.clock.today())
+    if text is None:
+        if target is None:
+            return None
+        text = EMPTY
+    sent = await deliver(ctx, "morning", text, target=target)
+    return sent[1] if sent else None
+

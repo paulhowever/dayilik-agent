@@ -43,10 +43,12 @@ def topic_role(name: str) -> str:
         return slug
     if base in ALIASES:
         return ALIASES[base]
-    first = base.split(" ")[0]
-    if first in KNOWN_ROLES:
-        return first
-    return ALIASES.get(first, slug)
+    for word in base.split(" "):  # "Реквизиты и документы" -> docs
+        if word in KNOWN_ROLES:
+            return word
+        if word in ALIASES:
+            return ALIASES[word]
+    return slug
 
 
 def thread_key(thread_id: int | None) -> int:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import date, datetime, time, timedelta
@@ -14,6 +15,8 @@ from planner.text.dates import TimeInput
 
 if TYPE_CHECKING:
     from planner.context import AppContext
+
+log = logging.getLogger(__name__)
 
 NEXT_STAGE = {Stage.DO.value: Stage.DEFEND.value, Stage.DEFEND.value: Stage.UPLOAD.value}
 _VOLATILE = {"updated_at", "created_at"}
@@ -82,8 +85,12 @@ class Actions:
             first_before = latest[item.id][1] if item.id in latest else before
             latest[item.id] = (kind, first_before, item)
         for kind, before, item in latest.values():
-            item = await self.ctx.calendar.reconcile(item)
-            await self.ctx.cards.refresh(item)
+            try:
+                item = await self.ctx.calendar.reconcile(item)
+                await self.ctx.cards.refresh(item)
+            except Exception:
+                # One failed side effect (flood control, a deleted card) must not stop the others.
+                log.exception("side effects failed for item %s", item.id)
             await self.ctx.bus.publish(ItemEvent(kind, item, before))
 
     async def get(self, item_id: int) -> Item:
@@ -109,14 +116,21 @@ class Actions:
         return await self._set_status(item_id, ItemStatus.ACTIVE, "accept", actor)
 
     async def reject(self, item_id: int, actor: str = "user") -> Item:
-        return await self._set_status(item_id, ItemStatus.DROPPED, "reject", actor)
+        item = await self._set_status(item_id, ItemStatus.DROPPED, "reject", actor)
+        # Only an explicit reject counts against the auto-add statistics (lines removed in edits don't).
+        for card in await self.ctx.cards_repo.for_item(item_id):
+            if card.state == "shown":
+                await self.ctx.cards_repo.set_state(card.id, "rejected")
+        return item
 
     async def reopen(self, item_id: int, actor: str = "user") -> Item:
         return await self._set_status(item_id, ItemStatus.ACTIVE, "reopen", actor)
 
-    async def done(self, item_id: int, actor: str = "user") -> Item:
+    async def done(self, item_id: int, actor: str = "user", expected_stage: str | None = None) -> Item:
         async with self.group("done", actor) as g:
             item = await self.get(item_id)
+            if expected_stage is not None and (item.stage or "") != expected_stage:
+                return item
             if item.stage in NEXT_STAGE and item.status == ItemStatus.ACTIVE:
                 saved = await g.save(item, item.copy(stage=NEXT_STAGE[item.stage]), "stage")
                 await self.ctx.plan_events.add(
@@ -169,14 +183,17 @@ class Actions:
         return saved
 
     async def postpone(self, item_id: int, days: int = 1, actor: str = "user") -> Item:
+        """Move by `days`, but never leave the item in the past (an overdue item lands on today at least)."""
         async with self.group("postpone", actor) as g:
             item = await self.get(item_id)
+            today = self.ctx.clock.today()
             if item.start_at is None:
-                changed = item.copy(start_at=self._at(self.ctx.clock.today() + timedelta(days=days), None),
-                                    all_day=True)
+                changed = item.copy(start_at=self._at(today + timedelta(days=days), None), all_day=True)
             else:
-                shift = timedelta(days=days)
-                changed = item.copy(start_at=item.start_at + shift,
+                start = self.ctx.clock.local(item.start_at)
+                target = max(start.date() + timedelta(days=days), today)
+                shift = target - start.date()
+                changed = item.copy(start_at=start + shift,
                                     end_at=item.end_at + shift if item.end_at else None)
             changed.meta["rolled_over"] = int(item.meta.get("rolled_over", 0)) + 1
             saved = await g.save(item, changed)
@@ -195,12 +212,14 @@ class Actions:
         gid = group_id or await self.ctx.journal.last_group(item_id)
         if gid is None:
             return []
-        entries = await self.ctx.journal.entries(gid)
+        entries = [
+            e for e in await self.ctx.journal.entries(gid)
+            if not e.undone and e.item_id is not None and (item_id is None or e.item_id == item_id)
+        ]
         restored: dict[int, Item] = {}
         async with self.group("undo", "user") as g:
             for entry in reversed(entries):
-                if entry.item_id is None or entry.undone:
-                    continue
+                assert entry.item_id is not None
                 current = await self.ctx.items.get(entry.item_id)
                 if entry.before is None:
                     if current is not None:
@@ -212,5 +231,5 @@ class Actions:
                     continue
                 target.calendar_uid = current.calendar_uid
                 restored[entry.item_id] = await g.save(current, target, "undo")
-            await self.ctx.journal.mark_undone(gid)
+            await self.ctx.journal.mark_undone_entries([e.id for e in entries])
         return list(restored.values())

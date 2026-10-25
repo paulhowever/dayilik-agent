@@ -61,10 +61,20 @@ class Notifier:
         mute_topic: str | None = None,
         defer: bool = True,
     ) -> int | None:
+        msg_id, _ = await self._deliver(kind, text, topic=topic, kb=kb, mute_topic=mute_topic, defer=defer)
+        return msg_id
+
+    async def _limit(self) -> int:
+        return int(await self.kv.get("push_limit"))
+
+    async def _deliver(
+        self, kind: str, text: str, *, topic: str, kb: InlineKeyboardMarkup | None, mute_topic: str | None,
+        defer: bool,
+    ) -> tuple[int | None, str | None]:
         now = self.clock.now()
         if mute_topic and await self.mutes.is_muted(mute_topic, now):
             await self._log(kind, False, "muted")
-            return None
+            return None, "muted"
         if in_quiet_hours(now, await self.kv.get("quiet_hours")):
             if defer:
                 await self.db.execute(
@@ -72,15 +82,15 @@ class Notifier:
                     (now.isoformat(), kind, topic, text, kb.model_dump_json() if kb else None, mute_topic),
                 )
             await self._log(kind, False, "quiet_hours")
-            return None
-        if await self.sent_today() >= int(await self.kv.get("push_limit")):
+            return None, "quiet_hours"
+        if await self.sent_today() >= await self._limit():
             await self._log(kind, False, "daily_limit")
             log.info("proactive %s skipped: daily limit", kind)
-            return None
+            return None, "daily_limit"
         thread_id = await self.topics.thread_for(topic)
         msg_id = await self.tg.send(text, thread_id=thread_id, kb=kb)
         await self._log(kind, True)
-        return msg_id
+        return msg_id, None
 
     async def flush_outbox(self) -> int:
         if in_quiet_hours(self.clock.now(), await self.kv.get("quiet_hours")):
@@ -88,8 +98,18 @@ class Notifier:
         rows = await self.db.fetchall("SELECT * FROM outbox ORDER BY id")
         sent = 0
         for row in rows:
+            if await self.sent_today() >= await self._limit():
+                break
             kb = InlineKeyboardMarkup.model_validate_json(row["kb"]) if row["kb"] else None
+            try:
+                msg_id, reason = await self._deliver(
+                    row["kind"], row["text"], topic=row["topic"], kb=kb, mute_topic=row["mute_topic"], defer=False
+                )
+            except Exception as exc:
+                log.warning("outbox send failed: %s", type(exc).__name__)
+                break
+            if reason in ("daily_limit", "quiet_hours"):
+                break
             await self.db.execute("DELETE FROM outbox WHERE id = ?", (row["id"],))
-            if await self.send(row["kind"], row["text"], topic=row["topic"], kb=kb, mute_topic=row["mute_topic"]):
-                sent += 1
+            sent += 1 if msg_id else 0
         return sent

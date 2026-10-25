@@ -64,16 +64,41 @@ async def _reply_to_card(ctx: AppContext, item_id: int, msg: IncomingMessage) ->
     )
 
 
+async def _mark_handled(ctx: AppContext, msg: IncomingMessage) -> None:
+    await ctx.db.execute(
+        "INSERT OR IGNORE INTO handled_replies (chat_id, msg_id) VALUES (?, ?)", (msg.chat_id, msg.msg_id)
+    )
+
+
+async def dispatch_edit(ctx: AppContext, msg: IncomingMessage) -> None:
+    """Edits of commands and of replies to prompts or cards are not planner content: ignore them."""
+    if msg.text.lstrip().startswith("/"):
+        return
+    handled = await ctx.db.fetchone(
+        "SELECT 1 FROM handled_replies WHERE chat_id = ? AND msg_id = ?", (msg.chat_id, msg.msg_id)
+    )
+    if handled is not None:
+        return
+    if msg.reply_to_msg_id is not None:
+        if await ctx.pending.get(msg.chat_id, msg.reply_to_msg_id) is not None:
+            return
+        if await ctx.cards_repo.by_message(msg.chat_id, msg.reply_to_msg_id) is not None:
+            return
+    await ctx.intake.handle_edit(msg)
+
+
 async def dispatch_text(ctx: AppContext, msg: IncomingMessage) -> None:
     if msg.reply_to_msg_id is not None:
         pending = await ctx.pending.get(msg.chat_id, msg.reply_to_msg_id)
         if pending is not None:
             handler = ctx.pending_handlers.get(pending.kind)
             if handler is not None:
+                await _mark_handled(ctx, msg)
                 await handler(ctx, pending, msg)
                 return
         card = await ctx.cards_repo.by_message(msg.chat_id, msg.reply_to_msg_id)
         if card is not None:
+            await _mark_handled(ctx, msg)
             await _reply_to_card(ctx, card.item_id, msg)
             return
     await ctx.intake.handle_message(msg)

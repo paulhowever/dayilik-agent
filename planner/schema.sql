@@ -183,3 +183,10 @@ CREATE TABLE IF NOT EXISTS day_scores (
     score INTEGER NOT NULL CHECK (score BETWEEN 1 AND 5),
     ts TEXT NOT NULL
 );
+
+-- User messages consumed as replies (to prompts or cards): their later edits are not planner content.
+CREATE TABLE IF NOT EXISTS handled_replies (
+    chat_id INTEGER NOT NULL,
+    msg_id INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, msg_id)
+);

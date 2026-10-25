@@ -11,11 +11,19 @@ class AggregateViolation(ValueError):
     """Payload contains something other than aggregates. The message never includes the offending text."""
 
 
+_LONG_DIGITS_RE = re.compile(r"\d{5,}")  # card, phone and account fragments are never aggregates
+_MAX_NUMBER = 1e9
+
+
 def assert_aggregate_only(payload: Any, path: str = "$") -> None:
-    if payload is None or isinstance(payload, (bool, int, float)):
+    if payload is None or isinstance(payload, bool):
+        return
+    if isinstance(payload, (int, float)):
+        if abs(payload) >= _MAX_NUMBER:
+            raise AggregateViolation(f"number too large to be an aggregate at {path}")
         return
     if isinstance(payload, str):
-        if _IDENT_RE.fullmatch(payload):
+        if _IDENT_RE.fullmatch(payload) and not _LONG_DIGITS_RE.search(payload):
             return
         raise AggregateViolation(f"free-text string at {path}")
     if isinstance(payload, dict):

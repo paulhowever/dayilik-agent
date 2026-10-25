@@ -13,7 +13,12 @@ import aiosqlite
 
 CORE_SCHEMA = Path(__file__).with_name("schema.sql")
 
-_in_tx: contextvars.ContextVar[bool] = contextvars.ContextVar("planner_db_in_tx", default=False)
+_tx_owner: contextvars.ContextVar[asyncio.Task | None] = contextvars.ContextVar("planner_db_tx_owner", default=None)
+
+
+def _owns_tx() -> bool:
+    owner = _tx_owner.get()
+    return owner is not None and owner is asyncio.current_task()
 
 
 class Database:
@@ -50,7 +55,7 @@ class Database:
 
     @asynccontextmanager
     async def _guard(self) -> AsyncIterator[None]:
-        if _in_tx.get():
+        if _owns_tx():
             yield
             return
         async with self._lock:
@@ -59,21 +64,22 @@ class Database:
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[None]:
         """Atomic block. Nested calls join the outer transaction."""
-        if _in_tx.get():
+        if _owns_tx():
             yield
             return
         async with self._lock:
-            token = _in_tx.set(True)
-            await self.conn.execute("BEGIN IMMEDIATE")
+            token = _tx_owner.set(asyncio.current_task())
             try:
-                yield
-            except BaseException:
-                await self.conn.execute("ROLLBACK")
-                raise
-            else:
-                await self.conn.execute("COMMIT")
+                await self.conn.execute("BEGIN IMMEDIATE")
+                try:
+                    yield
+                except BaseException:
+                    await self.conn.execute("ROLLBACK")
+                    raise
+                else:
+                    await self.conn.execute("COMMIT")
             finally:
-                _in_tx.reset(token)
+                _tx_owner.reset(token)
 
     async def execute(self, sql: str, params: Sequence[Any] = ()) -> int:
         """Run a write statement; returns lastrowid."""

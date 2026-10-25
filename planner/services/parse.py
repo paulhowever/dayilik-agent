@@ -10,10 +10,16 @@ from typing import TYPE_CHECKING, Any
 
 from planner.llm.base import BudgetExceeded, LLMError
 from planner.models import IncomingMessage, Item, ItemStatus, ItemType, Stage
-from planner.text.dates import WEEKDAY_SHORT, calendar_table, plan_day_date, roll_forward_if_past
+from planner.text.dates import (
+    WEEKDAY_SHORT,
+    calendar_table,
+    has_explicit_date,
+    plan_day_date,
+    roll_forward_if_past,
+)
 from planner.text.glossary import glossary_prompt
 from planner.text.segment import Segment
-from planner.topics import KNOWN_ROLES
+from planner.topics import KNOWN_ROLES, NO_LLM_ROLES
 
 if TYPE_CHECKING:
     from planner.clock import Clock
@@ -88,7 +94,6 @@ SYSTEM_PROMPT = """Ты разбираешь сообщения из лично�
 …
 пунктов, только если в нём явно несколько дел с разными сроками."""
 
-_DATE_IN_TEXT_RE = re.compile(r"…", re.IGNORECASE)
 _HHMM_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
 
 
@@ -132,12 +137,15 @@ class Parser:
     def build_content(self, msg: IncomingMessage, segments: list[Segment], targets: list[Segment],
                       glossary: dict[str, str]) -> str:
         local = self.clock.local(msg.when)
-        week_start = local.date() - timedelta(days=local.weekday())
+        written = self.clock.local(msg.date).date()
+        week_start = min(local.date(), written) - timedelta(days=min(local.date(), written).weekday())
         lines = [
             f"Дата и время сообщения: {local:%Y-%m-%d %H:%M}, {WEEKDAY_SHORT[local.weekday()]}. "
             "Часовой пояс Europe/Moscow.",
             f"Топик: {msg.topic or 'general'}",
         ]
+        if msg.edited_date is not None:
+            lines.append(f"Это правка сообщения, написанного {written:%Y-%m-%d}; дни плана считаются от этой даты.")
         if msg.forward_from:
             lines.append(f"Переслано от: {msg.forward_from}")
         lines += ["", "Календарь:", calendar_table(week_start, 35), "", "Словарь сокращений:",
@@ -145,7 +153,7 @@ class Parser:
         for seg in segments:
             marks = ""
             if seg.day is not None:
-                d = plan_day_date(seg.day, local.date())
+                d = plan_day_date(seg.day, written)
                 marks += f" [день плана: {WEEKDAY_SHORT[d.weekday()]} {d:%d.%m.%Y}]"
             if seg.heading:
                 marks += " [заголовок]"
@@ -157,7 +165,7 @@ class Parser:
 
     async def parse(self, msg: IncomingMessage, segments: list[Segment], targets: list[Segment]) -> ParseResult:
         targets = [s for s in targets if not s.struck]
-        if not targets:
+        if not targets or msg.topic in NO_LLM_ROLES:  # docs content never reaches an LLM, whoever calls
             return ParseResult([])
         glossary = await self.glossary.all()
         try:
@@ -167,12 +175,20 @@ class Parser:
                 content=self.build_content(msg, segments, targets, glossary),
                 effort="low",
             )
+            drafts = self.to_drafts(data, msg, targets)
+            skipped = {i for i in data.get("skipped", []) if isinstance(i, int)}
         except BudgetExceeded:
             return ParseResult(self.fallback_drafts(msg, targets), fallback="budget")
         except LLMError as exc:
             log.warning("parse failed: %s", type(exc).__name__)
             return ParseResult(self.fallback_drafts(msg, targets), fallback="error")
-        return ParseResult(self.to_drafts(data, msg, targets))
+        except Exception as exc:
+            log.warning("parse crashed: %s", type(exc).__name__)
+            return ParseResult(self.fallback_drafts(msg, targets), fallback="error")
+        # A line the model silently dropped (neither an item nor skipped) still gets a plain card.
+        covered = {d.segment.idx for d in drafts} | skipped
+        missing = [s for s in targets if s.idx not in covered and not s.heading]
+        return ParseResult(drafts + self.fallback_drafts(msg, missing))
 
     def _base_item(self, msg: IncomingMessage, seg: Segment) -> Item:
         meta: dict[str, Any] = {}
@@ -187,7 +203,8 @@ class Parser:
     def _plan_date(self, msg: IncomingMessage, seg: Segment) -> date | None:
         if seg.day is None:
             return None
-        return plan_day_date(seg.day, self.clock.local(msg.when).date())
+        # The plan week is fixed by when the plan was written, not by later edits.
+        return plan_day_date(seg.day, self.clock.local(msg.date).date())
 
     def fallback_drafts(self, msg: IncomingMessage, targets: list[Segment]) -> list[Draft]:
         """Without the LLM every segment becomes a plain task card the user can date with buttons."""
@@ -222,7 +239,7 @@ class Parser:
 
             day = _parse_date(raw.get("date"))
             plan = self._plan_date(msg, seg)
-            if plan is not None and (day is None or not _DATE_IN_TEXT_RE.search(seg.text)):
+            if plan is not None and (day is None or not has_explicit_date(seg.text)):
                 day = plan
             if day is not None and plan is None:
                 day = roll_forward_if_past(day, msg_day, seg.text)

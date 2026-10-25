@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import logging
 from html import escape
 from typing import TYPE_CHECKING
 
@@ -13,6 +15,8 @@ from planner.text.dates import fmt_when
 
 if TYPE_CHECKING:
     from planner.context import AppContext
+
+log = logging.getLogger(__name__)
 
 TYPE_LABELS = {
     ItemType.EVENT: ("🗓", "событие"),
@@ -26,6 +30,10 @@ AUTO_MIN_SHARE = 0.9
 
 def _btn(text: str, data: str) -> InlineKeyboardButton:
     return InlineKeyboardButton(text=text, callback_data=data)
+
+
+def category_key(category: str) -> str:
+    return hashlib.sha1(category.encode("utf-8")).hexdigest()[:10]
 
 
 def category_label(category: str) -> str:
@@ -82,7 +90,7 @@ class CardService:
             done_label = "Стадия ✓" if item.stage in (Stage.DO, Stage.DEFEND) else "Сделано"
             rows = [
                 [_btn("Время", f"c:time:{iid}"), _btn("Дата", f"c:date:{iid}"),
-                 _btn(done_label, f"c:done:{iid}"), _btn("↩️", f"c:undo:{iid}")],
+                 _btn(done_label, f"c:done:{iid}:{item.stage or '-'}"), _btn("↩️", f"c:undo:{iid}")],
             ]
         elif item.status == ItemStatus.DONE:
             lines.append("✔️ сделано")
@@ -109,12 +117,14 @@ class CardService:
                 state = "shown"
             elif item.status == ItemStatus.ACTIVE and card.state == "shown":
                 state = "accepted"
-            elif item.status == ItemStatus.DROPPED and card.state == "shown":
-                state = "rejected"
+            # DROPPED keeps the state: only Actions.reject marks a card rejected (edits don't skew stats).
             if state != card.state:
                 await self.ctx.cards_repo.set_state(card.id, state)
             text, kb = self.render(item, auto=card.auto)
-            await self.ctx.tg.edit(card.bot_msg_id, text, kb=kb, chat_id=card.chat_id)
+            try:
+                await self.ctx.tg.edit(card.bot_msg_id, text, kb=kb, chat_id=card.chat_id)
+            except LookupError:
+                log.info("card %s can no longer be edited", card.id)
 
     async def auto_enabled(self, category: str) -> bool:
         return category in (await self.ctx.kv.get("auto_categories") or [])
@@ -126,18 +136,25 @@ class CardService:
         accepted, decided = await self.ctx.cards_repo.category_stats(category)
         if decided < AUTO_MIN_CARDS or accepted / decided < AUTO_MIN_SHARE:
             return False
-        offered = list(await self.ctx.kv.get("auto_offered") or [])
-        offered.append(category)
-        await self.ctx.kv.set("auto_offered", offered)
+        key = category_key(category)
         kb = InlineKeyboardMarkup(inline_keyboard=[[
-            _btn("Включить", f"auto:on:{category}"), _btn("…", f"auto:no:{category}"),
+            _btn("Включить", f"auto:on:{key}"), _btn("…", f"auto:no:{key}"),
         ]])
         await self.ctx.tg.send(
             f"…{escape(category_label(category))}…{accepted} из {decided}…"
             "…",
             thread_id=thread_id, kb=kb,
         )
+        offered = list(await self.ctx.kv.get("auto_offered") or [])
+        offered.append(category)
+        await self.ctx.kv.set("auto_offered", offered)
         return True
+
+    async def category_for_key(self, key: str) -> str | None:
+        for category in await self.ctx.kv.get("auto_offered") or []:
+            if category_key(category) == key:
+                return category
+        return None
 
     async def set_auto(self, category: str, enabled: bool) -> None:
         cats = [c for c in (await self.ctx.kv.get("auto_categories") or []) if c != category]

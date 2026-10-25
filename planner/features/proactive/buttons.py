@@ -1,0 +1,88 @@
+
+from __future__ import annotations
+
+import logging
+from datetime import timedelta
+from typing import TYPE_CHECKING
+
+from planner.features.proactive import store
+from planner.features.proactive.common import planned_day
+from planner.features.proactive.prompts import refresh_prompt
+from planner.models import STAGE_LABELS, ItemStatus
+from planner.services.actions import ItemNotFound
+from planner.text.dates import fmt_day
+
+if TYPE_CHECKING:
+    from planner.context import AppContext
+
+log = logging.getLogger(__name__)
+
+STALE = "Кнопка устарела"
+MAX_SNOOZE_DAYS = 30
+
+
+async def _mood(ctx: AppContext, raw: str, chat_id: int, msg_id: int | None) -> str:
+    if not raw.isdigit() or not 1 <= int(raw) <= 5:
+        return STALE
+    score = int(raw)
+    prompt = await store.load_prompt(ctx.db, chat_id, msg_id) if msg_id is not None else None
+    day = prompt.day if prompt else ctx.clock.today()  # an answer after midnight still rates the reviewed day
+    await store.save_day_score(ctx.db, day, score, ctx.clock.now())
+    if prompt is not None and msg_id is not None:
+        await store.set_mood(ctx.db, chat_id, msg_id, score)
+        await refresh_prompt(ctx, chat_id, msg_id)
+    return f"Оценка {score} записана"
+
+
+async def _apply(ctx: AppContext, action: str, item_id: int, arg: str | None) -> tuple[str, str, str]:
+    """Run the action. Returns (answer, note for the line, toast)."""
+    item = await ctx.actions.get(item_id)
+    if item.status != ItemStatus.ACTIVE:
+        return "closed", "уже закрыто", "Пункт уже закрыт"
+    today = ctx.clock.today()
+    if action == "done":
+        saved = await ctx.actions.done(item_id)
+        if saved.status == ItemStatus.DONE:
+            return "done", "✔️ сделано", "Отмечено"
+        label = STAGE_LABELS.get(saved.stage, saved.stage) if saved.stage else "следующая стадия"  # type: ignore[call-overload]
+        return "stage", f"➡️ дальше: {label}", f"Стадия: {label}"
+    if action == "tmr":
+        tomorrow = today + timedelta(days=1)
+        planned = planned_day(ctx, item)
+        if planned is None or planned < tomorrow:
+            await ctx.actions.postpone(item_id, (tomorrow - (planned or today)).days)
+        return "tomorrow", f"➡️ на {fmt_day(tomorrow)}", "Перенёс на завтра"
+    if action == "drop":
+        await ctx.actions.drop(item_id)
+        return "drop", "✖️ снято", "Снято"
+    if action == "snz":
+        days = int(arg) if arg and arg.isdigit() else 1
+        remind_on = today + timedelta(days=max(1, min(days, MAX_SNOOZE_DAYS)))
+        await store.add_snooze(ctx.db, item_id, remind_on)
+        return "snooze", f"🔔 напомню {fmt_day(remind_on)}", f"Напомню {fmt_day(remind_on)}"
+    raise ValueError(action)
+
+
+async def press(ctx: AppContext, data: str, *, chat_id: int, msg_id: int | None) -> str:
+    """Handle one p:* button press. Returns the toast text."""
+    parts = data.split(":")
+    if len(parts) < 3 or parts[0] != "p":
+        return STALE
+    action, raw = parts[1], parts[2]
+    if action == "mood":
+        return await _mood(ctx, raw, chat_id, msg_id)
+    if action not in ("done", "tmr", "drop", "snz") or not raw.isdigit():
+        return STALE
+    item_id = int(raw)
+    if msg_id is not None:
+        offer = await store.find_offer(ctx.db, chat_id, msg_id, item_id)
+        if offer is not None and offer.answer:
+            return "Уже отмечено"
+    try:
+        answer, note, toast = await _apply(ctx, action, item_id, parts[3] if len(parts) > 3 else None)
+    except ItemNotFound:
+        return "Пункт не найден"
+    await store.answer(ctx.db, chat_id, msg_id, item_id, answer, note)
+    if msg_id is not None:
+        await refresh_prompt(ctx, chat_id, msg_id)
+    return toast

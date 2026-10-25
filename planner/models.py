@@ -75,7 +75,17 @@ class Item:
         return self.status in (ItemStatus.PROPOSED, ItemStatus.ACTIVE)
 
     def copy(self, **changes: Any) -> Item:
-        return replace(self, meta=dict(self.meta), **changes)
+        changes["meta"] = dict(changes.get("meta", self.meta))
+        return replace(self, **changes)
+
+    def in_tz(self, tz: Any) -> Item:
+        """Same item with datetimes in the service timezone (DB rows carry a fixed +03:00 offset)."""
+        return self.copy(
+            start_at=self.start_at.astimezone(tz) if self.start_at else None,
+            end_at=self.end_at.astimezone(tz) if self.end_at else None,
+            created_at=self.created_at.astimezone(tz) if self.created_at else None,
+            updated_at=self.updated_at.astimezone(tz) if self.updated_at else None,
+        )
 
     def snapshot(self) -> dict[str, Any]:
         """JSON-serializable state used by the journal."""

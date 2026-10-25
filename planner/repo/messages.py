@@ -19,7 +19,7 @@ class MessagesRepo:
     def __init__(self, db: Database) -> None:
         self.db = db
 
-    async def upsert(self, msg: IncomingMessage, *, source: str = "live") -> None:
+    async def upsert(self, msg: IncomingMessage, *, source: str = "live", store_text: bool = True) -> None:
         await self.db.execute(
             "INSERT INTO messages (chat_id, msg_id, thread_id, topic, date, edited_date, kind, text_hash,"
             " transcript, text, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
@@ -29,7 +29,7 @@ class MessagesRepo:
             (
                 msg.chat_id, msg.msg_id, msg.thread_id, msg.topic, msg.date.isoformat(),
                 msg.edited_date.isoformat() if msg.edited_date else None, msg.kind,
-                text_hash(msg.text), msg.transcript, msg.text, source,
+                text_hash(msg.text), msg.transcript, msg.text if store_text else None, source,
             ),
         )
         if msg.edited_date is not None:

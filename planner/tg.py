@@ -65,8 +65,12 @@ class BotMessenger:
         try:
             await self.bot.edit_message_text(text=text, chat_id=self._chat(chat_id), message_id=msg_id, reply_markup=kb)
         except TelegramBadRequest as exc:
-            if "not modified" not in str(exc):
-                raise
+            reason = str(exc).lower()
+            if "not modified" in reason:
+                return
+            if "not found" in reason or "can't be edited" in reason:
+                raise LookupError(f"message {msg_id} can no longer be edited") from exc
+            raise
 
     async def copy(
         self, from_chat_id: int, msg_id: int, *, thread_id: int | None = None, chat_id: int | None = None

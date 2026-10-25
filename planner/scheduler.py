@@ -10,6 +10,7 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from planner.features.base import JobSpec
+from planner.repo.misc import DEFAULT_SETTINGS
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -76,7 +77,15 @@ class Scheduler:
             spec = await self.ctx.kv.get(job.schedule_setting) or spec
         if not spec:
             raise ValueError(f"job {job.id} has no schedule")
-        return CronTrigger(timezone=self.ctx.clock.tz, **parse_schedule(spec))
+        try:
+            kwargs = parse_schedule(spec)
+        except (ValueError, AttributeError):
+            default = DEFAULT_SETTINGS.get(job.schedule_setting or "") or job.schedule
+            if not default:
+                raise
+            log.warning("bad schedule for %s, using the default", job.id)  # never crash-loop on a typo
+            kwargs = parse_schedule(default)
+        return CronTrigger(timezone=self.ctx.clock.tz, **kwargs)
 
     async def start(self, jobs: list[JobSpec]) -> None:
         self.jobs = list(jobs)

@@ -11,7 +11,7 @@ from aiogram.types import Message
 
 from planner.bot.convert import resolve_topic, thread_of
 from planner.context import AppContext
-from planner.repo.misc import DEFAULT_SETTINGS
+from planner.repo.misc import DEFAULT_SETTINGS, validate_setting
 from planner.text.glossary import parse_glossary
 from planner.topics import topic_role
 
@@ -30,7 +30,9 @@ CORE_HELP = [
 
 @router.message(Command("whoami"))
 async def whoami(message: Message, ctx: AppContext) -> None:
-    topic = await resolve_topic(ctx, message) if ctx.settings.planner_chat_id else None
+    # In setup mode anyone may call /whoami, so nothing is learned or stored then.
+    configured = not ctx.settings.setup_mode and ctx.settings.planner_chat_id is not None
+    topic = await resolve_topic(ctx, message) if configured else None
     user = message.from_user
     lines = [
         f"chat_id: <code>{message.chat.id}</code>",
@@ -105,14 +107,16 @@ async def settings_cmd(message: Message, command: CommandObject, ctx: AppContext
         await message.reply("<pre>" + escape("\n".join(lines)) + "</pre>")
         return
     key, _, raw = args.partition(" ")
-    if key not in DEFAULT_SETTINGS:
-        await message.reply(f"Нет такой настройки: {escape(key)}")
-        return
     raw = raw.strip()
     try:
         value = json.loads(raw)
     except json.JSONDecodeError:
         value = raw
+    try:
+        value = validate_setting(key, value)
+    except ValueError as exc:
+        await message.reply(f"Не сохранил {escape(key)}: {escape(str(exc))}")
+        return
     await ctx.kv.set(key, value)
     if ctx.scheduler is not None:
         await ctx.scheduler.reschedule()

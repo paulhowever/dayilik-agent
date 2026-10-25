@@ -47,6 +47,11 @@ class CalendarSync:
         """Push the item's state to the calendar. Failures mark the item for retry instead of raising."""
         if self.port is None:
             return item
+        if item.id is not None:
+            fresh = await self.items.get(item.id)  # never push or write back a stale snapshot
+            if fresh is not None:
+                item = fresh
+        item = item.in_tz(self.clock.tz)
         updated = item.copy()
         try:
             if wants_event(item):
@@ -60,8 +65,8 @@ class CalendarSync:
         except Exception as exc:
             log.warning("calendar sync failed for item %s: %s", item.id, type(exc).__name__)
             updated.meta["calendar_pending"] = True
-        if updated.calendar_uid != item.calendar_uid or updated.meta != item.meta:
-            updated = await self.items.update(updated)
+        if item.id is not None and (updated.calendar_uid != item.calendar_uid or updated.meta != item.meta):
+            await self.items.update_sync_fields(item.id, updated.calendar_uid, updated.meta)
         return updated
 
     async def retry_pending(self) -> int:

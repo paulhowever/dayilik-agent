@@ -181,7 +181,20 @@ def parse_date_input(text: str, today: date) -> date | None:
     return None
 
 
-_YEAR_RE = re.compile(r"\b20\d{2}\b|\.\d{2,4}\b")
+_YEAR_RE = re.compile(r"\b20\d{2}\b|\b\d{1,2}\.\d{1,2}\.\d{2,4}\b")
+_TEXT_NUM_DATE_RE = re.compile(r"(?<![\d.:])(\d{1,2})[./](\d{1,2})(?:[./]\d{2,4})?(?![\d:])")
+_TEXT_WORD_DATE_RE = re.compile(
+    r"(?<!\d)\d{1,2}\s+(?:январ\w*|янв|феврал\w*|фев|март\w*|мар|апрел\w*|апр|ма[йя]|июн\w*|июл\w*|август\w*|авг|"
+    r"сентябр\w*|сент?|октябр\w*|окт|ноябр\w*|нояб?|декабр\w*|дек)(?![а-яё])",
+    re.IGNORECASE,
+)
+
+
+def has_explicit_date(text: str) -> bool:
+    """'9.11', '21.10.2026', '9 нояб' — but not '15.30', 'лаба 3' or '2 пары'."""
+    if _TEXT_WORD_DATE_RE.search(text):
+        return True
+    return any(1 <= int(m[1]) <= 31 and 1 <= int(m[2]) <= 12 for m in _TEXT_NUM_DATE_RE.finditer(text))
 
 
 def roll_forward_if_past(d: date, msg_day: date, source_text: str) -> date:

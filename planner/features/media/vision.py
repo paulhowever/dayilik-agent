@@ -1,0 +1,258 @@
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import logging
+from dataclasses import replace
+from datetime import date, timedelta
+from html import escape
+from typing import TYPE_CHECKING, Any
+
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+from planner.features.media.files import CLAUDE_IMAGES, IMAGE_LIMIT, PDF, FileRef, reply, sniff_media_type
+from planner.llm.base import BudgetExceeded, LLMError
+from planner.models import STAGE_LABELS, Item, ItemStatus
+from planner.services.dispatch import dispatch_text
+from planner.services.parse import PARSE_SCHEMA
+from planner.text.dates import WEEKDAY_SHORT, calendar_table, fmt_when
+from planner.text.glossary import glossary_prompt
+from planner.text.redact import redact
+from planner.text.segment import Segment, normalize
+
+if TYPE_CHECKING:
+    from planner.context import AppContext
+    from planner.models import IncomingMessage
+
+log = logging.getLogger(__name__)
+
+TASK = "media_file"
+MAX_OPEN_ITEMS = 80
+MAX_ITEMS = 15
+
+_parse_item = PARSE_SCHEMA["properties"]["items"]["items"]
+_ITEM_PROPS: dict[str, Any] = {k: v for k, v in _parse_item["properties"].items() if k != "segment"}
+_ITEM_PROPS["source"] = {"type": "string"}
+
+FILE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "doc_type": {"type": "string"},
+        "summary": {"type": "string"},
+        "items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": _ITEM_PROPS,
+                "required": list(_ITEM_PROPS),
+                "additionalProperties": False,
+            },
+        },
+        "closes_item_id": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+    },
+    "required": ["doc_type", "summary", "items", "closes_item_id"],
+    "additionalProperties": False,
+}
+
+SYSTEM_PROMPT = """Ты разбираешь файл (фото, скриншот или PDF), который пользователь прислал в свой личный \
+планер в Telegram. Подпись к файлу важнее содержимого: если подпись говорит, что сделать или что это за файл, \
+следуй ей, а содержимое используй как контекст.
+
+Верни:
+- doc_type: тип файла коротко по-русски (справка, скан задания, скриншот переписки, расписание, билет, чек, фото…);
+- summary: одно-два предложения о том, что в файле; без номеров карт, счетов, документов и кодов;
+- items: дела, которые следуют из подписи и файла (сроки, встречи, задачи). Не придумывай дел: если файл \
+просто информация, верни пустой список. Не дублируй открытые пункты из списка;
+- closes_item_id: id открытого пункта из списка «Открытые пункты», который этот файл закрывает (например, \
+скан справки закрывает «справку залить», фото выполненной лабы закрывает «лаба залить»), иначе null. \
+Выбирай только id из списка и только при явном совпадении.
+
+Поля пункта:
+- type: event (встреча или занятие в конкретный день или время), deadline (срок сдачи), task (дело), note (заметка);
+- title: короткое название в стиле пользователя, без даты и времени;
+- date, end_date: YYYY-MM-DD или null; start_time, end_time: HH:MM или null;
+- topic_guess: одна из ролей summary, itmo, gym, work, it, fam, me или роль текущего топика;
+- subject: полное название учебного предмета (для учёбы), иначе null;
+- stage: для учебных задач do (сделать), defend (защитить), upload (залить), иначе null;
+- confidence: от 0 до 1;
+…
+
+Даты: относительные считай от даты сообщения, дата без года — ближайшая будущая, день недели бери только \
+из таблицы «Календарь»."""
+
+FAILED = "Не смог разобрать файл: сервис недоступен. Попробуй позже."
+BUDGET = "Дневной лимит вызовов LLM исчерпан: файл не разобран, подпись разберу как текст."
+DOWNLOAD_FAILED = "Не смог скачать файл из Telegram, попробуй ещё раз."
+UNSUPPORTED = "…"
+IMAGE_TOO_BIG = "Картинка больше 5 МБ: пришли её как фото (Telegram сожмёт) или в PDF."
+
+
+def _btn(text: str, data: str) -> InlineKeyboardButton:
+    return InlineKeyboardButton(text=text, callback_data=data)
+
+
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def file_block(data: bytes, media_type: str) -> dict[str, Any]:
+    kind = "document" if media_type == PDF else "image"
+    encoded = base64.b64encode(data).decode("ascii")
+    return {"type": kind, "source": {"type": "base64", "media_type": media_type, "data": encoded}}
+
+
+async def open_items_for(ctx: AppContext, msg: IncomingMessage) -> list[Item]:
+    """Open items offered as close candidates: the message's topic first, newest first."""
+    items = await ctx.items.open_items()
+    items.sort(key=lambda i: (i.topic != msg.topic, -(i.id or 0)))
+    return items[:MAX_OPEN_ITEMS]
+
+
+def _stage_label(stage: str) -> str:
+    return next((label for key, label in STAGE_LABELS.items() if key.value == stage), stage)
+
+
+def _item_line(item: Item, today: date) -> str:
+    extra = [item.topic or "без топика"]
+    if item.stage:
+        extra.append(f"стадия: {_stage_label(item.stage)}")
+    if item.start_at is not None:
+        extra.append(fmt_when(item.start_at, item.end_at, item.all_day, today))
+    return f"{item.id}: {item.title} [{', '.join(extra)}]"
+
+
+async def build_prompt_text(ctx: AppContext, msg: IncomingMessage, file: FileRef, open_items: list[Item]) -> str:
+    """The text block next to the file. Redacted here as well, before it ever reaches the LLM layer."""
+    local = ctx.clock.local(msg.date)
+    caption = msg.text.strip()
+    lines = [
+        "Подпись к файлу (важнее содержимого файла):",
+        caption or "(подписи нет)",
+        "",
+        f"Файл: {file.name or ('…' if file.kind == 'photo' else '…')}",
+        f"Дата и время сообщения: {local:%Y-%m-%d %H:%M}, {WEEKDAY_SHORT[local.weekday()]}. "
+        "Часовой пояс Europe/Moscow.",
+        f"Топик: {msg.topic or 'general'}",
+    ]
+    if msg.forward_from:
+        lines.append(f"Переслано от: {msg.forward_from}")
+    week_start = local.date() - timedelta(days=local.weekday())
+    glossary = glossary_prompt(await ctx.glossary.all())
+    lines += ["", "Календарь:", calendar_table(week_start, 35), "", "Словарь сокращений:", glossary or "(пусто)",
+              "", "Открытые пункты (id: название):"]
+    today = ctx.clock.today()
+    lines += [_item_line(i, today) for i in open_items] or ["(нет)"]
+    return redact("\n".join(lines))
+
+
+def _segments_for(raw_items: list[Any], msg: IncomingMessage) -> tuple[list[dict[str, Any]], list[Segment]]:
+    """Synthetic segments (one per returned item) so the core converter validates dates and fields."""
+    raws: list[dict[str, Any]] = []
+    segments: list[Segment] = []
+    for raw in raw_items[:MAX_ITEMS]:
+        if not isinstance(raw, dict):
+            continue
+        idx = len(segments)
+        source = str(raw.get("source") or raw.get("title") or "").strip()[:200] or "файл"
+        digest = hashlib.sha1(f"{msg.kind}|{idx}|{normalize(source)}".encode()).hexdigest()[:16]
+        segments.append(Segment(idx=idx, text=source, hash=f"m{digest}"))
+        raws.append({**raw, "segment": idx})
+    return raws, segments
+
+
+def valid_close_id(value: Any, open_items: list[Item]) -> Item | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return next((i for i in open_items if i.id == value), None)
+
+
+async def handle_file(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> None:
+    await ctx.messages.upsert(msg)
+    if not file.is_pdf and (file.size or 0) > IMAGE_LIMIT:
+        await reply(ctx, msg, IMAGE_TOO_BIG)
+        return
+    try:
+        data = await ctx.tg.download(file.file_id)
+    except Exception as exc:  # noqa: BLE001 - any Telegram/network failure ends with a short notice
+        log.warning("file download failed: %s", type(exc).__name__)
+        await reply(ctx, msg, DOWNLOAD_FAILED)
+        return
+    declared = file.mime if file.mime in CLAUDE_IMAGES or file.mime == PDF else None
+    media_type = sniff_media_type(data) or declared
+    if media_type is None:
+        await reply(ctx, msg, UNSUPPORTED)
+        return
+    if media_type != PDF and len(data) > IMAGE_LIMIT:
+        await reply(ctx, msg, IMAGE_TOO_BIG)
+        return
+
+    open_items = await open_items_for(ctx, msg)
+    content = [
+        file_block(data, media_type),
+        {"type": "text", "text": await build_prompt_text(ctx, msg, file, open_items)},
+    ]
+    try:
+        result = await ctx.llm.complete(TASK, FILE_SCHEMA, "text", system=SYSTEM_PROMPT, content=content,
+                                        effort="low")
+    except BudgetExceeded:
+        await reply(ctx, msg, BUDGET)
+        await _caption_fallback(ctx, msg)
+        return
+    except LLMError as exc:
+        log.warning("file analysis failed: %s", type(exc).__name__)
+        await reply(ctx, msg, FAILED)
+        await _caption_fallback(ctx, msg)
+        return
+
+    raws, segments = _segments_for(list(result.get("items") or []), msg)
+    drafts = ctx.parser.to_drafts({"items": raws}, msg, segments)
+    doc_type = _clip(str(result.get("doc_type") or "файл").strip(), 60)
+    for d in drafts:
+        d.item.meta["via"] = "pdf" if media_type == PDF else "image"
+        d.item.meta["doc_type"] = doc_type
+    items = await ctx.actions.propose([d.item for d in drafts]) if drafts else []
+    for item in items:
+        await ctx.cards.show(item, chat_id=msg.chat_id, thread_id=msg.thread_id, reply_to=msg.msg_id)
+
+    summary = _clip(str(result.get("summary") or "").strip(), 300)
+    head = f"📄 {escape(doc_type)}" + (f": {escape(summary)}" if summary else "")
+    target = valid_close_id(result.get("closes_item_id"), open_items)
+    if target is not None:
+        await suggest_close(ctx, msg, target, head)
+    elif not items:
+        await reply(ctx, msg, f"{head}…")
+
+
+async def _caption_fallback(ctx: AppContext, msg: IncomingMessage) -> None:
+    if msg.text.strip():
+        await dispatch_text(ctx, replace(msg, reply_to_msg_id=None))
+
+
+async def suggest_close(ctx: AppContext, msg: IncomingMessage, item: Item, head: str) -> int:
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        _btn(f"Закрыть «{_clip(item.title, 28)}»", f"m:close:{item.id}"),
+        _btn("Нет", f"m:keep:{item.id}"),
+    ]])
+    return await reply(ctx, msg, f"{head}…{escape(item.title)}…", kb=kb)
+
+
+async def close_answer(ctx: AppContext, item_id: int, *, close: bool, chat_id: int, msg_id: int) -> str:
+    item = await ctx.items.get(item_id)
+    if item is None:
+        await ctx.tg.edit(msg_id, "Пункт уже удалён.", chat_id=chat_id)
+        return "Пункт не найден"
+    title = escape(item.title)
+    if not close:
+        await ctx.tg.edit(msg_id, f"Ок, «{title}» остаётся открытым.", chat_id=chat_id)
+        return "Оставил"
+    if not item.is_open:
+        await ctx.tg.edit(msg_id, f"«{title}» уже закрыт.", chat_id=chat_id)
+        return "Уже закрыт"
+    saved = await ctx.actions.done(item_id)
+    if saved.status == ItemStatus.DONE:
+        note = f"✔️ «{title}» закрыт."
+    else:
+        note = f"✔️ «{title}»: следующая стадия — {escape(_stage_label(saved.stage or ''))}."
+    await ctx.tg.edit(msg_id, note, chat_id=chat_id)
+    return "Закрыто"

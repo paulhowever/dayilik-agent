@@ -1478,6 +1478,7 @@ dependencies = [
     { name = "openpyxl" },
     { name = "pandas" },
     { name = "pydantic-settings" },
+    { name = "python-dateutil" },
     { name = "tzdata" },
 ]
 
@@ -1505,6 +1506,7 @@ requires-dist = [
     { name = "openpyxl", specifier = ">=3.1.5" },
     { name = "pandas", specifier = ">=3.0.6" },
     { name = "pydantic-settings", specifier = ">=2.16.0" },
+    { name = "python-dateutil", specifier = ">=2.9" },
     { name = "tzdata", specifier = ">=2026.5" },
 ]
 provides-extras = ["voice"]

@@ -1,0 +1,84 @@
+
+from __future__ import annotations
+
+from dataclasses import replace
+from typing import TYPE_CHECKING
+
+from planner.features.base import Feature
+from planner.features.media import docs, sheets, vision
+from planner.features.media.files import TOO_BIG, FileRef, reply
+from planner.features.media.transcribe import Transcriber
+from planner.features.media.voice import handle_voice
+from planner.services.dispatch import dispatch_text
+from planner.topics import NO_LLM_ROLES
+
+if TYPE_CHECKING:
+    from aiogram import Router
+
+    from planner.context import AppContext
+    from planner.models import IncomingMessage
+
+
+class MediaFeature(Feature):
+    name = "media"
+
+    def __init__(self, transcriber: Transcriber | None = None) -> None:
+        self.transcriber = transcriber
+
+    def router(self) -> Router:
+        from planner.features.media.handlers import build_router
+
+        return build_router(self)
+
+    def help(self) -> list[str]:
+        return [
+            "…",
+            "…",
+        ]
+
+    async def on_startup(self, ctx: AppContext) -> None:
+        await ctx.db.apply_schema(docs.SCHEMA + sheets.SCHEMA)
+
+    async def pre_intake(self, ctx: AppContext, msg: IncomingMessage) -> bool:
+        if msg.topic in NO_LLM_ROLES:
+            await docs.index_text(ctx, msg)
+        return False
+
+    async def handle(self, ctx: AppContext, msg: IncomingMessage, file: FileRef) -> None:
+        """One media message. msg.text is the caption; msg.kind is voice, video_note, photo or doc."""
+        if msg.topic in NO_LLM_ROLES:
+            await docs.index_file(ctx, msg, file)
+            return
+        if file.kind in ("voice", "video_note"):
+            await handle_voice(ctx, msg, file, self.transcriber)
+            return
+        if file.too_big:
+            await reply(ctx, msg, TOO_BIG)
+            return
+        if file.is_xlsx:
+            await sheets.handle_xlsx(ctx, msg, file)
+        elif file.is_pdf or file.is_image:
+            if not await self._taken_by_other_feature(ctx, msg):
+                await vision.handle_file(ctx, msg, file)
+            elif msg.topic in NO_LLM_ROLES:
+                await docs.index_file(ctx, msg, file)
+        elif msg.text.strip():
+            await dispatch_text(ctx, replace(msg, reply_to_msg_id=None))
+
+    async def _taken_by_other_feature(self, ctx: AppContext, msg: IncomingMessage) -> bool:
+        for feature in ctx.features:
+            if feature is not self and await feature.pre_intake(ctx, msg):
+                return True
+        return False
+
+    async def button(self, ctx: AppContext, action: str, target: int, *, chat_id: int, msg_id: int) -> str:
+        if action in ("close", "keep"):
+            return await vision.close_answer(ctx, target, close=action == "close", chat_id=chat_id, msg_id=msg_id)
+        if action in ("xlsx_ok", "xlsx_no"):
+            return await sheets.decide_batch(ctx, target, accept=action == "xlsx_ok")
+        return "Неизвестная кнопка"
+
+
+feature = MediaFeature()
+
+__all__ = ["FileRef", "MediaFeature", "Transcriber", "feature"]

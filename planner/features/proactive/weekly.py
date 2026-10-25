@@ -1,0 +1,232 @@
+
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from html import escape
+from typing import TYPE_CHECKING, Any
+
+from planner.features.proactive import store
+from planner.features.proactive.common import Target, active_between, day_start, deliver, hhmm, one_line, week_range
+from planner.llm.base import LLMError
+from planner.models import STAGE_LABELS, Item, ItemStatus, ItemType
+from planner.text.dates import WEEKDAY_KEYS, WEEKDAY_UPPER, plan_week_monday
+from planner.text.segment import normalize, segment_message
+from planner.topics import NO_LLM_ROLES
+
+if TYPE_CHECKING:
+    from planner.context import AppContext
+
+log = logging.getLogger(__name__)
+
+GYM = "gym"
+STUDY = "itmo"
+LIST_LIMIT = 25
+MAX_COMMENT = 800
+
+WEEKLY_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"text": {"type": "string"}},
+    "required": ["text"],
+    "additionalProperties": False,
+}
+WEEKLY_SYSTEM = (
+    "Ты пишешь короткий комментарий к итогам недели в личном планере. 2–4 предложения по-русски, "
+    "нейтрально, без оценок, похвалы и мотивационных фраз. Опирайся только на данные ниже, числа бери "
+    "только оттуда и не придумывай новых. Можно отметить, что чаще переносилось и что осталось открытым. "
+    "Без markdown, списков и приветствий."
+)
+
+
+# --- week result --------------------------------------------------------------------------------
+
+@dataclass
+class WeekStats:
+    monday: date
+    done: list[Item] = field(default_factory=list)
+    rolled: list[Item] = field(default_factory=list)
+    dropped: list[Item] = field(default_factory=list)
+    open: list[Item] = field(default_factory=list)
+    trainings: int = 0
+    stages: int = 0
+    mood: float | None = None
+
+    @property
+    def empty(self) -> bool:
+        return not (self.done or self.rolled or self.dropped or self.open or self.trainings or self.stages)
+
+
+async def week_stats(ctx: AppContext, today: date) -> WeekStats:
+    """Plan events since Monday (distinct items per kind) and active items still planned this week."""
+    monday = today - timedelta(days=today.weekday())
+    events = await ctx.plan_events.since(day_start(ctx, monday))
+    by_kind: dict[str, dict[int, None]] = {}
+    for e in events:
+        if e["item_id"] is not None:
+            by_kind.setdefault(e["kind"], {})[e["item_id"]] = None
+
+    async def load(kind: str) -> list[Item]:
+        items = [await ctx.items.get(i) for i in by_kind.get(kind, {})]
+        return [i for i in items if i is not None]
+
+    stats = WeekStats(monday, await load("day_closed"), await load("rolled_over"), await load("dropped"))
+    stats.open = [i for _, i in await active_between(ctx, monday, monday + timedelta(days=7), recurring=False)]
+    stats.trainings = sum(1 for e in events if e["kind"] == "training_done")
+    stats.stages = sum(1 for e in events if e["kind"] == "stage_changed")
+    mood = await ctx.db.fetchval(
+        "SELECT AVG(score) FROM day_scores WHERE day >= ? AND day <= ?", (monday.isoformat(), today.isoformat())
+    )
+    stats.mood = round(float(mood), 1) if mood is not None else None
+    return stats
+
+
+def stats_text(stats: WeekStats) -> str:
+    lines = [
+        f"📊 <b>Итог недели, {week_range(stats.monday)}</b>",
+        f"Сделано: {len(stats.done)} · перенесено: {len(stats.rolled)} · снято: {len(stats.dropped)}",
+    ]
+    if stats.trainings:
+        lines.append(f"Тренировок: {stats.trainings}")
+    if stats.stages:
+        lines.append(f"Стадий учёбы пройдено: {stats.stages}")
+    lines.append(f"Не закрыто из плана недели: {len(stats.open)}")
+    if stats.mood is not None:
+        lines.append(f"Средняя оценка дня: {stats.mood}")
+    return "\n".join(lines)
+
+
+def llm_content(stats: WeekStats) -> str:
+    """Counts and item titles for the paid model; docs-topic items never leave the server."""
+    sunday = stats.monday + timedelta(days=6)
+    lines = [
+        f"Неделя: {stats.monday:%d.%m}–{sunday:%d.%m.%Y}",
+        f"Сделано: {len(stats.done)}", f"Перенесено: {len(stats.rolled)}", f"Снято: {len(stats.dropped)}",
+        f"Не закрыто из плана недели: {len(stats.open)}", f"Тренировок: {stats.trainings}",
+        f"Стадий учёбы пройдено: {stats.stages}",
+    ]
+    for title, items in (("Сделано", stats.done), ("Перенесено", stats.rolled), ("Снято", stats.dropped),
+                         ("Не закрыто", stats.open)):
+        names = [f"- {one_line(i.title)}" for i in items if i.topic not in NO_LLM_ROLES][:LIST_LIMIT]
+        if names:
+            lines += ["", f"{title}:", *names]
+    return "\n".join(lines)
+
+
+async def week_comment(ctx: AppContext, stats: WeekStats) -> str | None:
+    """A few sentences from the review model; None on any LLM failure (the numbers go out anyway)."""
+    if stats.empty:
+        return None
+    try:
+        data = await ctx.llm.complete(
+            "weekly_review", WEEKLY_SCHEMA, "text", system=WEEKLY_SYSTEM, content=llm_content(stats), max_tokens=1000,
+        )
+    except LLMError as exc:
+        log.warning("weekly review comment skipped: %s", type(exc).__name__)
+        return None
+    text = data.get("text") if isinstance(data, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        return None
+    text = text.strip()
+    if len(text) > MAX_COMMENT:
+        text = text[:MAX_COMMENT].rsplit(" ", 1)[0] + "…"
+    return text
+
+
+# --- next week's draft ---------------------------------------------------------------------------
+
+@dataclass
+class WeekDraft:
+    monday: date
+    plain: str
+    entries: list[dict[str, Any]]  # segment of the draft -> item ids it stands for
+
+    @property
+    def empty(self) -> bool:
+        return not any(e["items"] for e in self.entries)
+
+
+def _with_time(ctx: AppContext, item: Item) -> str:
+    title = one_line(item.title)
+    t = hhmm(ctx, item)
+    return f"{title} {t}" if t and t not in title else title
+
+
+def item_label(ctx: AppContext, item: Item) -> str:
+    if item.type == ItemType.DEADLINE:
+        t = hhmm(ctx, item)
+        return f"{one_line(item.title)} (дедлайн{f' до {t}' if t else ''})"
+    label = _with_time(ctx, item)
+    if item.stage:
+        label += f" ({STAGE_LABELS.get(item.stage, item.stage)})"  # type: ignore[call-overload]
+    return label
+
+
+def training_label(ctx: AppContext, items: list[Item]) -> str:
+    # brackets would end the header's "(...)" early
+    return ", ".join(re.sub(r"[()]", "", _with_time(ctx, i)).strip() for i in items)
+
+
+async def build_draft(ctx: AppContext, monday: date) -> WeekDraft:
+    trainings: list[list[Item]] = [[] for _ in range(7)]
+    lines: list[list[Item]] = [[] for _ in range(7)]
+    for day, item in await active_between(ctx, monday, monday + timedelta(days=7)):
+        wd = (day - monday).days
+        (trainings if item.topic == GYM else lines)[wd].append(item)
+    lab_day = await ctx.kv.get("lab_day")
+    if isinstance(lab_day, str) and lab_day.strip().lower() in WEEKDAY_KEYS:
+        undated = await ctx.items.query(statuses=[ItemStatus.ACTIVE], types=[ItemType.TASK], topic=STUDY,
+                                        undated=True)
+        lines[WEEKDAY_KEYS.index(lab_day.strip().lower())].extend(undated)
+
+    text: list[str] = []
+    keyed: dict[tuple[int, str], list[list[int]]] = {}
+    for wd in range(7):
+        header = WEEKDAY_UPPER[wd]
+        if trainings[wd]:
+            label = training_label(ctx, trainings[wd])
+            header += f" ({label})"
+            keyed.setdefault((wd, normalize(label)), []).append([i.id for i in trainings[wd] if i.id])
+        text.append(header)
+        for item in lines[wd]:
+            label = item_label(ctx, item)
+            text.append(f"- {label}")
+            keyed.setdefault((wd, normalize(label)), []).append([item.id] if item.id else [])
+    plain = "\n".join(text)
+
+    entries = []
+    for seg in segment_message(plain):
+        bucket = keyed.get((seg.day, normalize(seg.text))) if seg.day is not None else None
+        entries.append({"idx": seg.idx, "hash": seg.hash, "text": seg.text, "day": seg.day,
+                        "items": bucket.pop(0) if bucket else []})
+    return WeekDraft(monday, plain, entries)
+
+
+def summary_text(stats: WeekStats, comment: str | None, draft: WeekDraft) -> str:
+    parts = [stats_text(stats)]
+    if comment:
+        parts.append(escape(comment))
+    if draft.empty:
+        parts.append(f"На {week_range(draft.monday)} пока ничего не запланировано.")
+    else:
+        parts.append(f"…{week_range(draft.monday)}…"
+                     "…")
+    return "\n\n".join(parts)
+
+
+async def run_weekly(ctx: AppContext, target: Target | None = None) -> tuple[int | None, int | None]:
+    today = ctx.clock.today()
+    stats = await week_stats(ctx, today)
+    draft = await build_draft(ctx, plan_week_monday(today))
+    if target is None and stats.empty and draft.empty:
+        return None, None
+    text = summary_text(stats, await week_comment(ctx, stats), draft)
+    first = await deliver(ctx, "weekly", text, target=target)
+    second = None
+    if not draft.empty:
+        sent = await deliver(ctx, "weekly", escape(draft.plain), target=target)
+        if sent is not None:
+            await store.save_draft(ctx.db, sent[0], sent[1], draft.monday, draft.entries)
+            second = sent[1]
+    return (first[1] if first else None), second

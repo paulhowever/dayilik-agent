@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
 from datetime import datetime
 
@@ -19,6 +20,16 @@ class ItemsRepo:
     def __init__(self, db: Database, clock: Clock) -> None:
         self.db = db
         self.clock = clock
+
+    def _load(self, row: object) -> Item:
+        # Stored offsets are fixed (+03:00); a real zone keeps iCloud TZIDs valid ("Europe/Moscow").
+        return Item.from_row(row).in_tz(self.clock.tz)
+
+    async def update_sync_fields(self, item_id: int, calendar_uid: str | None, meta: dict) -> None:
+        await self.db.execute(
+            "UPDATE items SET calendar_uid = ?, meta = ? WHERE id = ?",
+            (calendar_uid, json.dumps(meta, ensure_ascii=False, sort_keys=True), item_id),
+        )
 
     async def insert(self, item: Item) -> Item:
         now = self.clock.now()
@@ -60,18 +71,18 @@ class ItemsRepo:
 
     async def get(self, item_id: int) -> Item | None:
         row = await self.db.fetchone("SELECT * FROM items WHERE id = ?", (item_id,))
-        return Item.from_row(row) if row else None
+        return self._load(row) if row else None
 
     async def by_uid(self, uid: str) -> Item | None:
         row = await self.db.fetchone("SELECT * FROM items WHERE uid = ?", (uid,))
-        return Item.from_row(row) if row else None
+        return self._load(row) if row else None
 
     async def by_source(self, chat_id: int, msg_id: int) -> list[Item]:
         rows = await self.db.fetchall(
             "SELECT * FROM items WHERE source_chat_id = ? AND source_msg_id = ? ORDER BY id",
             (chat_id, msg_id),
         )
-        return [Item.from_row(r) for r in rows]
+        return [self._load(r) for r in rows]
 
     async def by_line(self, chat_id: int, msg_id: int, line_hash: str) -> list[Item]:
         rows = await self.db.fetchall(
@@ -79,7 +90,7 @@ class ItemsRepo:
             " ORDER BY id",
             (chat_id, msg_id, line_hash),
         )
-        return [Item.from_row(r) for r in rows]
+        return [self._load(r) for r in rows]
 
     async def query(
         self,
@@ -119,7 +130,7 @@ class ItemsRepo:
             sql += " WHERE " + " AND ".join(where)
         sql += " ORDER BY start_at IS NULL, start_at, id"
         rows = await self.db.fetchall(sql, params)
-        return [Item.from_row(r) for r in rows]
+        return [self._load(r) for r in rows]
 
     async def open_items(self, topic: str | None = None) -> list[Item]:
         return await self.query(statuses=[ItemStatus.PROPOSED, ItemStatus.ACTIVE], topic=topic)

@@ -1,0 +1,107 @@
+
+from __future__ import annotations
+
+import logging
+import re
+from datetime import date, timedelta
+from html import escape
+from typing import TYPE_CHECKING
+
+from planner.features.proactive import store
+from planner.features.proactive.common import Target, active_between, hhmm, left_text, one_line, planned_day
+from planner.features.proactive.prompts import send_prompt
+from planner.features.proactive.store import Offer, Prompt
+from planner.models import Item, ItemStatus, ItemType
+from planner.text.dates import fmt_day
+
+if TYPE_CHECKING:
+    from planner.context import AppContext
+
+log = logging.getLogger(__name__)
+
+HORIZON_DAYS = 30  # reminder rules may pick any day before the deadline, so look this far ahead
+REPEAT_OFFSETS = (7, 3)  # «пора повторять» for tests (кр) a week and three days before
+_TEST_RE = re.compile(r"…", re.IGNORECASE)
+
+
+def is_test(item: Item) -> bool:
+    return bool(_TEST_RE.search(f"{item.title} {item.subject or ''}"))
+
+
+async def _rule_verdict(ctx: AppContext, item: Item, today: date) -> bool | None:
+    for rule in ctx.reminder_rules:
+        try:
+            verdict = await rule(ctx, item, today)
+        except Exception:
+            log.exception("reminder rule failed for item %s", item.id)
+            continue
+        if verdict is not None:
+            return verdict
+    return None
+
+
+def _offsets(raw: object) -> set[int]:
+    """deadline_offsets as ints; junk typed into /settings is ignored instead of breaking the job."""
+    found: set[int] = set()
+    for value in raw if isinstance(raw, list) else []:
+        try:
+            found.add(int(value))
+        except (TypeError, ValueError):
+            continue
+    return found
+
+
+async def due_deadlines(ctx: AppContext, today: date) -> list[tuple[Item, int]]:
+    """(item, days left) to remind about today. A snooze always wins; then the first rule that answers
+    True/False; otherwise the default rule: days left is one of the deadline_offsets setting.
+    Recurring deadlines count from their next occurrence."""
+    offsets = _offsets(await ctx.kv.get("deadline_offsets"))
+    snoozed = await store.snoozed_on(ctx.db, today)
+    due_on: dict[int, tuple[Item, date]] = {}
+    for day, item in await active_between(ctx, today, today + timedelta(days=HORIZON_DAYS + 1),
+                                          types=(ItemType.DEADLINE,)):
+        if item.id is not None:
+            due_on.setdefault(item.id, (item, day))  # sorted by day: the next occurrence wins
+    for item_id in snoozed - set(due_on):
+        item = await ctx.items.get(item_id)
+        if item is not None and item.status == ItemStatus.ACTIVE and item.type == ItemType.DEADLINE:
+            due_on[item_id] = (item, planned_day(ctx, item) or today)
+
+    due: list[tuple[Item, int]] = []
+    for item_id, (item, day) in due_on.items():
+        left = (day - today).days
+        if item_id in snoozed:
+            remind = True
+        else:
+            verdict = await _rule_verdict(ctx, item, today)
+            remind = verdict if verdict is not None else left in offsets
+        if remind:
+            due.append((item, left))
+    due.sort(key=lambda p: (p[1], hhmm(ctx, p[0]) or "", p[0].id or 0))
+    return due
+
+
+def deadline_line(ctx: AppContext, item: Item, left: int, today: date) -> str:
+    due = today + timedelta(days=left)
+    t = hhmm(ctx, item)
+    line = f"<b>{escape(one_line(item.title))}</b> — {fmt_day(due, today)}{f' до {t}' if t else ''}, {left_text(left)}"
+    if left in REPEAT_OFFSETS and is_test(item):
+        line += " · пора повторять"
+    return line
+
+
+async def build_deadlines(ctx: AppContext, today: date) -> Prompt | None:
+    due = await due_deadlines(ctx, today)
+    if not due:
+        return None
+    offers = [Offer(item.id, "deadline", deadline_line(ctx, item, left, today)) for item, left in due if item.id]
+    return Prompt(kind="deadlines", day=today, header="⏰ <b>Дедлайны</b>", offers=offers)
+
+
+async def run_deadlines(ctx: AppContext, target: Target | None = None) -> int | None:
+    today = ctx.clock.today()
+    await store.purge_snoozes(ctx.db, today)
+    prompt = await build_deadlines(ctx, today)
+    if prompt is None:
+        return None
+    return await send_prompt(ctx, prompt, target)

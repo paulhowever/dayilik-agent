@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
@@ -23,6 +24,15 @@ class SegmentDiff:
     @property
     def is_empty(self) -> bool:
         return not (self.changed or self.added or self.removed or self.closed or self.reopened)
+
+
+_INT_RE = re.compile(r"(?<![\d.:])\d+(?![\d.:])")
+
+
+def _numbers_conflict(a: Segment, b: Segment) -> bool:
+    """'лаба 3' -> 'лаба 4' is another item (old one done, new one added); times and dates may change."""
+    na, nb = set(_INT_RE.findall(a.text)), set(_INT_RE.findall(b.text))
+    return bool(na and nb) and not (na <= nb or nb <= na)
 
 
 def _ratio(a: Segment, b: Segment) -> float:
@@ -58,7 +68,7 @@ def diff_segments(old: list[Segment], new: list[Segment], threshold: float = SIM
     candidates = []
     for o in rest_old:
         for n in rest_new:
-            if o.heading != n.heading:
+            if o.heading != n.heading or _numbers_conflict(o, n):
                 continue
             r = _ratio(o, n)
             if r >= threshold:

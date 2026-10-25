@@ -1,6 +1,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from aiogram import F, Router
 from aiogram.types import CallbackQuery, ForceReply, Message
 
@@ -9,7 +11,12 @@ from planner.context import AppContext
 from planner.services.actions import ItemNotFound
 from planner.services.dispatch import DATE_HINT, TIME_HINT
 
+log = logging.getLogger(__name__)
 router = Router(name="core-cards")
+TOASTS = {
+    "acc": "Принято", "rej": "Отклонено", "done": "Отмечено", "undo": "Откатываю",
+    "post": "Переношу на завтра", "time": "Жду ответ", "date": "Жду ответ",
+}
 
 PROMPTS = {
     "time": "Напиши время ответом: 14:30, 14:30–16:00 или «весь день».",
@@ -18,7 +25,7 @@ PROMPTS = {
 
 
 async def card_action(ctx: AppContext, action: str, item_id: int, *, chat_id: int, thread_id: int | None,
-                      card_msg_id: int) -> str:
+                      card_msg_id: int, extra: str | None = None) -> str:
     """Apply a card button. Returns the toast text. Kept free of aiogram types for tests."""
     if action in PROMPTS:
         prompt_id = await ctx.tg.send(
@@ -36,7 +43,9 @@ async def card_action(ctx: AppContext, action: str, item_id: int, *, chat_id: in
         await ctx.cards.maybe_offer_auto(item, thread_id=thread_id)
         return "Отклонено"
     if action == "done":
-        await ctx.actions.done(item_id)
+        # extra = the stage the card showed ("-" = none): a second tap on a stale card does nothing.
+        expected = None if extra is None else ("" if extra == "-" else extra)
+        await ctx.actions.done(item_id, expected_stage=expected)
         return "Отмечено"
     if action == "undo":
         restored = await ctx.actions.undo(item_id=item_id)
@@ -49,24 +58,30 @@ async def card_action(ctx: AppContext, action: str, item_id: int, *, chat_id: in
 
 @router.callback_query(F.data.startswith("c:"))
 async def on_card_button(query: CallbackQuery, ctx: AppContext) -> None:
-    _, action, raw_id = (query.data or "").split(":", 2)
+    parts = (query.data or "").split(":")
     message = query.message if isinstance(query.message, Message) else None
-    if message is None or not raw_id.isdigit():
+    if message is None or len(parts) < 3 or not parts[2].isdigit():
         await query.answer("Карточка устарела")
         return
+    action = parts[1]
+    # Answer first: calendar I/O may take longer than Telegram waits for a callback answer.
+    await query.answer(TOASTS.get(action, ""))
     try:
-        toast = await card_action(
-            ctx, action, int(raw_id), chat_id=message.chat.id, thread_id=thread_of(message),
-            card_msg_id=message.message_id,
+        await card_action(
+            ctx, action, int(parts[2]), chat_id=message.chat.id, thread_id=thread_of(message),
+            card_msg_id=message.message_id, extra=parts[3] if len(parts) > 3 else None,
         )
     except ItemNotFound:
-        toast = "Пункт не найден"
-    await query.answer(toast)
+        log.info("button for a missing item")
 
 
 @router.callback_query(F.data.startswith("auto:"))
 async def on_auto_offer(query: CallbackQuery, ctx: AppContext) -> None:
-    _, choice, category = (query.data or "").split(":", 2)
+    _, choice, key = (query.data or "").split(":", 2)
+    category = await ctx.cards.category_for_key(key)
+    if category is None:
+        await query.answer("…")
+        return
     await ctx.cards.set_auto(category, choice == "on")
     if isinstance(query.message, Message):
         note = "…" if choice == "on" else "…"

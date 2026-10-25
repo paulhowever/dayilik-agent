@@ -1,0 +1,90 @@
+"""Media message basics: the attached file without aiogram types, format detection, direct replies."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from aiogram.types import InlineKeyboardMarkup, Message
+
+    from planner.context import AppContext
+    from planner.models import IncomingMessage
+
+MB = 1024 * 1024
+TELEGRAM_LIMIT = 20 * MB  # getFile refuses bigger files
+IMAGE_LIMIT = 5 * MB
+
+PDF = "application/pdf"
+XLSX_MIMES = {
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.ms-excel.sheet.macroenabled.12",
+}
+CLAUDE_IMAGES = {"image/jpeg", "image/png", "image/gif", "image/webp"}
+
+TOO_BIG = "Файл больше 20 МБ: Telegram не даёт боту его скачать. Сожми его или пришли текстом."
+
+
+@dataclass(frozen=True)
+class FileRef:
+
+    file_id: str
+    kind: str
+    size: int | None = None
+    mime: str | None = None
+    name: str | None = None
+
+    @property
+    def too_big(self) -> bool:
+        return (self.size or 0) > TELEGRAM_LIMIT
+
+    @property
+    def is_pdf(self) -> bool:
+        return self.mime == PDF or (self.name or "").lower().endswith(".pdf")
+
+    @property
+    def is_image(self) -> bool:
+        return self.kind == "photo" or (self.mime or "").startswith("image/")
+
+    @property
+    def is_xlsx(self) -> bool:
+        return self.mime in XLSX_MIMES or (self.name or "").lower().endswith((".xlsx", ".xlsm"))
+
+
+def file_of(message: Message) -> FileRef | None:
+    if message.voice is not None:
+        v = message.voice
+        return FileRef(v.file_id, "voice", v.file_size, v.mime_type or "audio/ogg")
+    if message.video_note is not None:
+        vn = message.video_note
+        return FileRef(vn.file_id, "video_note", vn.file_size, "video/mp4")
+    if message.photo:
+        # The largest size Claude accepts; Telegram photos are JPEG.
+        sizes = sorted(message.photo, key=lambda p: p.width * p.height)
+        fitting = [p for p in sizes if (p.file_size or 0) <= IMAGE_LIMIT]
+        best = fitting[-1] if fitting else sizes[-1]
+        return FileRef(best.file_id, "photo", best.file_size, "image/jpeg")
+    if message.document is not None:
+        d = message.document
+        return FileRef(d.file_id, "document", d.file_size, d.mime_type, d.file_name)
+    return None
+
+
+def sniff_media_type(data: bytes) -> str | None:
+    """Real type by magic bytes: Telegram mime types of documents are only what the sender's client said."""
+    if data.startswith(b"%PDF"):
+        return PDF
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+async def reply(ctx: AppContext, msg: IncomingMessage, text: str, kb: InlineKeyboardMarkup | None = None) -> int:
+    """Answer the user's own message in its topic (not a proactive message, so no daily limit)."""
+    return await ctx.tg.send(text, thread_id=msg.thread_id, kb=kb, reply_to=msg.msg_id, chat_id=msg.chat_id)

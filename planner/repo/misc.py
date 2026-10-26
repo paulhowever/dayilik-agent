@@ -50,12 +50,17 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "market_shares": [],
     "market_alert_pct": 5,
     "market_alert_crypto_pct": 8,
+    "sport": False,
+    "sport_ucl": False,
+    "sport_teams": [],
+    "sport_days": 14,
+    "sport_time": "06:00",
 }
 
 
 _SCHEDULE_KEYS = {
     "morning_time", "deadlines_time", "evening_time", "weekly_time", "mail_time", "rhythm_question_time",
-    "weekly_rhythm_time", "me_review_time", "training_time", "classes_question_time",
+    "weekly_rhythm_time", "me_review_time", "training_time", "classes_question_time", "sport_time",
 }
 _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _RU_WEEKDAYS = {"пн": "mon", "вт": "tue", "ср": "wed", "чт": "thu", "пт": "fri", "сб": "sat", "вс": "sun"}
@@ -117,7 +122,7 @@ def validate_setting(key: str, value: Any) -> Any:
             raise ValueError("процент от 0,5 до 50")
         return pct
     if key in {"auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask", "week_board",
-               "evening_check"}:
+               "evening_check", "sport", "sport_ucl"}:
         return _flag(value)
     if key in {"itmo_day", "lab_day"}:
         return None if value in (None, "", "null", "none") else _weekday(value)
@@ -138,6 +143,24 @@ def validate_setting(key: str, value: Any) -> Any:
             return date.fromisoformat(str(value)).isoformat()
         except ValueError as exc:
             raise ValueError("дата в формате 2026-12-31") from exc
+    if key == "sport_days":
+        try:
+            days = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("нужно число дней от 1 до 30") from exc
+        if not 1 <= days <= 30:
+            raise ValueError("нужно число дней от 1 до 30")
+        return days
+    if key == "sport_teams":
+        if isinstance(value, list):
+            return value
+        teams = []
+        for part in str(value).split(","):
+            name, _, team_id = part.rpartition(":")
+            if not name.strip() or not team_id.strip().isdigit():
+                raise ValueError("…")
+            teams.append({"name": name.strip(), "id": int(team_id)})
+        return teams
     if key == "inbox_thread_id":
         try:
             return max(0, int(value))

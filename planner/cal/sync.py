@@ -57,9 +57,10 @@ class CalendarSync:
             if wants_event(item):
                 uid = item.calendar_uid or event_uid(item)
                 updated.calendar_uid = uid
-                await self.port.put(uid, build_ics(updated, description=describe(item), now=self.clock.now()))
+                await self.port.put(uid, build_ics(updated, description=describe(item), now=self.clock.now()),
+                                    item.meta.get("calendar"))
             elif item.calendar_uid:
-                await self.port.delete(item.calendar_uid)
+                await self.port.delete(item.calendar_uid, item.meta.get("calendar"))
                 updated.calendar_uid = None
             updated.meta.pop("calendar_pending", None)
         except Exception as exc:

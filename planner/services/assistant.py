@@ -235,19 +235,21 @@ async def answer(ctx: AppContext, question: str, *, chat_id: int, thread_id: int
                  quoted: str | None = None) -> str:
     """Ask the model, remember the turn, return the reply (HTML-escaped)."""
     history = await _history(ctx, chat_id, thread_id)
-    try:
-        data = await ctx.llm.complete(
-            "assistant", ANSWER_SCHEMA, "text",
-            system=await system_prompt(ctx, guest=guest),
-            content=await build_content(ctx, question, history, guest=guest, quoted=quoted),
-            max_tokens=1500,
-        )
-        text = str(data.get("text") or "").strip() if isinstance(data, dict) else ""
-    except BudgetExceeded:
-        return "на сегодня лимит запросов к модели всё, завтра продолжим"
-    except LLMError as exc:
-        log.warning("assistant failed: %s", type(exc).__name__)
-        return "модель сейчас не отвечает, попробуй чуть позже"
+    system = await system_prompt(ctx, guest=guest)
+    content = await build_content(ctx, question, history, guest=guest, quoted=quoted)
+    text = ""
+    for attempt in (1, 2):  # the model now and then answers with broken JSON: one more try costs little
+        try:
+            data = await ctx.llm.complete("assistant", ANSWER_SCHEMA, "text", system=system, content=content,
+                                          max_tokens=1500)
+            text = str(data.get("text") or "").strip() if isinstance(data, dict) else ""
+            break
+        except BudgetExceeded:
+            return "на сегодня лимит запросов к модели всё, завтра продолжим"
+        except LLMError as exc:
+            log.warning("assistant failed (attempt %d): %s: %s", attempt, type(exc).__name__, exc)
+            if attempt == 2:
+                return "модель сейчас не отвечает, попробуй чуть позже"
     if not text:
         return "хм, модель промолчала. переформулируй?"
     if len(text) > MAX_ANSWER:

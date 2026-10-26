@@ -14,6 +14,8 @@ from planner.text.dates import (
     WEEKDAY_SHORT,
     calendar_table,
     has_explicit_date,
+    normalize_times,
+    strip_trailing_time,
     plan_day_date,
     roll_forward_if_past,
 )
@@ -196,7 +198,7 @@ class Parser:
                 marks += " [заголовок]"
             if seg.struck:
                 marks += " [зачёркнуто]"
-            lines.append(f"[{seg.idx}] {seg.text}{marks}")
+            lines.append(f"[{seg.idx}] {normalize_times(seg.text)}{marks}")
         lines += ["", "Разбери сегменты: " + ", ".join(str(s.idx) for s in targets)]
         return "\n".join(lines)
 
@@ -348,6 +350,8 @@ class Parser:
             except (TypeError, ValueError):
                 confidence = 0.5
             item.meta["confidence"] = round(confidence, 2)
+            if start_t is not None and item.start_at is not None:
+                item.title = strip_trailing_time(item.title)
             self.apply_repeat(msg, seg, item, start_t, end_t)
             self._training_defaults(msg, item)
             drafts.append(Draft(seg, item, confidence))

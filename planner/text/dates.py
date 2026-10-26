@@ -190,6 +190,25 @@ _TEXT_WORD_DATE_RE = re.compile(
 )
 
 
+_SPACED_TIME_RE = re.compile(r"(?<=[-–—] )(\d{1,2}) (\d{2})(?![\d:.])|(?<=\bв )(\d{1,2}) (\d{2})(?![\d:.])"
+                             r"|(?<=\bк )(\d{1,2}) (\d{2})(?![\d:.])|(?<=\bдо )(\d{1,2}) (\d{2})(?![\d:.])"
+                             r"|(?<=\bс )(\d{1,2}) (\d{2})(?![\d:.])")
+_TRAILING_TIME_RE = re.compile(r"\s*(?:[-–—]\s*)?(?:(?:в|к|на|до)\s+)?\d{1,2}[: ]\d{2}\s*$")
+
+
+def normalize_times(text: str) -> str:
+    def fix(m: re.Match) -> str:
+        h, mi = next((g for g in zip(m.groups()[::2], m.groups()[1::2]) if g[0]), (None, None))
+        return f"{int(h)}:{mi}" if h and int(h) < 24 and int(mi) < 60 else m.group(0)
+
+    return _SPACED_TIME_RE.sub(fix, text)
+
+
+def strip_trailing_time(title: str) -> str:
+    cleaned = _TRAILING_TIME_RE.sub("", title).strip(" -–—")
+    return cleaned or title
+
+
 def has_explicit_date(text: str) -> bool:
     """'9.11', '21.10.2026', '9 нояб' — but not '15.30', 'лаба 3' or '2 пары'."""
     if _TEXT_WORD_DATE_RE.search(text):

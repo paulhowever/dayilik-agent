@@ -85,5 +85,5 @@ async def resolve_topic(ctx: AppContext, message: Message) -> str | None:
     if created is not None and thread_id is not None:
         await ctx.topics.learn(thread_id, created.name)
     if message.forum_topic_edited is not None and message.forum_topic_edited.name and thread_id is not None:
-        await ctx.topics.upsert(thread_id, message.forum_topic_edited.name)
+        await ctx.topics.rename(thread_id, message.forum_topic_edited.name)
     return await ctx.topics.role_for(thread_id)

@@ -9,7 +9,7 @@ from typing import Any
 
 from planner.clock import Clock
 from planner.db import Database
-from planner.topics import thread_from_key, thread_key, topic_role
+from planner.topics import KNOWN_ROLES, thread_from_key, thread_key, topic_role
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "morning_time": "10:00",
@@ -210,6 +210,16 @@ class TopicsRepo:
             (thread_key(thread_id), name, role),
         )
         return Topic(thread_id, name, role)
+
+    async def rename(self, thread_id: int | None, name: str) -> None:
+        """A topic renamed in Telegram keeps its role unless the new name itself means a known role
+        («бот» → «asks» is still the bot's chat; «заметки» → «итмо» becomes itmo)."""
+        new_role = topic_role(name)
+        current = await self.role_for(thread_id)
+        if current is not None and new_role not in KNOWN_ROLES:
+            await self.db.execute("UPDATE topics SET name = ? WHERE thread_id = ?", (name, thread_key(thread_id)))
+            return
+        await self.upsert(thread_id, name, new_role)
 
     async def learn(self, thread_id: int | None, name: str) -> None:
         """Remember a topic seen in forum service data without overriding a manual /topic binding."""

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -48,6 +49,14 @@ async def _calendar_retry_job(ctx: AppContext) -> None:
     await ctx.calendar.retry_pending()
 
 
+async def _heartbeat_job(ctx: AppContext) -> None:
+    path = Path(ctx.settings.data_dir) / "heartbeat"
+    try:
+        path.write_text(ctx.clock.now().isoformat(), encoding="utf-8")
+    except OSError as exc:
+        log.warning("heartbeat not written: %s", type(exc).__name__)
+
+
 async def _pinned_job(ctx: AppContext) -> None:
     from planner.services.pinned import sync_pinned
 
@@ -58,6 +67,7 @@ CORE_JOBS = [
     JobSpec("core.outbox", _outbox_job, interval_seconds=300),
     JobSpec("core.calendar_retry", _calendar_retry_job, interval_seconds=300),
     JobSpec("core.pinned", _pinned_job, schedule="07:00"),
+    JobSpec("core.heartbeat", _heartbeat_job, interval_seconds=60),
 ]
 
 

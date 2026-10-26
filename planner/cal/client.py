@@ -111,23 +111,24 @@ class CalDAVCalendar:
         self._calendars[name] = self._principal.make_calendar(name=name)
         return self._calendars[name]
 
-    def _put_sync(self, uid: str, ics: str, calendar: str | None = None) -> None:
-        from caldav.lib.error import NotFoundError
+    @staticmethod
+    def _event_at(cal, uid: str, data: str | None = None):  # noqa: ANN001, ANN205 - caldav types are dynamic
+        """The event at its own address <calendar>/<uid>.ics. iCloud answers 412 to a search by UID, so we
+        never search: the address is derived from the UID and PUT / DELETE go straight to it."""
+        from urllib.parse import quote
 
-        cal = self._get_calendar(calendar)
-        try:
-            event = cal.get_event_by_uid(uid)
-        except NotFoundError:
-            cal.add_event(ics)
-            return
-        event.data = ics
-        event.save()
+        import caldav
+
+        return caldav.Event(client=cal.client, url=cal.url.join(quote(uid, safe="@") + ".ics"), parent=cal, data=data)
+
+    def _put_sync(self, uid: str, ics: str, calendar: str | None = None) -> None:
+        self._event_at(self._get_calendar(calendar), uid, ics).save()
 
     def _delete_sync(self, uid: str, calendar: str | None = None) -> None:
         from caldav.lib.error import NotFoundError
 
         try:
-            self._get_calendar(calendar).get_event_by_uid(uid).delete()
+            self._event_at(self._get_calendar(calendar), uid).delete()
         except NotFoundError:
             pass
 

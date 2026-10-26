@@ -5,7 +5,7 @@ import logging
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from planner.features.proactive import store
+from planner.features.proactive import routines, store
 from planner.features.proactive.common import planned_day
 from planner.features.proactive.prompts import refresh_prompt
 from planner.models import STAGE_LABELS, ItemStatus
@@ -63,6 +63,25 @@ async def _apply(ctx: AppContext, action: str, item_id: int, arg: str | None) ->
     raise ValueError(action)
 
 
+async def _routine_day(ctx: AppContext, action: str, item_id: int, chat_id: int, msg_id: int | None) -> str:
+    """One day of a routine: «Сделано» / «Пропустить» never touch the series itself."""
+    try:
+        item = await ctx.actions.get(item_id)
+    except ItemNotFound:
+        return "Пункт не найден"
+    if item.status != ItemStatus.ACTIVE:
+        return "Рутина уже убрана"
+    prompt = await store.load_prompt(ctx.db, chat_id, msg_id) if msg_id is not None else None
+    day = prompt.day if prompt else ctx.clock.today()
+    done = action == "rdone"
+    await routines.mark(ctx.db, item_id, day, "done" if done else "skipped", ctx.clock.now())
+    await store.answer(ctx.db, chat_id, msg_id, item_id, "done" if done else "skipped",
+                       "✔️ сделано" if done else "⏭ пропущено")
+    if msg_id is not None:
+        await refresh_prompt(ctx, chat_id, msg_id)
+    return "Отмечено" if done else "Пропустил"
+
+
 async def press(ctx: AppContext, data: str, *, chat_id: int, msg_id: int | None) -> str:
     """Handle one p:* button press. Returns the toast text."""
     parts = data.split(":")
@@ -71,13 +90,15 @@ async def press(ctx: AppContext, data: str, *, chat_id: int, msg_id: int | None)
     action, raw = parts[1], parts[2]
     if action == "mood":
         return await _mood(ctx, raw, chat_id, msg_id)
-    if action not in ("done", "tmr", "drop", "snz") or not raw.isdigit():
+    if action not in ("done", "tmr", "drop", "snz", "rdone", "rskip") or not raw.isdigit():
         return STALE
     item_id = int(raw)
     if msg_id is not None:
         offer = await store.find_offer(ctx.db, chat_id, msg_id, item_id)
         if offer is not None and offer.answer:
             return "Уже отмечено"
+    if action in ("rdone", "rskip"):
+        return await _routine_day(ctx, action, item_id, chat_id, msg_id)
     try:
         answer, note, toast = await _apply(ctx, action, item_id, parts[3] if len(parts) > 3 else None)
     except ItemNotFound:

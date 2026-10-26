@@ -27,7 +27,9 @@ def _btn(text: str, data: str) -> InlineKeyboardButton:
 
 def offer_buttons(offer: Offer, prefix: str = "") -> list[InlineKeyboardButton]:
     iid = offer.item_id
-    if offer.kind == "check":  # the owner's plan is the truth: only mark done, never move or drop
+    if offer.kind == "routine":  # one day of a series: done or skipped, the series stays
+        spec = [("Сделано", f"p:rdone:{iid}"), ("Пропустить", f"p:rskip:{iid}")]
+    elif offer.kind == "check":  # the owner's plan is the truth: only mark done, never move or drop
         spec = [("Сделано", f"p:done:{iid}")]
     elif offer.kind == "deadline":
         spec = [("Сделано", f"p:done:{iid}"), ("Завтра", f"p:snz:{iid}:1"), ("+3 дн", f"p:snz:{iid}:3")]

@@ -35,7 +35,7 @@ EMPTY = "На сегодня в плане пусто."
 
 def _item_line(ctx: AppContext, item: Item) -> str:
     t = hhmm(ctx, item)
-    return f"• {t + ' ' if t else ''}{escape(one_line(item.title))}"
+    return f"• {t + ' ' if t else ''}{'🔁 ' if item.meta.get('routine') else ''}{escape(one_line(item.title))}"
 
 
 def _event_line(ev: CalEvent, day: date) -> str:

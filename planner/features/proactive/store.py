@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS proactive_drafts (
 @dataclass
 class Offer:
     item_id: int
-    kind: str
+    kind: str  # evening | check | routine | stuck | deadline
     line: str  # HTML, without the number
     answer: str | None = None
     note: str | None = None

@@ -18,6 +18,7 @@ from planner.text.dates import (
     roll_forward_if_past,
 )
 from planner.text.glossary import glossary_prompt
+from planner.text.repeat import parse_repeat, strip_repeat
 from planner.text.segment import Segment
 from planner.topics import KNOWN_ROLES, NO_LLM_ROLES, NOTE_ROLES
 
@@ -255,6 +256,24 @@ class Parser:
             drafts.append(Draft(seg, item, 1.0))
         return drafts
 
+    def apply_repeat(self, msg: IncomingMessage, seg: Segment, item: Item, start_t: time | None = None,
+                     end_t: time | None = None) -> None:
+        """«каждую сб ...»: the item becomes a series starting at its first occurrence (meta.rrule)."""
+        rep = parse_repeat(seg.text)
+        if rep is None or seg.day is not None:  # a day header of the weekly plan is not a routine
+            return
+        msg_day = self.clock.local(msg.when).date()
+        base = item.start_at.astimezone(self.clock.tz).date() if item.start_at else msg_day
+        first = rep.first_on_or_after(max(base, msg_day))
+        item.start_at = datetime.combine(first, start_t or time(), tzinfo=self.clock.tz)
+        item.all_day = start_t is None
+        item.end_at = datetime.combine(first, end_t, tzinfo=self.clock.tz) if start_t and end_t and end_t > start_t \
+            else None
+        if item.type == ItemType.NOTE:
+            item.type = ItemType.TASK
+        item.meta.update(rrule=rep.rrule(first), routine=True)
+        item.title = strip_repeat(item.title)[:200]
+
     def fallback_drafts(self, msg: IncomingMessage, targets: list[Segment]) -> list[Draft]:
         """Without the LLM every segment becomes a plain task card the user can date with buttons."""
         drafts = []
@@ -267,6 +286,7 @@ class Parser:
                 item.start_at = datetime.combine(plan, time(), tzinfo=self.clock.tz)
                 item.all_day = True
             item.meta["confidence"] = 0.0
+            self.apply_repeat(msg, seg, item)
             self._training_defaults(msg, item)
             drafts.append(Draft(seg, item, 0.0))
         return drafts
@@ -328,6 +348,7 @@ class Parser:
             except (TypeError, ValueError):
                 confidence = 0.5
             item.meta["confidence"] = round(confidence, 2)
+            self.apply_repeat(msg, seg, item, start_t, end_t)
             self._training_defaults(msg, item)
             drafts.append(Draft(seg, item, confidence))
         return drafts

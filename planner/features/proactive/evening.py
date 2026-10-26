@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from html import escape
 from typing import TYPE_CHECKING
 
-from planner.features.proactive import store
+from planner.features.proactive import routines, store
 from planner.features.proactive.common import Target, active_between, deliver, hhmm, one_line, planned_day
 from planner.features.proactive.prompts import send_prompt
 from planner.features.proactive.store import Offer, Prompt
@@ -100,8 +100,6 @@ async def build_check(ctx: AppContext, day: date) -> Prompt | None:
     todo = [i for i in today if i.type != ItemType.EVENT and not i.meta.get("rrule") and i.id]
     missing = await forgotten(ctx, day + timedelta(days=1))
     mood = 0 if await ctx.kv.get("ask_mood") else None
-    if not todo and not events and not missing and mood is None:
-        return None
     header = f"🌙 <b>Вечер, {fmt_day(day)}</b>"
     if events:
         header += "\nБыло: " + " · ".join(_event_brief(ctx, i) for i in events)
@@ -112,6 +110,12 @@ async def build_check(ctx: AppContext, day: date) -> Prompt | None:
         footer = "\n<b>Не забыли?</b> Завтра, а в твоём плане нет:\n" + "\n".join(
             f"• {_event_brief(ctx, i)}" for i in missing)
     offers = [Offer(i.id, "check", evening_line(ctx, i)) for i in todo if i.id]
+    routine_todo = await routines.due_unmarked(ctx, day)
+    offers += [Offer(i.id, "routine", "🔁 " + evening_line(ctx, i)) for i in routine_todo if i.id]
+    if routine_todo and not todo:
+        header += "\n\nРутины на сегодня — отметь, что сделано:"
+    if not offers and not events and not missing and mood is None:
+        return None
     return Prompt(kind="evening", day=day, header=header, offers=offers, footer=footer, mood=mood)
 
 

@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 from aiogram import Router
 
 from planner.features.base import Feature, JobSpec
-from planner.features.proactive import store
+from planner.features.proactive import routines, store
 from planner.features.proactive.deadlines import run_deadlines
 from planner.features.proactive.draft_reply import handle_draft_reply
 from planner.features.proactive.evening import run_evening
@@ -55,10 +55,11 @@ class ProactiveFeature(Feature):
             "/today — план на сегодня",
             "/review — вечерний разбор сейчас",
             "…",
+            "…",
         ]
 
     async def on_startup(self, ctx: AppContext) -> None:
-        await ctx.db.apply_schema(store.SCHEMA)
+        await ctx.db.apply_schema(store.SCHEMA + routines.SCHEMA)
 
     async def pre_intake(self, ctx: AppContext, msg: IncomingMessage) -> bool:
         if msg.reply_to_msg_id is None or msg.edited_date is not None:

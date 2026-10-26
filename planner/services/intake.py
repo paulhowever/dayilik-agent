@@ -241,6 +241,11 @@ class Intake:
                     source_line_hash=new.hash, **dates,
                 )
                 updated.meta["confidence"] = d.meta.get("confidence")
+                if d.meta.get("rrule"):
+                    updated.meta.update(rrule=d.meta["rrule"], routine=True)
+                elif updated.meta.get("routine"):  # the «каждую ...» was edited out: back to a one-off
+                    updated.meta.pop("rrule", None)
+                    updated.meta.pop("routine", None)
                 await g.save(item, updated, "edit")
             else:
                 created.append(await g.save(None, self._initial(draft.item, silent), "create"))

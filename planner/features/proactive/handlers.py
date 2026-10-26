@@ -4,10 +4,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from aiogram import F, Router
-from aiogram.filters import Command
+from aiogram.filters import Command, CommandObject
 from aiogram.types import CallbackQuery, Message
 
 from planner.bot.convert import thread_of
+from planner.features.proactive import routines
 from planner.features.proactive.buttons import press
 from planner.features.proactive.common import Target
 from planner.features.proactive.evening import run_evening
@@ -40,6 +41,14 @@ def build_router() -> Router:
     @router.message(Command("review"))
     async def review(message: Message, ctx: AppContext) -> None:
         await run_evening(ctx, target_of(message))
+
+    @router.message(Command("routines"))
+    async def routines_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
+        args = (command.args or "").split()
+        if len(args) == 2 and args[0] == "rm" and args[1].isdigit():
+            await message.reply(await routines.remove(ctx, int(args[1])))
+            return
+        await message.reply(await routines.listing(ctx))
 
     @router.message(Command("week"))
     async def week(message: Message, ctx: AppContext) -> None:

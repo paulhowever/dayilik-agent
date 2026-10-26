@@ -8,7 +8,7 @@ from datetime import date, timedelta
 from html import escape
 from typing import TYPE_CHECKING, Any
 
-from planner.features.proactive import store
+from planner.features.proactive import routines, store
 from planner.features.proactive.common import Target, active_between, day_start, deliver, hhmm, one_line, week_range
 from planner.llm.base import LLMError
 from planner.models import STAGE_LABELS, Item, ItemStatus, ItemType
@@ -51,6 +51,8 @@ class WeekStats:
     dropped: list[Item] = field(default_factory=list)
     open: list[Item] = field(default_factory=list)
     trainings: int = 0
+    routines_done: int = 0
+    routines_planned: int = 0
     classes: int = 0
     stages: int = 0
     mood: float | None = None
@@ -86,6 +88,7 @@ async def week_stats(ctx: AppContext, today: date) -> WeekStats:
         stats.classes = sum(1 for i in happened if i.meta.get("schedule_key"))
         stats.open = [i for i in stats.open if i.type != ItemType.EVENT]
     stats.stages = sum(1 for e in events if e["kind"] == "stage_changed")
+    stats.routines_done, stats.routines_planned = await routines.week_counts(ctx, monday, today)
     mood = await ctx.db.fetchval(
         "SELECT AVG(score) FROM day_scores WHERE day >= ? AND day <= ?", (monday.isoformat(), today.isoformat())
     )
@@ -102,6 +105,8 @@ def stats_text(stats: WeekStats) -> str:
         lines.append(f"Тренировок: {stats.trainings}")
     if stats.classes:
         lines.append(f"Пар: {stats.classes}")
+    if stats.routines_planned:
+        lines.append(f"Рутины: {stats.routines_done} из {stats.routines_planned}")
     if stats.stages:
         lines.append(f"Стадий учёбы пройдено: {stats.stages}")
     lines.append(f"Не закрыто из плана недели: {len(stats.open)}")
@@ -117,6 +122,7 @@ def llm_content(stats: WeekStats) -> str:
         f"Неделя: {stats.monday:%d.%m}–{sunday:%d.%m.%Y}",
         f"Сделано: {len(stats.done)}", f"Перенесено: {len(stats.rolled)}", f"Снято: {len(stats.dropped)}",
         f"Не закрыто из плана недели: {len(stats.open)}", f"Тренировок: {stats.trainings}", f"Пар: {stats.classes}",
+        f"Рутин выполнено: {stats.routines_done} из {stats.routines_planned}",
         f"Стадий учёбы пройдено: {stats.stages}",
     ]
     for title, items in (("Сделано", stats.done), ("Перенесено", stats.rolled), ("Снято", stats.dropped),

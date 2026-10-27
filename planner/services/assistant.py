@@ -34,12 +34,21 @@ NOTES_LIMIT = 20
 NOTES_DAYS = 90
 NOTE_CHARS = 500
 MAX_ANSWER = 3800  # Telegram allows 4096
+MARKETS_RE = re.compile(r"…"
+                        r"…", re.I)
+SPORT_RE = re.compile(r"футбол|матч|лч|лиг|игра[еюё]т|сыгра", re.I)
 
 ROLE = """Ты — ассистент внутри личного Telegram-бота-планера владельца. Бот сам ведёт его план: читает \
 закреплённое сообщение с планом недели и задачи по учёбе, присылает утренний план, вечернюю сводку, итог \
 недели и котировки. Ты отвечаешь на сообщения владельца в отдельном топике «бот».
 
 Как отвечать:
+- отвечай ровно на то, что спросили или сказали, и больше ни на что: обычно 1–3 предложения, план или \
+список — только если о нём просят; тон и обращение — как в профиле владельца (если профиля нет — \
+неформально на «ты»); без канцелярита, мотивационных фраз и пересказа его же слов;
+- не добавляй то, о чём не спрашивали: котировки, футбол, портфель, работу, зал, другие дела — только по \
+прямому вопросу; не предлагай свои услуги («если нужно — соберу…») и не задавай встречных вопросов, \
+кроме одного, без которого ответить нельзя;
 …
 …
 - про его дела, сроки и загрузку — только по данным ниже, ничего не придумывай; если данных нет, так и скажи;
@@ -132,13 +141,14 @@ async def facts(ctx: AppContext) -> str:
     return "\n".join(lines)
 
 
-async def plan_text(ctx: AppContext) -> str:
+async def plan_text(ctx: AppContext, *, sport: bool = True) -> str:
     from planner.features.proactive.common import active_between
     from planner.services.dedupe import unique
 
     today = ctx.clock.today()
     dated = [(d, i) for d, i in await active_between(ctx, today - timedelta(days=7), today + timedelta(days=PLAN_DAYS))
-             if i.topic not in NO_LLM_ROLES and (d >= today or i.type == ItemType.DEADLINE)]
+             if i.topic not in NO_LLM_ROLES and (d >= today or i.type == ItemType.DEADLINE)
+             and (sport or i.topic != "sport")]
     items = unique(ctx, [i for _, i in dated])
     undated = [i for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE], undated=True)
                if i.topic not in NO_LLM_ROLES and i.type != ItemType.NOTE]
@@ -218,8 +228,10 @@ async def build_content(ctx: AppContext, question: str, history: list[tuple[str,
     lines = [f"Сегодня {WEEKDAY_UPPER[now.weekday()].lower()}, {now:%d.%m.%Y}, сейчас {now:%H:%M} "
              "по Москве. Дни недели бери только отсюда и из дат в плане, сам не вычисляй."]
     if not guest:
-        lines += ["", await plan_text(ctx)]
-        for extra in (await notes_text(ctx), await markets_text(ctx)):
+        talk = " ".join([question, quoted or "", *(text for role, text in history if role == "user")])
+        lines += ["", await plan_text(ctx, sport=bool(SPORT_RE.search(talk)))]
+        quotes = await markets_text(ctx) if MARKETS_RE.search(talk) else None
+        for extra in (await notes_text(ctx), quotes):
             if extra:
                 lines += ["", extra]
     if history:
@@ -241,7 +253,7 @@ async def answer(ctx: AppContext, question: str, *, chat_id: int, thread_id: int
     for attempt in (1, 2):  # the model now and then answers with broken JSON: one more try costs little
         try:
             data = await ctx.llm.complete("assistant", ANSWER_SCHEMA, "text", system=system, content=content,
-                                          max_tokens=1500)
+                                          max_tokens=800)
             text = str(data.get("text") or "").strip() if isinstance(data, dict) else ""
             break
         except BudgetExceeded:

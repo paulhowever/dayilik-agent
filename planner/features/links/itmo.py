@@ -7,7 +7,7 @@ from html import escape
 from typing import TYPE_CHECKING
 
 from planner.features.links.common import item_title_html, stage_label
-from planner.models import Item, ItemStatus
+from planner.models import Item, ItemStatus, ItemType
 from planner.text.dates import fmt_day, weekday_index
 
 if TYPE_CHECKING:
@@ -15,6 +15,8 @@ if TYPE_CHECKING:
 
 ROLE = "itmo"
 NO_SUBJECT = "без предмета"
+EMPTY_SUBJECTS = ("", "null", "none")  # the model now and then returns null as a string
+SHOWN_AHEAD = 3
 DEFAULT_ITMO_DAY = 0  # Monday
 
 
@@ -43,7 +45,8 @@ def _line(item: Item, today: date, tz) -> str:  # noqa: ANN001 - ZoneInfo
 def group_lines(items: list[Item], today: date, tz) -> list[str]:  # noqa: ANN001 - ZoneInfo
     groups: dict[str, list[Item]] = {}
     for item in items:
-        groups.setdefault((item.subject or "").strip() or NO_SUBJECT, []).append(item)
+        subject = (item.subject or "").strip()
+        groups.setdefault(NO_SUBJECT if subject.lower() in EMPTY_SUBJECTS else subject, []).append(item)
     lines: list[str] = []
     for subject in sorted(groups, key=lambda s: (s == NO_SUBJECT, s.lower())):
         lines.append(f"<b>{escape(subject)}</b>")
@@ -62,13 +65,23 @@ async def overview(ctx: AppContext) -> str:
     return "\n".join(lines)
 
 
+def _shown_above(item: Item, day: date, tz) -> bool:  # noqa: ANN001 - ZoneInfo
+    if item.start_at is None:
+        return False
+    left = (item.start_at.astimezone(tz).date() - day).days
+    return left == 0 or (item.type == ItemType.DEADLINE and 0 <= left <= SHOWN_AHEAD)
+
+
 async def morning_section(ctx: AppContext, day: date) -> str | None:
     if day.weekday() != await itmo_weekday(ctx):
         return None
-    items = await open_study_items(ctx)
+    tz = ctx.clock.tz
+    items = [i for i in await open_study_items(ctx)
+             if i.type in (ItemType.TASK, ItemType.DEADLINE) and not _shown_above(i, day, tz)]
     if not items:
-        return "…"
-    return "\n".join(["…"] + group_lines(items, day, ctx.clock.tz))
+        return None
+    items.sort(key=lambda i: (i.start_at is None, i.start_at or 0, i.id or 0))
+    return "🎓 <b>Лабы:</b> " + " · ".join(item_title_html(i, limit=40) for i in items)
 
 
 def last_itmo_day_before(due: date, itmo_wd: int) -> date:

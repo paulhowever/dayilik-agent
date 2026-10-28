@@ -341,8 +341,8 @@ class Parser:
             guess = str(raw.get("topic_guess") or "").strip().lower()
             if guess in KNOWN_ROLES and guess != "general" and msg.topic in (None, "general", "summary"):
                 item.topic = guess
-            subject = raw.get("subject")
-            item.subject = str(subject)[:100] if subject else None
+            subject = str(raw.get("subject") or "").strip()
+            item.subject = subject[:100] if subject.lower() not in ("", "null", "none") else None
             stage = raw.get("stage")
             item.stage = stage if stage in {s.value for s in Stage} else None
             try:

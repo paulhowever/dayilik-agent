@@ -104,14 +104,15 @@ async def overview(ctx: AppContext) -> tuple[str, InlineKeyboardMarkup]:
 
 
 async def morning_section(ctx: AppContext, day: date) -> str | None:
+    """On gym days (or days with a planned training): the countdown to the goal date (the week's count is in /gym).
+
+    The proactive morning plan already lists today's training items, so they are not repeated here.
+    """
     todays = await trainings_between(ctx, day, day + timedelta(days=1))
     gym_days = {str(d).lower() for d in (await ctx.kv.get("gym_days") or [])}
     if not todays and WEEKDAY_KEYS[day.weekday()] not in gym_days:
         return None
     lines = [f"💪 {countdown_text(await goal_date(ctx), day)}"]
-    done, planned = await week_stats(ctx, day)
-    if planned:
-        lines.append(f"Неделя: {done} из {planned} тренировок")
     if not todays:
         lines.append("Сегодня день тренировки, время не задано.")
     return "\n".join(lines)

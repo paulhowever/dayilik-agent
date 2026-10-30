@@ -31,6 +31,7 @@ CORE_HELP = [
     "/glossary — ответом на сообщение: взять словарь сокращений из него; без ответа — показать",
     "/settings [ключ значение] — настройки (время рассылок, лимиты, тихие часы)",
     "…",
+    "…",
     "/mute <топик> [часы] и /unmute <топик> — тишина для проактивных сообщений",
 ]
 
@@ -209,3 +210,32 @@ async def sounds_cmd(message: Message, command: CommandObject, ctx: AppContext) 
     lines = [f"…{len(names)})</b>"] + [f"• {escape(n)}" for n in names[:30]]
     lines.append("…")
     await message.reply("\n".join(lines))
+
+
+@router.message(Command("watch"))
+async def watch_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
+    from planner.services.sheetwatch import sheet_id
+
+    urls = list(await ctx.kv.get("watch_sheets") or [])
+    args = (command.args or "").split()
+    if len(args) >= 2 and args[0] == "add":
+        if sheet_id(args[1]) is None:
+            await message.reply("…")
+            return
+        if args[1] not in urls:
+            urls.append(args[1])
+            await ctx.kv.set("watch_sheets", urls)
+        await message.reply("…"
+                            "…")
+        return
+    if len(args) == 2 and args[0] == "rm" and args[1].isdigit() and 1 <= int(args[1]) <= len(urls):
+        urls.pop(int(args[1]) - 1)
+        await ctx.kv.set("watch_sheets", urls)
+        await message.reply("…")
+        return
+    if not urls:
+        await message.reply("…")
+        return
+    lines = ["…"]
+    lines += [f"{n}. {escape(u)}" for n, u in enumerate(urls, 1)]
+    await message.reply("\n".join(lines), disable_web_page_preview=True)

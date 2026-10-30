@@ -220,3 +220,12 @@ CREATE TABLE IF NOT EXISTS praise_sounds (
     title TEXT NOT NULL,
     added_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS sheet_watch (
+    sheet_id TEXT NOT NULL,
+    gid TEXT NOT NULL,
+    name TEXT NOT NULL,
+    slots TEXT NOT NULL,
+    seen_at TEXT NOT NULL,
+    PRIMARY KEY (sheet_id, gid)
+);

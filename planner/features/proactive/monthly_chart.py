@@ -38,6 +38,7 @@ class ChartData:
     mood: list[int | None] = field(default_factory=list)  # per day, None = not answered
     series_name: str = ""
     series: list[float] = field(default_factory=list)
+    week_labels: list[str] = field(default_factory=list)  # «05.10» per bar
 
 
 def render(d: ChartData, dpi: int = 100) -> bytes:
@@ -87,7 +88,7 @@ def render(d: ChartData, dpi: int = 100) -> bytes:
     a.bar(xs, d.trainings, width=.6, color=BAR)
     if d.training_target:
         a.axhline(d.training_target, color=MUTED, ls=(0, (4, 4)), lw=2)
-    a.set_xticks(xs, [f"{i + 1} нед" for i in xs])
+    a.set_xticks(xs, d.week_labels if len(d.week_labels) == len(xs) else [f"{i + 1} нед" for i in xs])
     a.set_ylim(0, max([*d.trainings, d.training_target or 0, 1]) + .8)
     for x, v in zip(xs, d.trainings):
         a.text(x, v + .1, str(v), ha="center", color=INK, fontsize=14, family=FONT)

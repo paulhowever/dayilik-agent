@@ -33,6 +33,7 @@ MONTHS_TO = ("…", "…", "…", "…", "май", "…", "…", "…", "…", "
              "…")
 TOPIC_NAMES = {"itmo": "ИТМО", "summary": "план", "work": "работа"}
 NOT_PLAN = ("gym", "sport")
+PLAN_TOPICS = ("summary", "itmo", "work", "general", None)  # notes (me/it) and docs never count or show
 CAPTION_LIMIT = 1024
 
 
@@ -45,6 +46,8 @@ class Month:
     closed_by_topic: dict[str, int] = field(default_factory=dict)
     carried: int = 0
     trainings: list[int] = field(default_factory=list)
+    week_labels: list[str] = field(default_factory=list)
+    tracked_from: date | None = None  # the bot started counting mid-month
     mood: list[int | None] = field(default_factory=list)
     series_name: str = ""
     series: list[float] = field(default_factory=list)
@@ -80,7 +83,7 @@ def month_of(day: date, *, previous: bool) -> date:
 
 
 def _counted(item: Item | None) -> bool:
-    return item is not None and item.topic not in NOT_PLAN and not item.meta.get("rrule")
+    return item is not None and item.topic in PLAN_TOPICS and not item.meta.get("rrule")
 
 
 async def _closed_by_day(ctx: AppContext, first: date, end: date) -> tuple[dict[int, int], dict[str, int]]:
@@ -103,8 +106,9 @@ async def _closed_by_day(ctx: AppContext, first: date, end: date) -> tuple[dict[
     return by_day, by_topic
 
 
-async def _trainings(ctx: AppContext, first: date, end: date, today: date) -> list[int]:
+async def _trainings(ctx: AppContext, first: date, end: date, today: date) -> tuple[list[int], list[str]]:
     weeks: list[int] = []
+    labels: list[str] = []
     monday = first - timedelta(days=first.weekday())
     while monday < end:
         lo, hi = max(monday, first), min(monday + timedelta(days=7), end, today + timedelta(days=1))
@@ -120,8 +124,9 @@ async def _trainings(ctx: AppContext, first: date, end: date, today: date) -> li
                 (day_start(ctx, lo).isoformat(), day_start(ctx, hi).isoformat()))
             count = max(count, int(marked or 0))
         weeks.append(count)
+        labels.append(f"{max(monday, first):%d.%m}")
         monday += timedelta(days=7)
-    return weeks
+    return weeks, labels
 
 
 async def _series(ctx: AppContext, first: date, end: date) -> tuple[str, list[float]]:
@@ -159,19 +164,27 @@ async def gather(ctx: AppContext, first: date) -> Month:
     done = [by_day.get(d, 0) for d in range(1, days + 1)]
     still_open = [(d, i) for d, i in await active_between(ctx, first, min(end, today), recurring=False,
                                                           types=(ItemType.TASK, ItemType.DEADLINE))
-                  if i.topic not in NOT_PLAN]
+                  if i.topic in PLAN_TOPICS]
     open_by_day: dict[int, int] = {}
     for d, _ in still_open:
         open_by_day[d.day] = open_by_day.get(d.day, 0) + 1
     total = [done[d - 1] + open_by_day.get(d, 0) for d in range(1, days + 1)]
     month = Month(first, days, done, total, by_topic, carried=len(still_open))
-    month.trainings = await _trainings(ctx, first, end, today)
+    month.trainings, month.week_labels = await _trainings(ctx, first, end, today)
+    started = await ctx.db.fetchval("SELECT MIN(ts) FROM plan_events")
+    if started:
+        began = ctx.clock.local(datetime.fromisoformat(started)).date()
+        if first < began < end:  # weeks before the bot counted anything are not «zero trainings»
+            month.tracked_from = began
+            keep = [i for i, label in enumerate(month.week_labels)
+                    if first + timedelta(days=7 * i - first.weekday() + 6) >= began]
+            month.trainings = [month.trainings[i] for i in keep]
+            month.week_labels = [month.week_labels[i] for i in keep]
     scores = {r["day"]: int(r["score"]) for r in await ctx.db.fetchall(
         "SELECT day, score FROM day_scores WHERE day >= ? AND day < ?", (first.isoformat(), end.isoformat()))}
     month.mood = [scores.get((first + timedelta(days=i)).isoformat()) for i in range(days)]
     month.series_name, month.series = await _series(ctx, first, end)
     prev_first = month_of(first, previous=True)
-    started = await ctx.db.fetchval("SELECT MIN(ts) FROM plan_events")
     if started and started < day_start(ctx, prev_first + timedelta(days=20)).isoformat():
         prev_by_day, _ = await _closed_by_day(ctx, prev_first, first)
         month.prev_done = sum(prev_by_day.values())
@@ -207,7 +220,8 @@ def caption(m: Month) -> str:
         head += f" из {m.planned} ({pct}%)"
     if m.best_day:
         head += f". Лучший день — <b>{m.best_day:02d}.{m.first.month:02d}</b>: {m.done[m.best_day - 1]} закрыто"
-    lines = [f"🗓 <b>{MONTHS[idx]} в цифрах</b>", head + "."]
+    since = f" <i>(бот считает с {m.tracked_from:%d.%m})</i>" if m.tracked_from else ""
+    lines = [f"🗓 <b>{MONTHS[idx]} в цифрах</b>{since}", head + "."]
     if sum(m.trainings):
         lines.append(f"Тренировок: <b>{sum(m.trainings)}</b> 💪")
     lines.append(f"<b>Главное:</b> {escape(highlight(m))} ✨")
@@ -244,7 +258,7 @@ async def build_monthly(ctx: AppContext, first: date) -> tuple[bytes, str] | Non
     tiles.append((str(sum(m.trainings)), "тренировок"))
     data = ChartData(first.year, first.month, f"{MONTHS[first.month - 1]} {first.year}", tiles, m.done, m.total,
                      m.best_day, m.trainings, len(await ctx.kv.get("gym_days") or []) or None, m.mood,
-                     m.series_name, m.series)
+                     m.series_name, m.series, m.week_labels)
     picture = await asyncio.to_thread(render, data)
     return picture, caption(m)
 

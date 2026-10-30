@@ -214,7 +214,7 @@ async def sounds_cmd(message: Message, command: CommandObject, ctx: AppContext) 
 
 @router.message(Command("watch"))
 async def watch_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
-    from planner.services.sheetwatch import sheet_id
+    from planner.services.sheetwatch import availability, favorites_of, sheet_id
 
     urls = list(await ctx.kv.get("watch_sheets") or [])
     args = (command.args or "").split()
@@ -233,9 +233,21 @@ async def watch_cmd(message: Message, command: CommandObject, ctx: AppContext) -
         await ctx.kv.set("watch_sheets", urls)
         await message.reply("…")
         return
+    if args and args[0] == "fav":
+        favs = await favorites_of(ctx)
+        for name in args[1:]:
+            match = next((f for f in favs if f.lower() == name.lower()), None)
+            favs.remove(match) if match else favs.append(name)
+        await ctx.kv.set("watch_teachers", favs)
+        await message.reply("…" + (", ".join(escape(f) for f in favs) or "…")
+                            + "…")
+        return
     if not urls:
         await message.reply("…")
         return
     lines = ["…"]
-    lines += [f"{n}. {escape(u)}" for n, u in enumerate(urls, 1)]
+    for n, url in enumerate(urls, 1):
+        lines.append(f"{n}. {escape(url)}")
+        lines += [f"   {line}" for line in await availability(ctx, url)]
+    lines.append("…")
     await message.reply("\n".join(lines), disable_web_page_preview=True)

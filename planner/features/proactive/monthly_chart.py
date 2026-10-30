@@ -90,6 +90,7 @@ def render(d: ChartData, dpi: int = 100) -> bytes:
         a.axhline(d.training_target, color=MUTED, ls=(0, (4, 4)), lw=2)
     a.set_xticks(xs, d.week_labels if len(d.week_labels) == len(xs) else [f"{i + 1} нед" for i in xs])
     a.set_ylim(0, max([*d.trainings, d.training_target or 0, 1]) + .8)
+    a.set_xlim(-.6, max(len(xs), 5) - .4)  # a short month (or the bot's first week) keeps narrow bars
     for x, v in zip(xs, d.trainings):
         a.text(x, v + .1, str(v), ha="center", color=INK, fontsize=14, family=FONT)
 

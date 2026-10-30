@@ -90,7 +90,7 @@ async def forgotten(ctx: AppContext, day: date) -> list[Item]:
     on_day = [i for _, i in await active_between(ctx, day, day + timedelta(days=1))]
     owner = [i for i in on_day if i.source_msg_id is not None]
     bot_made = [i for i in on_day if i.source_msg_id is None and not i.meta.get("rrule")
-                and i.type == ItemType.EVENT]
+                and i.type == ItemType.EVENT and i.topic != "sport"]
     return [i for i in bot_made if not any(close_title(i.title, o.title) for o in owner)]
 
 

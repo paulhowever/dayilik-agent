@@ -81,6 +81,12 @@ async def due_deadlines(ctx: AppContext, today: date) -> list[tuple[Item, int]]:
     return due
 
 
+def beyond_morning(due: list[tuple[Item, int]]) -> list[tuple[Item, int]]:
+    from planner.features.proactive.morning import DEADLINE_HORIZON
+
+    return [(item, left) for item, left in due if left > DEADLINE_HORIZON]
+
+
 def deadline_line(ctx: AppContext, item: Item, left: int, today: date) -> str:
     due = today + timedelta(days=left)
     t = hhmm(ctx, item)
@@ -90,18 +96,21 @@ def deadline_line(ctx: AppContext, item: Item, left: int, today: date) -> str:
     return line
 
 
-async def build_deadlines(ctx: AppContext, today: date) -> Prompt | None:
+async def build_deadlines(ctx: AppContext, today: date, *, skip_morning: bool = False) -> Prompt | None:
     due = await due_deadlines(ctx, today)
+    if skip_morning:
+        due = beyond_morning(due)
     if not due:
         return None
     offers = [Offer(item.id, "deadline", deadline_line(ctx, item, left, today)) for item, left in due if item.id]
     return Prompt(kind="deadlines", day=today, header="⏰ <b>Дедлайны</b>", offers=offers)
 
 
-async def run_deadlines(ctx: AppContext, target: Target | None = None) -> int | None:
+async def run_deadlines(ctx: AppContext, target: Target | None = None, *, skip_morning: bool = False) -> int | None:
+    """skip_morning: the scheduled run right after the morning plan leaves out what it already listed."""
     today = ctx.clock.today()
     await store.purge_snoozes(ctx.db, today)
-    prompt = await build_deadlines(ctx, today)
+    prompt = await build_deadlines(ctx, today, skip_morning=skip_morning)
     if prompt is None:
         return None
     return await send_prompt(ctx, prompt, target)

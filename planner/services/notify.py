@@ -13,6 +13,8 @@ from planner.tg import Messenger
 
 log = logging.getLogger(__name__)
 
+ESSENTIAL = frozenset({"morning", "evening"})
+
 
 def _hhmm(value: str) -> time:
     h, m = value.strip().split(":")
@@ -83,7 +85,7 @@ class Notifier:
                 )
             await self._log(kind, False, "quiet_hours")
             return None, "quiet_hours"
-        if await self.sent_today() >= await self._limit():
+        if kind not in ESSENTIAL and await self.sent_today() >= await self._limit():
             await self._log(kind, False, "daily_limit")
             log.info("proactive %s skipped: daily limit", kind)
             return None, "daily_limit"
@@ -98,7 +100,7 @@ class Notifier:
         rows = await self.db.fetchall("SELECT * FROM outbox ORDER BY id")
         sent = 0
         for row in rows:
-            if await self.sent_today() >= await self._limit():
+            if row["kind"] not in ESSENTIAL and await self.sent_today() >= await self._limit():
                 break
             kb = InlineKeyboardMarkup.model_validate_json(row["kb"]) if row["kb"] else None
             try:

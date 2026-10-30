@@ -33,6 +33,7 @@ def build_llm(settings: Settings, usage: UsageRepo, clock: Clock) -> LLM:
             scope=settings.gigachat_scope,
             model=settings.gigachat_model,
             task_models={"weekly_review": settings.gigachat_review_model},
+            fallback_models=tuple(m.strip() for m in settings.gigachat_fallback_models.split(",") if m.strip()),
             base_url=settings.gigachat_base_url,
             ca_bundle=settings.gigachat_ca_bundle,
         )

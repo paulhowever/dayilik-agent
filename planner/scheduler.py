@@ -63,11 +63,18 @@ async def _pinned_job(ctx: AppContext) -> None:
     await sync_pinned(ctx)
 
 
+async def _reminders_job(ctx: AppContext) -> None:
+    from planner.services.reminders import send_due
+
+    await send_due(ctx)
+
+
 CORE_JOBS = [
     JobSpec("core.outbox", _outbox_job, interval_seconds=300),
     JobSpec("core.calendar_retry", _calendar_retry_job, interval_seconds=300),
     JobSpec("core.pinned", _pinned_job, schedule="07:00"),
     JobSpec("core.heartbeat", _heartbeat_job, interval_seconds=60),
+    JobSpec("core.reminders", _reminders_job, interval_seconds=60),
 ]
 
 

@@ -16,6 +16,7 @@ from planner.features.proactive.common import (
     one_line,
     planned_day,
 )
+from planner.features.proactive.deadlines import REPEAT_OFFSETS, is_test
 from planner.features.proactive.evening import rollover_unanswered
 from planner.models import Item, ItemType
 from planner.services.dedupe import unique
@@ -53,7 +54,7 @@ async def _calendar_lines(ctx: AppContext, day: date, skip_uids: set[str]) -> li
     except Exception as exc:  # noqa: BLE001 - any calendar failure falls back to items
         log.warning("morning plan: calendar unavailable (%s), using items", type(exc).__name__)
         return None
-    events = [e for e in events if e.uid not in skip_uids and not e.summary.startswith("✓")]
+    events = [e for e in events if e.uid not in skip_uids and not e.summary.startswith(("✓", "⚽"))]
     events.sort(key=lambda e: (not e.all_day, e.start, e.summary))
     kept: list[CalEvent] = []
     for ev in events:  # copies of one plan line, if any reached the calendar, are shown once
@@ -75,6 +76,26 @@ async def trainings_on(ctx: AppContext, day: date) -> list[Item]:
                   one_day=True)
 
 
+def _matches_word(n: int) -> str:
+    if n % 10 == 1 and n % 100 != 11:
+        return "матч"
+    return "матча" if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else "матчей"
+
+
+async def sport_lines(ctx: AppContext, day: date) -> list[str]:
+    """His teams' matches one per line; the rest of the Champions League as one counted line."""
+    matches = unique(ctx, [i for _, i in await active_between(ctx, day, day + timedelta(days=1))
+                           if i.topic == "sport"], one_day=True)
+    names = [str(t.get("name", "")) for t in await ctx.kv.get("sport_teams") or [] if t.get("name")]
+    own = [i for i in matches if any(n in i.title for n in names)]
+    own.sort(key=lambda i: hhmm(ctx, i) or "")
+    lines = [_item_line(ctx, i) for i in own]
+    rest = len(matches) - len(own)
+    if rest:
+        lines.append(f"• ⚽ ЛЧ: {'ещё ' if own else ''}{rest} {_matches_word(rest)}")
+    return lines
+
+
 async def build_morning(ctx: AppContext, day: date) -> str | None:
     """HTML text of the morning plan for `day`, or None when every section is empty."""
     deadlines = await deadlines_ahead(ctx, day)
@@ -87,10 +108,12 @@ async def build_morning(ctx: AppContext, day: date) -> str | None:
     if today_lines is None:
         # Deadlines and trainings have their own sections (their twins too, hence by kind, not by id).
         items = unique(ctx, [i for _, i in await active_between(ctx, day, day + timedelta(days=1))
-                             if i.id not in shown_ids and i.type != ItemType.DEADLINE and i.topic != GYM],
+                             if i.id not in shown_ids and i.type != ItemType.DEADLINE
+                             and i.topic not in (GYM, "sport")],
                        one_day=True)
         items.sort(key=lambda i: (not i.all_day, hhmm(ctx, i) or ""))
         today_lines = [_item_line(ctx, i) for i in items]
+    today_lines += await sport_lines(ctx, day)
     if today_lines:
         sections.append("<b>Сегодня</b>\n" + "\n".join(today_lines))
     if deadlines:
@@ -99,7 +122,8 @@ async def build_morning(ctx: AppContext, day: date) -> str | None:
             due = planned_day(ctx, item) or day
             when = left_text(left) if left <= 1 else f"{left_text(left)}, {fmt_day(due)}"
             t = hhmm(ctx, item)
-            lines.append(f"• {escape(one_line(item.title))} — {when}{f' до {t}' if t else ''}")
+            repeat = " · пора повторять" if left in REPEAT_OFFSETS and is_test(item) else ""
+            lines.append(f"• {escape(one_line(item.title))} — {when}{f' до {t}' if t else ''}{repeat}")
         sections.append("<b>Дедлайны</b>\n" + "\n".join(lines))
     if trainings:
         sections.append("<b>Тренировка</b>\n" + "\n".join(_item_line(ctx, i) for i in trainings))

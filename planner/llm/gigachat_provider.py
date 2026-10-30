@@ -35,6 +35,10 @@ _EMPTY_HINT = {
 Path_ = tuple[str, ...]
 
 
+class _PoolExhausted(Exception):
+    """402 Payment Required: this model's token pool is used up."""
+
+
 def ssl_context(ca_bundle: str | None = None) -> ssl.SSLContext:
     """Public CAs plus the Russian Trusted Root CA — scoped to this client, not the whole system."""
     ctx = ssl.create_default_context(cafile=certifi.where())
@@ -126,6 +130,7 @@ class GigaChatProvider:
         scope: str = "GIGACHAT_API_PERS",
         model: str = "GigaChat-2-Max",
         task_models: dict[str, str] | None = None,
+        fallback_models: tuple[str, ...] = (),
         base_url: str = DEFAULT_BASE_URL,
         oauth_url: str = DEFAULT_OAUTH_URL,
         ca_bundle: str | None = None,
@@ -136,6 +141,9 @@ class GigaChatProvider:
         self.scope = scope
         self.model = model
         self.task_models = task_models or {}
+        # Every model has its own Freemium token pool: when one runs dry (402), the next one answers.
+        self.fallback_models = fallback_models
+        self.exhausted: set[str] = set()
         self.base_url = base_url.rstrip("/")
         self.oauth_url = oauth_url
         self.ca_bundle = ca_bundle
@@ -192,6 +200,8 @@ class GigaChatProvider:
             resp = await self._call_once(method, path, **kwargs)
         if resp.status_code == 429 or resp.status_code >= 500:
             raise ProviderUnavailable(f"gigachat status {resp.status_code}")
+        if resp.status_code == 402:
+            raise _PoolExhausted()
         if resp.status_code >= 400:
             raise LLMError(f"gigachat status {resp.status_code}")
         return resp
@@ -254,18 +264,30 @@ class GigaChatProvider:
         async with self._one_stream:
             return await self._complete(req)
 
+    def _models(self, req: LLMRequest) -> list[str]:
+        first = req.model or self.task_models.get(req.task) or self.model
+        chain = [first, *(m for m in self.fallback_models if m != first)]
+        return [m for m in chain if m not in self.exhausted] or [first]
+
     async def _complete(self, req: LLMRequest) -> dict[str, Any]:
         schema, nullable = adapt_schema(req.schema)
         user, uploaded = await self._user_message(req.content)
         body = {
-            "model": req.model or self.task_models.get(req.task) or self.model,
             "messages": [{"role": "system", "content": req.system}, user],
             "response_format": {"type": "json_schema", "schema": schema, "strict": True},
             "max_tokens": min(req.max_tokens, 8000),
             "temperature": 0.1,
         }
         try:
-            resp = await self._call("POST", "/chat/completions", json=body)
+            for model in self._models(req):
+                try:
+                    resp = await self._call("POST", "/chat/completions", json={"model": model, **body})
+                    break
+                except _PoolExhausted:
+                    log.warning("gigachat: %s token pool is empty, trying the next model", model)
+                    self.exhausted.add(model)
+            else:
+                raise LLMError("gigachat status 402: every token pool is empty")
         finally:
             for file_id in uploaded:
                 await self._delete_file(file_id)

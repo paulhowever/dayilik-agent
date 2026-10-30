@@ -200,3 +200,15 @@ CREATE TABLE IF NOT EXISTS assistant_turns (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS assistant_turns_chat ON assistant_turns (chat_id, thread_id, id);
+
+-- «напомни …» in the «бот» topic: one message at the asked time, with snooze buttons.
+CREATE TABLE IF NOT EXISTS reminders (
+    id INTEGER PRIMARY KEY,
+    chat_id INTEGER NOT NULL,
+    thread_id INTEGER,
+    text TEXT NOT NULL,
+    due_at TEXT NOT NULL,
+    sent INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS reminders_due ON reminders (sent, due_at);

@@ -1,0 +1,159 @@
+"""«напомни в 18 позвонить» in the «бот» topic: the only alarms the bot sets, and only when asked.
+
+The model reads the time from free text (it knows today's date); the bot stores the reminder, confirms in one
+line with a «Отменить» button and, when the time comes, sends one message with +15 мин / +1 ч / Завтра.
+Requested reminders are not proactive messages: no daily limit, no quiet hours.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from datetime import datetime, timedelta
+from html import escape
+from typing import TYPE_CHECKING, Any
+
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+from planner.llm.base import BudgetExceeded, LLMError
+from planner.text.dates import WEEKDAY_UPPER, fmt_day
+
+if TYPE_CHECKING:
+    from planner.context import AppContext
+
+log = logging.getLogger(__name__)
+
+REMIND_RE = re.compile(r"^\s*(напомни|напомнить|поставь напоминание|напоминание)(?![а-яё])", re.IGNORECASE)
+SNOOZES = (("+15 мин", 15), ("+1 ч", 60), ("Завтра", 24 * 60))
+MAX_AHEAD = timedelta(days=366)
+
+SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "is_reminder": {"type": "boolean"},
+        "when": {"type": "string"},
+        "text": {"type": "string"},
+    },
+    "required": ["is_reminder", "when", "text"],
+    "additionalProperties": False,
+}
+SYSTEM = """Ты разбираешь просьбу поставить напоминание в Telegram-боте. Верни JSON:
+- is_reminder: true, если человек просит напомнить ему о чём-то в будущем; false, если это вопрос \
+(«напомни, что у меня завтра?», «напомни, как зовут…») — на такое отвечает другой ассистент;
+- when: дата и время напоминания по Москве в формате YYYY-MM-DD HH:MM; «в 18» — 18:00 сегодня, а если это \
+время уже прошло — завтра; «утром» — 09:00, «днём» — 13:00, «вечером» — 19:00; «через 2 часа» — от текущего \
+времени; если время не сказано, но есть день — 10:00 этого дня; если непонятно когда — пустая строка;
+- text: что напомнить, коротко, словами человека, без «напомни» и без времени («позвонить маме»)."""
+
+
+def wants_reminder(text: str) -> bool:
+    return bool(REMIND_RE.match(text or ""))
+
+
+def _kb_cancel(rid: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Отменить", callback_data=f"rm:x:{rid}")]])
+
+
+def _kb_snooze(rid: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text=label, callback_data=f"rm:s:{rid}:{minutes}") for label, minutes in SNOOZES]])
+
+
+def when_text(ctx: AppContext, due: datetime) -> str:
+    local = ctx.clock.local(due)
+    return f"{fmt_day(local.date(), ctx.clock.today())} {local:%H:%M}"
+
+
+async def _parse(ctx: AppContext, text: str) -> tuple[bool, datetime | None, str]:
+    now = ctx.clock.now()
+    content = (f"Сейчас {WEEKDAY_UPPER[now.weekday()].lower()}, {now:%Y-%m-%d %H:%M} по Москве.\n"
+               f"Сообщение: {text}")
+    data = await ctx.llm.complete("reminder", SCHEMA, "text", system=SYSTEM, content=content, max_tokens=200)
+    if not isinstance(data, dict):
+        return True, None, ""
+    what = " ".join(str(data.get("text") or "").split())[:300]
+    if not data.get("is_reminder"):
+        return False, None, what
+    try:
+        due = datetime.strptime(str(data.get("when") or "").strip(), "%Y-%m-%d %H:%M").replace(tzinfo=ctx.clock.tz)
+    except ValueError:
+        return True, None, what
+    if not now - timedelta(minutes=1) <= due <= now + MAX_AHEAD:
+        return True, None, what
+    return True, due, what
+
+
+async def handle(ctx: AppContext, text: str, *, chat_id: int, thread_id: int | None, reply_to: int | None) -> bool:
+    try:
+        is_reminder, due, what = await _parse(ctx, text)
+    except BudgetExceeded:
+        await ctx.tg.send("на сегодня лимит запросов к модели всё, напоминание не поставил", thread_id=thread_id,
+                          reply_to=reply_to, chat_id=chat_id)
+        return True
+    except LLMError as exc:
+        log.warning("reminder parse failed: %s", exc)
+        is_reminder, due, what = True, None, ""
+    if not is_reminder:
+        return False
+    if due is None or not what:
+        await ctx.tg.send("не понял, когда напомнить. Напиши, например: «напомни завтра в 10 оплатить интернет»",
+                          thread_id=thread_id, reply_to=reply_to, chat_id=chat_id)
+        return True
+    rid = await add(ctx, what, due, chat_id=chat_id, thread_id=thread_id)
+    await ctx.tg.send(f"⏰ ок, {when_text(ctx, due)} — {escape(what)}", thread_id=thread_id, reply_to=reply_to,
+                      chat_id=chat_id, kb=_kb_cancel(rid))
+    return True
+
+
+async def add(ctx: AppContext, text: str, due: datetime, *, chat_id: int, thread_id: int | None) -> int:
+    return await ctx.db.execute(
+        "INSERT INTO reminders (chat_id, thread_id, text, due_at, created_at) VALUES (?, ?, ?, ?, ?)",
+        (chat_id, thread_id, text, due.isoformat(), ctx.clock.now().isoformat()),
+    )
+
+
+async def send_due(ctx: AppContext) -> int:
+    """Every minute: send what is due, oldest first. A failed send stays for the next minute."""
+    rows = await ctx.db.fetchall("SELECT * FROM reminders WHERE sent = 0 ORDER BY due_at, id")
+    now = ctx.clock.now()
+    sent = 0
+    for row in rows:
+        if datetime.fromisoformat(row["due_at"]) > now:
+            continue
+        try:
+            await ctx.tg.send(f"⏰ {escape(row['text'])}", thread_id=row["thread_id"], chat_id=row["chat_id"],
+                              kb=_kb_snooze(row["id"]))
+        except Exception as exc:  # noqa: BLE001 - Telegram hiccup: try again next minute
+            log.warning("reminder %s not sent: %s", row["id"], type(exc).__name__)
+            continue
+        await ctx.db.execute("UPDATE reminders SET sent = 1 WHERE id = ?", (row["id"],))
+        sent += 1
+    return sent
+
+
+async def snooze(ctx: AppContext, rid: int, minutes: int) -> datetime | None:
+    row = await ctx.db.fetchone("SELECT * FROM reminders WHERE id = ?", (rid,))
+    if row is None:
+        return None
+    now = ctx.clock.now()
+    if minutes >= 24 * 60:  # «Завтра»: the same time of day as asked, the next day still ahead
+        due = datetime.fromisoformat(row["due_at"]) + timedelta(days=1)
+        while due <= now:
+            due += timedelta(days=1)
+    else:
+        due = now + timedelta(minutes=minutes)
+    await ctx.db.execute("UPDATE reminders SET due_at = ?, sent = 0 WHERE id = ?", (due.isoformat(), rid))
+    return due
+
+
+async def cancel(ctx: AppContext, rid: int) -> str | None:
+    row = await ctx.db.fetchone("SELECT text FROM reminders WHERE id = ? AND sent = 0", (rid,))
+    if row is None:
+        return None
+    await ctx.db.execute("DELETE FROM reminders WHERE id = ?", (rid,))
+    return str(row["text"])
+
+
+async def upcoming(ctx: AppContext) -> list[tuple[int, datetime, str]]:
+    rows = await ctx.db.fetchall("SELECT id, due_at, text FROM reminders WHERE sent = 0 ORDER BY due_at, id")
+    return [(r["id"], datetime.fromisoformat(r["due_at"]), r["text"]) for r in rows]

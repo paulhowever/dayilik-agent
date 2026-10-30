@@ -31,8 +31,9 @@ class Settings(BaseSettings):
     # Sber GigaChat (free Freemium tier for individuals, works from Russia; key from developers.sber.ru)
     gigachat_auth_key: str | None = None
     gigachat_scope: str = "GIGACHAT_API_PERS"
-    gigachat_model: str = "GigaChat-2-Max"
-    gigachat_review_model: str = "GigaChat-2-Max"
+    gigachat_model: str = "GigaChat-3-Ultra"
+    gigachat_review_model: str = "GigaChat-3-Ultra"
+    gigachat_fallback_models: str = "GigaChat-2-Max,GigaChat-2-Pro"  # used when a model's token pool runs dry
     gigachat_base_url: str = "https://api.giga.chat/v1"
     gigachat_ca_bundle: str | None = None  # default: bundled Russian Trusted Root CA
 

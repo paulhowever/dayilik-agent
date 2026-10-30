@@ -25,7 +25,7 @@ async def morning_job(ctx: AppContext) -> None:
 
 
 async def deadlines_job(ctx: AppContext) -> None:
-    await run_deadlines(ctx)
+    await run_deadlines(ctx, skip_morning=True)
 
 
 async def evening_job(ctx: AppContext) -> None:

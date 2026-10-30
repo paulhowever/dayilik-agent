@@ -36,6 +36,10 @@ class Messenger(Protocol):
     async def send_clip(self, kind: str, file_id: str, *, thread_id: int | None = None,
                         chat_id: int | None = None) -> int: ...
 
+    async def sticker_set(self, name: str) -> list[str]: ...
+
+    async def send_sticker(self, file_id: str, *, thread_id: int | None = None, chat_id: int | None = None) -> int: ...
+
     async def copy(
         self, from_chat_id: int, msg_id: int, *, thread_id: int | None = None, chat_id: int | None = None
     ) -> int: ...
@@ -91,6 +95,16 @@ class BotMessenger:
         """Re-send a stored audio or voice by its file id (quietly: a sound, not an alarm)."""
         send = self.bot.send_voice if kind == "voice" else self.bot.send_audio
         msg = await send(self._chat(chat_id), file_id, message_thread_id=thread_id, disable_notification=True)
+        return msg.message_id
+
+    async def sticker_set(self, name: str) -> list[str]:
+        """File ids of a public sticker pack (any bot may read any public set)."""
+        found = await self.bot.get_sticker_set(name=name)
+        return [s.file_id for s in found.stickers]
+
+    async def send_sticker(self, file_id: str, *, thread_id: int | None = None, chat_id: int | None = None) -> int:
+        msg = await self.bot.send_sticker(self._chat(chat_id), file_id, message_thread_id=thread_id,
+                                          disable_notification=True)
         return msg.message_id
 
     async def edit(

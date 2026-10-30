@@ -54,6 +54,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "sport": False,
     "praise": True,
     "praise_sound": True,
+    "ping_stickers": "",
     "sport_ucl": False,
     "sport_teams": [],
     "sport_days": 14,

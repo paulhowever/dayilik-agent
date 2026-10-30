@@ -102,10 +102,13 @@ class Intake:
         new_items: list[Item] = []
         adopted: list[Item] = []
         silent = await self._silent()
+        closed: list[tuple[Item, bool]] = []  # (item, struck through) moved to done by this edit
+        struck = {o.hash for o, _ in diff.closed}
         async with self.ctx.actions.group("edit", actor="bot") as g:
             for seg in diff.removed + [o for o, _ in diff.closed]:
                 for item in await self.ctx.items.by_line(msg.chat_id, msg.msg_id, seg.hash):
-                    await self._close(g, item)
+                    if await self._close(g, item):
+                        closed.append((item, seg.hash in struck))
             for old_seg, new_seg in diff.closed:
                 await self._rehash(g, msg, old_seg, new_seg)
             for old_seg, new_seg in diff.reopened:
@@ -122,6 +125,13 @@ class Intake:
                     (new_items if created else adopted).append(item)
             await self.ctx.messages.replace_segments(msg.chat_id, msg.msg_id, new)
         await self.show_cards(msg, new_items, fallback=fallback, tracked=new_items + adopted)
+        if closed:
+            from planner.services.praise import on_closed
+
+            try:
+                await on_closed(self.ctx, msg.topic, closed)
+            except Exception:  # noqa: BLE001 - praise is a bonus: never break the edit for it
+                log.exception("praise failed")
 
     # --- helpers --------------------------------------------------------------
 
@@ -207,13 +217,15 @@ class Intake:
             moved = moved.copy(start_at=item.start_at, end_at=item.end_at, all_day=False, type=item.type)
         return await g.save(twin, moved, "edit"), False
 
-    async def _close(self, g: Group, item: Item) -> None:
+    async def _close(self, g: Group, item: Item) -> bool:
         if item.status == ItemStatus.PROPOSED:
             await g.save(item, item.copy(status=ItemStatus.DROPPED), "edit_remove")
         elif item.status == ItemStatus.ACTIVE:
             await g.save(item, item.copy(status=ItemStatus.DONE), "edit_remove")
             await self.ctx.plan_events.add("day_closed", item.id, item.start_at.date() if item.start_at else None,
                                            {"via": "edit"})
+            return True
+        return False
 
     async def _rehash(self, g: Group, msg: IncomingMessage, old: Segment, new: Segment) -> None:
         if old.hash == new.hash:

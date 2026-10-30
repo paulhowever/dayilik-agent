@@ -51,6 +51,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "market_alert_pct": 5,
     "market_alert_crypto_pct": 8,
     "sport": False,
+    "praise": True,
     "sport_ucl": False,
     "sport_teams": [],
     "sport_days": 14,
@@ -122,7 +123,7 @@ def validate_setting(key: str, value: Any) -> Any:
             raise ValueError("процент от 0,5 до 50")
         return pct
     if key in {"auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask", "week_board",
-               "evening_check", "sport", "sport_ucl"}:
+               "evening_check", "sport", "sport_ucl", "praise"}:
         return _flag(value)
     if key in {"itmo_day", "lab_day"}:
         return None if value in (None, "", "null", "none") else _weekday(value)

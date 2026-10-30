@@ -16,6 +16,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "deadlines_time": "10:05",  # right after the morning plan
     "evening_time": "22:00",
     "weekly_time": "sun 18:00",
+    "monthly_time": "12:00",
     "mail_time": "mon,thu 10:30",
     "rhythm_question_time": "20:00",
     "quiet_hours": "23:30-08:00",
@@ -60,7 +61,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 
 
 _SCHEDULE_KEYS = {
-    "morning_time", "deadlines_time", "evening_time", "weekly_time", "mail_time", "rhythm_question_time",
+    "morning_time", "deadlines_time", "evening_time", "weekly_time", "monthly_time", "mail_time", "rhythm_question_time",
     "weekly_rhythm_time", "me_review_time", "training_time", "classes_question_time", "sport_time",
 }
 _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")

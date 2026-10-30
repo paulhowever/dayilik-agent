@@ -54,4 +54,12 @@ def build_router() -> Router:
     async def week(message: Message, ctx: AppContext) -> None:
         await run_weekly(ctx, target_of(message))
 
+    @router.message(Command("month"))
+    async def month(message: Message, ctx: AppContext) -> None:
+        from planner.features.proactive.monthly import run_monthly
+
+        args = (message.text or "").split()[1:]
+        previous = bool(args and args[0].lower() in ("prev", "прошлый")) or ctx.clock.today().day <= 3
+        await run_monthly(ctx, target_of(message), previous=previous)
+
     return router

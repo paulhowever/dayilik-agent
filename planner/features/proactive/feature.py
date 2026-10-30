@@ -36,6 +36,12 @@ async def weekly_job(ctx: AppContext) -> None:
     await run_weekly(ctx)
 
 
+async def monthly_job(ctx: AppContext) -> None:
+    from planner.features.proactive.monthly import run_monthly
+
+    await run_monthly(ctx)  # does something only on the 1st
+
+
 class ProactiveFeature(Feature):
     name = "proactive"
 
@@ -48,6 +54,7 @@ class ProactiveFeature(Feature):
             JobSpec("proactive.deadlines", deadlines_job, schedule_setting="deadlines_time"),
             JobSpec("proactive.evening", evening_job, schedule_setting="evening_time"),
             JobSpec("proactive.weekly", weekly_job, schedule_setting="weekly_time"),
+            JobSpec("proactive.monthly", monthly_job, schedule_setting="monthly_time"),
         ]
 
     def help(self) -> list[str]:
@@ -56,6 +63,7 @@ class ProactiveFeature(Feature):
             "/review — вечерний разбор сейчас",
             "…",
             "…",
+            "/month — итог месяца картинкой (/month prev — прошлый месяц)",
         ]
 
     async def on_startup(self, ctx: AppContext) -> None:

@@ -5,7 +5,14 @@ from typing import Protocol
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.types import ForceReply, InlineKeyboardMarkup, Message, ReactionTypeEmoji, ReplyParameters
+from aiogram.types import (
+    BufferedInputFile,
+    ForceReply,
+    InlineKeyboardMarkup,
+    Message,
+    ReactionTypeEmoji,
+    ReplyParameters,
+)
 
 Markup = InlineKeyboardMarkup | ForceReply | None
 
@@ -21,6 +28,10 @@ class Messenger(Protocol):
     async def edit(
         self, msg_id: int, text: str, *, kb: InlineKeyboardMarkup | None = None, chat_id: int | None = None
     ) -> None: ...
+
+    async def send_photo(
+        self, photo: bytes, *, caption: str = "", thread_id: int | None = None, chat_id: int | None = None
+    ) -> int: ...
 
     async def copy(
         self, from_chat_id: int, msg_id: int, *, thread_id: int | None = None, chat_id: int | None = None
@@ -60,6 +71,15 @@ class BotMessenger:
             reply_parameters=ReplyParameters(message_id=reply_to, allow_sending_without_reply=True)
             if reply_to
             else None,
+        )
+        return msg.message_id
+
+    async def send_photo(
+        self, photo: bytes, *, caption: str = "", thread_id: int | None = None, chat_id: int | None = None
+    ) -> int:
+        msg = await self.bot.send_photo(
+            chat_id=self._chat(chat_id), photo=BufferedInputFile(photo, filename="month.png"), caption=caption or None,
+            message_thread_id=thread_id,
         )
         return msg.message_id
 

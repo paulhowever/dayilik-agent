@@ -81,7 +81,7 @@ class CalDAVCalendar:
     """Blocking caldav calls run in a worker thread; the calendar is found or created on first use."""
 
     def __init__(self, url: str, username: str, password: str, name: str, tz: str | ZoneInfo,
-                 extra: tuple[str, ...] = ("Спорт",)) -> None:
+                 extra: tuple[str, ...] = ("Спорт", "Пары")) -> None:
         self.url = url
         self.username = username
         self.password = password

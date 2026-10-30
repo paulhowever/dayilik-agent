@@ -52,6 +52,9 @@ class Settings(BaseSettings):
     caldav_url: str = "https://caldav.icloud.com"
     icloud_username: str | None = None
     icloud_app_password: str | None = None
+    # my.itmo.ru (ITMO.ID): typed by the owner into .env on the server; tokens go to data/itmo_tokens.json
+    itmo_username: str | None = None
+    itmo_password: str | None = None
     calendar_name: str = "Planner"
 
     # Mail (IMAP read-only). Comma-separated, passwords in the same order.

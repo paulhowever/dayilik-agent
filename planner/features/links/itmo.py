@@ -56,7 +56,7 @@ def group_lines(items: list[Item], today: date, tz) -> list[str]:  # noqa: ANN00
 
 
 async def overview(ctx: AppContext) -> str:
-    items = await open_study_items(ctx)
+    items = [i for i in await open_study_items(ctx) if i.type != ItemType.EVENT]  # labs and homework, not classes
     if not items:
         return "🎓 По вузу всё закрыто."
     lines = ["🎓 <b>ИТМО: открытое</b>"] + group_lines(items, ctx.clock.today(), ctx.clock.tz)

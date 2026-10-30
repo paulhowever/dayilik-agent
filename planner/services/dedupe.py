@@ -35,11 +35,21 @@ def twins(ctx: AppContext, a: Item, b: Item, *, same_day: bool = False) -> bool:
         return False  # two trainings at 10:00 and 19:00 are two
     if same_title(a.title, b.title):
         return True
+    if ta is not None and ta == tb and _class(a) and _class(b) and _class(a) != _class(b):
+        return True
     return ta is not None and ta == tb and close_title(a.title, b.title)
 
 
-def _rank(item: Item) -> tuple[int, int, int]:
-    return (0 if item.all_day else 1, item.source_msg_id or 0, item.id or 0)
+def _class(item: Item) -> str | None:
+    """Where a class comes from: my.itmo or the hand-made timetable (settings «classes»)."""
+    key = item.meta.get("schedule_key")
+    return None if not key else ("myitmo" if key == "myitmo" else "settings")
+
+
+def _rank(item: Item) -> tuple[int, int, int, int]:
+    """Which twin stays: a timed one, then one with a meeting link (my.itmo), then the newest message (the
+    re-pinned plan), then the newest item."""
+    return (0 if item.all_day else 1, 1 if item.meta.get("link") else 0, item.source_msg_id or 0, item.id or 0)
 
 
 def unique(ctx: AppContext, items: Iterable[Item], *, one_day: bool = False) -> list[Item]:

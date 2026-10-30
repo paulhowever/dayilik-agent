@@ -33,6 +33,9 @@ class Messenger(Protocol):
         self, photo: bytes, *, caption: str = "", thread_id: int | None = None, chat_id: int | None = None
     ) -> int: ...
 
+    async def send_clip(self, kind: str, file_id: str, *, thread_id: int | None = None,
+                        chat_id: int | None = None) -> int: ...
+
     async def copy(
         self, from_chat_id: int, msg_id: int, *, thread_id: int | None = None, chat_id: int | None = None
     ) -> int: ...
@@ -81,6 +84,13 @@ class BotMessenger:
             chat_id=self._chat(chat_id), photo=BufferedInputFile(photo, filename="month.png"), caption=caption or None,
             message_thread_id=thread_id,
         )
+        return msg.message_id
+
+    async def send_clip(self, kind: str, file_id: str, *, thread_id: int | None = None,
+                        chat_id: int | None = None) -> int:
+        """Re-send a stored audio or voice by its file id (quietly: a sound, not an alarm)."""
+        send = self.bot.send_voice if kind == "voice" else self.bot.send_audio
+        msg = await send(self._chat(chat_id), file_id, message_thread_id=thread_id, disable_notification=True)
         return msg.message_id
 
     async def edit(

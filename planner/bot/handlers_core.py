@@ -30,6 +30,7 @@ CORE_HELP = [
     "/what — ответом на своё сообщение: что бот из него понял",
     "/glossary — ответом на сообщение: взять словарь сокращений из него; без ответа — показать",
     "/settings [ключ значение] — настройки (время рассылок, лимиты, тихие часы)",
+    "…",
     "/mute <топик> [часы] и /unmute <топик> — тишина для проактивных сообщений",
 ]
 
@@ -173,3 +174,38 @@ async def unmute(message: Message, command: CommandObject, ctx: AppContext) -> N
     role = topic_role((command.args or "").strip() or "summary")
     await ctx.mutes.unmute(role)
     await message.reply(f"«{escape(role)}» снова говорит.")
+
+
+
+async def _bot_topic_clip(message: Message, ctx: AppContext) -> bool:
+    from planner.services.sounds import clip_of
+
+    return clip_of(message) is not None and await resolve_topic(ctx, message) == "bot"
+
+
+@router.message(_bot_topic_clip)
+async def on_clip(message: Message, ctx: AppContext) -> None:
+    from planner.services import sounds
+
+    unique_id, file_id, kind, title = sounds.clip_of(message)  # type: ignore[misc]
+    added = await sounds.add(ctx, unique_id, file_id, kind, title)
+    total = await sounds.count(ctx)
+    note = f"🔊 «{escape(title)}…{total})" if added else f"…{total})"
+    await ctx.tg.send(note, thread_id=thread_of(message), reply_to=message.message_id, chat_id=message.chat.id)
+
+
+@router.message(Command("sounds"))
+async def sounds_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
+    from planner.services import sounds
+
+    if (command.args or "").strip().lower() in ("clear", "…"):
+        n = await sounds.clear(ctx)
+        await message.reply(f"…{n}.")
+        return
+    names = await sounds.titles(ctx)
+    if not names:
+        await message.reply("…")
+        return
+    lines = [f"…{len(names)})</b>"] + [f"• {escape(n)}" for n in names[:30]]
+    lines.append("…")
+    await message.reply("\n".join(lines))

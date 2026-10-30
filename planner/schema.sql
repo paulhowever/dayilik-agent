@@ -212,3 +212,11 @@ CREATE TABLE IF NOT EXISTS reminders (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS reminders_due ON reminders (sent, due_at);
+
+CREATE TABLE IF NOT EXISTS praise_sounds (
+    file_unique_id TEXT PRIMARY KEY,
+    file_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('audio', 'voice')),
+    title TEXT NOT NULL,
+    added_at TEXT NOT NULL
+);

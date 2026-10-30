@@ -190,11 +190,19 @@ async def markets_text(ctx: AppContext) -> str | None:
         return None
     if not quotes:
         return None
+    from planner.features.markets.news import headlines
+
     lines = []
     for q in quotes:
         change = f" ({q.change_pct:+.1f}%)" if q.change_pct is not None else ""
         lines.append(f"- {q.label}: {q.price:g} {q.unit}".rstrip() + change)
-    return "…" + "\n".join(lines)
+        try:
+            news = await headlines(ctx, q.key, hours=24, limit=3)
+        except Exception:  # noqa: BLE001 - no news table yet is not a reason to fail the answer
+            news = []
+        lines += [f"…{h.source}, {ctx.clock.local(h.published):%d.%m %H:%M}): {h.title}" for h in news]
+    return ("…"
+            "…" + "\n".join(lines))
 
 
 async def system_prompt(ctx: AppContext, *, guest: bool) -> str:

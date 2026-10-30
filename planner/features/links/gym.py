@@ -112,10 +112,13 @@ async def morning_section(ctx: AppContext, day: date) -> str | None:
     gym_days = {str(d).lower() for d in (await ctx.kv.get("gym_days") or [])}
     if not todays and WEEKDAY_KEYS[day.weekday()] not in gym_days:
         return None
-    lines = [f"💪 {countdown_text(await goal_date(ctx), day)}"]
+    goal = await goal_date(ctx)
+    # After the goal date (or without one) there is nothing to count down: the section stays quiet.
+    lines = [f"💪 {countdown_text(goal, day)}"] if goal is not None and goal >= day else []
     if not todays:
-        lines.append("Сегодня день тренировки, время не задано.")
-    return "\n".join(lines)
+        lines.append("💪 Сегодня день тренировки, время не задано." if not lines else
+                     "Сегодня день тренировки, время не задано.")
+    return "\n".join(lines) or None
 
 
 async def _training_done_today(ctx: AppContext, day: date) -> bool:

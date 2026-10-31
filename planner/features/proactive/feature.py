@@ -19,6 +19,7 @@ from planner.features.proactive.weekly import run_weekly
 if TYPE_CHECKING:
     from planner.context import AppContext
     from planner.models import IncomingMessage
+    from planner.settings import SettingSpec
     from planner.services.bus import ItemEvent
 
 log = logging.getLogger(__name__)
@@ -86,6 +87,9 @@ class ProactiveFeature(Feature):
 
     def router(self) -> Router:
         return build_router()
+
+    def settings(self) -> list[SettingSpec]:
+        return []
 
     def jobs(self) -> list[JobSpec]:
         return [

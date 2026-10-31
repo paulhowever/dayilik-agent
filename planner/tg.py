@@ -13,6 +13,8 @@ from typing import Protocol
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import (
+    BotCommand,
+    BotCommandScopeChat,
     BufferedInputFile,
     ForceReply,
     InlineKeyboardMarkup,
@@ -82,6 +84,8 @@ class Messenger(Protocol):
     async def delete(self, msg_id: int, *, chat_id: int | None = None) -> None: ...
 
     async def download(self, file_id: str) -> bytes: ...
+
+    async def set_commands(self, commands: list[tuple[str, str]], *, chat_id: int) -> None: ...
 
 
 class BotMessenger:
@@ -189,6 +193,11 @@ class BotMessenger:
             await self.bot.delete_message(chat_id=self._chat(chat_id), message_id=msg_id)
         except TelegramBadRequest:
             pass
+
+    async def set_commands(self, commands: list[tuple[str, str]], *, chat_id: int) -> None:
+        """The «/» menu of one chat: (command, description) pairs, only there (the owner's chats keep theirs)."""
+        await self.bot.set_my_commands([BotCommand(command=c, description=d) for c, d in commands],
+                                       scope=BotCommandScopeChat(chat_id=chat_id))
 
     async def download(self, file_id: str) -> bytes:
         file = await self.bot.get_file(file_id)

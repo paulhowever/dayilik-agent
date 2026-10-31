@@ -54,9 +54,7 @@ async def status_on(db: Database, item_id: int, day: date) -> str | None:
 
 
 async def routines(ctx: AppContext) -> list[Item]:
-    rows = await ctx.db.fetchall("SELECT * FROM items WHERE status = ? AND meta LIKE ? ORDER BY id",
-                                 (ItemStatus.ACTIVE.value, '%"rrule"%'))
-    return [i for i in (Item.from_row(r) for r in rows) if is_routine(i)]
+    return sorted((i for i in await ctx.items.recurring() if is_routine(i)), key=lambda i: i.id or 0)
 
 
 async def due_unmarked(ctx: AppContext, day: date) -> list[Item]:

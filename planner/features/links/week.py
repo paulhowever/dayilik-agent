@@ -8,8 +8,9 @@ from typing import TYPE_CHECKING
 
 from aiogram.exceptions import TelegramBadRequest
 
-from planner.features.links.common import day_start, item_title_html, occurrences, stage_label, week_monday
+from planner.features.links.common import item_title_html, stage_label, week_monday
 from planner.models import Item, ItemStatus, ItemType
+from planner.services.agenda import DAY_TYPES, day_start, occurrence_starts
 from planner.services.bus import ItemEvent
 from planner.text.dates import MONTH_SHORT, WEEKDAY_UPPER, fmt_day
 
@@ -66,30 +67,25 @@ def _entry(item: Item, when: datetime) -> tuple[tuple, str]:
     return key, line
 
 
-async def _active_dated(ctx: AppContext, start: datetime, end: datetime) -> list[Item]:
-    rows = await ctx.db.fetchall(
-        "SELECT * FROM items WHERE status = 'active' AND type != 'note' AND start_at IS NOT NULL"
-        " AND start_at < ? AND (start_at >= ? OR meta LIKE '%\"rrule\"%') ORDER BY start_at, id",
-        (end.isoformat(), start.isoformat()),
-    )
-    return [Item.from_row(r) for r in rows]
+async def _active_dated(ctx: AppContext, start: date, end: date) -> list[Item]:
+    dated = await ctx.items.query(statuses=[ItemStatus.ACTIVE], types=DAY_TYPES, start_from=day_start(ctx, start),
+                                  start_before=day_start(ctx, end), recurring=False)
+    return dated + await ctx.items.recurring(types=DAY_TYPES)
 
 
 async def week_days(ctx: AppContext, monday: date) -> dict[date, list[str]]:
-    tz = ctx.clock.tz
     end = monday + timedelta(days=7)
     per_day: dict[date, list[tuple[tuple, str]]] = {}
-    for item in await _active_dated(ctx, day_start(monday, tz), day_start(end, tz)):
-        for when in occurrences(item, monday, end, tz):
+    for item in await _active_dated(ctx, monday, end):
+        for when in occurrence_starts(ctx, item, monday, end):
             per_day.setdefault(when.date(), []).append(_entry(item, when))
     return {d: [line for _, line in sorted(entries, key=lambda e: e[0])] for d, entries in per_day.items()}
 
 
 async def hot_lines(ctx: AppContext, today: date) -> list[str]:
-    tz = ctx.clock.tz
     items = await ctx.items.query(
         statuses=[ItemStatus.ACTIVE], types=[ItemType.DEADLINE],
-        start_from=day_start(today, tz), start_before=day_start(today + timedelta(days=HOT_DAYS + 1), tz),
+        start_from=day_start(ctx, today), start_before=day_start(ctx, today + timedelta(days=HOT_DAYS + 1)),
     )
     lines = []
     for item in items:

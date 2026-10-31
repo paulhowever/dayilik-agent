@@ -46,8 +46,7 @@ MAX_TOKENS = 2000  # room for a MAX_ANSWER reply in Russian
 RETRY_PAUSE = 3.0  # seconds before the second try when the provider is down
 # Only these are worth a second paid call; a refusal or a cut-off answer would come back the same.
 _BROKEN_OUTPUT_RE = re.compile(r"invalid JSON|not an object|output misses|unexpected .* response", re.I)
-MARKETS_RE = re.compile(r"…"
-                        r"…", re.I)
+# matches reach the model only when the talk is about them: otherwise it retells them unasked (quotes: markets)
 SPORT_RE = re.compile(r"футбол|матч|лч|лиг|игра[еюё]т|сыгра", re.I)
 
 ROLE = """Ты — ассистент внутри личного Telegram-бота-планера владельца. Бот сам ведёт его план: читает \
@@ -158,7 +157,7 @@ async def facts(ctx: AppContext) -> str:
 
 
 async def plan_text(ctx: AppContext, *, sport: bool = True) -> str:
-    from planner.features.proactive.common import active_between
+    from planner.services.agenda import active_between
     from planner.services.dedupe import unique
 
     today = ctx.clock.today()
@@ -198,32 +197,6 @@ async def notes_text(ctx: AppContext) -> str | None:
             body = body[:NOTE_CHARS].rsplit(" ", 1)[0] + "…"
         lines.append(f"- [{topic}, {ctx.clock.local(datetime.fromisoformat(when)):%d.%m}] {body}")
     return "Его последние заметки:\n" + "\n".join(lines)
-
-
-async def markets_text(ctx: AppContext) -> str | None:
-    feature = next((f for f in ctx.features if f.name == "markets"), None)
-    service = getattr(feature, "service", None)
-    if service is None:
-        return None
-    try:
-        quotes, _ = await service.stored(ctx)
-    except Exception:  # noqa: BLE001 - quotes are a bonus, never a reason to fail the answer
-        return None
-    if not quotes:
-        return None
-    from planner.features.markets.news import headlines
-
-    lines = []
-    for q in quotes:
-        change = f" ({q.change_pct:+.1f}%)" if q.change_pct is not None else ""
-        lines.append(f"- {q.label}: {q.price:g} {q.unit}".rstrip() + change)
-        try:
-            news = await headlines(ctx, q.key, hours=24, limit=3)
-        except Exception:  # noqa: BLE001 - no news table yet is not a reason to fail the answer
-            news = []
-        lines += [f"…{h.source}, {ctx.clock.local(h.published):%d.%m %H:%M}): {h.title}" for h in news]
-    return ("…"
-            "…" + "\n".join(lines))
 
 
 async def system_prompt(ctx: AppContext, *, guest: bool) -> str:
@@ -269,10 +242,13 @@ async def build_content(ctx: AppContext, question: str, history: list[tuple[str,
     if not guest:
         talk = " ".join([question, quoted or "", *(text for role, text in history if role == "user")])
         lines += ["", await plan_text(ctx, sport=bool(SPORT_RE.search(talk)))]
-        quotes = await markets_text(ctx) if MARKETS_RE.search(talk) else None
-        for extra in (await notes_text(ctx), quotes):
-            if extra:
-                lines += ["", extra]
+        extras = [await notes_text(ctx)]
+        for section in ctx.assistant_sections:  # features add what they know (markets: quotes and headlines)
+            try:
+                extras.append(await section(ctx, talk))
+            except Exception:
+                log.exception("assistant section %s failed", getattr(section, "__name__", section))
+        lines += [part for extra in extras if extra for part in ("", extra)]
     if history:
         lines += ["", "Предыдущие сообщения этого диалога:"]
         lines += [f"{'Собеседник' if role == 'user' else 'Ты'}: {text}" for role, text in history]

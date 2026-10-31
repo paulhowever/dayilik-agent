@@ -85,6 +85,9 @@ class AppContext:
     # reminder_rules: async (ctx, item, due, today) -> True (remind today) | False (suppress) | None (default
     # rule); due is the occurrence being reminded about (the next one of a recurring deadline)
     reminder_rules: list[Callable[[AppContext, Item, date, date], Awaitable[bool | None]]]
+    # assistant_sections: async (ctx, talk) -> str | None, added to what the «бот» chat model is told; talk is the
+    # question with the dialog so far, so a section can stay out when the talk is not about it
+    assistant_sections: list[Callable[[AppContext, str], Awaitable[str | None]]]
 
     @property
     def chat_id(self) -> int | None:
@@ -156,6 +159,7 @@ async def build_context(
     ctx.extras = {}
     ctx.morning_sections = []
     ctx.reminder_rules = []
+    ctx.assistant_sections = []
 
     if features is None:
         from planner.features import load_features

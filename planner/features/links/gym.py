@@ -10,10 +10,12 @@ from typing import TYPE_CHECKING
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from planner.features.links.common import day_start, item_title_html, occurrences, week_monday
+from planner.features.links.common import item_title_html, week_monday
 from planner.models import Item, ItemStatus, ItemType, PlanEventKind
+from planner.services.agenda import day_start, occurrence_starts, trainings_done
 from planner.services.bus import ItemEvent
 from planner.text.dates import WEEKDAY_KEYS, WEEKDAY_SHORT, fmt_day, parse_time_input, weekday_index
+from planner.text.repeat import BYDAY
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -22,7 +24,6 @@ log = logging.getLogger(__name__)
 
 ROLE = "gym"
 TRAINING_TYPES = (ItemType.EVENT, ItemType.TASK)
-BYDAY = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
 PLAN_TITLE = "Тренировка"
 DONE_BUTTON = "l:gym:done"
 REOPEN_ACTION = "training_done"
@@ -53,34 +54,21 @@ def countdown_text(goal: date | None, today: date) -> str:
 
 async def trainings_between(ctx: AppContext, start: date, end: date) -> list[tuple[datetime, Item]]:
     """Occurrences of active or done gym trainings in [start, end), recurring plans expanded."""
-    tz = ctx.clock.tz
-    rows = await ctx.db.fetchall(
-        "SELECT * FROM items WHERE topic = ? AND status IN ('active', 'done') AND type IN ('event', 'task')"
-        " AND start_at IS NOT NULL AND start_at < ? AND (start_at >= ? OR meta LIKE '%\"rrule\"%')",
-        (ROLE, day_start(end, tz).isoformat(), day_start(start, tz).isoformat()),
-    )
+    statuses, types = (ItemStatus.ACTIVE, ItemStatus.DONE), (ItemType.EVENT, ItemType.TASK)
+    items = await ctx.items.query(statuses=statuses, types=types, topic=ROLE, start_from=day_start(ctx, start),
+                                  start_before=day_start(ctx, end), recurring=False)
+    items += await ctx.items.recurring(statuses, types=types, topic=ROLE)
     found: list[tuple[datetime, Item]] = []
-    for row in rows:
-        item = Item.from_row(row)
-        found += [(when, item) for when in occurrences(item, start, end, tz)]
+    for item in items:
+        found += [(when, item) for when in occurrence_starts(ctx, item, start, end)]
     return sorted(found, key=lambda pair: (pair[0], pair[1].id or 0))
-
-
-async def done_count(ctx: AppContext, start: date, end: date) -> int:
-    rows = await ctx.db.fetchall("SELECT ts, planned_for FROM plan_events WHERE kind = 'training_done'")
-    count = 0
-    for row in rows:
-        day = date.fromisoformat(row["planned_for"]) if row["planned_for"] else datetime.fromisoformat(row["ts"]).date()
-        if start <= day < end:
-            count += 1
-    return count
 
 
 async def week_stats(ctx: AppContext, today: date) -> tuple[int, int]:
     monday = week_monday(today)
     end = monday + timedelta(days=7)
     planned = len(await trainings_between(ctx, monday, end))
-    return await done_count(ctx, monday, end), planned
+    return await trainings_done(ctx, monday, end), planned
 
 
 def _today_lines(pairs: list[tuple[datetime, Item]]) -> list[str]:

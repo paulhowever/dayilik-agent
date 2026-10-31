@@ -69,9 +69,7 @@ def unique(ctx: AppContext, items: Iterable[Item], *, one_day: bool = False) -> 
 
 async def _routine_twin(ctx: AppContext, item: Item) -> Item | None:
     """The same routine written in another copy of the plan: same words, same rule, any start date."""
-    rows = await ctx.db.fetchall("SELECT * FROM items WHERE status IN ('active', 'proposed') AND meta LIKE ?",
-                                 ('%"rrule"%',))
-    for other in (Item.from_row(r) for r in rows):
+    for other in await ctx.items.recurring((ItemStatus.ACTIVE, ItemStatus.PROPOSED)):
         if (other.source_msg_id is not None and other.source_chat_id == item.source_chat_id
                 and other.source_msg_id != item.source_msg_id and other.meta.get("rrule") == item.meta.get("rrule")
                 and same_title(other.title, item.title)):

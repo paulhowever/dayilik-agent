@@ -31,6 +31,8 @@ ALIASES = {
 }
 
 HARD_QUIET = frozenset({"summary", "itmo"})
+# Items the bot adds that are not the owner's plan (matches): never counted, praised, drafted or asked about.
+NON_PLAN_TOPICS = frozenset({"sport"})
 CHAT_ROLES = frozenset({"bot", "private"})
 
 # Topics whose messages are free-form notes: the whole message is one note the bot remembers (no tasks).

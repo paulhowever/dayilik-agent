@@ -12,6 +12,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from planner.models import Item, ItemStatus, ItemType
 from planner.text.dates import WEEKDAY_KEYS, WEEKDAY_SHORT, fmt_day, plan_week_monday
+from planner.text.repeat import BYDAY
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -28,7 +29,6 @@ CREATE TABLE IF NOT EXISTS schedule_asks (
     created_at TEXT NOT NULL
 );
 """
-BYDAY = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
 
 
 @dataclass(frozen=True)

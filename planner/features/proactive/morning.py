@@ -24,6 +24,7 @@ from planner.models import Item, ItemType
 from planner.services.dedupe import unique
 from planner.text.dates import fmt_day
 from planner.text.similar import close_title
+from planner.topics import NON_PLAN_TOPICS
 
 if TYPE_CHECKING:
     from planner.cal.client import CalEvent
@@ -104,7 +105,8 @@ async def build_morning(ctx: AppContext, day: date) -> str | None:
     sections: list[str] = []
     # Deadlines and trainings have their own sections (their twins too, hence by kind, not by id).
     today_items = [i for _, i in await active_between(ctx, day, day + timedelta(days=1))
-                   if i.id not in shown_ids and i.type != ItemType.DEADLINE and i.topic not in (GYM, "sport")]
+                   if i.id not in shown_ids and i.type != ItemType.DEADLINE and i.topic != GYM
+                   and i.topic not in NON_PLAN_TOPICS]
     today_lines = await _calendar_lines(ctx, day, {i.calendar_uid for i in shown if i.calendar_uid})
     if today_lines is None:
         items = unique(ctx, today_items, one_day=True)

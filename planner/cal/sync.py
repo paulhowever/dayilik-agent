@@ -71,10 +71,9 @@ class CalendarSync:
         return updated
 
     async def retry_pending(self) -> int:
-        rows = await self.items.db.fetchall("SELECT id FROM items WHERE meta LIKE '%\"calendar_pending\": true%'")
         done = 0
-        for row in rows:
-            item = await self.items.get(row[0])
+        for item_id in await self.items.calendar_pending_ids():
+            item = await self.items.get(item_id)
             if item is not None and not (await self.reconcile(item)).meta.get("calendar_pending"):
                 done += 1
         return done

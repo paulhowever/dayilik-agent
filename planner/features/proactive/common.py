@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
 from aiogram.types import InlineKeyboardMarkup
-from dateutil.rrule import rrulestr
 
-from planner.models import Item, ItemStatus, ItemType
+from planner.services.agenda import (  # noqa: F401 - re-exported for the proactive modules
+    DAY_TYPES,
+    active_between,
+    day_start,
+    hhmm,
+    occurrences,
+    planned_day,
+)
 from planner.text.dates import MONTH_SHORT
 
 if TYPE_CHECKING:
@@ -19,7 +25,6 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 SUMMARY = "summary"
-DAY_TYPES = (ItemType.EVENT, ItemType.DEADLINE, ItemType.TASK)
 
 
 @dataclass(frozen=True)
@@ -45,66 +50,7 @@ async def deliver(
     return target.chat_id, msg_id
 
 
-
-def day_start(ctx: AppContext, day: date) -> datetime:
-    return datetime.combine(day, time(), tzinfo=ctx.clock.tz)
-
-
-def planned_day(ctx: AppContext, item: Item) -> date | None:
-    return ctx.clock.local(item.start_at).date() if item.start_at else None
-
-
-def hhmm(ctx: AppContext, item: Item) -> str | None:
-    """Start time for timed items, None for all-day or undated ones."""
-    if item.start_at is None or item.all_day:
-        return None
-    return f"{ctx.clock.local(item.start_at):%H:%M}"
-
-
-def occurrences(ctx: AppContext, item: Item, start: date, end: date) -> list[date]:
-    if item.start_at is None:
-        return []
-    first = ctx.clock.local(item.start_at)
-    rule = item.meta.get("rrule")
-    if not rule:
-        return [first.date()] if start <= first.date() < end else []
-    lo = day_start(ctx, start)
-    hi = day_start(ctx, end) - timedelta(seconds=1)
-    for dtstart in (first, first.replace(tzinfo=None)):  # UNTIL may be UTC or floating
-        try:
-            rr = rrulestr(str(rule), dtstart=dtstart)
-            if dtstart.tzinfo is None:
-                found = rr.between(lo.replace(tzinfo=None), hi.replace(tzinfo=None), inc=True)
-            else:
-                found = rr.between(lo, hi, inc=True)
-            return sorted({d.date() for d in found})
-        except (ValueError, TypeError):
-            continue
-    log.warning("item %s has an unreadable rrule", item.id)
-    return [first.date()] if start <= first.date() < end else []
-
-
-async def _recurring(ctx: AppContext) -> list[Item]:
-    rows = await ctx.db.fetchall(
-        "SELECT * FROM items WHERE status = ? AND meta LIKE ?", (ItemStatus.ACTIVE.value, '%"rrule"%')
-    )
-    return [i for i in (Item.from_row(r) for r in rows) if i.meta.get("rrule")]
-
-
-async def active_between(
-    ctx: AppContext, start: date, end: date, *, types: tuple[ItemType, ...] = DAY_TYPES, recurring: bool = True
-) -> list[tuple[date, Item]]:
-    dated = await ctx.items.query(
-        statuses=[ItemStatus.ACTIVE], types=types, start_from=day_start(ctx, start), start_before=day_start(ctx, end)
-    )
-    found = [(ctx.clock.local(i.start_at).date(), i) for i in dated if i.start_at and not i.meta.get("rrule")]
-    if recurring:
-        for item in await _recurring(ctx):
-            if item.type in types:
-                found += [(d, item) for d in occurrences(ctx, item, start, end)]
-    found.sort(key=lambda p: (p[0], hhmm(ctx, p[1]) or "", p[1].id or 0))
-    return found
-
+# --- dates: services/agenda (one implementation for every feature) ------------------------------
 
 # --- text bits ----------------------------------------------------------------------------------
 

@@ -15,6 +15,8 @@ _COLUMNS = (
     "source_chat_id", "source_msg_id", "source_thread_id", "source_line_hash", "calendar_uid", "meta",
 )
 
+_RRULE = "COALESCE(json_extract(meta, '$.rrule'), '')"  # a series: meta.rrule set and not empty
+
 
 class ItemsRepo:
     def __init__(self, db: Database, clock: Clock) -> None:
@@ -101,7 +103,10 @@ class ItemsRepo:
         start_from: datetime | None = None,
         start_before: datetime | None = None,
         undated: bool | None = None,
+        recurring: bool | None = None,
     ) -> list[Item]:
+        """Filter items. start_* bounds compare on start_at (ISO strings sort correctly in one TZ).
+        recurring: True only series (meta.rrule), False no series."""
         where: list[str] = []
         params: list[object] = []
         if statuses is not None:
@@ -125,12 +130,33 @@ class ItemsRepo:
             where.append("start_at IS NULL")
         elif undated is False:
             where.append("start_at IS NOT NULL")
+        if recurring is not None:
+            where.append(f"{_RRULE} {'!=' if recurring else '='} ''")
         sql = "SELECT * FROM items"
         if where:
             sql += " WHERE " + " AND ".join(where)
         sql += " ORDER BY start_at IS NULL, start_at, id"
         rows = await self.db.fetchall(sql, params)
         return [self._load(r) for r in rows]
+
+    async def recurring(
+        self, statuses: Iterable[ItemStatus] = (ItemStatus.ACTIVE,), *, types: Iterable[ItemType] | None = None,
+        topic: str | None = None,
+    ) -> list[Item]:
+        return await self.query(statuses=statuses, types=types, topic=topic, recurring=True)
+
+    async def by_meta(self, key: str, *, prefix: str) -> list[Item]:
+        """Items whose meta[key] is a string starting with prefix (e.g. source = espn:…), any status.
+        json_extract, not LIKE on the stored text: the JSON layout (spaces, key order) may change."""
+        rows = await self.db.fetchall(
+            "SELECT * FROM items WHERE substr(json_extract(meta, ?), 1, ?) = ? ORDER BY id",
+            (f"$.{key}", len(prefix), prefix))
+        return [self._load(r) for r in rows]
+
+    async def calendar_pending_ids(self) -> list[int]:
+        """Items whose calendar write failed and waits for a retry (meta.calendar_pending = true)."""
+        rows = await self.db.fetchall("SELECT id FROM items WHERE json_extract(meta, '$.calendar_pending') = 1")
+        return [int(r["id"]) for r in rows]
 
     async def open_items(self, topic: str | None = None) -> list[Item]:
         return await self.query(statuses=[ItemStatus.PROPOSED, ItemStatus.ACTIVE], topic=topic)

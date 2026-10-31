@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 from planner.features.proactive.common import SUMMARY, Target, active_between, day_start
 from planner.models import Item, ItemStatus, ItemType
-from planner.services.dedupe import unique
+from planner.services.agenda import trainings_done
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -32,7 +32,6 @@ MONTHS_IN = ("январе", "феврале", "марте", "апреле", "м
 MONTHS_TO = ("…", "…", "…", "…", "май", "…", "…", "…", "…", "…", "…",
              "…")
 TOPIC_NAMES = {"itmo": "ИТМО", "summary": "план", "work": "работа"}
-NOT_PLAN = ("gym", "sport")
 PLAN_TOPICS = ("summary", "itmo", "work", "general", None)  # notes (me/it) and docs never count or show
 CAPTION_LIMIT = 1024
 
@@ -107,23 +106,14 @@ async def _closed_by_day(ctx: AppContext, first: date, end: date) -> tuple[dict[
 
 
 async def _trainings(ctx: AppContext, first: date, end: date, today: date) -> tuple[list[int], list[str]]:
+    """Per calendar week of the month: trainings that took place (agenda.trainings_done, as in the weekly
+    summary and /gym)."""
     weeks: list[int] = []
     labels: list[str] = []
     monday = first - timedelta(days=first.weekday())
     while monday < end:
         lo, hi = max(monday, first), min(monday + timedelta(days=7), end, today + timedelta(days=1))
-        count = 0
-        if lo < hi:
-            by_day: dict[date, list[Item]] = {}
-            for day, item in await active_between(ctx, lo, hi, types=(ItemType.EVENT,)):
-                if item.topic == "gym":
-                    by_day.setdefault(day, []).append(item)
-            count = sum(len(unique(ctx, items, one_day=True)) for items in by_day.values())
-            marked = await ctx.db.fetchval(
-                "SELECT COUNT(*) FROM plan_events WHERE kind = 'training_done' AND ts >= ? AND ts < ?",
-                (day_start(ctx, lo).isoformat(), day_start(ctx, hi).isoformat()))
-            count = max(count, int(marked or 0))
-        weeks.append(count)
+        weeks.append(await trainings_done(ctx, lo, hi) if lo < hi else 0)
         labels.append(f"{max(monday, first):%d.%m}")
         monday += timedelta(days=7)
     return weeks, labels

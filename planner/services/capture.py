@@ -16,7 +16,7 @@ from planner.models import IncomingMessage, Item, ItemType
 from planner.services.dispatch import UNDO_WORDS, mark_handled, reply_to_card
 from planner.text.dates import WEEKDAY_SHORT, parse_date_input, parse_time_input
 from planner.text.ru import clip
-from planner.topics import ALIASES, NOTE_ROLES
+from planner.topics import ALIASES, NOTE_ROLES, PLAN_ROLES
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -27,7 +27,7 @@ log = logging.getLogger(__name__)
 FIELDS = ("capture", "capture_topic", "capture_lines")
 MODES = ("yes", "maybe")
 # Where news from the chat may go: the plan topics (docs, ритм and the chat itself never)
-ROLES = ("summary", "itmo", "gym", "work", "it", "fam", "me")
+ROLES = PLAN_ROLES
 DEFAULT_ROLE = "summary"
 CAPTION_WORDS = {"зал": "gym", "универ": "itmo", "вуз": "itmo"}  # besides the topic names and their aliases
 CAPTION_MARKERS = ("в", "во")  # «скан в итмо»

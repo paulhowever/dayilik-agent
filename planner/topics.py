@@ -51,6 +51,9 @@ def plan_post(role: str) -> Iterator[None]:
         yield
     finally:
         PLAN_POST.reset(token)
+# Topics a plan item may live in: a line the model files elsewhere (docs, reminds, a chat) would be hidden from the
+# board, the assistant and the summaries, so the parser and the capture only ever pick one of these.
+PLAN_ROLES = ("summary", "itmo", "gym", "work", "it", "fam", "me")
 # Items the bot adds that are not the owner's plan (matches): never counted, praised, drafted or asked about.
 NON_PLAN_TOPICS = frozenset({"sport"})
 # Chats with the bot, never plan lines: the «бот» topic, his private chat with the bot and the feed («лента»: the

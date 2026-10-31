@@ -128,6 +128,12 @@ DROP_REMOVED = """DROP TABLE IF EXISTS docs_index;
 DROP TABLE IF EXISTS proactive_drafts;
 DELETE FROM settings WHERE key IN ('auto_categories', 'auto_offered', 'week_board', 'week_pin_msg_id');"""
 
+PLAN_TOPICS = """UPDATE items SET topic = (SELECT m.topic FROM messages m
+                         WHERE m.chat_id = items.source_chat_id AND m.msg_id = items.source_msg_id)
+WHERE topic IN ('docs', 'reminds', 'yt', 'eng', 'lve', 'check_list', 'bot', 'private', 'feed')
+AND (SELECT m.topic FROM messages m WHERE m.chat_id = items.source_chat_id AND m.msg_id = items.source_msg_id)
+    IN ('summary', 'itmo', 'gym', 'work', 'it', 'fam', 'me');"""
+
 CORE_MIGRATIONS: list[Migration] = [
     ("0001_schema", Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")),
     ("0002_plan_events_group_id", _plan_events_group_id),
@@ -135,4 +141,5 @@ CORE_MIGRATIONS: list[Migration] = [
     ("0004_llm_tokens", LLM_TOKENS),  # tokens per day, model and task, as the provider reports them
     ("0005_messages_fts", MESSAGES_FTS),
     ("0006_drop_removed", DROP_REMOVED),
+    ("0007_plan_topics", PLAN_TOPICS),
 ]

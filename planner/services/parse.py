@@ -22,7 +22,7 @@ from planner.text.dates import (
 from planner.text.glossary import glossary_prompt
 from planner.text.repeat import parse_repeat, strip_repeat
 from planner.text.segment import Segment
-from planner.topics import KNOWN_ROLES, NO_LLM_ROLES, NOTE_ROLES
+from planner.topics import NO_LLM_ROLES, NOTE_ROLES, PLAN_ROLES
 
 if TYPE_CHECKING:
     from planner.clock import Clock
@@ -83,7 +83,7 @@ SYSTEM_PROMPT = """Ты разбираешь сообщения из лично�
   не расшифровывай сокращения («стату деф» остаётся «стату деф»);
 - date: дата в формате YYYY-MM-DD или null, если дата не названа и не следует из контекста;
 - start_time, end_time: HH:MM или null; end_date: YYYY-MM-DD или null;
-…
+- topic_guess: одна из ролей summary, itmo, gym, work, it, fam, me или роль текущего топика;
 - subject: полное название учебного предмета по словарю сокращений (для учёбы), иначе null;
 - stage: для учебных задач стадия «сделать» = do, «задефать/защитить» = defend, «залить/загрузить» = upload, иначе null;
 - confidence: от 0 до 1, насколько ты уверен в типе и дате.
@@ -350,7 +350,7 @@ class Parser:
                         item.end_at = end
 
             guess = str(raw.get("topic_guess") or "").strip().lower()
-            if guess in KNOWN_ROLES and guess != "general" and msg.topic in (None, "general", "summary"):
+            if guess in PLAN_ROLES and msg.topic in (None, "general", "summary"):  # never docs, reminds or a chat
                 item.topic = guess
             subject = str(raw.get("subject") or "").strip()
             item.subject = subject[:100] if subject.lower() not in ("", "null", "none") else None

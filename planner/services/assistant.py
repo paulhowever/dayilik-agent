@@ -321,7 +321,11 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
     caught: list[str] = []
     if proposed is not None and proposed.kind == "hide_lessons":
         caught = await chat_actions.lessons_matched(ctx, proposed.arg)
-        if not caught:
+        words = set(proposed.arg.replace("(", " ").replace(")", " ").split())
+        already = [str(r) for r in await ctx.kv.get("myitmo_hide") or [] if set(str(r).split()) <= words]
+        if not caught and already:
+            text, proposed = f"Такие пары уже скрываю: «{escape(already[0])}» (список: /myitmo hide).", None
+        elif not caught:
             text, proposed = (f"Не нашёл пар под «{escape(proposed.arg)}». Напиши слова из названия пары, как в "
                               "плане, например «чт python лаба», или /myitmo hide …"), None
     if proposed is not None:  # nothing changes until he presses «Да»; the model's own words could say «done»

@@ -35,11 +35,20 @@ SETTINGS_ALLOWED = {
 }
 MAX_FACTS = 30
 WEEKDAY_WORDS = ("пн", "вт", "ср", "чт", "пт", "сб", "вс")
+WEEKDAY_SYNONYMS = {
+    "пон": "пн", "понедельник": "пн", "вто": "вт", "вторник": "вт", "сре": "ср", "среда": "ср", "среду": "ср",
+    "чет": "чт", "четверг": "чт", "пят": "пт", "пятница": "пт", "пятницу": "пт", "суб": "сб", "субб": "сб",
+    "суббота": "сб", "субботу": "сб", "субботам": "сб", "вос": "вс", "воскресенье": "вс", "воскресеньям": "вс",
+}
+WORD_SYNONYMS = {"питон": "python", "питону": "python", "пайтон": "python",
+                 "лабы": "лаба", "лабораторная": "лаба", "лабораторные": "лаба", "лаб": "лаба", "лекции": "лекция",
+                 "практики": "практика", "практику": "практика"}
 
 
 def prompt_part() -> str:
     keys = "; ".join(f"{k} — {v}" for k, v in SETTINGS_ALLOWED.items())
     return f"""…
+
 
 
 
@@ -66,7 +75,8 @@ def normalize(kind: str, arg: str) -> Proposed | None:
     """The action as the bot will apply it, or None when the model's proposal is not acceptable."""
     arg = " ".join(str(arg or "").split())
     if kind == "hide_lessons":
-        rule = arg.lower()
+        words = [WEEKDAY_SYNONYMS.get(w, WORD_SYNONYMS.get(w, w)) for w in arg.lower().replace(",", " ").split()]
+        rule = " ".join(dict.fromkeys(words))
         if not rule or len(rule) > 80 or all(w in WEEKDAY_WORDS for w in rule.split()):
             return None
         return Proposed(kind, rule)
@@ -161,3 +171,11 @@ async def memory_command(ctx: AppContext, args: str) -> str:
         return "Пока ничего не запоминал. Напиши в «бот», например: «запомни: зал теперь вт и чт»."
     lines = [f"{n}. {escape(str(f.get('text', '')))}" for n, f in enumerate(facts, 1)]
     return "🧠 <b>Помню</b>\n" + "\n".join(lines) + "\n<i>/memory -2 — забыть пункт, /memory clear — всё</i>"
+
+
+async def lessons_matched(ctx: AppContext, rule: str) -> int:
+    from planner.features.myitmo.service import hidden_by, is_myitmo
+    from planner.models import ItemStatus
+
+    items = await ctx.items.query(statuses=[ItemStatus.ACTIVE], start_from=ctx.clock.now())
+    return sum(1 for i in items if is_myitmo(i) and hidden_by(i, [rule], ctx.clock.tz))

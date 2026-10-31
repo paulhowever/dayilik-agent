@@ -61,6 +61,8 @@ ROLE = """Ты — ассистент внутри личного Telegram-бо�
 в его стиле, с датой: <code>дз вычгем до 24.11</code>; он скопирует её тапом;
 - про его дела, сроки и загрузку — только по данным ниже, ничего не придумывай; если данных нет, так и скажи;
 - сколько дней до срока, уже посчитано в скобках («через 4 дн.»): бери оттуда и не пересчитывай;
+- «сегодня», «завтра», «через N дн.» в скобках — единственная правда о днях: если на завтра в плане ничего нет, \
+так и скажи («завтра пусто»), не подменяй ближайшим днём с делами;
 - его заметки из топиков it, work и me — это идеи и мысли; если просит развить идею, опирайся на них;
 …
 …
@@ -305,7 +307,11 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
                 guest: bool = False, quoted: str | None = None) -> int:
     text, proposed = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id, guest=guest, quoted=quoted)
     kb = None
-    if proposed is not None:
+    if proposed is not None and proposed.kind == "hide_lessons" and not await chat_actions.lessons_matched(
+            ctx, proposed.arg):
+        text, proposed = (f"Не нашёл пар под «{escape(proposed.arg)}…"
+                          "…"), None
+    if proposed is not None:  # nothing changes until he presses «Да»; the model's own words could say «done»
         kb = await chat_actions.propose(ctx, proposed)
-        text = f"{text}…{chat_actions.describe(proposed)}".strip()
+        text = f"<b>Сделать?</b> {chat_actions.describe(proposed)}"
     return await ctx.tg.send(text, thread_id=thread_id, reply_to=reply_to, chat_id=chat_id, kb=kb)

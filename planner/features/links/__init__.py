@@ -10,7 +10,7 @@ from aiogram import Router
 
 from planner.features.base import TAKEN, Feature, JobSpec, Route
 from planner.settings import SettingSpec, documented
-from planner.features.links import fam, gym, inbox, itmo, me, week, work
+from planner.features.links import fam, gym, inbox, itmo, me, work
 from planner.features.links.schema import SCHEMA
 from planner.services.bus import ItemEvent
 
@@ -25,9 +25,9 @@ class LinksFeature(Feature):
     name = "links"
     priority = 40
 
-    def __init__(self, *, http: httpx.AsyncClient | None = None, week_delay: float | None = 3.0) -> None:
+    def __init__(self, *, http: httpx.AsyncClient | None = None) -> None:
+        """http: client for api.hh.ru (tests pass one with MockTransport; None = a short-lived client per call)."""
         self.http = http
-        self.week_delay = week_delay
 
     def settings(self) -> list[SettingSpec]:
         return [
@@ -38,7 +38,6 @@ class LinksFeature(Feature):
             documented("inbox", "…"),
             documented("inbox_thread_id", "…"),
             documented("auto_delete_inbox", "…"),
-            documented("week_board", "…"),
         ]
 
     def router(self) -> Router | None:
@@ -48,7 +47,6 @@ class LinksFeature(Feature):
 
     def jobs(self) -> list[JobSpec]:
         return [
-            JobSpec("links.week", week.week_job, schedule="00:05"),
             JobSpec("links.me_review", me.review_job, schedule_setting="me_review_time"),
         ]
 
@@ -59,7 +57,6 @@ class LinksFeature(Feature):
 
     async def on_startup(self, ctx: AppContext) -> None:
         await ctx.db.apply_schema(SCHEMA)
-        ctx.extras[week.EXTRAS_KEY] = week.WeekBoard(self.week_delay)
         ctx.pending_handlers[work.INTERVIEW_PENDING] = work.handle_interview_reply
         ctx.morning_sections.append(itmo.morning_section)
         ctx.morning_sections.append(gym.morning_section)
@@ -76,8 +73,6 @@ class LinksFeature(Feature):
         return None
 
     async def on_item_event(self, ctx: AppContext, event: ItemEvent) -> None:
-        if week.affects_week(event):
-            week.board(ctx).touch(ctx)
         handlers: tuple[Callable[[AppContext, ItemEvent], Awaitable[None]], ...] = (
             gym.on_item_event, fam.on_item_event,
         )
@@ -86,9 +81,6 @@ class LinksFeature(Feature):
                 await handler(ctx, event)
             except Exception:
                 log.exception("links: %s failed for item %s", handler.__module__, event.item.id)
-
-    async def flush_week(self, ctx: AppContext) -> None:
-        await week.board(ctx).flush(ctx)
 
 
 feature = LinksFeature()

@@ -45,8 +45,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "rhythm": False,
     "quiet_hours": "23:30-08:00",
     "push_limit": 6,
-    "auto_categories": [],
-    "auto_offered": [],
     "itmo_day": None,
     "inbox_thread_id": 0,
     "auto_delete_inbox": False,
@@ -66,10 +64,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "classes": [],
     "weekly_rhythm_time": "sun 18:30",
     "me_review_time": "sat 12:00",
-    "week_pin_msg_id": None,
     "quiet_topics": ["summary", "itmo", "it", "work", "me", "gym", "docs"],
     "bot_topic": "bot",
-    "week_board": False,
     "market_morning": True,
     "market_crypto": ["bitcoin", "ethereum"],
     "market_currencies": ["USD"],
@@ -99,10 +95,10 @@ _SCHEDULE_KEYS = {
 # Kept by the bot itself (message ids, offers it made) or by their own commands: /settings neither shows nor
 # changes them.
 _NOT_EDITABLE = {
-    "glossary_msg_id": None, "week_pin_msg_id": None, "auto_categories": [], "auto_offered": [],
+    "glossary_msg_id": None,
     "memory_facts": [],  # /memory and «запомни: …»
 }
-_FLAGS = {"inbox", "auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask", "week_board",
+_FLAGS = {"inbox", "auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask",
           "evening_check", "sport", "sport_ucl", "rhythm", "busy_calendar"}
 _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _RU_WEEKDAYS = {"пн": "mon", "вт": "tue", "ср": "wed", "чт": "thu", "пт": "fri", "сб": "sat", "вс": "sun"}

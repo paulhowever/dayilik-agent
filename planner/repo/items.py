@@ -103,10 +103,6 @@ class ItemsRepo:
         row = await self.db.fetchone("SELECT * FROM items WHERE id = ?", (item_id,))
         return self._load(row) if row else None
 
-    async def by_uid(self, uid: str) -> Item | None:
-        row = await self.db.fetchone("SELECT * FROM items WHERE uid = ?", (uid,))
-        return self._load(row) if row else None
-
     async def by_source(self, chat_id: int, msg_id: int) -> list[Item]:
         rows = await self.db.fetchall(
             "SELECT * FROM items WHERE source_chat_id = ? AND source_msg_id = ? ORDER BY id",

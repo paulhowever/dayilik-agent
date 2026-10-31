@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 from html import escape
 from typing import TYPE_CHECKING
@@ -24,32 +23,17 @@ TYPE_LABELS = {
     ItemType.TASK: ("☑️", "задача"),
     ItemType.NOTE: ("📝", "заметка"),
 }
-AUTO_MIN_CARDS = 20
-AUTO_MIN_SHARE = 0.9
 
 
 def _btn(text: str, data: str) -> InlineKeyboardButton:
     return InlineKeyboardButton(text=text, callback_data=data)
 
 
-def category_key(category: str) -> str:
-    return hashlib.sha1(category.encode("utf-8")).hexdigest()[:10]
-
-
-def category_label(category: str) -> str:
-    topic, _, kind = category.partition(":")
-    try:
-        kind_label = TYPE_LABELS[ItemType(kind)][1]
-    except ValueError:
-        kind_label = kind
-    return f"{topic} · {kind_label}"
-
-
 class CardService:
     def __init__(self, ctx: AppContext) -> None:
         self.ctx = ctx
 
-    def render(self, item: Item, *, auto: bool = False) -> tuple[str, InlineKeyboardMarkup]:
+    def render(self, item: Item) -> tuple[str, InlineKeyboardMarkup]:
         icon, label = TYPE_LABELS[item.type]
         today = self.ctx.clock.today()
         lines = [f"{icon} <b>{escape(item.title)}</b>"]
@@ -88,7 +72,7 @@ class CardService:
                 status = "✅ принято, календарь недоступен — повторю позже"
             elif item.meta.get("calendar_failed"):
                 status = "✅ принято, в календарь не записалось"
-            lines.append(status + ("…" if auto else ""))
+            lines.append(status)
             done_label = "Стадия ✓" if item.stage in (Stage.DO, Stage.DEFEND) else "Сделано"
             rows = [
                 [_btn("Время", f"c:time:{iid}"), _btn("Дата", f"c:date:{iid}"),
@@ -102,13 +86,12 @@ class CardService:
             rows = [[_btn("↩️ Вернуть", f"c:undo:{iid}")]]
         return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
-    async def show(self, item: Item, *, chat_id: int, thread_id: int | None, reply_to: int | None,
-                   auto: bool = False) -> Card:
-        text, kb = self.render(item, auto=auto)
+    async def show(self, item: Item, *, chat_id: int, thread_id: int | None, reply_to: int | None) -> Card:
+        text, kb = self.render(item)
         msg_id = await self.ctx.tg.send(text, thread_id=thread_id, kb=kb, reply_to=reply_to, chat_id=chat_id)
         state = "accepted" if item.status == ItemStatus.ACTIVE else "shown"
         assert item.id is not None
-        return await self.ctx.cards_repo.insert(chat_id, msg_id, item.id, item.category, state=state, auto=auto)
+        return await self.ctx.cards_repo.insert(chat_id, msg_id, item.id, item.category, state=state)
 
     async def refresh(self, item: Item) -> None:
         if item.id is None:
@@ -122,44 +105,8 @@ class CardService:
             # DROPPED keeps the state: only Actions.reject marks a card rejected (edits don't skew stats).
             if state != card.state:
                 await self.ctx.cards_repo.set_state(card.id, state)
-            text, kb = self.render(item, auto=card.auto)
+            text, kb = self.render(item)
             try:
                 await self.ctx.tg.edit(card.bot_msg_id, text, kb=kb, chat_id=card.chat_id)
             except LookupError:
                 log.info("card %s can no longer be edited", card.id)
-
-    async def auto_enabled(self, category: str) -> bool:
-        return category in (await self.ctx.kv.get("auto_categories") or [])
-
-    async def maybe_offer_auto(self, item: Item, *, thread_id: int | None) -> bool:
-        category = item.category
-        if await self.auto_enabled(category) or category in (await self.ctx.kv.get("auto_offered") or []):
-            return False
-        accepted, decided = await self.ctx.cards_repo.category_stats(category)
-        if decided < AUTO_MIN_CARDS or accepted / decided < AUTO_MIN_SHARE:
-            return False
-        key = category_key(category)
-        kb = InlineKeyboardMarkup(inline_keyboard=[[
-            _btn("Включить", f"auto:on:{key}"), _btn("…", f"auto:no:{key}"),
-        ]])
-        await self.ctx.tg.send(
-            f"…{escape(category_label(category))}…{accepted} из {decided}…"
-            "…",
-            thread_id=thread_id, kb=kb,
-        )
-        offered = list(await self.ctx.kv.get("auto_offered") or [])
-        offered.append(category)
-        await self.ctx.kv.set("auto_offered", offered)
-        return True
-
-    async def category_for_key(self, key: str) -> str | None:
-        for category in await self.ctx.kv.get("auto_offered") or []:
-            if category_key(category) == key:
-                return category
-        return None
-
-    async def set_auto(self, category: str, enabled: bool) -> None:
-        cats = [c for c in (await self.ctx.kv.get("auto_categories") or []) if c != category]
-        if enabled:
-            cats.append(category)
-        await self.ctx.kv.set("auto_categories", cats)

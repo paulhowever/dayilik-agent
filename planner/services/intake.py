@@ -234,15 +234,7 @@ class Intake:
             return
         for item in items:
             assert item.id is not None
-            auto = await self.ctx.cards.auto_enabled(item.category)
             await self.ctx.cards.show(item, chat_id=msg.chat_id, thread_id=msg.thread_id, reply_to=msg.msg_id)
-            if auto:
-                await self.ctx.actions.accept(item.id, actor="bot")
-                for card in await self.ctx.cards_repo.for_item(item.id):
-                    await self.ctx.db.execute("UPDATE cards SET auto = 1 WHERE id = ?", (card.id,))
-                refreshed = await self.ctx.items.get(item.id)
-                if refreshed is not None:
-                    await self.ctx.cards.refresh(refreshed)
 
     async def _create_or_adopt(
         self, g: Group, item: Item, silent: bool, action: str | None = None

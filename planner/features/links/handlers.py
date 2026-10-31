@@ -7,11 +7,10 @@ from aiogram.types import CallbackQuery, Message
 
 from planner.bot.convert import thread_of
 from planner.context import AppContext
-from planner.features.links import fam, gym, itmo, me, week, work
+from planner.features.links import fam, gym, itmo, me, work
 from planner.services.actions import ItemNotFound
 
 HELP = [
-    "…",
     "/itmo — открытое по вузу по предметам и стадиям",
     "/gym — отсчёт до цели, тренировки недели, «тренировка выполнена»",
     "/gym_plan вт,чт 19:00 — повторяющиеся тренировки до цели",
@@ -48,11 +47,6 @@ def build_router() -> Router:
         toast = await button(ctx, query.data or "", chat_id=message.chat.id, thread_id=thread_of(message),
                              msg_id=message.message_id)
         await query.answer(toast)
-
-    @router.message(Command("weekpin"))
-    async def week_cmd(message: Message, ctx: AppContext) -> None:
-        await week.board(ctx).refresh(ctx)
-        await message.reply("…")
 
     @router.message(Command("itmo"))
     async def itmo_cmd(message: Message, ctx: AppContext) -> None:

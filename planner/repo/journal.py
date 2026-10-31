@@ -83,6 +83,3 @@ class JournalRepo:
 
     async def mark_undone_entries(self, entry_ids: list[int]) -> None:
         await self.db.executemany("UPDATE journal SET undone = 1 WHERE id = ?", [(i,) for i in entry_ids])
-
-    async def mark_undone(self, group_id: str) -> None:
-        await self.db.execute("UPDATE journal SET undone = 1 WHERE group_id = ?", (group_id,))

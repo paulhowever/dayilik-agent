@@ -42,7 +42,7 @@ async def handle_date_reply(ctx: AppContext, pending: PendingInput, msg: Incomin
 CORE_PENDING: dict[str, PendingHandler] = {"time": handle_time_reply, "date": handle_date_reply}
 
 
-async def _reply_to_card(ctx: AppContext, item_id: int, msg: IncomingMessage) -> None:
+async def reply_to_card(ctx: AppContext, item_id: int, msg: IncomingMessage) -> None:
     """Replying to a card: 'отмена' undoes, a date or a time edits the item, anything else gets a hint."""
     text = msg.text.strip().lower()
     if text in UNDO_WORDS:
@@ -64,7 +64,7 @@ async def _reply_to_card(ctx: AppContext, item_id: int, msg: IncomingMessage) ->
     )
 
 
-async def _mark_handled(ctx: AppContext, msg: IncomingMessage) -> None:
+async def mark_handled(ctx: AppContext, msg: IncomingMessage) -> None:
     await ctx.db.execute(
         "INSERT OR IGNORE INTO handled_replies (chat_id, msg_id) VALUES (?, ?)", (msg.chat_id, msg.msg_id)
     )
@@ -97,7 +97,7 @@ async def dispatch_reply(ctx: AppContext, msg: IncomingMessage, *, chat: bool = 
     if pending is not None:
         handler = ctx.pending_handlers.get(pending.kind)
         if handler is not None:
-            await _mark_handled(ctx, msg)
+            await mark_handled(ctx, msg)
             await handler(ctx, pending, msg)
             return True
     card = await ctx.cards_repo.by_message(msg.chat_id, msg.reply_to_msg_id)
@@ -107,8 +107,8 @@ async def dispatch_reply(ctx: AppContext, msg: IncomingMessage, *, chat: bool = 
     if chat and not (text in UNDO_WORDS or parse_date_input(text, ctx.clock.today()) is not None
                      or parse_time_input(text) is not None):
         return False
-    await _mark_handled(ctx, msg)
-    await _reply_to_card(ctx, card.item_id, msg)
+    await mark_handled(ctx, msg)
+    await reply_to_card(ctx, card.item_id, msg)
     return True
 
 

@@ -213,3 +213,24 @@ CREATE TABLE IF NOT EXISTS chat_actions (
     created_at TEXT NOT NULL,
     state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'done', 'cancelled'))
 );
+
+-- News from the chat with the bot recorded in the plan (or offered with «📌 В план»): the receipt message, the
+-- journal group «Не то» undoes and the items the receipt names. src_*: the owner's message the lines came from.
+CREATE TABLE IF NOT EXISTS captures (
+    id INTEGER PRIMARY KEY,
+    chat_id INTEGER NOT NULL,
+    thread_id INTEGER,
+    src_msg_id INTEGER NOT NULL,
+    src_topic TEXT NOT NULL,
+    src_date TEXT NOT NULL,
+    src_kind TEXT NOT NULL DEFAULT 'text',
+    bot_msg_id INTEGER,
+    topic TEXT NOT NULL,
+    lines TEXT NOT NULL,
+    text TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('offered', 'recorded', 'undone')),
+    group_id TEXT,
+    item_ids TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS captures_bot_msg ON captures (chat_id, bot_msg_id);

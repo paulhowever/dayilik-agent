@@ -1,10 +1,16 @@
+"""A message in the chat with the bot (the «бот» topic, the feed or the private chat).
+
+Typed text and short voice messages (their transcript) take the same path: a reply to the bot's prompt or to a
+receipt, the list of reminders, a new reminder, otherwise the chat model — whose same call may record news in the
+plan (services/capture, setting asks_capture).
+"""
 
 from __future__ import annotations
 
 from html import escape
 from typing import TYPE_CHECKING
 
-from planner.services import assistant, reminders
+from planner.services import assistant, capture, reminders
 from planner.services.dispatch import dispatch_reply
 
 if TYPE_CHECKING:
@@ -16,7 +22,8 @@ REMINDER_LIST_WORDS = ("напоминания", "мои напоминания"
 
 async def chat_text(ctx: AppContext, msg: IncomingMessage, *, quoted: str | None = None) -> None:
     where = {"chat_id": msg.chat_id, "thread_id": msg.thread_id}
-    if msg.reply_to_msg_id is not None and await dispatch_reply(ctx, msg, chat=True):
+    if msg.reply_to_msg_id is not None and (await dispatch_reply(ctx, msg, chat=True)
+                                            or await capture.on_reply(ctx, msg)):
         return
     text = msg.text
     if text.strip().lower() in REMINDER_LIST_WORDS:
@@ -27,4 +34,4 @@ async def chat_text(ctx: AppContext, msg: IncomingMessage, *, quoted: str | None
         return
     if reminders.wants_reminder(text) and await reminders.handle(ctx, text, reply_to=msg.msg_id, **where):
         return
-    await assistant.reply(ctx, text, reply_to=msg.msg_id, quoted=quoted, **where)
+    await assistant.reply(ctx, text, reply_to=msg.msg_id, quoted=quoted, msg=msg, **where)

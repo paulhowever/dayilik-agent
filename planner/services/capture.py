@@ -1,0 +1,268 @@
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from dataclasses import dataclass, replace
+from datetime import datetime
+from html import escape
+from typing import TYPE_CHECKING, Any
+
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+from planner.models import IncomingMessage, Item, ItemType
+from planner.services.dispatch import UNDO_WORDS, mark_handled, reply_to_card
+from planner.text.dates import WEEKDAY_SHORT, parse_date_input, parse_time_input
+from planner.text.ru import clip
+from planner.topics import ALIASES, NOTE_ROLES
+
+if TYPE_CHECKING:
+    from planner.context import AppContext
+    from planner.services.intake import Recorded
+
+log = logging.getLogger(__name__)
+
+FIELDS = ("capture", "capture_topic", "capture_lines")
+MODES = ("yes", "maybe")
+# Where news from the chat may go: the plan topics (docs, ритм and the chat itself never)
+ROLES = ("summary", "itmo", "gym", "work", "it", "fam", "me")
+DEFAULT_ROLE = "summary"
+CAPTION_WORDS = {"зал": "gym", "универ": "itmo", "вуз": "itmo"}  # besides the topic names and their aliases
+RECEIPT_LINES = 5
+TITLE_CHARS = 60
+LINES_CHARS = 1500  # the model's lines for one message: a few deeds, not a plan of the month
+OFFER_TEXT = "Похоже на дело. Записать в план?"
+MANY_HINT = ("…"
+             "тогда напиши дела по одному.")
+UNDONE = "↩️ убрал"
+
+
+def prompt_part() -> str:
+    roles = ", ".join(ROLES)
+    return f"""…
+
+
+
+
+{roles}…
+
+
+
+
+
+
+
+"""
+
+
+@dataclass(frozen=True)
+class Wanted:
+    """The model's capture: yes or maybe, the plan topic and the lines (one per deed)."""
+
+    mode: str
+    topic: str
+    lines: str
+
+
+def from_answer(data: dict[str, Any]) -> Wanted | None:
+    mode = str(data.get("capture") or "").strip().lower()
+    if mode not in MODES:
+        return None
+    topic = str(data.get("capture_topic") or "").strip().lower()
+    topic = ALIASES.get(topic, topic)
+    lines = "\n".join(" ".join(line.split()) for line in str(data.get("capture_lines") or "").splitlines()
+                      if line.strip())[:LINES_CHARS]
+    if not lines and topic not in NOTE_ROLES:
+        return None
+    return Wanted(mode, topic if topic in ROLES else DEFAULT_ROLE, lines)
+
+
+def caption_topic(caption: str) -> str | None:
+    for word in caption.lower().replace(",", " ").replace(".", " ").split():
+        role = CAPTION_WORDS.get(word) or ALIASES.get(word, word)
+        if role in ROLES:
+            return role
+    return None
+
+
+async def enabled(ctx: AppContext) -> bool:
+    return bool(await ctx.kv.get("asks_capture"))
+
+
+async def record(ctx: AppContext, src: IncomingMessage, topic: str, lines: str) -> Recorded:
+    text = src.text if topic in NOTE_ROLES else lines
+    return await ctx.intake.capture(replace(src, topic=topic, text=text, reply_to_msg_id=None))
+
+
+# --- the receipt -----------------------------------------------------------------------------------------
+
+
+def _when(ctx: AppContext, item: Item) -> str | None:
+    if item.start_at is None:
+        return None
+    local = ctx.clock.local(item.start_at)
+    day = f"{WEEKDAY_SHORT[local.weekday()]} {local:%d.%m}"
+    if item.type == ItemType.DEADLINE:
+        return f"до {day}"
+    return day if item.all_day else f"{day} {local:%H:%M}"
+
+
+def line(ctx: AppContext, item: Item) -> str:
+    title = escape(clip(item.title, TITLE_CHARS, squash=True))
+    topic = escape(item.topic or DEFAULT_ROLE)
+    if item.type == ItemType.NOTE:
+        return f"📝 в {topic}: «{title}»"
+    if item.meta.get("fallback"):
+        return f"📌 как есть: «{title}» · {topic}"
+    when = _when(ctx, item)
+    return "📌 " + " · ".join([title, *([when] if when else []), topic])
+
+
+def receipt_text(ctx: AppContext, created: list[Item], kept: list[Item], head: str | None = None) -> str:
+    rows = [line(ctx, i) for i in created]
+    rows += [f"☑️ уже в плане: «{escape(clip(i.title, TITLE_CHARS, squash=True))}»" for i in kept]
+    shown = rows[:RECEIPT_LINES]
+    if len(rows) > RECEIPT_LINES:
+        shown.append(f"и ещё {len(rows) - RECEIPT_LINES}")
+    return "\n".join([*([head] if head else []), *shown])
+
+
+def _kb(capture_id: int, action: str) -> InlineKeyboardMarkup:
+    text = "📌 В план" if action == "add" else "✖ Не то"
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=text,
+                                                                       callback_data=f"cap:{capture_id}:{action}")]])
+
+
+async def _insert(ctx: AppContext, src: IncomingMessage, state: str, topic: str, lines: str,
+                  rec: Recorded | None = None) -> int:
+    return await ctx.db.execute(
+        "INSERT INTO captures (chat_id, thread_id, src_msg_id, src_topic, src_date, src_kind, topic, lines, text,"
+        " state, group_id, item_ids, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (src.chat_id, src.thread_id, src.msg_id, src.topic or "bot", src.date.isoformat(), src.kind, topic, lines,
+         src.text, state, rec.group_id if rec else None, json.dumps([i.id for i in rec.created] if rec else []),
+         ctx.clock.now().isoformat()),
+    )
+
+
+async def send_receipt(ctx: AppContext, src: IncomingMessage, rec: Recorded, *, topic: str, lines: str = "",
+                       head: str | None = None) -> int | None:
+    if not rec.created and not rec.kept:
+        return None
+    if await ctx.kv.get("confirm_cards") and rec.created:
+        return None
+    text = receipt_text(ctx, rec.created, rec.kept, head)
+    where = {"thread_id": src.thread_id, "reply_to": src.msg_id, "chat_id": src.chat_id}
+    if not rec.created:
+        return await ctx.tg.send(text, **where)
+    capture_id = await _insert(ctx, src, "recorded", topic, lines, rec)
+    msg_id = await ctx.tg.send(text, kb=_kb(capture_id, "undo"), **where)
+    await ctx.db.execute("UPDATE captures SET bot_msg_id = ? WHERE id = ?", (msg_id, capture_id))
+    return msg_id
+
+
+async def offer(ctx: AppContext, src: IncomingMessage, wanted: Wanted, html: str) -> int:
+    """maybe: the answer with «📌 В план»; nothing is written before the press."""
+    capture_id = await _insert(ctx, src, "offered", wanted.topic, wanted.lines)
+    msg_id = await ctx.tg.send(html or OFFER_TEXT, thread_id=src.thread_id, reply_to=src.msg_id,
+                               chat_id=src.chat_id, kb=_kb(capture_id, "add"))
+    await ctx.db.execute("UPDATE captures SET bot_msg_id = ? WHERE id = ?", (msg_id, capture_id))
+    return msg_id
+
+
+# --- buttons and replies ---------------------------------------------------------------------------------
+
+
+def _lock(ctx: AppContext) -> asyncio.Lock:
+    return ctx.extras.setdefault("capture_lock", asyncio.Lock())  # two taps never record or undo twice
+
+
+def _src(row: Any) -> IncomingMessage:
+    return IncomingMessage(chat_id=row["chat_id"], msg_id=row["src_msg_id"], thread_id=row["thread_id"],
+                           date=datetime.fromisoformat(row["src_date"]), text=row["text"], kind=row["src_kind"],
+                           topic=row["src_topic"])
+
+
+async def _owned(ctx: AppContext, row: Any) -> list[Item]:
+    """The receipt's items still recorded under its message (a twin pinned later in summary took the rest)."""
+    items = [await ctx.items.get(int(i)) for i in json.loads(row["item_ids"] or "[]")]
+    return [i for i in items if i is not None and i.is_open
+            and (i.source_chat_id, i.source_msg_id) == (row["chat_id"], row["src_msg_id"])]
+
+
+async def press(ctx: AppContext, capture_id: int, action: str, *, chat_id: int, msg_id: int, html: str) -> str:
+    async with _lock(ctx):
+        row = await ctx.db.fetchone("SELECT * FROM captures WHERE id = ?", (capture_id,))
+        if row is None:
+            return "Устарело"
+        if action == "add":
+            if row["state"] != "offered":
+                return "Уже записано" if row["state"] == "recorded" else "Устарело"
+            src = _src(row)
+            rec = await record(ctx, src, row["topic"], row["lines"])
+            await ctx.db.execute("UPDATE captures SET state = 'recorded', group_id = ?, item_ids = ? WHERE id = ?",
+                                 (rec.group_id, json.dumps([i.id for i in rec.created]), capture_id))
+            if not rec.created and not rec.kept:
+                await ctx.tg.edit(msg_id, html, chat_id=chat_id)
+                return "Записать нечего"
+            text = receipt_text(ctx, rec.created, rec.kept)
+            kb = _kb(capture_id, "undo") if rec.created and not await ctx.kv.get("confirm_cards") else None
+            await ctx.tg.edit(msg_id, f"{html}\n\n{text}", kb=kb, chat_id=chat_id)
+            return "Записал" if rec.created else "Уже в плане"
+        if action == "undo":
+            if row["state"] != "recorded":
+                return "Уже убрал"
+            await _undo(ctx, row)
+            await ctx.tg.edit(msg_id, UNDONE, chat_id=chat_id)
+            return "Убрал"
+    return "Неизвестная кнопка"
+
+
+async def _undo(ctx: AppContext, row: Any) -> None:
+    owned = await _owned(ctx, row)
+    total = len(json.loads(row["item_ids"] or "[]"))
+    if row["group_id"] and len(owned) == total:
+        await ctx.actions.undo(group_id=row["group_id"])
+    else:
+        for item in owned:
+            assert item.id is not None
+            await ctx.actions.undo(group_id=row["group_id"], item_id=item.id)
+    await ctx.db.execute("UPDATE captures SET state = 'undone' WHERE id = ?", (row["id"],))
+    await ctx.db.execute("UPDATE messages SET topic = ? WHERE chat_id = ? AND msg_id = ?",
+                         (row["src_topic"], row["chat_id"], row["src_msg_id"]))
+
+
+async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
+    if msg.reply_to_msg_id is None:
+        return False
+    row = await ctx.db.fetchone("SELECT * FROM captures WHERE chat_id = ? AND bot_msg_id = ? AND state = 'recorded'",
+                                (msg.chat_id, msg.reply_to_msg_id))
+    if row is None:
+        return False
+    text = msg.text.strip().lower()
+    undo = text in UNDO_WORDS
+    if not (undo or parse_date_input(text, ctx.clock.today()) is not None or parse_time_input(text) is not None):
+        return False
+    await mark_handled(ctx, msg)
+    owned = await _owned(ctx, row)
+    where = {"thread_id": msg.thread_id, "reply_to": msg.msg_id, "chat_id": msg.chat_id}
+    if len(owned) > 1:
+        await ctx.tg.send(MANY_HINT, **where)
+        return True
+    if undo:
+        async with _lock(ctx):
+            await _undo(ctx, row)
+        await ctx.tg.edit(row["bot_msg_id"], UNDONE, chat_id=msg.chat_id)
+        await ctx.tg.send("↩️ откатил", **where)
+        return True
+    if not owned:
+        await ctx.tg.send("…", **where)
+        return True
+    item = owned[0]
+    assert item.id is not None
+    await reply_to_card(ctx, item.id, msg)
+    changed = await ctx.items.get(item.id)
+    if changed is not None:  # the receipt shows the new date: the only answer, as on a card
+        await ctx.tg.edit(row["bot_msg_id"], receipt_text(ctx, [changed], []), kb=_kb(row["id"], "undo"),
+                          chat_id=msg.chat_id)
+    return True

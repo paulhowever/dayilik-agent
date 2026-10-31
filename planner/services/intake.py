@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
@@ -43,6 +43,15 @@ POOLS_NOTICE = (
 _MAX_LOCKS = 500
 
 
+@dataclass
+class Recorded:
+
+    created: list[Item] = field(default_factory=list)
+    kept: list[Item] = field(default_factory=list)
+    group_id: str | None = None
+    fallback: str | None = None
+
+
 class Intake:
     def __init__(self, ctx: AppContext) -> None:
         self.ctx = ctx
@@ -60,6 +69,21 @@ class Intake:
         async with self._lock(msg):
             return await self._new(msg)
 
+    async def capture(self, msg: IncomingMessage) -> Recorded:
+        async with self._lock(msg):
+            return await self._sync(msg, new_message=True, keep_twins=True)
+
+    async def track_external(self, msg: IncomingMessage, drafts: list[Draft], fallback: str | None = None) -> Recorded:
+        silent = await self._silent()
+        created: list[Item] = []
+        kept: list[Item] = []
+        async with self.ctx.actions.group("create", actor="bot") as g:
+            for d in drafts:
+                item, made = await self._create_or_adopt(g, d.item, silent, "create", keep_twins=True)
+                (created if made else kept).append(item)
+        await self.show_cards(msg, created, fallback=fallback, tracked=created + kept)
+        return Recorded(created, kept, g.id if g.changes else None, fallback)
+
     async def handle_edit(self, msg: IncomingMessage) -> None:
         async with self._lock(msg):
             if await self.ctx.messages.get(msg.chat_id, msg.msg_id) is None:
@@ -70,17 +94,17 @@ class Intake:
     # --- one pipeline for a new message and an edit ----------------------------------------------
 
     async def _new(self, msg: IncomingMessage) -> list[Item]:
-        return await self._sync(msg, new_message=True)
+        return (await self._sync(msg, new_message=True)).created
 
     async def _edit(self, msg: IncomingMessage) -> None:
         await self._sync(msg, new_message=False)
 
-    async def _sync(self, msg: IncomingMessage, *, new_message: bool) -> list[Item]:
+    async def _sync(self, msg: IncomingMessage, *, new_message: bool, keep_twins: bool = False) -> Recorded:
         if msg.topic in IGNORED_ROLES:
-            return []
+            return Recorded()
         msg, consumed = await self._store_and_consume(msg)
         if consumed:
-            return []
+            return Recorded()
         old = [] if new_message else await self.ctx.messages.segments(msg.chat_id, msg.msg_id)
         new = self._segment(msg)
         diff = diff_segments(old, new)
@@ -88,7 +112,7 @@ class Intake:
         retry = [(o, n) for o, n in diff.unchanged if await self._kept_as_is(msg, o, today)]
         if diff.is_empty and not retry:
             await self.ctx.messages.replace_segments(msg.chat_id, msg.msg_id, new)
-            return []
+            return Recorded()
 
         # LLM call happens before the DB transaction: parse changed and added lines in one request.
         # Lines saved as is without the LLM (meta.fallback) are parsed again, at most once a day.
@@ -134,7 +158,7 @@ class Intake:
                                                       fallback_day=today if fallback else None)
             for seg in diff.added:
                 for d in drafts_by_seg.get(seg.idx, []):
-                    item, created = await self._create_or_adopt(g, d.item, silent, "create")
+                    item, created = await self._create_or_adopt(g, d.item, silent, "create", keep_twins=keep_twins)
                     (new_items if created else adopted).append(item)
             await self.ctx.messages.replace_segments(msg.chat_id, msg.msg_id, new)
         await self.show_cards(msg, new_items, fallback=fallback, tracked=new_items + adopted)
@@ -142,7 +166,7 @@ class Intake:
             await self.ctx.bus.publish(ItemEvent("occurrence_done", item))
         if closed:  # the praise feature listens; the bus never lets a handler break the edit
             await self.ctx.bus.publish(LinesClosed(msg.topic, closed))
-        return new_items
+        return Recorded(new_items, adopted, g.id if g.changes else None, fallback)
 
     # --- helpers --------------------------------------------------------------
 
@@ -237,11 +261,16 @@ class Intake:
             await self.ctx.cards.show(item, chat_id=msg.chat_id, thread_id=msg.thread_id, reply_to=msg.msg_id)
 
     async def _create_or_adopt(
-        self, g: Group, item: Item, silent: bool, action: str | None = None
+        self, g: Group, item: Item, silent: bool, action: str | None = None, *, keep_twins: bool = False
     ) -> tuple[Item, bool]:
+        """A line the owner already wrote in another message (a copy, a re-pinned plan) is the same item:
+        it moves to this message, so later edits here update it. Returns (item, created).
+        keep_twins (a file, a line from the chat): the twin is the item and stays in its own message."""
         twin = await find_twin(self.ctx, item)
         if twin is None:
             return await g.save(None, self._initial(item, silent), action), True
+        if keep_twins:
+            return twin, False
         moved = twin.copy(
             source_chat_id=item.source_chat_id, source_msg_id=item.source_msg_id,
             source_thread_id=item.source_thread_id, source_line_hash=item.source_line_hash,

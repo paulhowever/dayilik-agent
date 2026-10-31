@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from planner.llm.base import BudgetExceeded, LLMError, PoolExhausted, ProviderUnavailable
-from planner.services import chat_actions, history
-from planner.models import Item, ItemStatus, ItemType
+from planner.services import capture, chat_actions, history
+from planner.models import IncomingMessage, Item, ItemStatus, ItemType
 from planner.text.dates import WEEKDAY_UPPER, fmt_day
 from planner.topics import NO_LLM_ROLES
 
@@ -36,6 +36,12 @@ OWNER_SCHEMA: dict[str, Any] = {
     "required": ["text", "action", "action_arg", *_TOOL_FIELDS],
     "additionalProperties": False,
 }
+# asks_capture on: the same call also says whether the message is news for the plan (services/capture)
+CAPTURE_SCHEMA: dict[str, Any] = {
+    **OWNER_SCHEMA,
+    "properties": {**OWNER_SCHEMA["properties"], **{f: {"type": "string"} for f in capture.FIELDS}},
+    "required": [*OWNER_SCHEMA["required"], *capture.FIELDS],
+}
 HISTORY_HINT = "(это вопрос по истории его плана и сообщений: выбери инструмент)"
 HISTORY_TURNS = 6  # a question and an answer are two
 HISTORY_WINDOW = timedelta(hours=3)
@@ -47,6 +53,7 @@ NOTE_CHARS = 200
 NOTES_LIMIT_FULL = 20
 NOTE_CHARS_FULL = 500
 NOTES_DAYS = 90
+NOTHING_RECORDED = "Не понял, что записать в план. Напиши дело одной строкой, например «дз вычгем до 24.11»."
 MAX_ANSWER = 3800  # Telegram allows 4096
 MAX_TOKENS = 2000  # room for a MAX_ANSWER reply in Russian
 RETRY_PAUSE = 3.0  # seconds before the second try when the provider is down
@@ -84,6 +91,25 @@ ROLE = """Ты — ассистент внутри личного Telegram-бо�
 - оформление — только HTML-теги Telegram: <b>жирный</b> для заголовков и дней, <i>курсив</i> для пометок,
   <code>моноширинный</code> для кода и команд; списки — строками с «•»; 1–2 уместных эмодзи можно;
   длинный план — блоками по дням с пустой строкой между ними; без markdown (звёздочек, решёток)."""
+
+
+
+def _swap(text: str, start: str, end: str, new: str) -> str:
+    """text with the bullet that starts with `start` and ends with `end` replaced by `new`."""
+    i = text.index(start)
+    j = text.index(end, i) + len(end)
+    return text[:i] + new + text[j:]
+
+
+# With asks_capture the bot records news itself: no line to copy into the pinned message, no «add = edit it»
+ROLE_CAPTURE = _swap(_swap(
+    ROLE, "- если он просто сообщает новость", "тапом;\n",
+    "- если он сообщает новость, которой ещё нет в плане ниже, не пересказывай её и не давай строку для закрепа: \
+заполни capture (см. «Запись в план»);\n"),
+    "…", "…",
+    "…\
+…\
+…")
 
 GUEST_ROLE = """…
 …
@@ -207,10 +233,10 @@ async def notes_text(ctx: AppContext, *, full: bool = False) -> str | None:
     return "Его последние заметки:\n" + "\n".join(lines)
 
 
-async def system_prompt(ctx: AppContext, *, guest: bool) -> str:
+async def system_prompt(ctx: AppContext, *, guest: bool, capture_on: bool = False) -> str:
     if guest:
         return GUEST_ROLE
-    parts = [ROLE]
+    parts = [ROLE_CAPTURE if capture_on else ROLE]
     about = about_text(ctx)
     if about:
         parts.append("О владельце:\n" + about)
@@ -224,6 +250,8 @@ async def system_prompt(ctx: AppContext, *, guest: bool) -> str:
                      + "; ".join(hidden))
     parts.append(chat_actions.prompt_part())
     parts.append(history.prompt_part(await history.history_topics(ctx)))
+    if capture_on:
+        parts.append(capture.prompt_part())
     return "\n\n".join(parts)
 
 
@@ -267,28 +295,33 @@ async def build_content(ctx: AppContext, question: str, turns: list[tuple[str, s
     return "\n".join(lines)
 
 
+Asked = tuple[str, chat_actions.Proposed | None, capture.Wanted | None]
+
+
 async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None, guest: bool,
-               quoted: str | None, ask_history: bool = False) -> tuple[str, chat_actions.Proposed | None]:
+               quoted: str | None, ask_history: bool = False, capture_on: bool = False) -> Asked:
+    capture_on = capture_on and not guest
     turns = await _history(ctx, chat_id, thread_id)
-    system = await system_prompt(ctx, guest=guest)
+    system = await system_prompt(ctx, guest=guest, capture_on=capture_on)
+    schema = ANSWER_SCHEMA if guest else CAPTURE_SCHEMA if capture_on else OWNER_SCHEMA
     asked = f"{question} {HISTORY_HINT}" if ask_history and not guest else question
     content = await build_content(ctx, asked, turns, guest=guest, quoted=quoted)
     data: dict[str, Any] = {}
     for attempt in (1, 2):  # the model now and then answers with broken JSON: one more try costs little
         try:
-            got = await ctx.llm.complete("assistant", ANSWER_SCHEMA if guest else OWNER_SCHEMA, "text",
-                                         system=system, content=content, max_tokens=MAX_TOKENS)
+            got = await ctx.llm.complete("assistant", schema, "text", system=system, content=content,
+                                         max_tokens=MAX_TOKENS)
             data = got if isinstance(got, dict) else {}
             break
         except BudgetExceeded:
-            return "на сегодня лимит запросов к модели всё, завтра продолжим", None
+            return "на сегодня лимит запросов к модели всё, завтра продолжим", None, None
         except PoolExhausted:
-            return "у GigaChat кончились токены во всех пулах, отвечу после пополнения (расход — /status)", None
+            return "у GigaChat кончились токены во всех пулах, отвечу после пополнения (расход — /status)", None, None
         except LLMError as exc:
             log.warning("assistant failed (attempt %d): %s: %s", attempt, type(exc).__name__, exc)
             down = isinstance(exc, ProviderUnavailable)
             if attempt == 2 or not (down or _BROKEN_OUTPUT_RE.search(str(exc))):
-                return "модель сейчас не отвечает, попробуй чуть позже", None
+                return "модель сейчас не отвечает, попробуй чуть позже", None, None
             if down:
                 await asyncio.sleep(RETRY_PAUSE)
     text = str(data.get("text") or "").strip()
@@ -299,27 +332,33 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
         html = await history.answer(ctx, question, query)
         await _remember(ctx, chat_id, thread_id, "user", question)
         await _remember(ctx, chat_id, thread_id, "assistant", re.sub(r"<[^>]+>", "", html))
-        return html, None
-    if not text and proposed is None:
-        return "хм, модель промолчала. переформулируй?", None
+        return html, None, None
+    wanted = capture.from_answer(data) if capture_on and proposed is None else None
+    if not text and proposed is None and wanted is None:
+        return "хм, модель промолчала. переформулируй?", None, None
     if len(text) > MAX_ANSWER:
         text = text[:MAX_ANSWER].rsplit(" ", 1)[0] + "…"
     await _remember(ctx, chat_id, thread_id, "user", question)
-    await _remember(ctx, chat_id, thread_id, "assistant", text)
-    return to_html(text), proposed
+    if text or wanted is None:
+        await _remember(ctx, chat_id, thread_id, "assistant", text)
+    return to_html(text), proposed, wanted
 
 
 async def answer(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None, guest: bool = False,
                  quoted: str | None = None) -> str:
     """Ask the model, remember the turn, return the reply (HTML-escaped)."""
-    text, _ = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id, guest=guest, quoted=quoted)
+    text, _, _ = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id, guest=guest, quoted=quoted)
     return text
 
 
 async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None, reply_to: int | None,
-                guest: bool = False, quoted: str | None = None, ask_history: bool = False) -> int:
-    text, proposed = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id, guest=guest, quoted=quoted,
-                                ask_history=ask_history)
+                guest: bool = False, quoted: str | None = None, ask_history: bool = False,
+                msg: IncomingMessage | None = None) -> int:
+    capture_on = msg is not None and not guest and await capture.enabled(ctx)
+    text, proposed, wanted = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id, guest=guest,
+                                        quoted=quoted, ask_history=ask_history, capture_on=capture_on)
+    if wanted is not None and msg is not None:
+        return await _record(ctx, msg, wanted, text)
     kb = None
     caught: list[str] = []
     if proposed is not None and proposed.kind == "hide_lessons":
@@ -338,3 +377,18 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
             more = f"\n…и ещё {len(caught) - 3}" if len(caught) > 3 else ""
             text += "\nПопадут:\n" + "\n".join(f"• {escape(c)}" for c in caught[:3]) + more
     return await ctx.tg.send(text, thread_id=thread_id, reply_to=reply_to, chat_id=chat_id, kb=kb)
+
+
+async def _record(ctx: AppContext, msg: IncomingMessage, wanted: capture.Wanted, html: str) -> int:
+    where = {"thread_id": msg.thread_id, "reply_to": msg.msg_id, "chat_id": msg.chat_id}
+    if wanted.mode == "maybe":
+        return await capture.offer(ctx, msg, wanted, html)
+    rec = await capture.record(ctx, msg, wanted.topic, wanted.lines)
+    answer_id = await ctx.tg.send(html, **where) if html else None
+    receipt_id = await capture.send_receipt(ctx, msg, rec, topic=wanted.topic, lines=wanted.lines)
+    if receipt_id is not None and not html:
+        receipt = capture.receipt_text(ctx, rec.created, rec.kept)
+        await _remember(ctx, msg.chat_id, msg.thread_id, "assistant", re.sub(r"<[^>]+>", "", receipt))
+    if receipt_id is None and answer_id is None and not rec.created:
+        return await ctx.tg.send(NOTHING_RECORDED, **where)
+    return receipt_id or answer_id or msg.msg_id

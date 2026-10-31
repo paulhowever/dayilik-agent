@@ -86,6 +86,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # daily tokens of the second, answering model call
     "history_topics": ["summary", "itmo", "gym", "work", "it"],
     "history_daily_tokens": 40000,
+    "asks_capture": True,
 }
 
 
@@ -100,7 +101,7 @@ _NOT_EDITABLE = {
     "memory_facts": [],  # /memory and «запомни: …»
 }
 _FLAGS = {"inbox", "auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask",
-          "evening_check", "sport", "sport_ucl", "rhythm", "busy_calendar"}
+          "evening_check", "sport", "sport_ucl", "rhythm", "busy_calendar", "asks_capture"}
 _RU_WEEKDAYS: dict[str, str] = dict(zip(WEEKDAY_SHORT, WEEKDAY_KEYS, strict=True))
 
 

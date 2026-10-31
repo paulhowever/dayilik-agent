@@ -65,11 +65,19 @@ def unique(ctx: AppContext, items: Iterable[Item], *, one_day: bool = False) -> 
     return kept
 
 
+def _other_message(ctx: AppContext, a: Item, b: Item) -> bool:
+    if b.source_msg_id is None:
+        return False
+    if a.source_chat_id == b.source_chat_id:
+        return a.source_msg_id != b.source_msg_id
+    own = {ctx.chat_id, ctx.settings.owner_id}
+    return a.source_chat_id in own and b.source_chat_id in own
+
+
 async def _routine_twin(ctx: AppContext, item: Item) -> Item | None:
     """The same routine written in another copy of the plan: same words, same rule, any start date."""
     for other in await ctx.items.recurring((ItemStatus.ACTIVE, ItemStatus.PROPOSED)):
-        if (other.source_msg_id is not None and other.source_chat_id == item.source_chat_id
-                and other.source_msg_id != item.source_msg_id and other.meta.get("rrule") == item.meta.get("rrule")
+        if (_other_message(ctx, item, other) and other.meta.get("rrule") == item.meta.get("rrule")
                 and same_title(other.title, item.title)):
             return other
     return None
@@ -85,9 +93,7 @@ async def find_twin(ctx: AppContext, item: Item) -> Item | None:
         start = datetime.combine(day, time(), tzinfo=ctx.clock.tz)
         candidates = await ctx.items.query(statuses=OPEN, start_from=start, start_before=start + timedelta(days=1))
     for other in candidates:
-        if other.meta.get("rrule") or other.source_msg_id is None:
-            continue
-        if other.source_chat_id != item.source_chat_id or other.source_msg_id == item.source_msg_id:
+        if other.meta.get("rrule") or not _other_message(ctx, item, other):
             continue
         if twins(ctx, item, other):
             return other

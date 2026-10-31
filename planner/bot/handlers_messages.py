@@ -9,7 +9,7 @@ from aiogram.types import CallbackQuery, Message
 
 from planner.bot.convert import resolve_topic, to_incoming
 from planner.context import AppContext
-from planner.services import chat_actions, reminders
+from planner.services import capture, chat_actions, reminders
 from planner.services.chat import chat_text
 from planner.services.dispatch import dispatch_edit, dispatch_text
 from planner.topics import CHAT_ROLES
@@ -74,6 +74,17 @@ async def on_chat_action(query: CallbackQuery, ctx: AppContext) -> None:
     await ctx.tg.edit(message.message_id, f"{message.html_text}\n{result}", chat_id=message.chat.id)
 
 
+async def on_capture_button(query: CallbackQuery, ctx: AppContext) -> None:
+    parts = (query.data or "").split(":")
+    message = query.message if isinstance(query.message, Message) else None
+    if message is None or len(parts) != 3 or not parts[1].isdigit():
+        await query.answer("Устарело")
+        return
+    toast = await capture.press(ctx, int(parts[1]), parts[2], chat_id=message.chat.id, msg_id=message.message_id,
+                                html=message.html_text)
+    await query.answer(toast)
+
+
 def build_router() -> Router:
     """Plain text, edits and the reminder/assistant buttons; last in the dispatcher.
     A fresh router per call: an aiogram router can be attached to one dispatcher only."""
@@ -83,4 +94,5 @@ def build_router() -> Router:
     router.edited_message.register(on_edit, F.text)
     router.callback_query.register(on_reminder_button, F.data.startswith("rm:"))
     router.callback_query.register(on_chat_action, F.data.startswith("ia:"))
+    router.callback_query.register(on_capture_button, F.data.startswith("cap:"))
     return router

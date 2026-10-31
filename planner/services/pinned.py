@@ -21,6 +21,8 @@ async def sync_pinned(ctx: AppContext) -> bool:
     if message.from_user is None or message.from_user.id != ctx.settings.owner_id:
         return False
     topic = await resolve_topic(ctx, message)
+    if topic not in ("summary", "itmo"):
+        return False
     await ctx.intake.handle_edit(to_incoming(message, topic=topic, tz=ctx.clock.tz))
     log.info("pinned message %s checked", message.message_id)
     return True

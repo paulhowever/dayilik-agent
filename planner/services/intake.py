@@ -157,11 +157,14 @@ class Intake:
         if not is_source and not (msg.topic == "itmo" and is_glossary_message(msg.text)):
             return False
         entries = parse_glossary(msg.text)
-        if not entries:
-            return is_source
+        if not entries or not is_glossary_message(msg.text):
+            if is_source and not entries:
+                await self.ctx.kv.set("glossary_msg_id", None)  # it is a plan message now
+            return False  # a mixed message: its lines are parsed as usual
+        before = await self.ctx.glossary.all()
         await self.ctx.glossary.upsert_many(entries, source="pinned")
         await self.ctx.kv.set("glossary_msg_id", msg.msg_id)
-        if msg.edited_date is None:
+        if any(before.get(k) != v for k, v in entries.items()):  # only real changes, never on a re-read
             await self.ctx.tg.send(
                 f"Словарь сокращений обновлён: {len(entries)} шт.", thread_id=msg.thread_id, reply_to=msg.msg_id,
                 chat_id=msg.chat_id,

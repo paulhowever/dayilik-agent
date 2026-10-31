@@ -44,6 +44,8 @@ class Feature:
     priority = 100
 
     def router(self) -> Router | None:
+        """aiogram router; included after the core commands and before the card and plain-message routers (features
+        in `priority` order), so a too broad handler swallows plain messages: use specific filters."""
         return None
 
     def jobs(self) -> list[JobSpec]:

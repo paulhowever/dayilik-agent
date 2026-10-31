@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+# The topic role these messages belong to (mute, quiet hours); QuietTopics redirects the actual send to «бот»
 SUMMARY = "summary"
 
 

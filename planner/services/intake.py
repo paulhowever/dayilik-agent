@@ -31,7 +31,7 @@ DONE_AHEAD = timedelta(days=3)  # a deleted line due within this is taken as don
 
 BUDGET_NOTICE = (
     "Дневной лимит вызовов LLM исчерпан, до завтра работаю в режиме «только календарь»: "
-    "…"
+    "строки сохраняю как есть, без разбора дат. Разберу их заново, когда поправишь сообщение завтра."
 )
 _MAX_LOCKS = 500
 
@@ -64,8 +64,7 @@ class Intake:
     async def _new(self, msg: IncomingMessage) -> list[Item]:
         if msg.topic in IGNORED_ROLES:
             return []
-        await self._store(msg)
-        if await self._consumed(msg):
+        if await self._store_and_consume(msg):
             return []
         segments = self._segment(msg)
         result = await self.ctx.parser.parse(msg, segments, list(segments))
@@ -88,17 +87,20 @@ class Intake:
     async def _edit(self, msg: IncomingMessage) -> None:
         if msg.topic in IGNORED_ROLES:
             return
-        await self._store(msg)
-        if await self._consumed(msg):
+        if await self._store_and_consume(msg):
             return
         old = await self.ctx.messages.segments(msg.chat_id, msg.msg_id)
         new = self._segment(msg)
         diff = diff_segments(old, new)
-        if diff.is_empty:
+        today = self.ctx.clock.today().isoformat()
+        retry = [(o, n) for o, n in diff.unchanged if await self._kept_as_is(msg, o, today)]
+        if diff.is_empty and not retry:
             await self.ctx.messages.replace_segments(msg.chat_id, msg.msg_id, new)
             return
 
-        to_parse = [n for _, n in diff.changed] + diff.added
+        # LLM call happens before the DB transaction: parse changed and added lines in one request.
+        # Lines saved as is without the LLM (meta.fallback) are parsed again, at most once a day.
+        to_parse = [n for _, n in diff.changed + retry] + diff.added
         drafts_by_seg: dict[int, list[Draft]] = {}
         fallback: str | None = None
         if to_parse:
@@ -130,10 +132,11 @@ class Intake:
                 for item in await self.ctx.items.by_line(msg.chat_id, msg.msg_id, old_seg.hash):
                     if item.status in (ItemStatus.DONE, ItemStatus.DROPPED):
                         await g.save(item, item.copy(status=ItemStatus.ACTIVE, source_line_hash=new_seg.hash), "reopen")
-            for old_seg, new_seg in diff.changed:
+            for old_seg, new_seg in diff.changed + retry:
                 # Without the LLM a changed line keeps its items as they are (only the link moves).
                 drafts = [] if fallback else drafts_by_seg.get(new_seg.idx, [])
-                new_items += await self._apply_change(g, msg, old_seg, new_seg, drafts, silent)
+                new_items += await self._apply_change(g, msg, old_seg, new_seg, drafts, silent,
+                                                      fallback_day=today if fallback else None)
             for seg in diff.added:
                 for d in drafts_by_seg.get(seg.idx, []):
                     item, created = await self._create_or_adopt(g, d.item, silent, "create")
@@ -154,6 +157,19 @@ class Intake:
 
     async def _store(self, msg: IncomingMessage) -> None:
         await self.ctx.messages.upsert(msg, store_text=msg.topic not in NO_LLM_ROLES)
+
+    async def _store_and_consume(self, msg: IncomingMessage) -> bool:
+        topic = msg.topic
+        await self._store(msg)
+        consumed = await self._consumed(msg)
+        if msg.topic != topic:
+            await self._store(msg)
+        return consumed
+
+    async def _kept_as_is(self, msg: IncomingMessage, seg: Segment, today: str) -> bool:
+        """The line's items were saved without the LLM (limit or error) and not retried today."""
+        return any(i.status in (ItemStatus.ACTIVE, ItemStatus.PROPOSED) and i.meta.get("fallback") not in (None, today)
+                   for i in await self.ctx.items.by_line(msg.chat_id, msg.msg_id, seg.hash))
 
     def _segment(self, msg: IncomingMessage) -> list[Segment]:
         return segment_message(msg.text, msg.struck, whole=msg.topic in NOTE_ROLES)
@@ -271,14 +287,20 @@ class Intake:
             await g.save(item, item.copy(source_line_hash=new.hash), "edit")
 
     async def _apply_change(
-        self, g: Group, msg: IncomingMessage, old: Segment, new: Segment, drafts: list[Draft], silent: bool = False
+        self, g: Group, msg: IncomingMessage, old: Segment, new: Segment, drafts: list[Draft], silent: bool = False,
+        fallback_day: str | None = None,
     ) -> list[Item]:
         existing = [i for i in await self.ctx.items.by_line(msg.chat_id, msg.msg_id, old.hash)
                     if i.status != ItemStatus.DROPPED]
         created: list[Item] = []
         if not drafts:
             for item in existing:
-                await g.save(item, item.copy(source_line_hash=new.hash), "edit")
+                updated = item.copy(source_line_hash=new.hash)
+                if fallback_day:  # still without the LLM: try again on a later day
+                    updated.meta["fallback"] = fallback_day
+                else:
+                    updated.meta.pop("fallback", None)
+                await g.save(item, updated, "edit")
             return created
         for i, draft in enumerate(drafts):
             if i < len(existing):
@@ -302,6 +324,7 @@ class Intake:
                     source_line_hash=new.hash, **dates,
                 )
                 updated.meta["confidence"] = d.meta.get("confidence")
+                updated.meta.pop("fallback", None)
                 if d.meta.get("rrule"):
                     updated.meta.update(rrule=d.meta["rrule"], routine=True)
                 elif updated.meta.get("routine"):  # the «каждую ...» was edited out: back to a one-off

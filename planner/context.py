@@ -140,6 +140,7 @@ async def build_context(
     ctx.cards = CardService(ctx)
     ctx.actions = Actions(ctx)
     ctx.parser = Parser(llm=llm, glossary=ctx.glossary, clock=ctx.clock, kv=ctx.kv)
+    await ctx.kv.get("training_time")  # the parser reads it synchronously (kv.seen)
     ctx.intake = Intake(ctx)
     ctx.pending_handlers = dict(CORE_PENDING)
     ctx.scheduler = None

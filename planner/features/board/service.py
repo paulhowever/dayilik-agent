@@ -14,7 +14,7 @@ from planner.features.group.relay import when as study_when
 from planner.models import Item, ItemStatus, ItemType
 from planner.services.agenda import DAY_TYPES, hhmm, local_day
 from planner.text.dates import fmt_day
-from planner.text.links import message_link
+from planner.text.links import message_link, work_url
 from planner.text.ru import plural
 from planner.topics import IGNORED_ROLES, NON_PLAN_TOPICS, plan_post
 
@@ -96,17 +96,12 @@ def affects(event: ItemEvent) -> bool:
                and i.topic not in NON_PLAN_TOPICS for i in (event.item, event.before))
 
 
-def _url(item: Item) -> str | None:
-    url = item.meta.get("url") or (item.meta.get("hw") or {}).get("url")
-    return url if isinstance(url, str) and url.startswith(("https://", "http://")) else None
-
-
 def study_line(ctx: AppContext, item: Item, *, link: bool = True) -> str:
     title = " ".join(item.title.split())
     if item.subject and item.subject.lower() not in title.lower():
         title = f"{item.subject}: {title}"
     label = escape(title)
-    url = _url(item) if link else None
+    url = work_url(item) if link else None
     if url:
         label = f'<a href="{escape(url, quote=True)}">{label}</a>'
     said = study_when(ctx, item)

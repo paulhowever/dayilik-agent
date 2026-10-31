@@ -13,12 +13,13 @@ from matplotlib.figure import Figure  # after choosing the backend
 from matplotlib.patches import FancyBboxPatch
 from matplotlib.ticker import FuncFormatter
 
+from planner.text.dates import WEEKDAY_SHORT
 from planner.text.ru import fmt_decimal
 
 BG, INK, MUTED, GRID = "#16181d", "#eceae4", "#9a988f", "#2a2d34"
 HEAT = ["#262a33", "#0e4429", "#006d32", "#26a641", "#39d353"]  # 0 = nothing closed that day
 BAR, MOOD, PF = "#3987e5", "#e0a030", "#9085e9"
-WEEKDAYS = "…".split()
+WEEKDAYS = [d.capitalize() for d in WEEKDAY_SHORT]
 FONT = "DejaVu Sans"
 
 

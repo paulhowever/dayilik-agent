@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from planner.models import IncomingMessage, Item, ItemStatus
+from planner.services.bus import ItemEvent
+from planner.models import IncomingMessage, Item, ItemStatus, ItemType
 from planner.services.dedupe import find_twin
 from planner.services.parse import Draft
 from planner.text.diff import diff_segments
@@ -19,6 +21,9 @@ if TYPE_CHECKING:
     from planner.services.actions import Group
 
 log = logging.getLogger(__name__)
+
+REWRITE = 6  # more lines than this deleted at once: a rewritten plan
+DONE_AHEAD = timedelta(days=3)  # a deleted line due within this is taken as done
 
 BUDGET_NOTICE = (
     "Дневной лимит вызовов LLM исчерпан, до завтра работаю в режиме «только календарь»: "
@@ -104,11 +109,17 @@ class Intake:
         silent = await self._silent()
         closed: list[tuple[Item, bool]] = []  # (item, struck through) moved to done by this edit
         struck = {o.hash for o, _ in diff.closed}
+        rewrite = len(diff.removed) > REWRITE  # a new week's plan, not a burst of done work
+        occurrences: list[Item] = []
         async with self.ctx.actions.group("edit", actor="bot") as g:
             for seg in diff.removed + [o for o, _ in diff.closed]:
                 for item in await self.ctx.items.by_line(msg.chat_id, msg.msg_id, seg.hash):
-                    if await self._close(g, item):
+                    outcome = await self._close(g, item, struck=seg.hash in struck, was_struck=seg.struck,
+                                                rewrite=rewrite)
+                    if outcome == "done":
                         closed.append((item, seg.hash in struck))
+                    elif outcome == "occurrence":
+                        occurrences.append(item)
             for old_seg, new_seg in diff.closed:
                 await self._rehash(g, msg, old_seg, new_seg)
             for old_seg, new_seg in diff.reopened:
@@ -125,6 +136,8 @@ class Intake:
                     (new_items if created else adopted).append(item)
             await self.ctx.messages.replace_segments(msg.chat_id, msg.msg_id, new)
         await self.show_cards(msg, new_items, fallback=fallback, tracked=new_items + adopted)
+        for item in occurrences:  # a struck routine: today's occurrence is done, the series lives on
+            await self.ctx.bus.publish(ItemEvent("occurrence_done", item))
         if closed:
             from planner.services.praise import on_closed
 
@@ -222,15 +235,30 @@ class Intake:
             moved = moved.copy(status=ItemStatus.ACTIVE)
         return await g.save(twin, moved, "edit"), False
 
-    async def _close(self, g: Group, item: Item) -> bool:
+    async def _close(self, g: Group, item: Item, *, struck: bool = False, was_struck: bool = False,
+                     rewrite: bool = False) -> str | None:
         if item.status == ItemStatus.PROPOSED:
             await g.save(item, item.copy(status=ItemStatus.DROPPED), "edit_remove")
-        elif item.status == ItemStatus.ACTIVE:
-            await g.save(item, item.copy(status=ItemStatus.DONE), "edit_remove")
-            await self.ctx.plan_events.add("day_closed", item.id, item.start_at.date() if item.start_at else None,
-                                           {"via": "edit"})
-            return True
-        return False
+            return None
+        if item.status != ItemStatus.ACTIVE:
+            return None
+        planned = item.start_at.date() if item.start_at else None
+        if item.meta.get("rrule"):
+            if struck:
+                return "occurrence"
+            if not was_struck:
+                await g.save(item, item.copy(status=ItemStatus.DROPPED), "drop")
+            return None
+        far = planned is not None and planned > self.ctx.clock.today() + DONE_AHEAD
+        if not struck and far and item.type == ItemType.DEADLINE:
+            await g.save(item, item.copy(status=ItemStatus.DROPPED), "drop")
+            await self.ctx.plan_events.add("dropped", item.id, planned, {"via": "edit"})
+            return None
+        await g.save(item, item.copy(status=ItemStatus.DONE), "done")
+        if rewrite and not struck:
+            return None
+        await self.ctx.plan_events.add("day_closed", item.id, planned, {"via": "edit"})
+        return "done"
 
     async def _rehash(self, g: Group, msg: IncomingMessage, old: Segment, new: Segment) -> None:
         if old.hash == new.hash:

@@ -82,3 +82,5 @@ class ProactiveFeature(Feature):
         """Any change to an item restarts its "moved once without an answer" streak."""
         if event.item.id is not None:
             await store.clear_autoroll(ctx.db, event.item.id)
+        if event.kind == "occurrence_done" and event.item.id is not None and routines.is_routine(event.item):
+            await routines.mark(ctx.db, event.item.id, ctx.clock.today(), "done", ctx.clock.now())

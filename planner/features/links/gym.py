@@ -142,6 +142,9 @@ async def mark_done(ctx: AppContext) -> str:
 async def on_item_event(ctx: AppContext, event: ItemEvent) -> None:
     """Done on a gym training -> training_done; a recurring plan stays active for the next sessions."""
     item = event.item
+    if event.kind == "occurrence_done" and is_training(item):  # a struck training line of a series
+        await ctx.plan_events.add("training_done", item.id, ctx.clock.today())
+        return
     if event.kind != "done" or not is_training(item) or item.status != ItemStatus.DONE:
         return
     today = ctx.clock.today()

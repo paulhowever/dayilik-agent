@@ -190,6 +190,17 @@ async def _owned(ctx: AppContext, row: Any) -> list[Item]:
             and (i.source_chat_id, i.source_msg_id) == (row["chat_id"], row["src_msg_id"])]
 
 
+async def blocked(ctx: AppContext, capture_id: int, action: str) -> str | None:
+    row = await ctx.db.fetchone("SELECT state FROM captures WHERE id = ?", (capture_id,))
+    if row is None or action not in ("add", "undo"):
+        return "Устарело"
+    if action == "add" and row["state"] != "offered":
+        return "Уже записано" if row["state"] == "recorded" else "Устарело"
+    if action == "undo" and row["state"] != "recorded":
+        return "Уже убрал"
+    return None
+
+
 async def press(ctx: AppContext, capture_id: int, action: str, *, chat_id: int, msg_id: int, html: str) -> str:
     async with _lock(ctx):
         row = await ctx.db.fetchone("SELECT * FROM captures WHERE id = ?", (capture_id,))

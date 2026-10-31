@@ -80,9 +80,16 @@ async def on_capture_button(query: CallbackQuery, ctx: AppContext) -> None:
     if message is None or len(parts) != 3 or not parts[1].isdigit():
         await query.answer("Устарело")
         return
-    toast = await capture.press(ctx, int(parts[1]), parts[2], chat_id=message.chat.id, msg_id=message.message_id,
-                                html=message.html_text)
-    await query.answer(toast)
+    capture_id, action = int(parts[1]), parts[2]
+    toast = await capture.blocked(ctx, capture_id, action)
+    if toast is not None:
+        await query.answer(toast)
+        return
+    # Answer before the slow work (a model parse, CalDAV): Telegram rejects a late answer, and the error would
+    # come after the items were written. A tap that lost a race in press() changes nothing (press edits nothing).
+    await query.answer("Записываю…" if action == "add" else None)
+    await capture.press(ctx, capture_id, action, chat_id=message.chat.id, msg_id=message.message_id,
+                        html=message.html_text)
 
 
 def build_router() -> Router:

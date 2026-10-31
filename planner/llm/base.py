@@ -25,6 +25,10 @@ class ProviderUnavailable(LLMError):
     """Rate limit, server error, network failure or unusable output: try the next provider."""
 
 
+class PoolExhausted(ProviderUnavailable):
+    """402 from every GigaChat model: no tokens left in any pool until they are topped up."""
+
+
 class LLMRefused(LLMError):
     pass
 
@@ -42,6 +46,7 @@ class LLMRequest:
     max_tokens: int = 8000
     effort: str | None = "low"
     model: str | None = None
+    usage: dict[str, Any] | None = None
 
 
 PAID_ALIASES = {"paid", "anthropic", "gigachat"}
@@ -149,6 +154,7 @@ class LLM:
                 failed.append(name)
                 continue
             await self.usage.incr(self.clock.today(), name)
+            await self._count_tokens(name, req)
             return result
         raise ProviderUnavailable(f"all providers failed: {failed}")
 
@@ -156,17 +162,30 @@ class LLM:
         """Primary paid provider, then the fallbacks when it is unavailable (429, 5xx, network)."""
         if not self.paid_order:
             raise LLMError("paid provider is not configured")
-        failed: list[str] = []
+        failed: list[tuple[str, ProviderUnavailable]] = []
         for name in self.paid_order:
             if await self.budget_exhausted():
                 raise BudgetExceeded(f"{self.paid_daily_limit} paid calls used today")
             await self.usage.incr(self.clock.today(), name)
+            req.usage = None
             try:
                 return await self.providers[name].complete(req)
             except ProviderUnavailable as exc:
                 log.warning("paid provider %s failed for %s: %s", name, req.task, type(exc).__name__)
-                failed.append(name)
-        raise ProviderUnavailable(f"paid providers failed: {failed}")
+                failed.append((name, exc))
+            finally:  # a truncated or broken answer spent its tokens too
+                await self._count_tokens(name, req)
+        if all(isinstance(exc, PoolExhausted) for _, exc in failed):
+            raise PoolExhausted(f"paid providers have no tokens left: {[n for n, _ in failed]}")
+        raise ProviderUnavailable(f"paid providers failed: {[n for n, _ in failed]}")
+
+    async def _count_tokens(self, provider: str, req: LLMRequest) -> None:
+        used = req.usage
+        if not used:
+            return
+        model = str(used.get("model") or req.model or provider)
+        await self.usage.add_tokens(self.clock.today(), model, int(used.get("prompt") or 0),
+                                    int(used.get("completion") or 0), task=req.task)
 
     def _audit(self, provider: str, task: str, payload: Any) -> None:
         if self.audit_path is None:

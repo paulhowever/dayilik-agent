@@ -30,6 +30,7 @@ from planner.repo import (
     TopicsRepo,
     UsageRepo,
 )
+from planner.repo.search import SqliteTextSearch, TextSearch
 from planner.services.actions import Actions
 from planner.services.bus import Event, EventBus, ItemEvent
 from planner.services.cards import CardService
@@ -67,6 +68,7 @@ class AppContext:
     pending: PendingRepo
     mutes: MutesRepo
     plan_events: PlanEventsRepo
+    search: TextSearch  # full-text search over stored messages (history questions)
     calendar: CalendarSync
     bus: EventBus
     notifier: Notifier
@@ -128,6 +130,7 @@ async def build_context(
     ctx.pending = PendingRepo(db, ctx.clock)
     ctx.mutes = MutesRepo(db)
     ctx.plan_events = PlanEventsRepo(db, ctx.clock)
+    ctx.search = SqliteTextSearch(db)
 
     if llm is None:
         from planner.llm import build_llm

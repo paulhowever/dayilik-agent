@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from aiogram import Router
 
 from planner.features.base import TAKEN, Feature, JobFunc, JobSpec, Route
+from planner.settings import SettingSpec, documented
 from planner.features.proactive import routines, store
 from planner.features.proactive.deadlines import run_deadlines
 from planner.features.proactive.draft_reply import handle_draft_reply
@@ -85,11 +86,23 @@ class ProactiveFeature(Feature):
     name = "proactive"
     priority = 30
 
+    def _own_settings(self) -> list[SettingSpec]:
+        return [
+            documented("morning_time", "утренний план в «бот», ЧЧ:ММ"),
+            documented("deadlines_time", "напоминания о сроках, сразу после утреннего плана"),
+            documented("evening_time", "вечерняя проверка плана, ЧЧ:ММ"),
+            documented("weekly_time", "итог недели, например sun 18:00"),
+            documented("monthly_time", "итог месяца 1-го числа, ЧЧ:ММ"),
+            documented("ask_mood", "вопрос «оценка дня» вечером"),
+            documented("evening_check", "вечер — проверка твоего плана (false: полный разбор с переносами)"),
+            documented("deadline_offsets", "за сколько дней до срока напоминать, например 7,3,1,0"),
+        ]
+
     def router(self) -> Router:
         return build_router()
 
     def settings(self) -> list[SettingSpec]:
-        return []
+        return self._own_settings()
 
     def jobs(self) -> list[JobSpec]:
         return [

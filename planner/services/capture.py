@@ -36,6 +36,7 @@ OFFER_TEXT = "Похоже на дело. Записать в план?"
 MANY_HINT = ("…"
              "тогда напиши дела по одному.")
 UNDONE = "↩️ убрал"
+NOTHING = "<i>записать нечего</i>"  # the press is answered before the work: the outcome goes in the message
 
 
 def prompt_part() -> str:
@@ -214,7 +215,7 @@ async def press(ctx: AppContext, capture_id: int, action: str, *, chat_id: int, 
             await ctx.db.execute("UPDATE captures SET state = 'recorded', group_id = ?, item_ids = ? WHERE id = ?",
                                  (rec.group_id, json.dumps([i.id for i in rec.created]), capture_id))
             if not rec.created and not rec.kept:
-                await ctx.tg.edit(msg_id, html, chat_id=chat_id)
+                await ctx.tg.edit(msg_id, f"{html}\n\n{NOTHING}", chat_id=chat_id)
                 return "Записать нечего"
             text = receipt_text(ctx, rec.created, rec.kept)
             kb = _kb(capture_id, "undo") if rec.created and not await ctx.kv.get("confirm_cards") else None

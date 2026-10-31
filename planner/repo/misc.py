@@ -19,6 +19,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "monthly_time": "12:00",
     "mail_time": "mon,thu 10:30",
     "rhythm_question_time": "20:00",
+    "rhythm": False,
     "quiet_hours": "23:30-08:00",
     "push_limit": 6,
     "auto_categories": [],
@@ -126,7 +127,7 @@ def validate_setting(key: str, value: Any) -> Any:
             raise ValueError("процент от 0,5 до 50")
         return pct
     if key in {"auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask", "week_board",
-               "evening_check", "sport", "sport_ucl", "praise", "praise_sound"}:
+               "evening_check", "sport", "sport_ucl", "praise", "praise_sound", "rhythm"}:
         return _flag(value)
     if key in {"itmo_day", "lab_day"}:
         return None if value in (None, "", "null", "none") else _weekday(value)

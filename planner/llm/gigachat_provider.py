@@ -68,7 +68,8 @@ def adapt_schema(schema: dict[str, Any]) -> tuple[dict[str, Any], list[Path_]]:
             base = conv(deepcopy(non_null[0] if non_null else options[0]), path)
             if len(non_null) < len(options):
                 kind = base.get("type", "string")
-                desc = " ".join(x for x in (node.get("description"), base.get("description"), _EMPTY_HINT.get(kind)) if x)
+                parts = (node.get("description"), base.get("description"), _EMPTY_HINT.get(kind))
+                desc = " ".join(x for x in parts if x)
                 base["description"] = desc
                 _allow_empty(base)
                 nullable.append(path)

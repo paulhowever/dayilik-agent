@@ -9,9 +9,9 @@ from dataclasses import dataclass, field
 import matplotlib
 
 matplotlib.use("Agg")
-from matplotlib.figure import Figure  # noqa: E402 - after choosing the backend
-from matplotlib.patches import FancyBboxPatch  # noqa: E402
-from matplotlib.ticker import FuncFormatter  # noqa: E402
+from matplotlib.figure import Figure  # after choosing the backend
+from matplotlib.patches import FancyBboxPatch
+from matplotlib.ticker import FuncFormatter
 
 BG, INK, MUTED, GRID = "#16181d", "#eceae4", "#9a988f", "#2a2d34"
 HEAT = ["#262a33", "#0e4429", "#006d32", "#26a641", "#39d353"]  # 0 = nothing closed that day
@@ -73,7 +73,7 @@ def render(d: ChartData, dpi: int = 100) -> bytes:
     for c, name in enumerate(WEEKDAYS):
         ax.text(c + .5, .12, name, ha="center", color=MUTED, fontsize=14, family=FONT)
 
-    def panel(spec, name: str):  # noqa: ANN001, ANN202 - matplotlib types
+    def panel(spec, name: str):  # matplotlib types
         a = fig.add_subplot(spec, facecolor=BG)
         a.set_title(name, loc="left", fontsize=17, pad=10, color=INK, family=FONT)
         a.spines[:].set_visible(False)
@@ -91,7 +91,7 @@ def render(d: ChartData, dpi: int = 100) -> bytes:
     a.set_xticks(xs, d.week_labels if len(d.week_labels) == len(xs) else [f"{i + 1} нед" for i in xs])
     a.set_ylim(0, max([*d.trainings, d.training_target or 0, 1]) + .8)
     a.set_xlim(-.6, max(len(xs), 5) - .4)  # a short month (or the bot's first week) keeps narrow bars
-    for x, v in zip(xs, d.trainings):
+    for x, v in zip(xs, d.trainings, strict=False):
         a.text(x, v + .1, str(v), ha="center", color=INK, fontsize=14, family=FONT)
 
     if show_mood:

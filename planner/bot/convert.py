@@ -40,7 +40,7 @@ def forward_label(message: Message) -> str | None:
     return "неизвестный источник"
 
 
-def _aware(value: datetime | int | None, tz) -> datetime | None:  # noqa: ANN001
+def _aware(value: datetime | int | None, tz) -> datetime | None:
     """aiogram gives `date` as datetime but `edit_date` as a unix timestamp."""
     if value is None:
         return None
@@ -50,7 +50,7 @@ def _aware(value: datetime | int | None, tz) -> datetime | None:  # noqa: ANN001
 
 
 def to_incoming(message: Message, *, topic: str | None, tz, text: str | None = None, kind: str | None = None
-                ) -> IncomingMessage:  # noqa: ANN001 - tz is a ZoneInfo
+                ) -> IncomingMessage:  # tz is a ZoneInfo
     body = text if text is not None else (message.text or message.caption or "")
     entities = message.entities if message.text is not None else message.caption_entities
     struck_utf16 = [(e.offset, e.length) for e in (entities or []) if e.type == "strikethrough"]

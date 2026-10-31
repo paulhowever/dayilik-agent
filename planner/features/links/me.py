@@ -33,7 +33,7 @@ async def pick_notes(ctx: AppContext, limit: int = PER_REVIEW) -> list[Item]:
     return [Item.from_row(r) for r in rows]
 
 
-def render(items: list[Item], decisions: dict[int, str | None], today) -> tuple[str, InlineKeyboardMarkup | None]:  # noqa: ANN001
+def render(items: list[Item], decisions: dict[int, str | None], today) -> tuple[str, InlineKeyboardMarkup | None]:
     many = len(items) > 1
     lines = ["…", ""]
     rows: list[list[InlineKeyboardButton]] = []

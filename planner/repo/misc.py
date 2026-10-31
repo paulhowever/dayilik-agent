@@ -66,8 +66,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 
 
 _SCHEDULE_KEYS = {
-    "morning_time", "deadlines_time", "evening_time", "weekly_time", "monthly_time", "mail_time", "rhythm_question_time",
-    "weekly_rhythm_time", "me_review_time", "classes_question_time", "sport_time",
+    "morning_time", "deadlines_time", "evening_time", "weekly_time", "monthly_time", "mail_time",
+    "rhythm_question_time", "weekly_rhythm_time", "me_review_time", "classes_question_time", "sport_time",
 }
 INTERNAL_SETTINGS = {"glossary_msg_id", "week_pin_msg_id", "auto_categories", "auto_offered"}
 _FLAGS = {"inbox", "auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask", "week_board",

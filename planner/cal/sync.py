@@ -63,7 +63,7 @@ class CalendarSync:
                 await self.port.delete(item.calendar_uid, item.meta.get("calendar"))
                 updated.calendar_uid = None
             updated.meta.pop("calendar_pending", None)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - network or server error: keep local state, retry later
             log.warning("calendar sync failed for item %s: %s", item.id, type(exc).__name__)
             updated.meta["calendar_pending"] = True
         if item.id is not None and (updated.calendar_uid != item.calendar_uid or updated.meta != item.meta):

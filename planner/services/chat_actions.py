@@ -133,7 +133,7 @@ async def _apply(ctx: AppContext, p: Proposed) -> str:
         if feature is not None:
             try:
                 await feature.sync_job(ctx)  # type: ignore[attr-defined]
-            except Exception:  # noqa: BLE001 - the rule is saved; the next sync applies it anyway
+            except Exception:  # the rule is saved; the next sync applies it anyway
                 log.exception("sync after a hide rule failed")
         return f"✅ <i>скрываю пары «{escape(p.arg)}» (список: /myitmo hide)</i>"
     if p.kind == "remember":

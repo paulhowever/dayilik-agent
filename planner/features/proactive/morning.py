@@ -115,7 +115,7 @@ async def build_morning(ctx: AppContext, day: date) -> str | None:
     shown_ids.discard(None)
     try:
         today_lines += await sport_lines(ctx, day)
-    except Exception:  # noqa: BLE001 - a broken sport setting never takes the morning plan down
+    except Exception:  # a broken sport setting never takes the morning plan down
         log.exception("morning: sport lines failed")
     if today_lines:
         sections.append("<b>Сегодня</b>\n" + "\n".join(today_lines))

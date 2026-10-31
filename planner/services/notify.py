@@ -136,7 +136,7 @@ class Notifier:
                 log.warning("outbox row %s dropped: %s", row["id"], type(exc).__name__)
                 await self.db.execute("DELETE FROM outbox WHERE id = ?", (row["id"],))
                 continue
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - network trouble: keep the row for the next flush
                 log.warning("outbox send failed: %s", type(exc).__name__)
                 break
             if reason in ("daily_limit", "quiet_hours"):

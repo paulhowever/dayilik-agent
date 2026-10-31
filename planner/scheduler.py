@@ -98,7 +98,7 @@ class Scheduler:
         self.sched = AsyncIOScheduler(timezone=ctx.clock.tz)
         self.jobs: list[JobSpec] = []
 
-    def _runner(self, job: JobSpec):  # noqa: ANN202
+    def _runner(self, job: JobSpec):
         async def run() -> None:
             key = f"job_fail:{job.id}"
             try:
@@ -121,7 +121,7 @@ class Scheduler:
                     return
                 await self.ctx.kv.set(key, today)
             await self.ctx.tg.send(text, thread_id=await self.ctx.topics.thread_for("bot"))
-        except Exception:  # noqa: BLE001 - reporting must never break the scheduler
+        except Exception:  # reporting must never break the scheduler
             log.exception("job report failed")
 
     async def _trigger(self, job: JobSpec) -> CronTrigger | IntervalTrigger:

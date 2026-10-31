@@ -198,7 +198,7 @@ _TRAILING_TIME_RE = re.compile(r"\s*(?:[-–—]\s*)?(?:(?:в|к|на|до)\s+)?
 
 def normalize_times(text: str) -> str:
     def fix(m: re.Match) -> str:
-        h, mi = next((g for g in zip(m.groups()[::2], m.groups()[1::2]) if g[0]), (None, None))
+        h, mi = next((g for g in zip(m.groups()[::2], m.groups()[1::2], strict=False) if g[0]), (None, None))
         return f"{int(h)}:{mi}" if h and int(h) < 24 and int(mi) < 60 else m.group(0)
 
     return _SPACED_TIME_RE.sub(fix, text)

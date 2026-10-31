@@ -69,7 +69,7 @@ class Month:
     @property
     def streak(self) -> int:
         best = run = 0
-        for done, total in zip(self.done, self.total):
+        for done, total in zip(self.done, self.total, strict=False):
             if total == 0:
                 continue
             run = run + 1 if done else 0

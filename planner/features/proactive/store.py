@@ -94,7 +94,8 @@ async def save_prompt(db: Database, chat_id: int, msg_id: int, prompt: Prompt, n
              now.isoformat()),
         )
         await db.executemany(
-            "INSERT INTO proactive_offers (chat_id, msg_id, kind, day, item_id, pos, line) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO proactive_offers (chat_id, msg_id, kind, day, item_id, pos, line)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
             [(chat_id, msg_id, o.kind, prompt.day.isoformat(), o.item_id, pos, o.line)
              for pos, o in enumerate(prompt.offers)],
         )

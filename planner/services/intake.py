@@ -24,7 +24,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 REWRITE = 6  # more lines than this deleted at once: a rewritten plan
-_EXPLICIT_DATE_RE = re.compile(r"\d{1,2}[./]\d{1,2}|(?<![а-яё])(?:пн|вт|ср|чт|пт|сб|вс|сегодня|завтра|послезавтра)(?![а-яё])", re.I)
+_EXPLICIT_DATE_RE = re.compile(
+    r"\d{1,2}[./]\d{1,2}|(?<![а-яё])(?:пн|вт|ср|чт|пт|сб|вс|сегодня|завтра|послезавтра)(?![а-яё])", re.I)
 _YEAR_RE = re.compile(r"\b20\d\d\b|\d{1,2}[./]\d{1,2}[./]\d{2,4}")
 _STAGE_WORDS = tuple(w.lower() for w in STAGE_LABELS.values())
 DONE_AHEAD = timedelta(days=3)  # a deleted line due within this is taken as done
@@ -150,7 +151,7 @@ class Intake:
 
             try:
                 await on_closed(self.ctx, msg.topic, closed)
-            except Exception:  # noqa: BLE001 - praise is a bonus: never break the edit for it
+            except Exception:
                 log.exception("praise failed")
 
     # --- helpers --------------------------------------------------------------

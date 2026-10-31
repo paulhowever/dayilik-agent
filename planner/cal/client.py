@@ -92,7 +92,7 @@ class CalDAVCalendar:
         self._principal = None
         self._lock = asyncio.Lock()
 
-    def _get_calendar(self, name: str | None = None, create: bool = True):  # noqa: ANN202 - caldav is dynamic
+    def _get_calendar(self, name: str | None = None, create: bool = True):  # caldav is dynamic
         name = name or self.name
         if name in self._calendars:
             return self._calendars[name]
@@ -112,7 +112,7 @@ class CalDAVCalendar:
         return self._calendars[name]
 
     @staticmethod
-    def _event_at(cal, uid: str, data: str | None = None):  # noqa: ANN001, ANN205 - caldav types are dynamic
+    def _event_at(cal, uid: str, data: str | None = None):  # caldav types are dynamic
         """The event at its own address <calendar>/<uid>.ics. iCloud answers 412 to a search by UID, so we
         never search: the address is derived from the UID and PUT / DELETE go straight to it."""
         from urllib.parse import quote

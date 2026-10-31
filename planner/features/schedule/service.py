@@ -126,8 +126,8 @@ async def sync_weekly(ctx: AppContext) -> int:
 def _render(slots: list[ClassSlot], week: date, selected: list[str]) -> tuple[str, InlineKeyboardMarkup]:
     text = (f"…{fmt_day(week)} – {fmt_day(week + timedelta(days=6))}</b>\n"
             "…")
-    rows = [[InlineKeyboardButton(text=("✅ " if s.key in selected else "☐ ") + s.label(), callback_data=f"s:t:{s.key}")]
-            for s in slots]
+    rows = [[InlineKeyboardButton(text=("✅ " if s.key in selected else "☐ ") + s.label(),
+                                  callback_data=f"s:t:{s.key}")] for s in slots]
     rows.append([InlineKeyboardButton(text="…", callback_data="s:ok"),
                  InlineKeyboardButton(text="…", callback_data="s:none")])
     return text, InlineKeyboardMarkup(inline_keyboard=rows)

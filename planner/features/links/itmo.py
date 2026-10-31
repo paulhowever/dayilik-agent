@@ -39,7 +39,7 @@ async def open_study_items(ctx: AppContext) -> list[Item]:
     return await ctx.items.query(statuses=[ItemStatus.PROPOSED, ItemStatus.ACTIVE], topic=ROLE)
 
 
-def _line(item: Item, today: date, tz) -> str:  # noqa: ANN001 - ZoneInfo
+def _line(item: Item, today: date, tz) -> str:  # ZoneInfo
     parts = [item_title_html(item)]
     stage = stage_label(item)
     if stage:
@@ -50,7 +50,7 @@ def _line(item: Item, today: date, tz) -> str:  # noqa: ANN001 - ZoneInfo
     return f"• {mark}" + " · ".join(parts)
 
 
-def group_lines(items: list[Item], today: date, tz) -> list[str]:  # noqa: ANN001 - ZoneInfo
+def group_lines(items: list[Item], today: date, tz) -> list[str]:  # ZoneInfo
     groups: dict[str, list[Item]] = {}
     for item in items:
         subject = (item.subject or "").strip()

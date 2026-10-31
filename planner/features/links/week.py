@@ -179,7 +179,7 @@ class WeekBoard:
             self._last_text = text
             try:
                 await ctx.tg.pin(new_id)
-            except Exception:
+            except Exception:  # noqa: BLE001 - the board is sent; a missing pin right is not an error
                 log.warning("could not pin the week message (bot is not an admin?)")
             return new_id
 

@@ -231,27 +231,35 @@ async def _owned(ctx: AppContext, row: Any) -> list[Item]:
             and (i.source_chat_id, i.source_msg_id) == (row["chat_id"], row["src_msg_id"])]
 
 
-async def blocked(ctx: AppContext, capture_id: int, action: str) -> str | None:
-    row = await ctx.db.fetchone("SELECT * FROM captures WHERE id = ?", (capture_id,))
+def _refusal(row: Any, action: str) -> str | None:
     if row is None or action not in ("add", "undo"):
         return "Устарело"
     if action == "add" and row["state"] != "offered":
         return "Уже записано" if row["state"] == "recorded" else "Устарело"
     if action == "undo" and row["state"] != "recorded":
         return "Уже убрал"
-    if action == "undo" and not await _owned(ctx, row):
-        return KEPT_TOAST  # the receipt stays: its items live in the pinned plan now
     return None
+
+
+async def _row(ctx: AppContext, capture_id: int) -> Any:
+    return await ctx.db.fetchone("SELECT * FROM captures WHERE id = ?", (capture_id,))
+
+
+async def blocked(ctx: AppContext, capture_id: int, action: str) -> str | None:
+    row = await _row(ctx, capture_id)
+    toast = _refusal(row, action)
+    if toast is None and action == "undo" and not await _owned(ctx, row):
+        return KEPT_TOAST  # the receipt stays: its items live in the pinned plan now
+    return toast
 
 
 async def press(ctx: AppContext, capture_id: int, action: str, *, chat_id: int, msg_id: int, html: str) -> str:
     async with _lock(ctx):
-        row = await ctx.db.fetchone("SELECT * FROM captures WHERE id = ?", (capture_id,))
-        if row is None:
-            return "Устарело"
+        row = await _row(ctx, capture_id)
+        toast = _refusal(row, action)  # read again under the lock: a concurrent press may have decided it
+        if toast is not None:
+            return toast
         if action == "add":
-            if row["state"] != "offered":
-                return "Уже записано" if row["state"] == "recorded" else "Устарело"
             src = _src(row)
             rec = await record(ctx, src, row["topic"], row["lines"])
             created, kept = _ids(rec)
@@ -264,14 +272,10 @@ async def press(ctx: AppContext, capture_id: int, action: str, *, chat_id: int, 
             kb = _kb(capture_id, "undo") if rec.created and not await ctx.kv.get("confirm_cards") else None
             await _edit(ctx, msg_id, f"{html}\n\n{text}", kb=kb, chat_id=chat_id)
             return "Записал" if rec.created else "Уже в плане"
-        if action == "undo":
-            if row["state"] != "recorded":
-                return "Уже убрал"
-            if not await _undo(ctx, row):
-                return KEPT_TOAST  # the receipt stays: its items live in the pinned plan now
-            await _edit(ctx, msg_id, UNDONE, chat_id=chat_id)
-            return "Убрал"
-    return "Неизвестная кнопка"
+        if not await _undo(ctx, row):
+            return KEPT_TOAST  # the receipt stays: its items live in the pinned plan now
+        await _edit(ctx, msg_id, UNDONE, chat_id=chat_id)
+        return "Убрал"
 
 
 async def _undo(ctx: AppContext, row: Any) -> bool:

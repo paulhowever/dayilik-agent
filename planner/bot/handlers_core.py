@@ -6,6 +6,7 @@ import json
 import logging
 from datetime import timedelta
 from html import escape
+from pathlib import Path
 
 from aiogram import Router
 from aiogram.exceptions import TelegramBadRequest
@@ -186,6 +187,24 @@ def _tokens(n: int) -> str:
     return f"{n:,}".replace(",", " ")
 
 
+def _version_line(data_dir: str) -> str | None:
+    """The build deploy/autoupdate.sh wrote to data/.version («version sha subject»); none when run locally."""
+    try:
+        raw = (Path(data_dir) / ".version").read_text(encoding="utf-8").split(maxsplit=2)
+    except OSError:
+        return None
+    if not raw:
+        return None
+    line = f"Версия: {escape(raw[0], quote=False)}"
+    if len(raw) > 1:
+        line += f" ({escape(raw[1], quote=False)})"
+    if len(raw) > 2:
+        line += f" — {escape(raw[2].strip(), quote=False)}"
+    if (Path(data_dir) / ".pinned").exists():
+        line += "\n⏪ откат, автодеплой на паузе (deploy/rollback.sh off)"
+    return line
+
+
 async def status_answer(ctx: AppContext) -> str:
     """Paid calls against the daily limit, tokens per model (today and 7 days) and empty GigaChat pools."""
     today = ctx.clock.today()
@@ -205,6 +224,9 @@ async def status_answer(ctx: AppContext) -> str:
     empty = sorted({m for p in getattr(ctx.llm, "providers", {}).values() for m in getattr(p, "exhausted", ())})
     if empty:
         lines.append("⚠️ Пусты пулы: " + ", ".join(escape(m) for m in empty))
+    version = _version_line(ctx.settings.data_dir)
+    if version:
+        lines.append(version)
     return "\n".join(lines)
 
 

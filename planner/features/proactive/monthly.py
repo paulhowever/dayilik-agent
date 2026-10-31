@@ -277,4 +277,9 @@ async def run_monthly(ctx: AppContext, target: Target | None = None, *, previous
     picture, text = built
     if target is not None:
         return await ctx.tg.send_photo(picture, caption=text, thread_id=target.thread_id, chat_id=target.chat_id)
-    return await ctx.tg.send_photo(picture, caption=text, thread_id=await ctx.topics.thread_for("bot"))
+    from planner.services.stickers import send_random
+
+    thread = await ctx.topics.thread_for("bot")
+    msg_id = await ctx.tg.send_photo(picture, caption=text, thread_id=thread)
+    await send_random(ctx, thread_id=thread)
+    return msg_id

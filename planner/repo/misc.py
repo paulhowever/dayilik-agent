@@ -56,7 +56,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "praise": True,
     "praise_sound": True,
     "myitmo_hide": [],  # my.itmo lessons not to show, e.g. «чт python лаба» (all words in the title, weekday)
-    "ping_stickers": "",
+    "ping_stickers": "",  # a public sticker pack: after the morning brief, the monthly digest, sign-up pings
     "sport_ucl": False,
     "sport_teams": [],
     "sport_days": 14,

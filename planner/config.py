@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     owner_id: int | None = None
     planner_chat_id: int | None = None
     allowed_users: str = ""
+    # A chat with groupmates: anyone there gets the study layer only, never the owner's data.
+    group_chat_id: int | None = None
 
     # Storage / time
     tz: str = "Europe/Moscow"

@@ -27,10 +27,12 @@ def is_allowed(
     is_whoami = bool(text) and text.strip().split("@")[0].split(" ")[0] == "/whoami"  # type: ignore[union-attr]
     if settings.setup_mode:
         return is_whoami  # first run: only /whoami so the owner can learn the ids
+    if settings.group_chat_id is not None and chat_id == settings.group_chat_id:
+        return True
     if user_id != settings.owner_id:
         return False
-    if settings.planner_chat_id is None:
-        return is_whoami
+    if settings.planner_chat_id is None or is_whoami:
+        return is_whoami  # /whoami anywhere: the owner learns a new chat's id (the groupmates' chat)
     allowed_chats = {settings.planner_chat_id}
     return chat_id in allowed_chats or chat_type == "private"
 

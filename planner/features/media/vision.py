@@ -28,6 +28,7 @@ from planner.text.dates import WEEKDAY_SHORT, calendar_table, fmt_when
 from planner.text.glossary import glossary_prompt
 from planner.text.redact import redact
 from planner.text.segment import Segment, normalize
+from planner.text.ru import clip
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -99,10 +100,6 @@ IMAGE_TOO_BIG = "Картинка больше 5 МБ: пришли её как 
 
 def _btn(text: str, data: str) -> InlineKeyboardButton:
     return InlineKeyboardButton(text=text, callback_data=data)
-
-
-def _clip(text: str, limit: int) -> str:
-    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def file_block(data: bytes, media_type: str) -> dict[str, Any]:
@@ -221,7 +218,7 @@ async def handle_file(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> N
 
     raws, segments = _segments_for(list(result.get("items") or []), msg)
     drafts = ctx.parser.to_drafts({"items": raws}, msg, segments)
-    doc_type = _clip(str(result.get("doc_type") or "файл").strip(), 60)
+    doc_type = clip(str(result.get("doc_type") or "файл").strip(), 60)
     for d in drafts:
         d.item.meta["via"] = "pdf" if media_type == PDF else "image"
         d.item.meta["doc_type"] = doc_type
@@ -235,7 +232,7 @@ async def handle_file(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> N
     if items and not cards:
         await ctx.tg.react(msg.msg_id, "👌", chat_id=msg.chat_id)
 
-    summary = _clip(str(result.get("summary") or "").strip(), 300)
+    summary = clip(str(result.get("summary") or "").strip(), 300)
     head = f"📄 {escape(doc_type)}" + (f": {escape(summary)}" if summary else "")
     target = valid_close_id(result.get("closes_item_id"), open_items)
     if target is not None and cards:
@@ -246,7 +243,7 @@ async def handle_file(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> N
 
 async def suggest_close(ctx: AppContext, msg: IncomingMessage, item: Item, head: str) -> int:
     kb = InlineKeyboardMarkup(inline_keyboard=[[
-        _btn(f"Закрыть «{_clip(item.title, 28)}»", f"m:close:{item.id}:{item.stage or ''}"),
+        _btn(f"Закрыть «{clip(item.title, 28)}»", f"m:close:{item.id}:{item.stage or ''}"),
         _btn("Нет", f"m:keep:{item.id}"),
     ]])
     return await reply(ctx, msg, f"{head}…{escape(item.title)}…", kb=kb)

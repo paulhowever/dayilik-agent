@@ -13,6 +13,8 @@ from matplotlib.figure import Figure  # after choosing the backend
 from matplotlib.patches import FancyBboxPatch
 from matplotlib.ticker import FuncFormatter
 
+from planner.text.ru import fmt_decimal
+
 BG, INK, MUTED, GRID = "#16181d", "#eceae4", "#9a988f", "#2a2d34"
 HEAT = ["#262a33", "#0e4429", "#006d32", "#26a641", "#39d353"]  # 0 = nothing closed that day
 BAR, MOOD, PF = "#3987e5", "#e0a030", "#9085e9"
@@ -21,7 +23,7 @@ FONT = "DejaVu Sans"
 
 
 def _num(v: float) -> str:
-    return f"{v:g}".replace(".", ",").replace("-", "−")
+    return fmt_decimal(f"{v:g}").replace("-", "−")
 
 
 @dataclass
@@ -103,7 +105,7 @@ def render(d: ChartData, dpi: int = 100) -> bytes:
         m.set_xticks(sorted({1, 10, 20, len(d.mood)}))
 
     if show_series:
-        change = f"{d.series[-1]:+.1f}".replace(".", ",").replace("-", "−")
+        change = fmt_decimal(f"{d.series[-1]:+.1f}").replace("-", "−")
         p = panel(gs[3, :], f"{d.series_name}: {change}% за месяц")
         days = range(1, len(d.series) + 1)
         p.plot(days, d.series, color=PF, lw=3)

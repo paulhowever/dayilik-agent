@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 from planner.features.proactive.common import SUMMARY, Target, active_between, day_start
 from planner.models import Item, ItemStatus, ItemType
 from planner.services.agenda import trainings_done
+from planner.text.ru import fmt_decimal, plural
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -181,18 +182,12 @@ async def gather(ctx: AppContext, first: date) -> Month:
     return month
 
 
-def _plural(n: int, one: str, few: str, many: str) -> str:
-    if n % 10 == 1 and n % 100 != 11:
-        return one
-    return few if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else many
-
-
 def highlight(m: Month) -> str:
     """One finding, by priority: beat the last month, a streak, the best week, else «starting point»."""
     if m.prev_done is not None and m.closed > m.prev_done:
         return f"закрыл больше, чем в {MONTHS_IN[m.first.month - 2]}: {m.closed} против {m.prev_done}"
     if m.streak >= 3:
-        return f"{m.streak} {_plural(m.streak, 'день', 'дня', 'дней')} подряд с закрытыми пунктами"
+        return f"{m.streak} {plural(m.streak, 'день', 'дня', 'дней')} подряд с закрытыми пунктами"
     weeks = [sum(m.done[i:i + 7]) for i in range(0, m.days, 7)]
     if weeks and max(weeks) >= 3:
         w = weeks.index(max(weeks))
@@ -204,7 +199,7 @@ def highlight(m: Month) -> str:
 
 def caption(m: Month) -> str:
     idx = m.first.month - 1
-    head = f"Закрыто <b>{m.closed}</b> {_plural(m.closed, 'пункт', 'пункта', 'пунктов')}"
+    head = f"Закрыто <b>{m.closed}</b> {plural(m.closed, 'пункт', 'пункта', 'пунктов')}"
     pct = round(100 * m.closed / m.planned) if m.planned else None
     if pct is not None and pct >= 50:  # a weak share is not shown: the absolute number speaks for itself
         head += f" из {m.planned} ({pct}%)"
@@ -220,14 +215,14 @@ def caption(m: Month) -> str:
         details.append(" · ".join(f"{TOPIC_NAMES.get(t, t)} {n}"
                                   for t, n in sorted(m.closed_by_topic.items(), key=lambda p: -p[1])))
     if m.streak >= 2:
-        details.append(f"Лучшая серия: {m.streak} {_plural(m.streak, 'день', 'дня', 'дней')} подряд")
+        details.append(f"Лучшая серия: {m.streak} {plural(m.streak, 'день', 'дня', 'дней')} подряд")
     known = [s for s in m.mood if s]
     if known:
-        avg = f"{sum(known) / len(known):.1f}".replace(".", ",")
+        avg = fmt_decimal(f"{sum(known) / len(known):.1f}")
         details.append(f"Оценка дня: {avg} в среднем ({len(known)} "
-                       f"{_plural(len(known), 'ответ', 'ответа', 'ответов')})")
+                       f"{plural(len(known), 'ответ', 'ответа', 'ответов')})")
     if m.series:
-        details.append(f"{m.series_name}: {m.series[-1]:+.1f}% за месяц".replace(".", ",").replace("-", "−"))
+        details.append(fmt_decimal(f"{m.series_name}: {m.series[-1]:+.1f}% за месяц").replace("-", "−"))
     if m.carried:
         details.append(f"В {MONTHS_TO[(idx + 1) % 12]} переходит: {m.carried}")
     text = "\n".join(lines)

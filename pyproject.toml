@@ -34,3 +34,4 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["."]
+filterwarnings = ["error"]  # an un-awaited coroutine or a deprecation is a failing test, not noise

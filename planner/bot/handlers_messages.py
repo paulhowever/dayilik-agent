@@ -13,15 +13,12 @@ from planner.services import assistant, chat_actions, reminders
 from planner.services.dispatch import dispatch_edit, dispatch_reply, dispatch_text
 from planner.topics import CHAT_ROLES
 
-router = Router(name="core-messages")
 
 
-@router.message(F.forum_topic_created | F.forum_topic_edited)
 async def topic_service(message: Message, ctx: AppContext) -> None:
     await resolve_topic(ctx, message)
 
 
-@router.message(F.text & ~F.text.startswith("/"))
 async def on_text(message: Message, ctx: AppContext) -> None:
     topic = await resolve_topic(ctx, message)
     if topic in CHAT_ROLES:  # the «бот» topic and his private chat: a chat with the model, never plan lines
@@ -47,7 +44,6 @@ async def on_text(message: Message, ctx: AppContext) -> None:
     await dispatch_text(ctx, to_incoming(message, topic=topic, tz=ctx.clock.tz))
 
 
-@router.edited_message(F.text)
 async def on_edit(message: Message, ctx: AppContext) -> None:
     topic = await resolve_topic(ctx, message)
     if topic in CHAT_ROLES:
@@ -55,7 +51,6 @@ async def on_edit(message: Message, ctx: AppContext) -> None:
     await dispatch_edit(ctx, to_incoming(message, topic=topic, tz=ctx.clock.tz))
 
 
-@router.callback_query(F.data.startswith("rm:"))
 async def on_reminder_button(query: CallbackQuery, ctx: AppContext) -> None:
     parts = (query.data or "").split(":")
     message = query.message if isinstance(query.message, Message) else None
@@ -81,7 +76,6 @@ async def on_reminder_button(query: CallbackQuery, ctx: AppContext) -> None:
     await query.answer()
 
 
-@router.callback_query(F.data.startswith("ia:"))
 async def on_chat_action(query: CallbackQuery, ctx: AppContext) -> None:
     """«Да / Нет» under a chat answer that proposed an action (hide classes, remember, a setting)."""
     parts = (query.data or "").split(":")
@@ -92,3 +86,15 @@ async def on_chat_action(query: CallbackQuery, ctx: AppContext) -> None:
     result = await chat_actions.resolve(ctx, int(parts[1]), parts[2] == "y")
     await query.answer()
     await ctx.tg.edit(message.message_id, f"{message.html_text}\n{result}", chat_id=message.chat.id)
+
+
+def build_router() -> Router:
+    """Plain text, edits and the reminder/assistant buttons; last in the dispatcher.
+    A fresh router per call: an aiogram router can be attached to one dispatcher only."""
+    router = Router(name="core-messages")
+    router.message.register(topic_service, F.forum_topic_created | F.forum_topic_edited)
+    router.message.register(on_text, F.text & ~F.text.startswith("/"))
+    router.edited_message.register(on_edit, F.text)
+    router.callback_query.register(on_reminder_button, F.data.startswith("rm:"))
+    router.callback_query.register(on_chat_action, F.data.startswith("ia:"))
+    return router

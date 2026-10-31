@@ -20,7 +20,6 @@ from planner.text.dates import fmt_when
 from planner.topics import topic_role
 
 log = logging.getLogger(__name__)
-router = Router(name="core-commands")
 
 CORE_HELP = [
     "/whoami — chat_id, thread_id и user_id для настройки",
@@ -37,7 +36,6 @@ CORE_HELP = [
 ]
 
 
-@router.message(Command("whoami"))
 async def whoami(message: Message, ctx: AppContext) -> None:
     # In setup mode anyone may call /whoami, so nothing is learned or stored then.
     configured = not ctx.settings.setup_mode and ctx.settings.planner_chat_id is not None
@@ -60,7 +58,6 @@ async def whoami(message: Message, ctx: AppContext) -> None:
         log.warning("whoami: can't reply in chat %s (%s); ids are in the line above", message.chat.id, hint)
 
 
-@router.message(Command("help", "start"))
 async def help_(message: Message, ctx: AppContext) -> None:
     lines = list(CORE_HELP)
     for feature in ctx.features:
@@ -68,7 +65,6 @@ async def help_(message: Message, ctx: AppContext) -> None:
     await message.reply("\n".join(escape(line) for line in lines))
 
 
-@router.message(Command("topic"))
 async def bind_topic(message: Message, command: CommandObject, ctx: AppContext) -> None:
     name = (command.args or "").strip()
     if not name:
@@ -78,7 +74,6 @@ async def bind_topic(message: Message, command: CommandObject, ctx: AppContext) 
     await message.reply(f"Топик привязан к роли «{escape(topic.role)}».")
 
 
-@router.message(Command("topics"))
 async def list_topics(message: Message, ctx: AppContext) -> None:
     topics = await ctx.topics.all()
     if not topics:
@@ -87,7 +82,6 @@ async def list_topics(message: Message, ctx: AppContext) -> None:
     await message.reply("\n".join(f"{t.thread_id}: {escape(t.name)} → {escape(t.role)}" for t in topics))
 
 
-@router.message(Command("undo"))
 async def undo(message: Message, ctx: AppContext) -> None:
     restored = await ctx.actions.undo()
     if not restored:
@@ -97,7 +91,6 @@ async def undo(message: Message, ctx: AppContext) -> None:
     await message.reply(f"↩️ Откатил: {titles}")
 
 
-@router.message(Command("what"))
 async def what(message: Message, ctx: AppContext) -> None:
     """What the bot understood from a message (silent mode has no cards to look at)."""
     source = message.reply_to_message
@@ -115,7 +108,6 @@ async def what(message: Message, ctx: AppContext) -> None:
     await message.reply("\n".join(lines) + "\n\nНе так — поправь своё сообщение, бот перечитает строки. /undo — откат.")
 
 
-@router.message(Command("glossary"))
 async def glossary(message: Message, ctx: AppContext) -> None:
     source = message.reply_to_message
     if source is not None and (source.text or source.caption) and source.forum_topic_created is None:
@@ -168,12 +160,10 @@ async def settings_answer(ctx: AppContext, args: str) -> str:
     return f"{escape(key)} = {escape(json.dumps(value, ensure_ascii=False))}"
 
 
-@router.message(Command("settings"))
 async def settings_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
     await message.reply(await settings_answer(ctx, command.args or ""))
 
 
-@router.message(Command("mute"))
 async def mute(message: Message, command: CommandObject, ctx: AppContext) -> None:
     parts = (command.args or "").split()
     if not parts:
@@ -187,7 +177,6 @@ async def mute(message: Message, command: CommandObject, ctx: AppContext) -> Non
     await message.reply(f"Тишина для «{escape(role)}»" + (f" до {until:%d.%m %H:%M}" if until else "") + ".")
 
 
-@router.message(Command("unmute"))
 async def unmute(message: Message, command: CommandObject, ctx: AppContext) -> None:
     role = topic_role((command.args or "").strip() or "summary")
     await ctx.mutes.unmute(role)
@@ -201,7 +190,6 @@ async def _bot_topic_clip(message: Message, ctx: AppContext) -> bool:
     return clip_of(message) is not None and await resolve_topic(ctx, message) == "bot"
 
 
-@router.message(_bot_topic_clip)
 async def on_clip(message: Message, ctx: AppContext) -> None:
     from planner.services import sounds
 
@@ -212,7 +200,6 @@ async def on_clip(message: Message, ctx: AppContext) -> None:
     await ctx.tg.send(note, thread_id=thread_of(message), reply_to=message.message_id, chat_id=message.chat.id)
 
 
-@router.message(Command("sounds"))
 async def sounds_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
     from planner.services import sounds
 
@@ -229,7 +216,6 @@ async def sounds_cmd(message: Message, command: CommandObject, ctx: AppContext) 
     await message.reply("\n".join(lines))
 
 
-@router.message(Command("watch"))
 async def watch_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
     from planner.services.sheetwatch import availability, favorites_of, sheet_id
 
@@ -270,8 +256,28 @@ async def watch_cmd(message: Message, command: CommandObject, ctx: AppContext) -
     await message.reply("\n".join(lines), disable_web_page_preview=True)
 
 
-@router.message(Command("memory"))
 async def memory_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
     from planner.services.chat_actions import memory_command
 
     await message.reply(await memory_command(ctx, command.args or ""))
+
+
+def build_router() -> Router:
+    """Commands first in the dispatcher, so features never swallow them.
+    A fresh router per call: an aiogram router can be attached to one dispatcher only."""
+    router = Router(name="core-commands")
+    router.message.register(whoami, Command("whoami"))
+    router.message.register(help_, Command("help", "start"))
+    router.message.register(bind_topic, Command("topic"))
+    router.message.register(list_topics, Command("topics"))
+    router.message.register(undo, Command("undo"))
+    router.message.register(what, Command("what"))
+    router.message.register(glossary, Command("glossary"))
+    router.message.register(settings_cmd, Command("settings"))
+    router.message.register(mute, Command("mute"))
+    router.message.register(unmute, Command("unmute"))
+    router.message.register(on_clip, _bot_topic_clip)
+    router.message.register(sounds_cmd, Command("sounds"))
+    router.message.register(watch_cmd, Command("watch"))
+    router.message.register(memory_cmd, Command("memory"))
+    return router

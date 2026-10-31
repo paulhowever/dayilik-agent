@@ -12,7 +12,6 @@ from planner.services.actions import ItemNotFound
 from planner.services.dispatch import DATE_HINT, TIME_HINT
 
 log = logging.getLogger(__name__)
-router = Router(name="core-cards")
 TOASTS = {
     "acc": "Принято", "rej": "Отклонено", "done": "Отмечено", "undo": "Откатываю",
     "post": "Переношу на завтра", "time": "Жду ответ", "date": "Жду ответ",
@@ -56,7 +55,6 @@ async def card_action(ctx: AppContext, action: str, item_id: int, *, chat_id: in
     return "Неизвестная кнопка"
 
 
-@router.callback_query(F.data.startswith("c:"))
 async def on_card_button(query: CallbackQuery, ctx: AppContext) -> None:
     parts = (query.data or "").split(":")
     message = query.message if isinstance(query.message, Message) else None
@@ -75,7 +73,6 @@ async def on_card_button(query: CallbackQuery, ctx: AppContext) -> None:
         log.info("button for a missing item")
 
 
-@router.callback_query(F.data.startswith("auto:"))
 async def on_auto_offer(query: CallbackQuery, ctx: AppContext) -> None:
     _, choice, key = (query.data or "").split(":", 2)
     category = await ctx.cards.category_for_key(key)
@@ -87,3 +84,10 @@ async def on_auto_offer(query: CallbackQuery, ctx: AppContext) -> None:
         note = "…" if choice == "on" else "…"
         await ctx.tg.edit(query.message.message_id, note, chat_id=query.message.chat.id)
     await query.answer()
+
+
+def build_router() -> Router:
+    router = Router(name="core-cards")
+    router.callback_query.register(on_card_button, F.data.startswith("c:"))
+    router.callback_query.register(on_auto_offer, F.data.startswith("auto:"))
+    return router

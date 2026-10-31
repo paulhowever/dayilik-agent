@@ -5,14 +5,12 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from aiogram import Bot, Dispatcher
+from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.types import LinkPreviewOptions
 
-from planner.bot import handlers_cards, handlers_core, handlers_messages
-from planner.bot.middleware import AccessMiddleware
-from planner.bot.quiet import QuietTopics
+from planner.bot.dispatcher import build_dispatcher, install_session_middlewares
 from planner.config import Settings
 from planner.context import build_context
 from planner.scheduler import CORE_JOBS, Scheduler
@@ -40,17 +38,8 @@ async def main() -> None:
     )
     ctx = await build_context(settings, tg=BotMessenger(bot, settings.planner_chat_id))
 
-    bot.session.middleware(QuietTopics(ctx))  # never post into summary/itmo
-    dp = Dispatcher()
-    dp["ctx"] = ctx
-    dp.update.outer_middleware(AccessMiddleware(settings))
-    dp.include_router(handlers_core.router)  # commands first, so features never swallow them
-    for feature in ctx.features:
-        router = feature.router()
-        if router is not None:
-            dp.include_router(router)
-    dp.include_router(handlers_cards.router)
-    dp.include_router(handlers_messages.router)
+    install_session_middlewares(bot, ctx)
+    dp = build_dispatcher(ctx)
 
     scheduler = Scheduler(ctx)
     ctx.scheduler = scheduler

@@ -76,7 +76,9 @@ class AppContext:
     scheduler: Scheduler | None
     extras: dict[str, Any]  # per-feature shared objects (e.g. a whisper model), keyed by feature name
     morning_sections: list[Callable[[AppContext, date], Awaitable[str | None]]]
-    reminder_rules: list[Callable[[AppContext, Item, date], Awaitable[bool | None]]]
+    # reminder_rules: async (ctx, item, due, today) -> True (remind today) | False (suppress) | None (default
+    # rule); due is the occurrence being reminded about (the next one of a recurring deadline)
+    reminder_rules: list[Callable[[AppContext, Item, date, date], Awaitable[bool | None]]]
 
     @property
     def chat_id(self) -> int | None:

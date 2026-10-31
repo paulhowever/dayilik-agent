@@ -113,15 +113,14 @@ def last_itmo_day_before(due: date, itmo_wd: int) -> date:
     return due - timedelta(days=back)
 
 
-async def reminder_rule(ctx: AppContext, item: Item, today: date) -> bool | None:
+async def reminder_rule(ctx: AppContext, item: Item, due: date, today: date) -> bool | None:
     """A study deadline that falls between ITMO days is also reminded on the last ITMO day before it.
 
     Returns True on that day and None otherwise, so the default offsets (7/3/1/0 days) keep working;
     deadlines on an ITMO day itself are left to the default rule.
     """
-    if item.topic != ROLE or item.start_at is None or not item.is_open:
+    if item.topic != ROLE or not item.is_open:
         return None
-    due = ctx.clock.local(item.start_at).date()
     wd = await itmo_weekday(ctx)
     if due.weekday() == wd:
         return None

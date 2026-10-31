@@ -28,10 +28,10 @@ def is_test(item: Item) -> bool:
     return bool(_TEST_RE.search(f"{item.title} {item.subject or ''}"))
 
 
-async def _rule_verdict(ctx: AppContext, item: Item, today: date) -> bool | None:
+async def _rule_verdict(ctx: AppContext, item: Item, due: date, today: date) -> bool | None:
     for rule in ctx.reminder_rules:
         try:
-            verdict = await rule(ctx, item, today)
+            verdict = await rule(ctx, item, due, today)
         except Exception:
             log.exception("reminder rule failed for item %s", item.id)
             continue
@@ -77,7 +77,7 @@ async def due_deadlines(ctx: AppContext, today: date) -> list[tuple[Item, int]]:
         if item_id in snoozed:
             remind = True
         else:
-            verdict = await _rule_verdict(ctx, item, today)
+            verdict = await _rule_verdict(ctx, item, day, today)
             remind = verdict if verdict is not None else left in offsets
         if remind:
             due.append((item, left))

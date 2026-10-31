@@ -56,10 +56,19 @@ async def whoami(message: Message, ctx: AppContext) -> None:
         log.warning("whoami: can't reply in chat %s (%s); ids are in the line above", message.chat.id, hint)
 
 
+async def calendar_help(ctx: AppContext) -> list[str]:
+    if not ctx.calendar.enabled:
+        return []
+    failed = await ctx.items.calendar_failed_count()
+    return [f"⚠️ календарь: {failed}…"] \
+        if failed else []
+
+
 async def help_(message: Message, ctx: AppContext) -> None:
     lines = list(CORE_HELP)
     for feature in ctx.features:
         lines += feature.help()
+    lines += await calendar_help(ctx)
     await message.reply("\n".join(escape(line) for line in lines))
 
 

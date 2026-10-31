@@ -14,6 +14,10 @@ from icalendar import Calendar
 
 log = logging.getLogger(__name__)
 
+# Seconds per HTTP request. A hung iCloud must not hold the lock and a worker thread forever; asyncio.wait_for
+# around to_thread would not help: the thread keeps running, only without the lock.
+TIMEOUT = 20
+
 
 @dataclass(frozen=True)
 class CalEvent:
@@ -60,17 +64,21 @@ class FakeCalendar:
         self.events: dict[str, str] = {}
         self.calendar_of: dict[str, str | None] = {}
         self.fail = False
+        self.calls: list[tuple[str, str]] = []  # (put|delete, uid), failed calls included
 
     async def put(self, uid: str, ics: str, calendar: str | None = None) -> None:
+        self.calls.append(("put", uid))
         if self.fail:
             raise ConnectionError("calendar unavailable")
         self.events[uid] = ics
         self.calendar_of[uid] = calendar
 
     async def delete(self, uid: str, calendar: str | None = None) -> None:
+        self.calls.append(("delete", uid))
         if self.fail:
             raise ConnectionError("calendar unavailable")
         self.events.pop(uid, None)
+        self.calendar_of.pop(uid, None)
 
     async def events_between(self, start: datetime, end: datetime) -> list[CalEvent]:
         cals = [Calendar.from_ical(ics) for ics in self.events.values()]
@@ -99,8 +107,8 @@ class CalDAVCalendar:
         import caldav
 
         if self._principal is None:
-            self._principal = caldav.DAVClient(url=self.url, username=self.username,
-                                               password=self.password).principal()
+            self._principal = caldav.DAVClient(url=self.url, username=self.username, password=self.password,
+                                               timeout=TIMEOUT).principal()
         for cal in self._principal.calendars():
             if cal.get_display_name() == name:
                 self._calendars[name] = cal
@@ -121,8 +129,21 @@ class CalDAVCalendar:
 
         return caldav.Event(client=cal.client, url=cal.url.join(quote(uid, safe="@") + ".ics"), parent=cal, data=data)
 
+    def _forget(self, name: str | None, exc: Exception) -> None:
+        """A calendar deleted on the phone answers 404/410: drop the cached object, the next call finds or
+        creates it again instead of failing forever."""
+        from caldav.lib.error import NotFoundError
+
+        if isinstance(exc, NotFoundError) or "410" in str(exc):
+            self._calendars.pop(name or self.name, None)
+
     def _put_sync(self, uid: str, ics: str, calendar: str | None = None) -> None:
-        self._event_at(self._get_calendar(calendar), uid, ics).save()
+        cal = self._get_calendar(calendar)
+        try:
+            self._event_at(cal, uid, ics).save()
+        except Exception as exc:
+            self._forget(calendar, exc)
+            raise
 
     def _delete_sync(self, uid: str, calendar: str | None = None) -> None:
         from caldav.lib.error import NotFoundError
@@ -130,7 +151,7 @@ class CalDAVCalendar:
         try:
             self._event_at(self._get_calendar(calendar), uid).delete()
         except NotFoundError:
-            pass
+            pass  # the event (or its whole calendar) is gone already
 
     def _between_sync(self, start: datetime, end: datetime) -> list[CalEvent]:
         cals: list[Calendar] = []
@@ -138,7 +159,11 @@ class CalDAVCalendar:
             calendar = self._get_calendar(name, create=name == self.name)
             if calendar is None:
                 continue
-            found = calendar.search(start=start, end=end, event=True, expand=False)
+            try:
+                found = calendar.search(start=start, end=end, event=True, expand=False)
+            except Exception as exc:
+                self._forget(name, exc)
+                raise
             cals += [Calendar.from_ical(obj.data) for obj in found]
         return expand_events(cals, start, end, self.tz)
 

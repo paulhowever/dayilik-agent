@@ -86,6 +86,8 @@ class CardService:
             status = "✅ в календаре" if in_cal else "✅ принято"
             if item.meta.get("calendar_pending"):
                 status = "✅ принято, календарь недоступен — повторю позже"
+            elif item.meta.get("calendar_failed"):
+                status = "✅ принято, в календарь не записалось"
             lines.append(status + ("…" if auto else ""))
             done_label = "Стадия ✓" if item.stage in (Stage.DO, Stage.DEFEND) else "Сделано"
             rows = [

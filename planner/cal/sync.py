@@ -1,7 +1,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
+from datetime import datetime, timedelta
+from typing import Any
 
 from planner.cal.client import CalendarPort
 from planner.cal.ical import build_ics, event_uid
@@ -11,6 +14,12 @@ from planner.repo.items import ItemsRepo
 from planner.text.links import message_link
 
 log = logging.getLogger(__name__)
+
+RETRY_FIRST = timedelta(minutes=5)
+RETRY_MAX = timedelta(hours=6)
+MAX_ATTEMPTS = 10  # ≈ a day and a half of retries
+SYNC_KEYS = ("calendar_hash", "calendar_pending", "calendar_attempts", "calendar_retry_at", "calendar_failed")
+_HASH_NOW = datetime(2000, 1, 1)  # dtstamp for the digest: the event's content, not the moment it was built
 
 
 def wants_event(item: Item) -> bool:
@@ -33,6 +42,36 @@ def describe(item: Item) -> str:
     return "\n".join(lines)
 
 
+def retry_delay(attempts: int) -> timedelta:
+    return min(RETRY_FIRST * 2 ** max(attempts - 1, 0), RETRY_MAX)
+
+
+def keep_sync_meta(target: Item, current: Item) -> None:
+    """An undo writes an old snapshot back: the calendar bookkeeping must stay the live one, or an old digest
+    would make reconcile skip the push of the restored state."""
+    for key in SYNC_KEYS:
+        target.meta.pop(key, None)
+        if key in current.meta:
+            target.meta[key] = current.meta[key]
+
+
+def _digest(*parts: str | None) -> str:
+    return hashlib.sha1("\x00".join(p or "" for p in parts).encode()).hexdigest()[:16]
+
+
+def _apply(meta: dict[str, Any], delta: dict[str, Any]) -> dict[str, Any]:
+    out = dict(meta)
+    for key, value in delta.items():
+        if value is None:
+            out.pop(key, None)
+        else:
+            out[key] = value
+    return out
+
+
+_CLEAR = {"calendar_pending": None, "calendar_attempts": None, "calendar_retry_at": None, "calendar_failed": None}
+
+
 class CalendarSync:
     def __init__(self, port: CalendarPort | None, items: ItemsRepo, clock: Clock) -> None:
         self.port = port
@@ -45,35 +84,79 @@ class CalendarSync:
 
     async def reconcile(self, item: Item) -> Item:
         """Push the item's state to the calendar. Failures mark the item for retry instead of raising."""
+        return (await self._reconcile(item))[0]
+
+    def _failure(self, item: Item) -> dict[str, Any]:
+        attempts = int(item.meta.get("calendar_attempts") or 0) + 1
+        if attempts >= MAX_ATTEMPTS:
+            return {**_CLEAR, "calendar_failed": True, "calendar_hash": None}
+        retry_at = self.clock.now() + retry_delay(attempts)
+        return {"calendar_pending": True, "calendar_attempts": attempts, "calendar_retry_at": retry_at.isoformat(),
+                "calendar_failed": None, "calendar_hash": None}
+
+    async def _reconcile(self, item: Item) -> tuple[Item, bool]:
+        """(the item as stored afterwards, whether the calendar call failed)."""
         if self.port is None:
-            return item
+            return item, False
         if item.id is not None:
             fresh = await self.items.get(item.id)  # never push or write back a stale snapshot
             if fresh is not None:
                 item = fresh
         item = item.in_tz(self.clock.tz)
-        updated = item.copy()
+        calendar = item.meta.get("calendar")
+        uid = item.calendar_uid
+        failed = False
+        ics = digest = None
         try:
             if wants_event(item):
-                uid = item.calendar_uid or event_uid(item)
-                updated.calendar_uid = uid
-                await self.port.put(uid, build_ics(updated, description=describe(item), now=self.clock.now()),
-                                    item.meta.get("calendar"))
-            elif item.calendar_uid:
-                await self.port.delete(item.calendar_uid, item.meta.get("calendar"))
-                updated.calendar_uid = None
-            updated.meta.pop("calendar_pending", None)
-        except Exception as exc:  # noqa: BLE001 - network or server error: keep local state, retry later
-            log.warning("calendar sync failed for item %s: %s", item.id, type(exc).__name__)
-            updated.meta["calendar_pending"] = True
-        if item.id is not None and (updated.calendar_uid != item.calendar_uid or updated.meta != item.meta):
-            await self.items.update_sync_fields(item.id, updated.calendar_uid, updated.meta)
-        return updated
+                target = item.copy(calendar_uid=item.calendar_uid or event_uid(item))
+                description = describe(item)
+                ics = build_ics(target, description=description, now=self.clock.now())
+                digest = _digest(build_ics(target, description=description, now=_HASH_NOW), calendar)
+        except ValueError as exc:  # the item cannot become an event (a broken rrule): retrying will not help
+            log.warning("calendar: item %s cannot be an event: %s", item.id, exc)
+            delta: dict[str, Any] = {**_CLEAR, "calendar_failed": True, "calendar_hash": None}
+        else:
+            try:
+                if ics is not None:
+                    uid = item.calendar_uid or event_uid(item)  # kept on failure: the PUT may have landed
+                    if item.calendar_uid != uid or item.meta.get("calendar_hash") != digest:
+                        await self.port.put(uid, ics, calendar)
+                    delta = {**_CLEAR, "calendar_hash": digest}
+                else:
+                    if item.calendar_uid:
+                        await self.port.delete(item.calendar_uid, calendar)
+                        uid = None
+                    delta = {**_CLEAR, "calendar_hash": None}
+            except Exception as exc:  # noqa: BLE001 - network or server error: keep local state, retry later
+                log.warning("calendar sync failed for item %s: %s", item.id, type(exc).__name__)
+                failed = True
+                delta = self._failure(item)
+        if item.id is None:
+            return item.copy(calendar_uid=uid, meta=_apply(item.meta, delta)), failed
+        if uid == item.calendar_uid and _apply(item.meta, delta) == item.meta:
+            return item, failed
+        stored = await self.items.update_sync_fields(item.id, uid, delta, seen=item, keys=SYNC_KEYS)
+        if stored is None:  # an edit landed during the call: what was pushed is already old, push again
+            stale = {**_CLEAR, "calendar_hash": None, "calendar_pending": True}
+            stored = await self.items.update_sync_fields(item.id, uid, stale, keys=SYNC_KEYS)
+        return (stored or item.copy(calendar_uid=uid, meta=_apply(item.meta, delta))), failed
 
     async def retry_pending(self) -> int:
+        """Retry items whose backoff has run out. The first failure ends the run: when iCloud is down, one
+        call every 5 minutes is enough, the rest wait (and keep their attempts)."""
         done = 0
+        now = self.clock.now()
         for item_id in await self.items.calendar_pending_ids():
             item = await self.items.get(item_id)
-            if item is not None and not (await self.reconcile(item)).meta.get("calendar_pending"):
+            if item is None:
+                continue
+            due = item.meta.get("calendar_retry_at")
+            if due and datetime.fromisoformat(str(due)) > now:
+                continue
+            stored, failed = await self._reconcile(item)
+            if failed:
+                break
+            if not stored.meta.get("calendar_pending"):
                 done += 1
         return done

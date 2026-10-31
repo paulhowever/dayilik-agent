@@ -9,6 +9,7 @@ from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from planner.cal.sync import keep_sync_meta
 from planner.models import Item, ItemStatus, PlanEventKind, Stage
 from planner.services.bus import ItemEvent
 from planner.text.dates import TimeInput
@@ -237,9 +238,12 @@ class Actions:
                     continue
                 target = Item.from_snapshot(entry.before)
                 if current is None:
+                    target.meta.pop("calendar_hash", None)  # whatever the calendar holds now, push it again
                     restored[entry.item_id] = await g.restore(target)
                     continue
+                # Keep the live calendar link and bookkeeping so reconcile can remove or update the real event.
                 target.calendar_uid = current.calendar_uid
+                keep_sync_meta(target, current)
                 restored[entry.item_id] = await g.save(current, target, "undo")
             await self.ctx.journal.mark_undone_entries([e.id for e in entries])
             await self.ctx.plan_events.forget_group(gid, item_id)  # the week's numbers must not keep them

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable
 from datetime import datetime
+from typing import Any
 
 from planner.clock import Clock
 from planner.db import Database
@@ -14,6 +15,13 @@ _COLUMNS = (
     "uid", "type", "title", "topic", "subject", "stage", "start_at", "end_at", "all_day", "status",
     "source_chat_id", "source_msg_id", "source_thread_id", "source_line_hash", "calendar_uid", "meta",
 )
+
+def _plan_view(item: Item, own: set[str]) -> tuple[dict[str, Any], dict[str, Any], str | None]:
+    """The item without its calendar bookkeeping: what a calendar push is made from."""
+    row = {k: v for k, v in item.to_row().items() if k not in ("calendar_uid", "meta")}
+    meta = {k: v for k, v in item.meta.items() if k not in own}
+    return row, meta, item.updated_at.isoformat() if item.updated_at else None
+
 
 _RRULE = "COALESCE(json_extract(meta, '$.rrule'), '')"  # a series: meta.rrule set and not empty
 
@@ -27,11 +35,31 @@ class ItemsRepo:
         # Stored offsets are fixed (+03:00); a real zone keeps iCloud TZIDs valid ("Europe/Moscow").
         return Item.from_row(row).in_tz(self.clock.tz)
 
-    async def update_sync_fields(self, item_id: int, calendar_uid: str | None, meta: dict) -> None:
-        await self.db.execute(
-            "UPDATE items SET calendar_uid = ?, meta = ? WHERE id = ?",
-            (calendar_uid, json.dumps(meta, ensure_ascii=False, sort_keys=True), item_id),
-        )
+    async def update_sync_fields(self, item_id: int, calendar_uid: str | None, delta: dict[str, Any], *,
+                                 keys: Iterable[str], seen: Item | None = None) -> Item | None:
+        """Calendar bookkeeping only, so a slow CalDAV call never overwrites newer user edits: calendar_uid and
+        the meta keys in delta (None = remove) are written on the fresh row, the rest of it stays as it is.
+        seen: the state the call pushed; when the row changed since (outside calendar_uid and `keys`), nothing
+        is written and None comes back, so the caller can mark the newer state for another push."""
+        own = set(keys) | set(delta)
+        async with self.db.transaction():
+            row = await self.db.fetchone("SELECT * FROM items WHERE id = ?", (item_id,))
+            if row is None:
+                return None
+            current = self._load(row)
+            if seen is not None and _plan_view(current, own) != _plan_view(seen, own):
+                return None
+            meta = dict(current.meta)
+            for key, value in delta.items():
+                if value is None:
+                    meta.pop(key, None)
+                else:
+                    meta[key] = value
+            await self.db.execute(
+                "UPDATE items SET calendar_uid = ?, meta = ? WHERE id = ?",
+                (calendar_uid, json.dumps(meta, ensure_ascii=False, sort_keys=True), item_id),
+            )
+        return current.copy(calendar_uid=calendar_uid, meta=meta)
 
     async def insert(self, item: Item) -> Item:
         now = self.clock.now()
@@ -157,6 +185,11 @@ class ItemsRepo:
         """Items whose calendar write failed and waits for a retry (meta.calendar_pending = true)."""
         rows = await self.db.fetchall("SELECT id FROM items WHERE json_extract(meta, '$.calendar_pending') = 1")
         return [int(r["id"]) for r in rows]
+
+    async def calendar_failed_count(self) -> int:
+        """Items the calendar gave up on (meta.calendar_failed): shown in /help until their next edit."""
+        return int(await self.db.fetchval(
+            "SELECT COUNT(*) FROM items WHERE json_extract(meta, '$.calendar_failed') = 1") or 0)
 
     async def open_items(self, topic: str | None = None) -> list[Item]:
         return await self.query(statuses=[ItemStatus.PROPOSED, ItemStatus.ACTIVE], topic=topic)

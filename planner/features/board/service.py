@@ -1,0 +1,246 @@
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import logging
+import re
+from dataclasses import dataclass
+from datetime import timedelta
+from html import escape, unescape
+from typing import TYPE_CHECKING, Any
+
+from planner.features.group.relay import when as study_when
+from planner.models import Item, ItemStatus, ItemType
+from planner.services.agenda import DAY_TYPES, hhmm, local_day
+from planner.text.dates import fmt_day
+from planner.text.links import message_link
+from planner.text.ru import plural
+from planner.topics import IGNORED_ROLES, NON_PLAN_TOPICS, plan_post
+
+if TYPE_CHECKING:
+    from planner.context import AppContext
+
+log = logging.getLogger(__name__)
+
+STATE = "state:plan_board"  # role -> {id, thread, hash}: the message and the hash of the text it shows
+LIMIT = 4096  # Telegram's message, in UTF-16 units of the text after the markup
+DEBOUNCE = 60.0
+WEEK = 7
+
+
+def visible_len(html: str) -> int:
+    """What Telegram counts against LIMIT: the text without tags, entities decoded, in UTF-16 units."""
+    return len(unescape(re.sub(r"<[^>]+>", "", html)).encode("utf-16-le")) // 2
+
+
+def digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+@dataclass
+class Section:
+    head: str | None  # None: the lines follow the previous block directly
+    lines: list[str]
+    empty: str | None = None  # shown when there are no lines; None leaves the section out
+    hidden: int = 0
+
+
+def _render(head: str, sections: list[Section], tail: str | None = None) -> str:
+    text = head
+    for s in sections:
+        lines = s.lines + ([f"…ещё {s.hidden}"] if s.hidden else [])
+        if not lines and s.empty is None:
+            continue
+        body = "\n".join(lines or [s.empty or ""])
+        text += f"\n{body}" if s.head is None else f"\n\n{s.head}\n{body}"
+    return f"{text}\n\n{tail}" if tail else text
+
+
+def fit(head: str, sections: list[Section], tail: str | None, cut: list[int]) -> str:
+    text = _render(head, sections, tail)
+    while visible_len(text) > LIMIT:
+        section = next((sections[i] for i in cut if sections[i].lines), None)
+        if section is None:
+            break
+        section.lines.pop()
+        section.hidden += 1
+        text = _render(head, sections, tail)
+    return text
+
+
+# --- what is shown -------------------------------------------------------------------------------------------
+
+def _shown(ctx: AppContext, item: Item) -> bool:
+    """Not a class (my.itmo, the schedule), not a routine, not an event already past."""
+    if item.meta.get("schedule_key") or item.meta.get("rrule"):
+        return False
+    return not (item.type == ItemType.EVENT and item.start_at is not None
+                and local_day(ctx, item.start_at) < ctx.clock.today())
+
+
+async def study_items(ctx: AppContext) -> list[Item]:
+    items = await ctx.items.query(statuses=[ItemStatus.ACTIVE], topic="itmo", types=DAY_TYPES)
+    return [i for i in items if _shown(ctx, i)]
+
+
+async def plan_items(ctx: AppContext) -> list[Item]:
+    items = await ctx.items.query(statuses=[ItemStatus.ACTIVE], types=DAY_TYPES)
+    return [i for i in items if i.topic != "itmo" and i.topic not in NON_PLAN_TOPICS
+            and i.topic not in IGNORED_ROLES and _shown(ctx, i)]
+
+
+def _url(item: Item) -> str | None:
+    url = item.meta.get("url") or (item.meta.get("hw") or {}).get("url")
+    return url if isinstance(url, str) and url.startswith(("https://", "http://")) else None
+
+
+def study_line(ctx: AppContext, item: Item, *, link: bool = True) -> str:
+    title = " ".join(item.title.split())
+    if item.subject and item.subject.lower() not in title.lower():
+        title = f"{item.subject}: {title}"
+    label = escape(title)
+    url = _url(item) if link else None
+    if url:
+        label = f'<a href="{escape(url, quote=True)}">{label}</a>'
+    said = study_when(ctx, item)
+    return f"{label} · {said}" if said else label
+
+
+def _overdue(ctx: AppContext, item: Item) -> bool:
+    return item.start_at is not None and local_day(ctx, item.start_at) < ctx.clock.today()
+
+
+def itmo_text(ctx: AppContext, study: list[Item]) -> str:
+    dated = [f"• {'⚠️ ' if _overdue(ctx, i) else ''}{study_line(ctx, i)}" for i in study if i.start_at]
+    undated = [f"• {study_line(ctx, i)}" for i in study if not i.start_at]
+    sections = [Section(None, dated, "открытого нет" if not study else None), Section("<b>Без даты</b>", undated)]
+    return fit("🎓 <b>Учёба</b>", sections, None, cut=[1, 0])
+
+
+def _title(item: Item) -> str:
+    icon = "⏰ " if item.type == ItemType.DEADLINE else ""
+    return icon + escape(" ".join(item.title.split()))
+
+
+def _dated(ctx: AppContext, item: Item, mark: str = "") -> str:
+    assert item.start_at is not None
+    day = fmt_day(ctx.clock.local(item.start_at), ctx.clock.today())
+    time = hhmm(ctx, item)
+    return f"• {mark}{day}, {time} · {_title(item)}" if time else f"• {mark}{day} · {_title(item)}"
+
+
+def _on_day(ctx: AppContext, item: Item) -> str:
+    time = hhmm(ctx, item)
+    return f"• {time} {_title(item)}" if time else f"• {_title(item)}"
+
+
+def _study_tail(ctx: AppContext, study: list[Item], link: str | None) -> str:
+    word = f'<a href="{escape(link, quote=True)}…' if link else "Учёба"
+    if not study:
+        return f"🎓 {word}…"
+    n = len(study)
+    dated = [i for i in study if i.start_at is not None]
+    nearest = next((i for i in dated if not _overdue(ctx, i)), dated[0] if dated else None)
+    text = f"🎓 {word}: {n} {plural(n, '…', '…', '…')}"
+    return f"{text}…{study_line(ctx, nearest, link=False)}" if nearest else text
+
+
+def summary_text(ctx: AppContext, plan: list[Item], study: list[Item], link: str | None) -> str:
+    today = ctx.clock.today()
+    tomorrow = today + timedelta(days=1)
+    sections = [Section(f"…{fmt_day(today, today)}", [], "—"),
+                Section(f"…{fmt_day(tomorrow, today)}", [], "—"),
+                Section("…", []), Section("<b>Позже</b>", []), Section("<b>Без даты</b>", [])]
+    for item in plan:
+        if item.start_at is None:
+            sections[4].lines.append(f"• {_title(item)}")
+            continue
+        day = local_day(ctx, item.start_at)
+        if day < today:
+            sections[0].lines.append(_dated(ctx, item, "⚠️ "))
+        elif day <= tomorrow:
+            sections[0 if day == today else 1].lines.append(_on_day(ctx, item))
+        else:
+            sections[2 if day <= today + timedelta(days=WEEK) else 3].lines.append(_dated(ctx, item))
+    return fit("🗂 <b>План</b>", sections, _study_tail(ctx, study, link), cut=[3, 4, 2, 1, 0])
+
+
+# --- the messages --------------------------------------------------------------------------------------------
+
+async def _put(ctx: AppContext, state: dict[str, Any], role: str, text: str, force: bool) -> None:
+    """Edit the role's message when its text changed (force: always, so a deleted one is found); send a new one
+    once when it is gone or the topic moved. An unbound topic gets nothing, never General instead."""
+    thread = await ctx.topics.thread_for(role)
+    if thread is None:
+        if state.pop(role, None) is not None:
+            await ctx.kv.set(STATE, state)
+        return
+    entry = state.get(role) or {}
+    new_hash = digest(text)
+    if entry.get("id") and entry.get("thread") == thread:
+        if entry.get("hash") == new_hash and not force:
+            return
+        try:
+            await ctx.tg.edit(int(entry["id"]), text)
+        except LookupError:
+            log.info("the plan message in %s is gone: sending a new one", role)
+        else:
+            state[role] = {**entry, "hash": new_hash}
+            await ctx.kv.set(STATE, state)
+            return
+    with plan_post(role):
+        msg_id = await ctx.tg.send(text, thread_id=thread)
+    state[role] = {"id": msg_id, "thread": thread, "hash": new_hash}
+    await ctx.kv.set(STATE, state)
+
+
+async def refresh(ctx: AppContext, *, force: bool = False) -> None:
+    if not await ctx.kv.get("plan_board") or ctx.chat_id is None:
+        return
+    state = dict(await ctx.kv.get(STATE) or {})
+    study = await study_items(ctx)
+    await _put(ctx, state, "itmo", itmo_text(ctx, study), force)
+    itmo = state.get("itmo")
+    link = message_link(ctx.chat_id, int(itmo["id"]), itmo["thread"]) if itmo else None
+    await _put(ctx, state, "summary", summary_text(ctx, await plan_items(ctx), study, link), force)
+
+
+class Board:
+
+    def __init__(self, delay: float | None = DEBOUNCE) -> None:
+        self.delay = delay
+        self.dirty = False
+        self._task: asyncio.Task[None] | None = None
+        self._lock = asyncio.Lock()
+
+    def touch(self, ctx: AppContext) -> None:
+        self.dirty = True
+        if self.delay is None or self._task is not None:
+            return
+        self._task = asyncio.create_task(self._later(ctx))
+
+    async def _later(self, ctx: AppContext) -> None:
+        await asyncio.sleep(self.delay or 0)
+        self._task = None
+        try:
+            await self.refresh(ctx)
+        except Exception:
+            log.exception("plan board refresh failed")
+
+    async def flush(self, ctx: AppContext) -> None:
+        """Wait for a scheduled refresh, or run a pending one now."""
+        if self._task is not None:
+            await self._task
+        if self.dirty:
+            await self.refresh(ctx)
+
+    def cancel(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            self._task = None
+
+    async def refresh(self, ctx: AppContext, *, force: bool = False) -> None:
+        async with self._lock:
+            self.dirty = False
+            await refresh(ctx, force=force)

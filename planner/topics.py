@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 GENERAL_THREAD = 0  # topics table key for General (Telegram sends no thread id there)
 
@@ -34,7 +37,20 @@ ALIASES = {
     "сводки": "feed",
 }
 
+# The owner's plan topics: the bot never posts there, whatever the setting quiet_topics says, except its one live
+# plan message in each (features/board), sent inside plan_post(role) and edited in place since.
 HARD_QUIET = frozenset({"summary", "itmo"})
+PLAN_POST: ContextVar[str | None] = ContextVar("plan_post", default=None)
+
+
+@contextmanager
+def plan_post(role: str) -> Iterator[None]:
+    """Inside: one SendMessage into this quiet topic goes through QuietTopics (the board's own message)."""
+    token = PLAN_POST.set(role)
+    try:
+        yield
+    finally:
+        PLAN_POST.reset(token)
 # Items the bot adds that are not the owner's plan (matches): never counted, praised, drafted or asked about.
 NON_PLAN_TOPICS = frozenset({"sport"})
 # Chats with the bot, never plan lines: the «бот» topic, his private chat with the bot and the feed («лента»: the

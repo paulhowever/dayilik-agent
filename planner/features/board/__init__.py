@@ -1,0 +1,65 @@
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from aiogram import Router
+from aiogram.filters import Command
+from aiogram.types import Message
+
+from planner.features.base import Feature, JobSpec
+from planner.features.board import service
+from planner.settings import SettingSpec, parse_flag
+
+if TYPE_CHECKING:
+    from planner.context import AppContext
+    from planner.services.bus import ItemEvent
+
+
+class BoardFeature(Feature):
+    name = "board"
+
+    def __init__(self, delay: float | None = service.DEBOUNCE) -> None:
+        """delay: the debounce after an item change in seconds; None = only on flush (tests)."""
+        self.board = service.Board(delay)
+
+    def settings(self) -> list[SettingSpec]:
+        return [SettingSpec("plan_board", True, parse_flag,
+                            doc="живые сообщения плана в summary и itmo: бот правит их сам, закрепляешь ты")]
+
+    def jobs(self) -> list[JobSpec]:
+        return [JobSpec("board.daily", self.refresh_job, schedule="00:05", after_start=self.refresh_job)]
+
+    def help(self) -> list[str]:
+        return ["…"]
+
+    def router(self) -> Router:
+        router = Router(name="board")
+
+        @router.message(Command("board"))
+        async def board(message: Message, ctx: AppContext) -> None:
+            if not await ctx.kv.get("plan_board"):
+                await message.reply("🗂 Сообщения плана выключены: /settings plan_board on")
+                return
+            await self.board.refresh(ctx, force=True)
+            await message.reply("🗂 Обновил сообщения плана в summary и itmo")
+
+        return router
+
+    async def on_shutdown(self, ctx: AppContext) -> None:
+        self.board.cancel()
+
+    async def on_item_event(self, ctx: AppContext, event: ItemEvent) -> None:
+        self.board.touch(ctx)
+
+    async def refresh_job(self, ctx: AppContext) -> None:
+        await self.board.refresh(ctx)
+
+    async def flush(self, ctx: AppContext) -> None:
+        """Run a pending refresh now (tests; the bot relies on the debounce task)."""
+        await self.board.flush(ctx)
+
+
+feature = BoardFeature()
+
+__all__ = ["BoardFeature", "feature"]

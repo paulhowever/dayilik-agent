@@ -10,7 +10,7 @@ from planner.features.base import Feature, JobSpec
 log = logging.getLogger(__name__)
 
 FEATURE_NAMES = ("praise", "media", "proactive", "links", "mail", "rhythm", "markets", "schedule", "sport", "myitmo",
-                 "signup", "group", "homework")
+                 "signup", "group", "homework", "board")
 
 
 def load_features(names: tuple[str, ...] = FEATURE_NAMES) -> list[Feature]:

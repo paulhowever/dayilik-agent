@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 from aiogram.client.session.middlewares.base import BaseRequestMiddleware, NextRequestMiddlewareType
 
 from planner.repo.misc import DEFAULT_SETTINGS
-from planner.topics import HARD_QUIET
+from planner.topics import HARD_QUIET, PLAN_POST
 
 if TYPE_CHECKING:
     from aiogram import Bot
@@ -40,7 +40,11 @@ class QuietTopics(BaseRequestMiddleware):
         name = type(method).__name__
         if name.startswith(("Send", "Copy", "Forward")) and hasattr(method, "message_thread_id"):
             chat_id = getattr(method, "chat_id", None)
-            if chat_id == self.ctx.chat_id:
+            allowed = PLAN_POST.get()
+            if chat_id == self.ctx.chat_id and allowed is not None and name == "SendMessage" \
+                    and await self.ctx.topics.role_for(getattr(method, "message_thread_id", None)) == allowed:
+                log.debug("the plan message of %s goes to its topic", allowed)
+            elif chat_id == self.ctx.chat_id:
                 redirect, thread = await self.target(method.message_thread_id)
                 if redirect:
                     method.message_thread_id = thread

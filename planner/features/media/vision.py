@@ -212,13 +212,19 @@ async def handle_file(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> N
         d.item.meta["via"] = "pdf" if media_type == PDF else "image"
         d.item.meta["doc_type"] = doc_type
     items = await ctx.actions.propose([d.item for d in drafts]) if drafts else []
+    cards = bool(await ctx.kv.get("confirm_cards"))
     for item in items:
-        await ctx.cards.show(item, chat_id=msg.chat_id, thread_id=msg.thread_id, reply_to=msg.msg_id)
+        if cards:
+            await ctx.cards.show(item, chat_id=msg.chat_id, thread_id=msg.thread_id, reply_to=msg.msg_id)
+        else:
+            await ctx.actions.accept(item.id, actor="bot")  # type: ignore[arg-type]
+    if items and not cards:
+        await ctx.tg.react(msg.msg_id, "👌", chat_id=msg.chat_id)
 
     summary = _clip(str(result.get("summary") or "").strip(), 300)
     head = f"📄 {escape(doc_type)}" + (f": {escape(summary)}" if summary else "")
     target = valid_close_id(result.get("closes_item_id"), open_items)
-    if target is not None:
+    if target is not None and cards:
         await suggest_close(ctx, msg, target, head)
     elif not items:
         await reply(ctx, msg, f"{head}…")

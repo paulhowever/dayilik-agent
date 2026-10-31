@@ -218,6 +218,8 @@ class Intake:
         )
         if twin.all_day and not item.all_day and item.start_at is not None:  # the copy names the time
             moved = moved.copy(start_at=item.start_at, end_at=item.end_at, all_day=False, type=item.type)
+        if silent and twin.status == ItemStatus.PROPOSED:  # his own line takes a waiting draft: it is his now
+            moved = moved.copy(status=ItemStatus.ACTIVE)
         return await g.save(twin, moved, "edit"), False
 
     async def _close(self, g: Group, item: Item) -> bool:

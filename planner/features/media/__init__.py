@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from planner.features.base import Feature, Route
-from planner.features.media import docs, longform, sheets, vision
+from planner.features.base import Feature
+from planner.features.media import longform, sheets, vision
 from planner.features.media.files import TOO_BIG, FileRef, caption_fallback, reply
 from planner.features.media.transcribe import Transcriber, shutdown_executor
 from planner.features.media.voice import handle_voice
@@ -35,29 +35,20 @@ class MediaFeature(Feature):
 
     def help(self) -> list[str]:
         return [
-            "…",
-            "…",
+            "Голосовые, кружки, фото, PDF и xlsx разбираются в карточки; топик docs бот не трогает",
             "Длинная запись (голосовое, аудио, видео до 20 МБ и 60 мин) в «бот» — расшифровка .txt и выжимка",
         ]
 
     async def on_startup(self, ctx: AppContext) -> None:
-        await ctx.db.apply_schema(docs.SCHEMA + sheets.SCHEMA)
+        await ctx.db.apply_schema(sheets.SCHEMA)
 
     async def on_shutdown(self, ctx: AppContext) -> None:
         await longform.cancel_jobs(ctx)
         shutdown_executor(ctx)
 
-    async def pre_intake(self, ctx: AppContext, msg: IncomingMessage) -> Route | None:
-        if msg.topic in NO_LLM_ROLES:
-            await docs.index_text(ctx, msg)
-        return None
-
     async def handle(self, ctx: AppContext, msg: IncomingMessage, file: FileRef) -> None:
         """One media message. msg.text is the caption; msg.kind is voice, video_note, photo or doc."""
-        if msg.topic in IGNORED_ROLES:
-            return
-        if msg.topic in NO_LLM_ROLES:
-            await docs.index_file(ctx, msg, file)
+        if msg.topic in IGNORED_ROLES or msg.topic in NO_LLM_ROLES:
             return
         if msg.topic in CHAT_ROLES and longform.wants(file):
             await longform.start(ctx, msg, file, self.transcriber)  # .txt with [mm:ss] + a summary, in the background
@@ -77,10 +68,8 @@ class MediaFeature(Feature):
             await sheets.handle_xlsx(ctx, msg, file)
         elif file.is_pdf or file.is_image:
             msg, taken = await ctx.intake.route(msg, skip=self)
-            if not taken:
+            if not taken and msg.topic not in NO_LLM_ROLES:
                 await vision.handle_file(ctx, msg, file)
-            elif msg.topic in NO_LLM_ROLES:
-                await docs.index_file(ctx, msg, file)
         else:
             await caption_fallback(ctx, msg)  # a file type we do not read: its caption is still a normal message
 

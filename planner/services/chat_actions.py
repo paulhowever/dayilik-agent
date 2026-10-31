@@ -173,9 +173,14 @@ async def memory_command(ctx: AppContext, args: str) -> str:
     return "🧠 <b>Помню</b>\n" + "\n".join(lines) + "\n<i>/memory -2 — забыть пункт, /memory clear — всё</i>"
 
 
-async def lessons_matched(ctx: AppContext, rule: str) -> int:
+async def lessons_matched(ctx: AppContext, rule: str) -> list[str]:
+    """The upcoming my.itmo lessons a hide rule would catch, as «сб, 31 окт 15:30 Title» (empty: no title fits)."""
     from planner.features.myitmo.service import hidden_by, is_myitmo
     from planner.models import ItemStatus
+    from planner.text.dates import fmt_day
 
     items = await ctx.items.query(statuses=[ItemStatus.ACTIVE], start_from=ctx.clock.now())
-    return sum(1 for i in items if is_myitmo(i) and hidden_by(i, [rule], ctx.clock.tz))
+    found = sorted((i for i in items if is_myitmo(i) and i.start_at and hidden_by(i, [rule], ctx.clock.tz)),
+                   key=lambda i: i.start_at)  # type: ignore[arg-type,return-value]
+    return [f"{fmt_day(ctx.clock.local(i.start_at).date())} {ctx.clock.local(i.start_at):%H:%M} {i.title}"  # type: ignore[arg-type]
+            for i in found]

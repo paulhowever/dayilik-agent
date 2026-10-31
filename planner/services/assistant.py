@@ -163,7 +163,14 @@ async def plan_text(ctx: AppContext, *, sport: bool = True) -> str:
     items = unique(ctx, [i for _, i in dated])
     undated = [i for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE], undated=True)
                if i.topic not in NO_LLM_ROLES and i.type != ItemType.NOTE]
-    lines = [f"План на {PLAN_DAYS} дней:"]
+    by_day: dict[Any, list[str]] = {}
+    for d, i in dated:
+        if i in items:
+            by_day.setdefault(d, []).append(" ".join(i.title.split()))
+    lines = []
+    for label, d in (("Сегодня", today), ("Завтра", today + timedelta(days=1))):
+        lines.append(f"{label} ({fmt_day(d)}): " + ("; ".join(dict.fromkeys(by_day.get(d, []))) or "пусто"))
+    lines += ["", f"План на {PLAN_DAYS} дней:"]
     lines += [_line(ctx, i) for i in items[:LIST_LIMIT]] or ["- пусто"]
     if undated:
         lines += ["", "Задачи без даты:"] + [_line(ctx, i) for i in undated[:LIST_LIMIT]]
@@ -225,6 +232,10 @@ async def system_prompt(ctx: AppContext, *, guest: bool) -> str:
     remembered = await chat_actions.facts_text(ctx)
     if remembered:
         parts.append(remembered)
+    hidden = [str(r) for r in await ctx.kv.get("myitmo_hide") or []]
+    if hidden:  # hidden classes are not in the plan below: without this the model offers to hide what is left
+        parts.append("Уже скрытые пары my.itmo (их нет в плане, не предлагай скрыть другие вместо них): "
+                     + "; ".join(hidden))
     parts.append(chat_actions.prompt_part())
     return "\n\n".join(parts)
 
@@ -307,11 +318,16 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
                 guest: bool = False, quoted: str | None = None) -> int:
     text, proposed = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id, guest=guest, quoted=quoted)
     kb = None
-    if proposed is not None and proposed.kind == "hide_lessons" and not await chat_actions.lessons_matched(
-            ctx, proposed.arg):
-        text, proposed = (f"Не нашёл пар под «{escape(proposed.arg)}…"
-                          "…"), None
+    caught: list[str] = []
+    if proposed is not None and proposed.kind == "hide_lessons":
+        caught = await chat_actions.lessons_matched(ctx, proposed.arg)
+        if not caught:
+            text, proposed = (f"Не нашёл пар под «{escape(proposed.arg)}». Напиши слова из названия пары, как в "
+                              "плане, например «чт python лаба», или /myitmo hide …"), None
     if proposed is not None:  # nothing changes until he presses «Да»; the model's own words could say «done»
         kb = await chat_actions.propose(ctx, proposed)
         text = f"<b>Сделать?</b> {chat_actions.describe(proposed)}"
+        if caught:  # exactly which classes go, so a wrong guess (a lecture instead of a lab) is seen before «Да»
+            more = f"\n…и ещё {len(caught) - 3}" if len(caught) > 3 else ""
+            text += "\nПопадут:\n" + "\n".join(f"• {escape(c)}" for c in caught[:3]) + more
     return await ctx.tg.send(text, thread_id=thread_id, reply_to=reply_to, chat_id=chat_id, kb=kb)

@@ -389,6 +389,6 @@ async def _record(ctx: AppContext, msg: IncomingMessage, wanted: capture.Wanted,
     if receipt_id is not None and not html:
         receipt = capture.receipt_text(ctx, rec.created, rec.kept)
         await _remember(ctx, msg.chat_id, msg.thread_id, "assistant", re.sub(r"<[^>]+>", "", receipt))
-    if receipt_id is None and answer_id is None and not rec.created:
+    if receipt_id is None and answer_id is None and not rec.created and not rec.consumed:
         return await ctx.tg.send(NOTHING_RECORDED, **where)
     return receipt_id or answer_id or msg.msg_id

@@ -19,6 +19,7 @@ SENT_REMINDERS = timedelta(days=30)
 PENDING_INPUTS = timedelta(days=14)
 PROACTIVE_LOG = timedelta(days=90)
 HANDLED_REPLIES = timedelta(days=90)  # judged by the date of the message itself
+CAPTURES = timedelta(days=90)  # receipts of «бот» news: «Не то» and replies to one this old no longer matter
 AUDIT_FILE = "free_llm_requests.jsonl"
 AUDIT_KEY = "state:audit_rotated"
 
@@ -44,6 +45,7 @@ async def housekeeping(ctx: AppContext) -> dict[str, int]:
         await run("reminders", "reminders WHERE sent = 1 AND due_at < ?", ((now - SENT_REMINDERS).isoformat(),))
         await run("pending_inputs", "pending_inputs WHERE created_at < ?", ((now - PENDING_INPUTS).isoformat(),))
         await run("proactive_log", "proactive_log WHERE day < ?", ((now - PROACTIVE_LOG).date().isoformat(),))
+        await run("captures", "captures WHERE created_at < ?", ((now - CAPTURES).isoformat(),))
         await run("handled_replies",
                   "handled_replies WHERE EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = handled_replies.chat_id"
                   " AND m.msg_id = handled_replies.msg_id AND m.date < ?)", ((now - HANDLED_REPLIES).isoformat(),))

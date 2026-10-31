@@ -80,9 +80,13 @@ async def on_capture_button(query: CallbackQuery, ctx: AppContext) -> None:
     if message is None or len(parts) != 3 or not parts[1].isdigit():
         await query.answer("Устарело")
         return
+    slow = parts[2] == "add"
+    if slow:
+        await query.answer("Записываю…")
     toast = await capture.press(ctx, int(parts[1]), parts[2], chat_id=message.chat.id, msg_id=message.message_id,
                                 html=message.html_text)
-    await query.answer(toast)
+    if not slow:
+        await query.answer(toast)
 
 
 def build_router() -> Router:

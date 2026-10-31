@@ -50,6 +50,7 @@ class Recorded:
     kept: list[Item] = field(default_factory=list)
     group_id: str | None = None
     fallback: str | None = None
+    consumed: bool = False
 
 
 class Intake:
@@ -104,7 +105,7 @@ class Intake:
             return Recorded()
         msg, consumed = await self._store_and_consume(msg)
         if consumed:
-            return Recorded()
+            return Recorded(consumed=True)
         old = [] if new_message else await self.ctx.messages.segments(msg.chat_id, msg.msg_id)
         new = self._segment(msg)
         diff = diff_segments(old, new)

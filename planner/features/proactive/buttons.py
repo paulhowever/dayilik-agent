@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from planner.features.proactive import routines, store
-from planner.features.proactive.common import planned_day
+from planner.features.proactive.common import occurrences, planned_day
 from planner.features.proactive.prompts import refresh_prompt
 from planner.models import STAGE_LABELS, ItemStatus
 from planner.services.actions import ItemNotFound
@@ -40,6 +40,12 @@ async def _apply(ctx: AppContext, action: str, item_id: int, arg: str | None) ->
     if item.status != ItemStatus.ACTIVE:
         return "closed", "уже закрыто", "Пункт уже закрыт"
     today = ctx.clock.today()
+    if action == "done" and item.meta.get("rrule"):
+        # A series is never closed by «Сделано» (a monthly payment would vanish for good): mark the occurrence.
+        upcoming = occurrences(ctx, item, today - timedelta(days=1), today + timedelta(days=62))
+        day = next((d for d in upcoming if d >= today), upcoming[0] if upcoming else today)
+        await routines.mark(ctx.db, item_id, day, "done", ctx.clock.now())
+        return "done", f"✔️ сделано ({fmt_day(day)})", "Отмечено"
     if action == "done":
         saved = await ctx.actions.done(item_id)
         if saved.status == ItemStatus.DONE:

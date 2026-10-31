@@ -18,6 +18,7 @@ from planner.features.proactive.common import (
 )
 from planner.features.proactive.deadlines import REPEAT_OFFSETS, is_test
 from planner.features.proactive.evening import rollover_unanswered
+from planner.features.proactive.routines import status_on
 from planner.models import Item, ItemType
 from planner.services.dedupe import unique
 from planner.text.dates import fmt_day
@@ -67,6 +68,8 @@ async def _calendar_lines(ctx: AppContext, day: date, skip_uids: set[str]) -> li
 async def deadlines_ahead(ctx: AppContext, day: date) -> list[tuple[Item, int]]:
     """Active deadlines due from `day` to `day` + DEADLINE_HORIZON, with days left."""
     found = await active_between(ctx, day, day + timedelta(days=DEADLINE_HORIZON + 1), types=(ItemType.DEADLINE,))
+    found = [(d, i) for d, i in found  # an occurrence of a series already marked done is not due
+             if not (i.meta.get("rrule") and i.id and await status_on(ctx.db, i.id, d) == "done")]
     kept = {id(i) for i in unique(ctx, [i for _, i in found])}
     return [(item, (d - day).days) for d, item in found if id(item) in kept]
 
@@ -122,7 +125,7 @@ async def build_morning(ctx: AppContext, day: date) -> str | None:
     if deadlines:
         lines = []
         for item, left in deadlines:
-            due = planned_day(ctx, item) or day
+            due = day + timedelta(days=left)  # the occurrence, not the start of a series
             when = left_text(left) if left <= 1 else f"{left_text(left)}, {fmt_day(due)}"
             t = hhmm(ctx, item)
             repeat = " · пора повторять" if left in REPEAT_OFFSETS and is_test(item) else ""

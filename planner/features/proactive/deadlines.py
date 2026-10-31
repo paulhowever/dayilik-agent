@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from html import escape
 from typing import TYPE_CHECKING
 
-from planner.features.proactive import store
+from planner.features.proactive import routines, store
 from planner.features.proactive.common import Target, active_between, hhmm, left_text, one_line, planned_day
 from planner.features.proactive.prompts import send_prompt
 from planner.features.proactive.store import Offer, Prompt
@@ -60,8 +60,11 @@ async def due_deadlines(ctx: AppContext, today: date) -> list[tuple[Item, int]]:
     due_on: dict[int, tuple[Item, date]] = {}
     for day, item in await active_between(ctx, today, today + timedelta(days=HORIZON_DAYS + 1),
                                           types=(ItemType.DEADLINE,)):
-        if item.id is not None:
-            due_on.setdefault(item.id, (item, day))  # sorted by day: the next occurrence wins
+        if item.id is None:
+            continue
+        if item.meta.get("rrule") and await routines.status_on(ctx.db, item.id, day) == "done":
+            continue  # this occurrence of a series is already done: remind about the next one
+        due_on.setdefault(item.id, (item, day))  # sorted by day: the next occurrence wins
     for item_id in snoozed - set(due_on):
         item = await ctx.items.get(item_id)
         if item is not None and item.status == ItemStatus.ACTIVE and item.type == ItemType.DEADLINE:

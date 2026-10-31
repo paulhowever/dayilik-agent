@@ -18,6 +18,8 @@ NO_SUBJECT = "без предмета"
 EMPTY_SUBJECTS = ("", "null", "none")  # the model now and then returns null as a string
 SHOWN_AHEAD = 3
 DEFAULT_ITMO_DAY = 0  # Monday
+TEXT_LIMIT = 3800  # Telegram allows 4096; a longer /itmo is not sent at all
+LAB_LINE_MAX = 12  # titles in the morning «Лабы:» line, the rest is counted
 
 
 async def itmo_weekday(ctx: AppContext) -> int:
@@ -25,6 +27,13 @@ async def itmo_weekday(ctx: AppContext) -> int:
     raw = await ctx.kv.get("itmo_day")
     wd = weekday_index(str(raw)) if raw is not None else None
     return DEFAULT_ITMO_DAY if wd is None else wd
+
+
+async def lab_weekday(ctx: AppContext) -> int:
+    """The day labs are done (setting lab_day, which Rhythm moves), else the ITMO day."""
+    raw = await ctx.kv.get("lab_day")
+    wd = weekday_index(str(raw)) if raw else None
+    return await itmo_weekday(ctx) if wd is None else wd
 
 
 async def open_study_items(ctx: AppContext) -> list[Item]:
@@ -62,7 +71,18 @@ async def overview(ctx: AppContext) -> str:
     lines = ["🎓 <b>ИТМО: открытое</b>"] + group_lines(items, ctx.clock.today(), ctx.clock.tz)
     if any(i.status == ItemStatus.PROPOSED for i in items):
         lines.append("❔ — карточка ещё не принята")
-    return "\n".join(lines)
+    text = "\n".join(lines)
+    if len(text) <= TEXT_LIMIT:
+        return text
+    kept: list[str] = []
+    size = 0
+    for line in lines:
+        if size + len(line) + 1 > TEXT_LIMIT - 40:
+            break
+        kept.append(line)
+        size += len(line) + 1
+    rest = sum(line.startswith("•") for line in lines[len(kept):])
+    return "\n".join(kept + [f"…и ещё {rest}"])
 
 
 def _shown_above(item: Item, day: date, tz) -> bool:  # noqa: ANN001 - ZoneInfo
@@ -73,7 +93,7 @@ def _shown_above(item: Item, day: date, tz) -> bool:  # noqa: ANN001 - ZoneInfo
 
 
 async def morning_section(ctx: AppContext, day: date) -> str | None:
-    if day.weekday() != await itmo_weekday(ctx):
+    if day.weekday() != await lab_weekday(ctx):
         return None
     tz = ctx.clock.tz
     items = [i for i in await open_study_items(ctx)
@@ -81,7 +101,10 @@ async def morning_section(ctx: AppContext, day: date) -> str | None:
     if not items:
         return None
     items.sort(key=lambda i: (i.start_at is None, i.start_at or 0, i.id or 0))
-    return "🎓 <b>Лабы:</b> " + " · ".join(item_title_html(i, limit=40) for i in items)
+    shown = [item_title_html(i, limit=40) for i in items[:LAB_LINE_MAX]]
+    if len(items) > LAB_LINE_MAX:
+        shown.append(f"ещё {len(items) - LAB_LINE_MAX}")
+    return "🎓 <b>Лабы:</b> " + " · ".join(shown)
 
 
 def last_itmo_day_before(due: date, itmo_wd: int) -> date:

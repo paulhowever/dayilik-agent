@@ -81,7 +81,11 @@ async def _class_items(ctx: AppContext) -> list[Item]:
 async def sync_weekly(ctx: AppContext) -> int:
     """One recurring event per weekly class; created, updated after a settings change, dropped if removed."""
     today = ctx.clock.today()
-    weekly = [s for s in await classes(ctx) if s.weekly]
+    raw = await ctx.kv.get("classes")
+    slots = parse_classes(raw)
+    # A broken setting must not take classes off the plan: create and update, but drop nothing.
+    broken = not isinstance(raw, list) or len(slots) != len(raw)
+    weekly = [s for s in slots if s.weekly]
     existing = {i.meta["schedule_key"]: i for i in await _class_items(ctx) if i.meta.get("rrule")}
     changes = 0
     async with ctx.actions.group("schedule", actor="bot", background=True) as g:
@@ -110,7 +114,7 @@ async def sync_weekly(ctx: AppContext) -> int:
                 changes += 1
         keys = {s.key for s in weekly}
         for key, item in existing.items():
-            if key not in keys:
+            if key not in keys and not broken:
                 await g.save(item, item.copy(status=ItemStatus.DROPPED))
                 changes += 1
     return changes

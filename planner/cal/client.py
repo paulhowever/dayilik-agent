@@ -102,15 +102,22 @@ class CalDAVCalendar:
         self._principal = None
         self._lock = asyncio.Lock()
 
+    def _dav_client(self):  # caldav is dynamic
+        import caldav
+        import niquests
+
+        client = caldav.DAVClient(url=self.url, username=self.username, password=self.password, timeout=TIMEOUT)
+        client.session.close()
+        client.session = niquests.Session(disable_http3=True)
+        return client
+
     def _get_calendar(self, name: str | None = None, create: bool = True):  # caldav is dynamic
         name = name or self.name
         if name in self._calendars:
             return self._calendars[name]
-        import caldav
 
         if self._principal is None:
-            self._principal = caldav.DAVClient(url=self.url, username=self.username, password=self.password,
-                                               timeout=TIMEOUT).principal()
+            self._principal = self._dav_client().principal()
         for cal in self._principal.calendars():
             if cal.get_display_name() == name:
                 self._calendars[name] = cal

@@ -6,7 +6,6 @@ from pathlib import Path
 
 from planner.clock import Clock
 from planner.config import Settings
-from planner.llm.anthropic_provider import AnthropicProvider
 from planner.llm.gigachat_provider import GigaChatProvider
 from planner.llm.base import (
     LLM,
@@ -38,6 +37,8 @@ def build_llm(settings: Settings, usage: UsageRepo, clock: Clock) -> LLM:
             ca_bundle=settings.gigachat_ca_bundle,
         )
     if settings.anthropic_api_key:
+        from planner.llm.anthropic_provider import AnthropicProvider  # the SDK is ~35 MB RSS: import only if used
+
         paid["anthropic"] = AnthropicProvider(
             settings.parse_model, api_key=settings.anthropic_api_key,
             task_models={"weekly_review": settings.review_model},
@@ -61,7 +62,6 @@ def build_llm(settings: Settings, usage: UsageRepo, clock: Clock) -> LLM:
 __all__ = [
     "LLM",
     "AggregateViolation",
-    "AnthropicProvider",
     "BudgetExceeded",
     "DataClass",
     "LLMError",

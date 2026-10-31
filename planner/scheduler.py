@@ -56,6 +56,12 @@ async def _reminders_job(ctx: AppContext) -> None:
     await send_due(ctx)
 
 
+async def _housekeeping_job(ctx: AppContext) -> None:
+    from planner.services.housekeeping import housekeeping
+
+    await housekeeping(ctx)
+
+
 CORE_JOBS = [
     JobSpec("core.outbox", _outbox_job, interval_seconds=300),
     JobSpec("core.calendar_retry", _calendar_retry_job, interval_seconds=300),
@@ -63,6 +69,7 @@ CORE_JOBS = [
     JobSpec("core.pinned", _pinned_job, schedule="07:00"),
     JobSpec("core.heartbeat", _heartbeat_job, interval_seconds=60),
     JobSpec("core.reminders", _reminders_job, interval_seconds=60),
+    JobSpec("core.housekeeping", _housekeeping_job, schedule="04:30"),
 ]
 
 

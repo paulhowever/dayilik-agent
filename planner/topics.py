@@ -30,6 +30,8 @@ ALIASES = {
     "checklist": "check_list",
 }
 
+HARD_QUIET = frozenset({"summary", "itmo"})
+
 # Topics whose messages are free-form notes: the whole message is one note the bot remembers (no tasks).
 # it / work: ideas and improvements, vacancies; me: own ideas and wishes. The «бот» chat can develop them.
 NOTE_ROLES = {"me", "it", "work"}

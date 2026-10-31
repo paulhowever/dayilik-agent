@@ -13,7 +13,7 @@ from aiogram.types import Message
 
 from planner.bot.convert import resolve_topic, thread_of
 from planner.context import AppContext
-from planner.repo.misc import DEFAULT_SETTINGS, validate_setting
+from planner.repo.misc import DEFAULT_SETTINGS, INTERNAL_SETTINGS, validate_setting
 from planner.text.glossary import parse_glossary
 from planner.models import ItemStatus
 from planner.text.dates import fmt_when
@@ -130,30 +130,42 @@ async def glossary(message: Message, ctx: AppContext) -> None:
     await message.reply("\n".join(f"{escape(k)} = {escape(v)}" for k, v in entries.items()) or "Словарь пуст.")
 
 
-@router.message(Command("settings"))
-async def settings_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
-    args = (command.args or "").strip()
+async def settings_answer(ctx: AppContext, args: str) -> str:
+    """/settings — list; /settings key — show it (nothing is saved); /settings key value — change it.
+    A setting is cleared only explicitly: [], "" or off."""
+    args = args.strip()
     if not args:
         current = await ctx.kv.all()
         lines = [f"{k} = {json.dumps(v, ensure_ascii=False)}" for k, v in sorted(current.items())
-                 if k in DEFAULT_SETTINGS]
-        await message.reply("<pre>" + escape("\n".join(lines)) + "</pre>")
-        return
+                 if k in DEFAULT_SETTINGS and k not in INTERNAL_SETTINGS]
+        return "<pre>" + escape("\n".join(lines)) + "</pre>"
     key, _, raw = args.partition(" ")
     raw = raw.strip()
+    if not raw:
+        if key not in DEFAULT_SETTINGS or key in INTERNAL_SETTINGS:
+            return f"Нет такой настройки: {escape(key)}"
+        now = json.dumps(await ctx.kv.get(key), ensure_ascii=False)
+        default = json.dumps(DEFAULT_SETTINGS[key], ensure_ascii=False)
+        return f"{escape(key)} = {escape(now)}\n<i>по умолчанию: {escape(default)}</i>"
     try:
         value = json.loads(raw)
     except json.JSONDecodeError:
         value = raw
+    if value == "off" and isinstance(DEFAULT_SETTINGS.get(key), list):
+        value = []
     try:
         value = validate_setting(key, value)
     except ValueError as exc:
-        await message.reply(f"Не сохранил {escape(key)}: {escape(str(exc))}")
-        return
+        return f"Не сохранил {escape(key)}: {escape(str(exc))}"
     await ctx.kv.set(key, value)
     if ctx.scheduler is not None:
         await ctx.scheduler.reschedule()
-    await message.reply(f"{escape(key)} = {escape(json.dumps(value, ensure_ascii=False))}")
+    return f"{escape(key)} = {escape(json.dumps(value, ensure_ascii=False))}"
+
+
+@router.message(Command("settings"))
+async def settings_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
+    await message.reply(await settings_answer(ctx, command.args or ""))
 
 
 @router.message(Command("mute"))

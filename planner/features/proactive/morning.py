@@ -113,7 +113,10 @@ async def build_morning(ctx: AppContext, day: date) -> str | None:
                        one_day=True)
         items.sort(key=lambda i: (not i.all_day, hhmm(ctx, i) or ""))
         today_lines = [_item_line(ctx, i) for i in items]
-    today_lines += await sport_lines(ctx, day)
+    try:
+        today_lines += await sport_lines(ctx, day)
+    except Exception:  # noqa: BLE001 - a broken sport setting never takes the morning plan down
+        log.exception("morning: sport lines failed")
     if today_lines:
         sections.append("<b>Сегодня</b>\n" + "\n".join(today_lines))
     if deadlines:

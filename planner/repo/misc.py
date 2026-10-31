@@ -9,7 +9,7 @@ from typing import Any
 
 from planner.clock import Clock
 from planner.db import Database
-from planner.topics import KNOWN_ROLES, thread_from_key, thread_key, topic_role
+from planner.topics import HARD_QUIET, KNOWN_ROLES, thread_from_key, thread_key, topic_role
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "morning_time": "10:00",
@@ -65,8 +65,11 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 
 _SCHEDULE_KEYS = {
     "morning_time", "deadlines_time", "evening_time", "weekly_time", "monthly_time", "mail_time", "rhythm_question_time",
-    "weekly_rhythm_time", "me_review_time", "training_time", "classes_question_time", "sport_time",
+    "weekly_rhythm_time", "me_review_time", "classes_question_time", "sport_time",
 }
+INTERNAL_SETTINGS = {"glossary_msg_id", "week_pin_msg_id", "auto_categories", "auto_offered"}
+_FLAGS = {"auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask", "week_board",
+          "evening_check", "sport", "sport_ucl", "praise", "praise_sound", "rhythm"}
 _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _RU_WEEKDAYS = {"пн": "mon", "вт": "tue", "ср": "wed", "чт": "thu", "пт": "fri", "сб": "sat", "вс": "sun"}
 
@@ -90,9 +93,59 @@ def _flag(value: Any) -> bool:
     raise ValueError("нужно true или false")
 
 
+def _items(value: Any) -> list[Any]:
+    """A JSON list as it is, a string split by commas and spaces («summary,itmo» or «summary itmo»)."""
+    if isinstance(value, list):
+        return value
+    return [v for v in re.split(r"[,\s]+", str(value or "").strip()) if v]
+
+
+def _hhmm_value(value: Any) -> str:
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", str(value).strip())
+    if not m or int(m[1]) > 23 or int(m[2]) > 59:
+        raise ValueError("время в формате 19:00")
+    return f"{int(m[1]):02d}:{m[2]}"
+
+
+def _classes_value(value: Any) -> list[dict[str, Any]]:
+    from planner.features.schedule.service import parse_classes
+
+    if not isinstance(value, list):
+        raise ValueError('нужен JSON-список: [{"key": "eng", "title": "английский", "day": "mon", '
+                         '"start": "10:00", "end": "11:30", "every": "week"}]')
+    if len(parse_classes(value)) != len(value):
+        raise ValueError("не каждая пара разобрана: нужны key, title, day (mon..sun), start и end (ЧЧ:ММ)")
+    keys = [str(e["key"]) for e in value]
+    if len(set(keys)) != len(keys):
+        raise ValueError("ключи пар повторяются")
+    if any(len(f"s:t:{k}".encode()) > 64 for k in keys):
+        raise ValueError("слишком длинный ключ пары")
+    return value
+
+
+def _sport_teams_value(value: Any) -> list[dict[str, Any]]:
+    if isinstance(value, list):
+        teams = []
+        for entry in value:
+            if not (isinstance(entry, dict) and str(entry.get("name") or "").strip()
+                    and str(entry.get("id")).isdigit()):
+                raise ValueError("каждая команда — {\"name\": \"Севилья\", \"id\": 102}")
+            teams.append({"name": str(entry["name"]).strip(), "id": int(entry["id"])})
+        return teams
+    teams = []
+    for part in str(value).split(","):
+        name, _, team_id = part.rpartition(":")
+        if not name.strip() or not team_id.strip().isdigit():
+            raise ValueError("…")
+        teams.append({"name": name.strip(), "id": int(team_id)})
+    return teams
+
+
 def validate_setting(key: str, value: Any) -> Any:
     if key not in DEFAULT_SETTINGS:
         raise ValueError("нет такой настройки")
+    if key in INTERNAL_SETTINGS:
+        raise ValueError("эту настройку бот ведёт сам, через /settings она не меняется")
     if key in _SCHEDULE_KEYS:
         from planner.scheduler import parse_schedule
 
@@ -126,9 +179,30 @@ def validate_setting(key: str, value: Any) -> Any:
         if not 0.5 <= pct <= 50:
             raise ValueError("процент от 0,5 до 50")
         return pct
-    if key in {"auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask", "week_board",
-               "evening_check", "sport", "sport_ucl", "praise", "praise_sound", "rhythm"}:
+    if key in _FLAGS:
         return _flag(value)
+    if key == "training_time":
+        return _hhmm_value(value)
+    if key == "quiet_topics":
+        roles = [topic_role(str(v)) for v in _items(value)]
+        unknown = [r for r in roles if r not in KNOWN_ROLES]
+        if unknown:
+            raise ValueError(f"неизвестные топики: {', '.join(unknown)}")
+        return list(dict.fromkeys([*sorted(HARD_QUIET), *roles]))
+    if key == "bot_topic":
+        role = topic_role(str(value or ""))
+        if role not in KNOWN_ROLES or role in HARD_QUIET:
+            raise ValueError("…")
+        return role
+    if key == "classes":
+        return _classes_value(value)
+    if key == "ping_stickers":
+        name = str(value or "").strip().removeprefix("https://t.me/addstickers/")
+        if name.lower() in ("", "off", "no", "нет", "выкл"):
+            return ""
+        if not re.fullmatch(r"[A-Za-z0-9_]{1,64}", name):
+            raise ValueError("имя пака, например hotcherry, или off")
+        return name
     if key in {"itmo_day", "lab_day"}:
         return None if value in (None, "", "null", "none") else _weekday(value)
     if key == "gym_days":
@@ -157,21 +231,13 @@ def validate_setting(key: str, value: Any) -> Any:
             raise ValueError("нужно число дней от 1 до 30")
         return days
     if key == "sport_teams":
-        if isinstance(value, list):
-            return value
-        teams = []
-        for part in str(value).split(","):
-            name, _, team_id = part.rpartition(":")
-            if not name.strip() or not team_id.strip().isdigit():
-                raise ValueError("…")
-            teams.append({"name": name.strip(), "id": int(team_id)})
-        return teams
+        return _sport_teams_value(value)
     if key == "inbox_thread_id":
         try:
             return max(0, int(value))
         except (TypeError, ValueError) as exc:
             raise ValueError("…") from exc
-    return value
+    raise ValueError("для этой настройки нет проверки — менять её через /settings нельзя")
 
 
 class KVSettings:

@@ -6,6 +6,9 @@ from typing import TYPE_CHECKING, Any
 
 from aiogram.client.session.middlewares.base import BaseRequestMiddleware, NextRequestMiddlewareType
 
+from planner.repo.misc import DEFAULT_SETTINGS
+from planner.topics import HARD_QUIET
+
 if TYPE_CHECKING:
     from aiogram import Bot
     from aiogram.methods.base import TelegramMethod
@@ -21,7 +24,13 @@ class QuietTopics(BaseRequestMiddleware):
 
     async def target(self, thread_id: int | None) -> tuple[bool, int | None]:
         """(redirect?, new thread id) for a send aimed at thread_id."""
-        quiet = set(await self.ctx.kv.get("quiet_topics") or [])
+        raw = await self.ctx.kv.get("quiet_topics")
+        if isinstance(raw, list) and all(isinstance(r, str) for r in raw):
+            quiet = set(raw)
+        else:  # a broken value must never open summary/itmo: fall back to the default list
+            log.warning("quiet_topics is not a list of roles (%s): using the default", type(raw).__name__)
+            quiet = set(DEFAULT_SETTINGS["quiet_topics"])
+        quiet |= HARD_QUIET
         role = await self.ctx.topics.role_for(thread_id)
         if role not in quiet:
             return False, thread_id

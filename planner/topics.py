@@ -8,7 +8,7 @@ GENERAL_THREAD = 0  # topics table key for General (Telegram sends no thread id 
 
 KNOWN_ROLES = {
     "summary", "itmo", "gym", "work", "it", "docs", "fam", "me", "general", "rhythm",
-    "yt", "eng", "lve", "check_list", "bot", "reminds",
+    "yt", "eng", "lve", "check_list", "bot", "reminds", "feed",
 }
 
 ALIASES = {
@@ -30,12 +30,16 @@ ALIASES = {
     "checklist": "check_list",
     "remind": "reminds",
     "напоминалки": "reminds",
+    "лента": "feed",
+    "сводки": "feed",
 }
 
 HARD_QUIET = frozenset({"summary", "itmo"})
 # Items the bot adds that are not the owner's plan (matches): never counted, praised, drafted or asked about.
 NON_PLAN_TOPICS = frozenset({"sport"})
-CHAT_ROLES = frozenset({"bot", "private"})
+# Chats with the bot, never plan lines: the «бот» topic, his private chat with the bot and the feed («лента»: the
+# bot's summaries; what he writes there is answered as in «бот»).
+CHAT_ROLES = frozenset({"bot", "private", "feed"})
 
 # Topics whose messages are free-form notes: the whole message is one note the bot remembers (no tasks).
 # it / work: ideas and improvements, vacancies; me: own ideas and wishes. The «бот» chat can develop them.

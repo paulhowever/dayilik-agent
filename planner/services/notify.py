@@ -75,9 +75,16 @@ class Notifier:
         in quiet hours is dropped (with a log row) instead of deferred."""
         if await self._blocked(kind, mute_topic):
             return None
-        msg_id = await self.tg.send_photo(photo, caption=caption, thread_id=await self.topics.thread_for(topic))
+        msg_id = await self.tg.send_photo(photo, caption=caption, thread_id=await self._thread(topic))
         await self._log(kind, True)
         return msg_id
+
+    async def _thread(self, topic: str) -> int | None:
+        """topic «feed»: the bot's feed, or its chat topic while no feed is bound. A plan topic (summary) is
+        redirected there on the HTTP layer anyway (QuietTopics)."""
+        if topic == "feed":
+            return await self.topics.feed_thread(await self.kv.get("bot_topic") or "bot")
+        return await self.topics.thread_for(topic)
 
     async def _limit(self) -> int:
         return int(await self.kv.get("push_limit"))
@@ -114,7 +121,7 @@ class Notifier:
         reason = await self._blocked(kind, mute_topic, to_outbox if defer else None)
         if reason:
             return None, reason
-        thread_id = await self.topics.thread_for(topic)
+        thread_id = await self._thread(topic)
         msg_id = await self.tg.send(text, thread_id=thread_id, kb=kb)
         await self._log(kind, True)
         return msg_id, None

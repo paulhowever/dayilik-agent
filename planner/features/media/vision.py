@@ -5,6 +5,7 @@ import asyncio
 import base64
 import hashlib
 import logging
+from dataclasses import replace
 from datetime import date, timedelta
 from html import escape
 from typing import TYPE_CHECKING, Any
@@ -23,6 +24,7 @@ from planner.features.media.files import (
 from planner.features.media.transcribe import media_state
 from planner.llm.base import BudgetExceeded, LLMError, ProviderUnavailable
 from planner.models import Item, ItemStatus, stage_label
+from planner.services import capture
 from planner.services.parse import PARSE_SCHEMA
 from planner.text.dates import WEEKDAY_SHORT, calendar_table, fmt_when
 from planner.text.glossary import glossary_prompt
@@ -199,8 +201,18 @@ async def handle_file(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> N
     await handle_files(ctx, msg, [file])
 
 
-async def handle_files(ctx: AppContext, msg: IncomingMessage, files: list[FileRef]) -> None:
+async def handle_files(ctx: AppContext, msg: IncomingMessage, files: list[FileRef], *,
+                       chat_role: str | None = None) -> None:
+    """One message or one album (msg.text is its caption): at most MAX_ALBUM_FILES files go to the model in a
+    single call, and the answer, the cards and the close suggestion are one.
+    chat_role: the file came to the chat with the bot (msg.topic is the plan topic it is recorded in): the answer
+    is a receipt with «Не то», and an unread file's caption is not taken as a plan line."""
     await ctx.messages.upsert(msg)
+
+    async def fallback() -> None:
+        if chat_role is None:
+            await caption_fallback(ctx, msg)
+
     blocks: list[dict[str, Any]] = []
     media_types: list[str] = []
     used: list[FileRef] = []
@@ -215,7 +227,7 @@ async def handle_files(ctx: AppContext, msg: IncomingMessage, files: list[FileRe
         used.append(file)
     if not blocks:
         await reply(ctx, msg, notices[0])
-        await caption_fallback(ctx, msg)
+        await fallback()
         return
     skipped = len(files) - len(blocks)
     media_type = PDF if all(t == PDF for t in media_types) else "image"
@@ -227,13 +239,13 @@ async def handle_files(ctx: AppContext, msg: IncomingMessage, files: list[FileRe
                                         effort="low")
     except BudgetExceeded:
         await reply(ctx, msg, BUDGET)
-        await caption_fallback(ctx, msg)
+        await fallback()
         return
     except LLMError as exc:
         log.warning("file analysis failed: %s", type(exc).__name__)
         # LLMRefused or a 4xx (the provider rejected this file) is not an outage: say so honestly.
         await reply(ctx, msg, FAILED if isinstance(exc, ProviderUnavailable) else UNREADABLE)
-        await caption_fallback(ctx, msg)
+        await fallback()
         return
 
     raws, segments = _segments_for(list(result.get("items") or []), msg)
@@ -242,15 +254,8 @@ async def handle_files(ctx: AppContext, msg: IncomingMessage, files: list[FileRe
     for d in drafts:
         d.item.meta["via"] = "pdf" if media_type == PDF else "image"
         d.item.meta["doc_type"] = doc_type
-    items = await ctx.actions.propose([d.item for d in drafts]) if drafts else []
+    rec = await ctx.intake.track_external(msg, drafts)
     cards = bool(await ctx.kv.get("confirm_cards"))
-    for item in items:
-        if cards:
-            await ctx.cards.show(item, chat_id=msg.chat_id, thread_id=msg.thread_id, reply_to=msg.msg_id)
-        else:
-            await ctx.actions.accept(item.id, actor="bot")  # type: ignore[arg-type]
-    if items and not cards:
-        await ctx.tg.react(msg.msg_id, "👌", chat_id=msg.chat_id)
 
     summary = clip(str(result.get("summary") or "").strip(), 300)
     head = f"📄 {escape(doc_type)}" + (f": {escape(summary)}" if summary else "")
@@ -259,8 +264,10 @@ async def handle_files(ctx: AppContext, msg: IncomingMessage, files: list[FileRe
     target = valid_close_id(result.get("closes_item_id"), open_items)
     if target is not None and cards:
         await suggest_close(ctx, msg, target, head)
-    elif not items:
-        await reply(ctx, msg, f"{head}…")
+    elif chat_role is not None and (rec.created or rec.kept):
+        await capture.send_receipt(ctx, replace(msg, topic=chat_role), rec, topic=msg.topic or "summary", head=head)
+    elif not rec.created:
+        await reply(ctx, msg, f"{head}\n" + ("Это уже есть в плане." if rec.kept else "Дел не нашёл."))
 
 
 async def suggest_close(ctx: AppContext, msg: IncomingMessage, item: Item, head: str) -> int:

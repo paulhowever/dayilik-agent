@@ -34,7 +34,7 @@ class QuietTopics(BaseRequestMiddleware):
         role = await self.ctx.topics.role_for(thread_id)
         if role not in quiet:
             return False, thread_id
-        return True, await self.ctx.topics.thread_for(await self.ctx.kv.get("bot_topic") or "bot")
+        return True, await self.ctx.topics.feed_thread(await self.ctx.kv.get("bot_topic") or "bot")
 
     async def __call__(self, make_request: NextRequestMiddlewareType, bot: Bot, method: TelegramMethod[Any]) -> Any:
         name = type(method).__name__

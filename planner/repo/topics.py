@@ -56,6 +56,11 @@ class TopicsRepo:
         row = await self.db.fetchone("SELECT thread_id FROM topics WHERE role = ? ORDER BY thread_id LIMIT 1", (role,))
         return thread_from_key(row[0]) if row else None
 
+    async def feed_thread(self, bot_role: str = "bot") -> int | None:
+        if await self.known("feed"):
+            return await self.thread_for("feed")
+        return await self.thread_for(bot_role)
+
     async def known(self, role: str) -> bool:
         return await self.db.fetchone("SELECT 1 FROM topics WHERE role = ?", (role,)) is not None
 

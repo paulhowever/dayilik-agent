@@ -266,9 +266,10 @@ async def run_monthly(ctx: AppContext, target: Target | None = None, *, previous
 
 
 async def _push(ctx: AppContext, picture: bytes, text: str) -> int | None:
+    """Through the notifier (mute of summary, quiet hours, the daily limit, proactive_log), into the feed."""
     from planner.services.stickers import send_random
 
-    msg_id = await ctx.notifier.send_photo("monthly", picture, text, topic="bot", mute_topic=SUMMARY)
+    msg_id = await ctx.notifier.send_photo("monthly", picture, text, topic="feed", mute_topic=SUMMARY)
     if msg_id is not None:
-        await send_random(ctx, thread_id=await ctx.topics.thread_for("bot"))
+        await send_random(ctx, thread_id=await ctx.topics.feed_thread(await ctx.kv.get("bot_topic") or "bot"))
     return msg_id

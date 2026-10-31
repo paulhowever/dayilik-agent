@@ -10,6 +10,7 @@ from planner.features.media.albums import AlbumBuffer
 from planner.features.media.files import TOO_BIG, FileRef, caption_fallback, reply
 from planner.features.media.transcribe import Transcriber, shutdown_executor
 from planner.features.media.voice import handle_voice
+from planner.services import capture
 from planner.topics import CHAT_ROLES, IGNORED_ROLES, NO_LLM_ROLES
 
 if TYPE_CHECKING:
@@ -21,6 +22,7 @@ if TYPE_CHECKING:
 
 CHAT_HINT = ("Файлы в чате с ботом в план не попадают: кидай их в summary или itmo, а сюда — "
              "вопросы текстом или голосом.")
+FILES_HINT = "Отсюда в план беру фото и PDF. Таблицы и другие файлы кидай в summary или itmo."
 
 
 class MediaFeature(Feature):
@@ -62,7 +64,7 @@ class MediaFeature(Feature):
             await handle_voice(ctx, msg, file, self.transcriber)
             return
         if msg.topic in CHAT_ROLES:
-            await reply(ctx, msg, CHAT_HINT)
+            await self._chat_files(ctx, msg, [file])
             return
         if file.too_big:
             await reply(ctx, msg, TOO_BIG)
@@ -85,19 +87,32 @@ class MediaFeature(Feature):
         if first.topic in IGNORED_ROLES or first.topic in NO_LLM_ROLES:
             return
         if len(parts) > 1 and all((f.is_image or f.is_pdf) and not f.too_big for _, f in parts):
-            if first.topic in CHAT_ROLES:
-                await reply(ctx, first, CHAT_HINT)
-                return
             caption = next((m.text for m, _ in parts if m.text.strip()), "")
             msg = replace(first, text=caption)
             for other, _ in parts[1:]:
                 await ctx.messages.upsert(other)
+            if first.topic in CHAT_ROLES:
+                await self._chat_files(ctx, msg, [f for _, f in parts])  # one receipt for the whole album
+                return
             msg, taken = await ctx.intake.route(msg, skip=self)
             if not taken and msg.topic not in NO_LLM_ROLES:
                 await vision.handle_files(ctx, msg, [f for _, f in parts])
             return
         for msg, file in parts:
             await self.handle(ctx, msg, file)
+
+    async def _chat_files(self, ctx: AppContext, msg: IncomingMessage, files: list[FileRef]) -> None:
+        if not await capture.enabled(ctx):
+            await reply(ctx, msg, CHAT_HINT)
+            return
+        if not all(f.is_image or f.is_pdf for f in files):
+            await reply(ctx, msg, FILES_HINT)
+            return
+        if any(f.too_big for f in files):
+            await reply(ctx, msg, TOO_BIG)
+            return
+        topic = capture.caption_topic(msg.text) or capture.DEFAULT_ROLE
+        await vision.handle_files(ctx, replace(msg, topic=topic), files, chat_role=msg.topic)
 
     async def button(self, ctx: AppContext, action: str, target: int, *, chat_id: int, msg_id: int,
                      arg: str | None = None) -> str:

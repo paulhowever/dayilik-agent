@@ -49,7 +49,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "itmo_day": None,
     "inbox_thread_id": 0,
     "auto_delete_inbox": False,
-    "inbox": True,
+    "inbox": False,
     "ask_mood": True,
     "evening_check": True,
     "glossary_msg_id": None,

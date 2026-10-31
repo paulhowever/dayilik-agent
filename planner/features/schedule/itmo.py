@@ -94,10 +94,10 @@ async def morning_section(ctx: AppContext, day: date, shown: frozenset[int] = fr
     if not items:
         return None
     items.sort(key=lambda i: (i.start_at is None, i.start_at or 0, i.id or 0))
-    shown = [item_title_html(i, limit=40) for i in items[:LAB_LINE_MAX]]
+    titles = [item_title_html(i, limit=40) for i in items[:LAB_LINE_MAX]]
     if len(items) > LAB_LINE_MAX:
-        shown.append(f"ещё {len(items) - LAB_LINE_MAX}")
-    return "🎓 <b>Лабы:</b> " + " · ".join(shown)
+        titles.append(f"ещё {len(items) - LAB_LINE_MAX}")
+    return "🎓 <b>Лабы:</b> " + " · ".join(titles)
 
 
 def last_itmo_day_before(due: date, itmo_wd: int) -> date:

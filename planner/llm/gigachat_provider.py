@@ -23,6 +23,7 @@ log = logging.getLogger(__name__)
 DEFAULT_CA = Path(__file__).with_name("certs") / "russian_trusted_root_ca.pem"
 DEFAULT_BASE_URL = "https://api.giga.chat/v1"
 DEFAULT_OAUTH_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
+MAX_ATTACHMENTS = 3  # files of one message (an album of photos); the rest are dropped
 _EMPTY_HINT = {
     "string": "Пустая строка, если значения нет.",
     "integer": "0, если значения нет.",
@@ -248,22 +249,25 @@ class GigaChatProvider:
         except LLMError:
             log.info("gigachat: could not delete an uploaded file")
 
-    async def _user_message(self, content: Any) -> tuple[dict[str, Any], list[str]]:
+    async def _user_messages(self, content: Any) -> tuple[list[dict[str, Any]], list[str]]:
         if isinstance(content, str):
-            return {"role": "user", "content": content}, []
+            return [{"role": "user", "content": content}], []
         if isinstance(content, dict):
-            return {"role": "user", "content": json.dumps(content, ensure_ascii=False)}, []
+            return [{"role": "user", "content": json.dumps(content, ensure_ascii=False)}], []
         texts: list[str] = []
         uploaded: list[str] = []
         for block in content:
             if block.get("type") == "text":
                 texts.append(block["text"])
-            elif block.get("type") in ("image", "document") and not uploaded:
-                uploaded.append(await self._upload(block))
+            elif block.get("type") in ("image", "document") and len(uploaded) < MAX_ATTACHMENTS:
+                uploaded.append(await self._upload(block))  # an album sends up to MAX_ATTACHMENTS files at once
         message: dict[str, Any] = {"role": "user", "content": "\n\n".join(texts)}
         if uploaded:
-            message["attachments"] = uploaded
-        return message, uploaded
+            message["attachments"] = uploaded[-1:]
+        n = len(uploaded)
+        firsts = [{"role": "user", "content": f"Файл {k} из {n}", "attachments": [fid]}
+                  for k, fid in enumerate(uploaded[:-1], 1)]
+        return [*firsts, message], uploaded
 
     # --- completion ---
 
@@ -278,9 +282,9 @@ class GigaChatProvider:
 
     async def _complete(self, req: LLMRequest) -> dict[str, Any]:
         schema, nullable = adapt_schema(req.schema)
-        user, uploaded = await self._user_message(req.content)
+        users, uploaded = await self._user_messages(req.content)
         body = {
-            "messages": [{"role": "system", "content": req.system}, user],
+            "messages": [{"role": "system", "content": req.system}, *users],
             "response_format": {"type": "json_schema", "schema": schema, "strict": True},
             "max_tokens": min(req.max_tokens, 8000),
             "temperature": 0.1,

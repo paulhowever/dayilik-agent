@@ -17,6 +17,9 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+# The p:<action>:... callbacks an item button may carry; buttons.press() accepts exactly these.
+ITEM_ACTIONS = ("done", "tmr", "drop", "snz", "rdone", "rskip")
+
 MAX_OFFERS = 20  # Telegram allows 100 buttons per message; 3 per item plus the mood row
 STUCK_TITLE = "<b>Висит второй день, что делаем?</b>"
 MOOD_QUESTION = "Как прошёл день? Оценка от 1 до 5, можно пропустить."
@@ -26,17 +29,22 @@ def _btn(text: str, data: str) -> InlineKeyboardButton:
     return InlineKeyboardButton(text=text, callback_data=data)
 
 
+def _data(action: str, *args: object) -> str:
+    assert action in ITEM_ACTIONS, action
+    return ":".join(["p", action, *map(str, args)])
+
+
 def offer_buttons(offer: Offer, prefix: str = "", day: date | None = None) -> list[InlineKeyboardButton]:
     iid = offer.item_id
     on = f":{day:%Y%m%d}" if day else ""
     if offer.kind == "routine":  # one day of a series: done or skipped, the series stays
-        spec = [("Сделано", f"p:rdone:{iid}{on}"), ("Пропустить", f"p:rskip:{iid}{on}")]
+        spec = [("Сделано", _data("rdone", f"{iid}{on}")), ("Пропустить", _data("rskip", f"{iid}{on}"))]
     elif offer.kind == "check":  # the owner's plan is the truth: only mark done, never move or drop
-        spec = [("Сделано", f"p:done:{iid}")]
+        spec = [("Сделано", _data("done", iid))]
     elif offer.kind == "deadline":
-        spec = [("Сделано", f"p:done:{iid}"), ("Завтра", f"p:snz:{iid}:1"), ("+3 дн", f"p:snz:{iid}:3")]
+        spec = [("Сделано", _data("done", iid)), ("Завтра", _data("snz", iid, 1)), ("+3 дн", _data("snz", iid, 3))]
     else:
-        spec = [("Сделано", f"p:done:{iid}"), ("На завтра", f"p:tmr:{iid}"), ("Снять", f"p:drop:{iid}")]
+        spec = [("Сделано", _data("done", iid)), ("На завтра", _data("tmr", iid)), ("Снять", _data("drop", iid))]
     return [_btn(prefix + text, data) for text, data in spec]
 
 

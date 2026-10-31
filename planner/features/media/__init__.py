@@ -1,10 +1,12 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from planner.features.base import Feature
 from planner.features.media import longform, sheets, vision
+from planner.features.media.albums import AlbumBuffer
 from planner.features.media.files import TOO_BIG, FileRef, caption_fallback, reply
 from planner.features.media.transcribe import Transcriber, shutdown_executor
 from planner.features.media.voice import handle_voice
@@ -27,6 +29,7 @@ class MediaFeature(Feature):
 
     def __init__(self, transcriber: Transcriber | None = None) -> None:
         self.transcriber = transcriber
+        self.albums = AlbumBuffer()
 
     def router(self) -> Router:
         from planner.features.media.handlers import build_router
@@ -43,6 +46,7 @@ class MediaFeature(Feature):
         await ctx.db.apply_schema(sheets.SCHEMA)
 
     async def on_shutdown(self, ctx: AppContext) -> None:
+        self.albums.cancel()
         await longform.cancel_jobs(ctx)
         shutdown_executor(ctx)
 
@@ -72,6 +76,28 @@ class MediaFeature(Feature):
                 await vision.handle_file(ctx, msg, file)
         else:
             await caption_fallback(ctx, msg)  # a file type we do not read: its caption is still a normal message
+
+    async def handle_album(self, ctx: AppContext, parts: list[tuple[IncomingMessage, FileRef]]) -> None:
+        """The parts of one album, as handle() gets them. Photos and PDFs go to the model together under the
+        album's one caption and get one answer; anything else is handled part by part."""
+        parts = sorted(parts, key=lambda p: p[0].msg_id)
+        first = parts[0][0]
+        if first.topic in IGNORED_ROLES or first.topic in NO_LLM_ROLES:
+            return
+        if len(parts) > 1 and all((f.is_image or f.is_pdf) and not f.too_big for _, f in parts):
+            if first.topic in CHAT_ROLES:
+                await reply(ctx, first, CHAT_HINT)
+                return
+            caption = next((m.text for m, _ in parts if m.text.strip()), "")
+            msg = replace(first, text=caption)
+            for other, _ in parts[1:]:
+                await ctx.messages.upsert(other)
+            msg, taken = await ctx.intake.route(msg, skip=self)
+            if not taken and msg.topic not in NO_LLM_ROLES:
+                await vision.handle_files(ctx, msg, [f for _, f in parts])
+            return
+        for msg, file in parts:
+            await self.handle(ctx, msg, file)
 
     async def button(self, ctx: AppContext, action: str, target: int, *, chat_id: int, msg_id: int,
                      arg: str | None = None) -> str:

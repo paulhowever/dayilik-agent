@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 from planner.features.proactive import routines
 from planner.features.proactive.common import Target, active_between, day_start, deliver, hhmm, one_line, week_range
 from planner.llm.base import LLMError
-from planner.models import STAGE_LABELS, Item, ItemStatus, ItemType
+from planner.models import Item, ItemStatus, ItemType, stage_label
 from planner.services.agenda import trainings_done
 from planner.services.dedupe import unique
 from planner.text.dates import WEEKDAY_KEYS, WEEKDAY_UPPER, plan_week_monday
@@ -184,7 +184,7 @@ def item_label(ctx: AppContext, item: Item) -> str:
         return f"{one_line(item.title)} (дедлайн{f' до {t}' if t else ''})"
     label = _with_time(ctx, item)
     if item.stage:
-        label += f" ({STAGE_LABELS.get(item.stage, item.stage)})"  # type: ignore[call-overload]
+        label += f" ({stage_label(item.stage)})"
     return label
 
 

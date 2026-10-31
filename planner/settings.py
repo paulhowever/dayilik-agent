@@ -101,7 +101,7 @@ _NOT_EDITABLE = {
 }
 _FLAGS = {"inbox", "auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask",
           "evening_check", "sport", "sport_ucl", "rhythm", "busy_calendar"}
-_RU_WEEKDAYS = dict(zip(WEEKDAY_SHORT, WEEKDAY_KEYS, strict=True))
+_RU_WEEKDAYS: dict[str, str] = dict(zip(WEEKDAY_SHORT, WEEKDAY_KEYS, strict=True))
 
 
 def _weekday(value: Any) -> str:

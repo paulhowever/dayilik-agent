@@ -57,7 +57,15 @@ class Actor(StrEnum):
     BOT = "bot"
 
 
-STAGE_LABELS ={Stage.DO: "сделать", Stage.DEFEND: "задефать", Stage.UPLOAD: "залить"}
+STAGE_LABELS = {Stage.DO: "сделать", Stage.DEFEND: "задефать", Stage.UPLOAD: "залить"}
+
+
+def stage_label(stage: str) -> str:
+    """The label of a stored stage value; an unknown one is shown as it is."""
+    try:
+        return STAGE_LABELS[Stage(stage)]
+    except ValueError:
+        return stage
 
 
 def _dt(value: str | None) -> datetime | None:

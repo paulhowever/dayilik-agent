@@ -1,3 +1,9 @@
+"""p:* buttons: p:done:<id>, p:tmr:<id>, p:drop:<id>, p:snz:<id>:<days>, p:mood:<1-5>[:<yyyymmdd>],
+p:rdone/rskip:<id>[:<yyyymmdd>] (the day travels in the button: a prompt held back by quiet hours has no row).
+
+press() takes plain values (no aiogram update), so tests call it directly. Double clicks are harmless: presses run
+one at a time, an answered line is not applied again, and «На завтра» never moves an item past tomorrow.
+"""
 
 from __future__ import annotations
 
@@ -9,8 +15,8 @@ from typing import TYPE_CHECKING
 
 from planner.features.proactive import routines, store
 from planner.features.proactive.common import occurrences, planned_day
-from planner.features.proactive.prompts import refresh_prompt
-from planner.models import STAGE_LABELS, ItemStatus
+from planner.features.proactive.prompts import ITEM_ACTIONS, refresh_prompt
+from planner.models import ItemStatus, stage_label
 from planner.services.actions import ItemNotFound
 from planner.text.dates import fmt_day
 
@@ -72,7 +78,7 @@ async def _apply(ctx: AppContext, action: str, item_id: int, arg: str | None) ->
         saved = await ctx.actions.done(item_id)
         if saved.status == ItemStatus.DONE:
             return "done", "✔️ сделано", "Отмечено"
-        label = STAGE_LABELS.get(saved.stage, saved.stage) if saved.stage else "следующая стадия"  # type: ignore[call-overload]
+        label = stage_label(saved.stage) if saved.stage else "следующая стадия"
         return "stage", f"➡️ дальше: {label}", f"Стадия: {label}"
     if action == "tmr":
         tomorrow = today + timedelta(days=1)
@@ -124,7 +130,7 @@ async def _press(ctx: AppContext, data: str, *, chat_id: int, msg_id: int | None
     arg = parts[3] if len(parts) > 3 else None
     if action == "mood":
         return await _mood(ctx, raw, chat_id, msg_id, arg)
-    if action not in ("done", "tmr", "drop", "snz", "rdone", "rskip") or not raw.isdigit():
+    if action not in ITEM_ACTIONS or not raw.isdigit():
         return STALE
     item_id = int(raw)
     if msg_id is not None:

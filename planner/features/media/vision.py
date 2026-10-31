@@ -22,7 +22,7 @@ from planner.features.media.files import (
 )
 from planner.features.media.transcribe import media_state
 from planner.llm.base import BudgetExceeded, LLMError, ProviderUnavailable
-from planner.models import STAGE_LABELS, Item, ItemStatus
+from planner.models import Item, ItemStatus, stage_label
 from planner.services.parse import PARSE_SCHEMA
 from planner.text.dates import WEEKDAY_SHORT, calendar_table, fmt_when
 from planner.text.glossary import glossary_prompt
@@ -39,6 +39,7 @@ log = logging.getLogger(__name__)
 TASK = "media_file"
 MAX_OPEN_ITEMS = 80
 MAX_ITEMS = 15
+MAX_ALBUM_FILES = 3  # files of one album that go to the model together
 
 _parse_item = PARSE_SCHEMA["properties"]["items"]["items"]
 _ITEM_PROPS: dict[str, Any] = {k: v for k, v in _parse_item["properties"].items() if k != "segment"}
@@ -87,6 +88,8 @@ SYSTEM_PROMPT = """Ты разбираешь файл (фото, скриншо�
 - confidence: от 0 до 1;
 …
 
+Если файлов несколько, это один альбом с одной подписью: разбери их вместе и не дублируй дела.
+
 Даты: относительные считай от даты сообщения, дата без года — ближайшая будущая, день недели бери только \
 из таблицы «Календарь»."""
 
@@ -115,20 +118,21 @@ async def open_items_for(ctx: AppContext, msg: IncomingMessage) -> list[Item]:
     return items[:MAX_OPEN_ITEMS]
 
 
-def _stage_label(stage: str) -> str:
-    return next((label for key, label in STAGE_LABELS.items() if key.value == stage), stage)
+def _file_label(file: FileRef) -> str:
+    return file.name or ("фото" if file.kind == "photo" else "документ")
 
 
 def _item_line(item: Item, today: date) -> str:
     extra = [item.topic or "без топика"]
     if item.stage:
-        extra.append(f"стадия: {_stage_label(item.stage)}")
+        extra.append(f"стадия: {stage_label(item.stage)}")
     if item.start_at is not None:
         extra.append(fmt_when(item.start_at, item.end_at, item.all_day, today))
     return f"{item.id}: {item.title} [{', '.join(extra)}]"
 
 
-async def build_prompt_text(ctx: AppContext, msg: IncomingMessage, file: FileRef, open_items: list[Item]) -> str:
+async def build_prompt_text(ctx: AppContext, msg: IncomingMessage, files: list[FileRef],
+                            open_items: list[Item]) -> str:
     """The text block next to the file. Redacted here as well, before it ever reaches the LLM layer."""
     local = ctx.clock.local(msg.date)
     caption = msg.text.strip()
@@ -136,7 +140,8 @@ async def build_prompt_text(ctx: AppContext, msg: IncomingMessage, file: FileRef
         "Подпись к файлу (важнее содержимого файла):",
         caption or "(подписи нет)",
         "",
-        f"Файл: {file.name or ('…' if file.kind == 'photo' else '…')}",
+        f"Файл: {_file_label(files[0])}" if len(files) == 1 else
+        f"Файлов: {len(files)} (один альбом, разбери их вместе): " + ", ".join(_file_label(f) for f in files),
         f"Дата и время сообщения: {local:%Y-%m-%d %H:%M}, {WEEKDAY_SHORT[local.weekday()]}. "
         "Часовой пояс Europe/Moscow.",
         f"Топик: {msg.topic or 'general'}",
@@ -173,35 +178,50 @@ def valid_close_id(value: Any, open_items: list[Item]) -> Item | None:
     return next((i for i in open_items if i.id == value), None)
 
 
-async def handle_file(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> None:
-    await ctx.messages.upsert(msg)
+async def _fetch(ctx: AppContext, file: FileRef) -> tuple[bytes, str] | str:
     if not file.is_pdf and (file.size or 0) > IMAGE_LIMIT:
-        await reply(ctx, msg, IMAGE_TOO_BIG)
-        await caption_fallback(ctx, msg)
-        return
+        return IMAGE_TOO_BIG
     try:
         data = await ctx.tg.download(file.file_id)
     except Exception as exc:  # noqa: BLE001 - any Telegram/network failure ends with a short notice
         log.warning("file download failed: %s", type(exc).__name__)
-        await reply(ctx, msg, DOWNLOAD_FAILED)
-        await caption_fallback(ctx, msg)
-        return
+        return DOWNLOAD_FAILED
     declared = file.mime if file.mime in VISION_IMAGE_TYPES or file.mime == PDF else None
     media_type = sniff_media_type(data) or declared
     if media_type not in VISION_IMAGE_TYPES and media_type != PDF:
-        await reply(ctx, msg, UNSUPPORTED)
-        await caption_fallback(ctx, msg)
-        return
+        return UNSUPPORTED
     if media_type != PDF and len(data) > IMAGE_LIMIT:
-        await reply(ctx, msg, IMAGE_TOO_BIG)
+        return IMAGE_TOO_BIG
+    return data, media_type
+
+
+async def handle_file(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> None:
+    await handle_files(ctx, msg, [file])
+
+
+async def handle_files(ctx: AppContext, msg: IncomingMessage, files: list[FileRef]) -> None:
+    await ctx.messages.upsert(msg)
+    blocks: list[dict[str, Any]] = []
+    media_types: list[str] = []
+    used: list[FileRef] = []
+    notices: list[str] = []
+    for file in files[:MAX_ALBUM_FILES]:
+        got = await _fetch(ctx, file)
+        if isinstance(got, str):
+            notices.append(got)
+            continue
+        blocks.append(file_block(*got))
+        media_types.append(got[1])
+        used.append(file)
+    if not blocks:
+        await reply(ctx, msg, notices[0])
         await caption_fallback(ctx, msg)
         return
+    skipped = len(files) - len(blocks)
+    media_type = PDF if all(t == PDF for t in media_types) else "image"
 
     open_items = await open_items_for(ctx, msg)
-    content = [
-        file_block(data, media_type),
-        {"type": "text", "text": await build_prompt_text(ctx, msg, file, open_items)},
-    ]
+    content = [*blocks, {"type": "text", "text": await build_prompt_text(ctx, msg, used, open_items)}]
     try:
         result = await ctx.llm.complete(TASK, FILE_SCHEMA, "text", system=SYSTEM_PROMPT, content=content,
                                         effort="low")
@@ -234,6 +254,8 @@ async def handle_file(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> N
 
     summary = clip(str(result.get("summary") or "").strip(), 300)
     head = f"📄 {escape(doc_type)}" + (f": {escape(summary)}" if summary else "")
+    if skipped:
+        head += f" (не взял файлов: {skipped})"
     target = valid_close_id(result.get("closes_item_id"), open_items)
     if target is not None and cards:
         await suggest_close(ctx, msg, target, head)
@@ -277,6 +299,6 @@ async def _close_answer(ctx: AppContext, item_id: int, *, close: bool, chat_id: 
     if saved.status == ItemStatus.DONE:
         note = f"✔️ «{title}» закрыт."
     else:
-        note = f"✔️ «{title}»: следующая стадия — {escape(_stage_label(saved.stage or ''))}."
+        note = f"✔️ «{title}»: следующая стадия — {escape(stage_label(saved.stage or ''))}."
     await ctx.tg.edit(msg_id, note, chat_id=chat_id)
     return "Закрыто"

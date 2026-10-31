@@ -40,7 +40,7 @@ async def on_item_event(ctx: AppContext, event: ItemEvent) -> None:
         return
     day = ctx.clock.local(item.start_at).date()
     # Actions.update cannot change meta (Item.copy always passes its own meta), so save inside a group.
-    async with ctx.actions.group(BIRTHDAY_ACTION, actor="bot") as g:
+    async with ctx.actions.group(BIRTHDAY_ACTION, actor="bot", group_id=event.group_id) as g:
         current = await ctx.actions.get(item.id)
         changed = current.copy(type=ItemType.EVENT, all_day=True, end_at=None,
                                start_at=datetime.combine(day, time(), tzinfo=ctx.clock.tz))

@@ -106,7 +106,7 @@ async def merge_existing(ctx: AppContext) -> int:
     rest = [i for i in items if i not in drop]
     for keep in unique(ctx, rest):
         drop += [i for i in rest if i is not keep and twins(ctx, i, keep)]
-    async with ctx.actions.group("dedupe", actor="bot") as g:
+    async with ctx.actions.group("dedupe", actor="bot", background=True) as g:
         for item in drop:
             await g.save(item, item.copy(status=ItemStatus.DROPPED))
     await ctx.kv.set(DONE_FLAG, True)

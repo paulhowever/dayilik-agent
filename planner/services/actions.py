@@ -38,9 +38,11 @@ def _planned_for(item: Item) -> date | None:
 class Group:
     """One user-visible action. All item writes inside share a journal group_id."""
 
-    def __init__(self, ctx: AppContext, action: str, actor: str) -> None:
+    def __init__(self, ctx: AppContext, action: str, actor: str, *, group_id: str | None = None,
+                 background: bool = False) -> None:
         self.ctx = ctx
-        self.id = uuid4().hex
+        # A background job's group (a sync, dedupe, the evening rollover) is marked «job:»: /undo skips it.
+        self.id = group_id or ("job:" if background else "") + uuid4().hex
         self.action = action
         self.actor = actor
         self.changes: list[tuple[str, Item | None, Item]] = []
@@ -71,8 +73,10 @@ class Actions:
         self.ctx = ctx
 
     @asynccontextmanager
-    async def group(self, action: str, actor: str = "user") -> AsyncIterator[Group]:
-        g = Group(self.ctx, action, actor)
+    async def group(self, action: str, actor: str = "user", *, background: bool = False,
+                    group_id: str | None = None) -> AsyncIterator[Group]:
+        """group_id: join an existing group (a consequence of the owner's action is undone together with it)."""
+        g = Group(self.ctx, action, actor, group_id=group_id, background=background)
         async with self.ctx.db.transaction():
             yield g
         await self._after(g)
@@ -91,7 +95,7 @@ class Actions:
             except Exception:
                 # One failed side effect (flood control, a deleted card) must not stop the others.
                 log.exception("side effects failed for item %s", item.id)
-            await self.ctx.bus.publish(ItemEvent(kind, item, before))
+            await self.ctx.bus.publish(ItemEvent(kind, item, before, group_id=g.id))
 
     async def get(self, item_id: int) -> Item:
         item = await self.ctx.items.get(item_id)
@@ -182,9 +186,9 @@ class Actions:
             saved = await g.save(item, changed)
         return saved
 
-    async def postpone(self, item_id: int, days: int = 1, actor: str = "user") -> Item:
+    async def postpone(self, item_id: int, days: int = 1, actor: str = "user", *, background: bool = False) -> Item:
         """Move by `days`, but never leave the item in the past (an overdue item lands on today at least)."""
-        async with self.group("postpone", actor) as g:
+        async with self.group("postpone", actor, background=background) as g:
             item = await self.get(item_id)
             today = self.ctx.clock.today()
             if item.start_at is None:
@@ -200,8 +204,9 @@ class Actions:
             await self.ctx.plan_events.add("rolled_over", item.id, _planned_for(item), {"days": days})
         return saved
 
-    async def update(self, item_id: int, actor: str = "user", action: str = "update", **changes: Any) -> Item:
-        async with self.group(action, actor) as g:
+    async def update(self, item_id: int, actor: str = "user", action: str = "update", *, group_id: str | None = None,
+                     **changes: Any) -> Item:
+        async with self.group(action, actor, group_id=group_id) as g:
             item = await self.get(item_id)
             saved = await g.save(item, item.copy(**changes))
         return saved

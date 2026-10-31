@@ -84,7 +84,7 @@ async def sync_weekly(ctx: AppContext) -> int:
     weekly = [s for s in await classes(ctx) if s.weekly]
     existing = {i.meta["schedule_key"]: i for i in await _class_items(ctx) if i.meta.get("rrule")}
     changes = 0
-    async with ctx.actions.group("schedule", actor="bot") as g:
+    async with ctx.actions.group("schedule", actor="bot", background=True) as g:
         for slot in weekly:
             first = today + timedelta(days=(slot.day - today.weekday()) % 7)
             rrule = f"FREQ=WEEKLY;BYDAY={BYDAY[slot.day]}"

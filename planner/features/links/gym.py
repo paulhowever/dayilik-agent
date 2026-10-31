@@ -149,7 +149,7 @@ async def on_item_event(ctx: AppContext, event: ItemEvent) -> None:
         await ctx.plan_events.add("training_done", item.id, today)
         assert item.id is not None
         status = event.before.status if event.before is not None else ItemStatus.ACTIVE
-        await ctx.actions.update(item.id, actor="bot", action=REOPEN_ACTION, status=status)
+        await ctx.actions.update(item.id, actor="bot", action=REOPEN_ACTION, group_id=event.group_id, status=status)
         return
     planned = ctx.clock.local(item.start_at).date() if item.start_at else today
     await ctx.plan_events.add("training_done", item.id, planned)

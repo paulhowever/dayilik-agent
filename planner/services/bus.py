@@ -17,6 +17,7 @@ class ItemEvent:
     kind: str
     item: Item
     before: Item | None = None
+    group_id: str | None = None  # the journal group of the change: a consequence joins it to be undone with it
 
 
 Handler = Callable[[ItemEvent], Awaitable[None]]

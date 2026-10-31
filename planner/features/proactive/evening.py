@@ -41,7 +41,7 @@ async def rollover_unanswered(ctx: AppContext) -> list[int]:
         if await store.autorolled(ctx.db, item_id):
             continue  # moved once already: the evening review asks instead
         try:
-            await ctx.actions.postpone(item_id, (today - planned).days, actor="bot")
+            await ctx.actions.postpone(item_id, (today - planned).days, actor="bot", background=True)
         except ItemNotFound:
             continue
         await store.mark_autorolled(ctx.db, item_id, today)

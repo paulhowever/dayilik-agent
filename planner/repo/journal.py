@@ -58,9 +58,12 @@ class JournalRepo:
         )
 
     async def last_group(self, item_id: int | None = None) -> str | None:
+        """Latest group that can still be undone, optionally one that touched the given item. A plain /undo is
+        about the owner's last action: background jobs («job:» groups — syncs, dedupe, rollover) are skipped."""
         if item_id is None:
             row = await self.db.fetchone(
-                "SELECT group_id FROM journal WHERE undone = 0 AND action != 'undo' ORDER BY id DESC LIMIT 1"
+                "SELECT group_id FROM journal WHERE undone = 0 AND action != 'undo' AND group_id NOT LIKE 'job:%'"
+                " ORDER BY id DESC LIMIT 1"
             )
         else:
             row = await self.db.fetchone(

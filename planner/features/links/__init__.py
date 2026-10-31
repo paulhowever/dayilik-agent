@@ -9,6 +9,7 @@ import httpx
 from aiogram import Router
 
 from planner.features.base import TAKEN, Feature, JobSpec, Route
+from planner.settings import SettingSpec, documented
 from planner.features.links import fam, gym, inbox, itmo, me, week, work
 from planner.features.links.schema import SCHEMA
 from planner.services.bus import ItemEvent
@@ -27,6 +28,18 @@ class LinksFeature(Feature):
     def __init__(self, *, http: httpx.AsyncClient | None = None, week_delay: float | None = 3.0) -> None:
         self.http = http
         self.week_delay = week_delay
+
+    def settings(self) -> list[SettingSpec]:
+        return [
+            documented("me_review_time", "…"),
+            documented("gym_days", "дни зала, например tue,thu"),
+            documented("gym_goal_date", "дата цели по залу, ГГГГ-ММ-ДД"),
+            documented("itmo_day", "день ИТМО (mon..sun) для списка лаб"),
+            documented("inbox", "…"),
+            documented("inbox_thread_id", "…"),
+            documented("auto_delete_inbox", "…"),
+            documented("week_board", "…"),
+        ]
 
     def router(self) -> Router | None:
         from planner.features.links.handlers import build_router

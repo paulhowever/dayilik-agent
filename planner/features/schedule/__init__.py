@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from aiogram import Router
 
 from planner.features.base import Feature, JobSpec
+from planner.settings import SettingSpec, documented
 from planner.features.schedule import service
 
 if TYPE_CHECKING:
@@ -20,6 +21,13 @@ async def ask_job(ctx: AppContext) -> None:
 
 class ScheduleFeature(Feature):
     name = "schedule"
+
+    def settings(self) -> list[SettingSpec]:
+        return [
+            documented("classes", "постоянные пары: JSON-список {key, title, day, start, end, every}"),
+            documented("classes_ask", "…"),
+            documented("classes_question_time", "когда задавать этот вопрос, например sun 17:30"),
+        ]
 
     def router(self) -> Router:
         from planner.features.schedule.handlers import build_router

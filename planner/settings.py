@@ -1,3 +1,11 @@
+"""Runtime settings: one registry of every key the bot reads, its default, its rule and whether /settings shows it.
+
+Core keys are registered here, a feature adds its own with Feature.settings() (registered when the context is
+built). Keys a feature uses that the core also reads or checks keep a core fallback here (default and rule): the
+feature declares them with its doc text (documented()), and without the feature they still validate.
+What the bot keeps for itself (the last praise, a daily notice marker, a job's failure) is not a setting: it lives
+under the «state:» prefix, which /settings never shows and the registry does not list.
+"""
 
 from __future__ import annotations
 
@@ -5,7 +13,7 @@ import copy
 import logging
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
 
@@ -259,15 +267,28 @@ def _check(key: str, value: Any) -> Any:
 
 
 REGISTRY: dict[str, SettingSpec] = {}
+FALLBACK: dict[str, SettingSpec] = {}  # the core's own spec of a key, kept when a feature takes the key over
 
 
 def register(*specs: SettingSpec) -> None:
     for spec in specs:
+        core = FALLBACK.get(spec.key)
+        if core is not None:
+            if spec.default != core.default or spec.editable != core.editable:
+                raise ValueError(f"setting {spec.key} differs from the core fallback")
+            REGISTRY[spec.key] = spec if spec.parse is not None else replace(spec, parse=core.parse)
+            continue
         known = REGISTRY.get(spec.key)
         if known is not None and known != spec:
             raise ValueError(f"setting {spec.key} registered twice with different specs")
         REGISTRY[spec.key] = spec
         DEFAULT_SETTINGS.setdefault(spec.key, spec.default)
+
+
+def documented(key: str, doc: str) -> SettingSpec:
+    """A feature's declaration of a key the core keeps a fallback for: the default and rule stay the core's."""
+    core = FALLBACK[key]
+    return SettingSpec(key, core.default, None, core.editable, doc)
 
 
 def _rule(key: str) -> Callable[[Any], Any]:
@@ -276,6 +297,7 @@ def _rule(key: str) -> Callable[[Any], Any]:
 
 register(*(SettingSpec(k, v, _rule(k)) for k, v in DEFAULT_SETTINGS.items() if k not in _NOT_EDITABLE))
 register(*(SettingSpec(k, v, None, editable=False) for k, v in _NOT_EDITABLE.items()))
+FALLBACK.update(REGISTRY)
 
 
 def editable_keys() -> list[str]:

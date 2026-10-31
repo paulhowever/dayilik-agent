@@ -48,6 +48,11 @@ class Feature:
         in `priority` order), so a too broad handler swallows plain messages: use specific filters."""
         return None
 
+    def gate_router(self) -> Router | None:
+        """A router included before the core commands: a chat of the feature's own (the groupmates' chat), whose
+        every update it must take, so that no owner command or handler ever answers there."""
+        return None
+
     def jobs(self) -> list[JobSpec]:
         return []
 

@@ -18,8 +18,10 @@ log = logging.getLogger(__name__)
 
 WHISPER_MISSING = (
     "Голосовые и кружки расшифровываются на сервере через faster-whisper, а он не установлен. "
-    "…"
+    "В Docker: <code>VOICE=1</code> в .env и <code>docker compose up -d --build</code>; "
+    "без Docker: <code>uv sync --extra voice</code> и перезапусти бота."
 )
+NOT_HEARD = "🙈"  # every voice message without whisper gets it, the notice above only once a day
 DOWNLOAD_FAILED = "Не смог скачать файл из Telegram, попробуй ещё раз."
 TRANSCRIBE_FAILED = "Не смог расшифровать сообщение."
 NO_SPEECH = "Не разобрал речь в сообщении."
@@ -39,9 +41,11 @@ async def handle_voice(ctx: AppContext, msg: IncomingMessage, file: FileRef,
         engine = await get_transcriber(ctx, transcriber)
     except TranscriberUnavailable:
         state = media_state(ctx)
-        if not state.get("whisper_notice_sent"):
-            state["whisper_notice_sent"] = True
+        today = ctx.clock.today()
+        if state.get("whisper_notice_day") != today:
+            state["whisper_notice_day"] = today
             await reply(ctx, msg, WHISPER_MISSING)
+        await ctx.tg.react(msg.msg_id, NOT_HEARD, chat_id=msg.chat_id)
         return
     except Exception as exc:  # noqa: BLE001 - e.g. the model could not be downloaded or loaded
         log.warning("whisper model load failed: %s", type(exc).__name__)

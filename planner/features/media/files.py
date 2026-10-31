@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
+
+from planner.services.dispatch import dispatch_text
 
 if TYPE_CHECKING:
     from aiogram.types import InlineKeyboardMarkup, Message
@@ -13,14 +15,14 @@ if TYPE_CHECKING:
 
 MB = 1024 * 1024
 TELEGRAM_LIMIT = 20 * MB  # getFile refuses bigger files
-IMAGE_LIMIT = 5 * MB
+IMAGE_LIMIT = 5 * MB  # per-image limit of the vision models
 
 PDF = "application/pdf"
 XLSX_MIMES = {
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "application/vnd.ms-excel.sheet.macroenabled.12",
 }
-CLAUDE_IMAGES = {"image/jpeg", "image/png", "image/gif", "image/webp"}
+VISION_IMAGE_TYPES = {"image/jpeg", "image/png"}  # every vision provider reads these; GIF and WebP are refused
 
 TOO_BIG = "Файл больше 20 МБ: Telegram не даёт боту его скачать. Сожми его или пришли текстом."
 
@@ -88,3 +90,9 @@ def sniff_media_type(data: bytes) -> str | None:
 async def reply(ctx: AppContext, msg: IncomingMessage, text: str, kb: InlineKeyboardMarkup | None = None) -> int:
     """Answer the user's own message in its topic (not a proactive message, so no daily limit)."""
     return await ctx.tg.send(text, thread_id=msg.thread_id, kb=kb, reply_to=msg.msg_id, chat_id=msg.chat_id)
+
+
+async def caption_fallback(ctx: AppContext, msg: IncomingMessage) -> None:
+    """The file could not be read: its caption is still a normal message (cards, or plain cards without LLM)."""
+    if msg.text.strip():
+        await dispatch_text(ctx, replace(msg, reply_to_msg_id=None))

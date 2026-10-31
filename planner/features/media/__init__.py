@@ -1,15 +1,13 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from planner.features.base import Feature
 from planner.features.media import docs, sheets, vision
-from planner.features.media.files import TOO_BIG, FileRef, reply
+from planner.features.media.files import TOO_BIG, FileRef, caption_fallback, reply
 from planner.features.media.transcribe import Transcriber
 from planner.features.media.voice import handle_voice
-from planner.services.dispatch import dispatch_text
 from planner.topics import IGNORED_ROLES, NO_LLM_ROLES, CHAT_ROLES
 
 if TYPE_CHECKING:
@@ -63,6 +61,7 @@ class MediaFeature(Feature):
             return
         if file.too_big:
             await reply(ctx, msg, TOO_BIG)
+            await caption_fallback(ctx, msg)
             return
         if file.is_xlsx:
             await sheets.handle_xlsx(ctx, msg, file)
@@ -71,8 +70,8 @@ class MediaFeature(Feature):
                 await vision.handle_file(ctx, msg, file)
             elif msg.topic in NO_LLM_ROLES:
                 await docs.index_file(ctx, msg, file)
-        elif msg.text.strip():
-            await dispatch_text(ctx, replace(msg, reply_to_msg_id=None))
+        else:
+            await caption_fallback(ctx, msg)  # a file type we do not read: its caption is still a normal message
 
     async def _taken_by_other_feature(self, ctx: AppContext, msg: IncomingMessage) -> bool:
         for feature in ctx.features:
@@ -80,9 +79,11 @@ class MediaFeature(Feature):
                 return True
         return False
 
-    async def button(self, ctx: AppContext, action: str, target: int, *, chat_id: int, msg_id: int) -> str:
+    async def button(self, ctx: AppContext, action: str, target: int, *, chat_id: int, msg_id: int,
+                     arg: str | None = None) -> str:
         if action in ("close", "keep"):
-            return await vision.close_answer(ctx, target, close=action == "close", chat_id=chat_id, msg_id=msg_id)
+            return await vision.close_answer(ctx, target, close=action == "close", chat_id=chat_id, msg_id=msg_id,
+                                             stage=arg)
         if action in ("xlsx_ok", "xlsx_no"):
             return await sheets.decide_batch(ctx, target, accept=action == "xlsx_ok")
         return "Неизвестная кнопка"

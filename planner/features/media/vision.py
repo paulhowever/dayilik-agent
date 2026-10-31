@@ -1,20 +1,28 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import logging
-from dataclasses import replace
 from datetime import date, timedelta
 from html import escape
 from typing import TYPE_CHECKING, Any
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from planner.features.media.files import CLAUDE_IMAGES, IMAGE_LIMIT, PDF, FileRef, reply, sniff_media_type
-from planner.llm.base import BudgetExceeded, LLMError
+from planner.features.media.files import (
+    IMAGE_LIMIT,
+    PDF,
+    VISION_IMAGE_TYPES,
+    FileRef,
+    caption_fallback,
+    reply,
+    sniff_media_type,
+)
+from planner.features.media.transcribe import media_state
+from planner.llm.base import BudgetExceeded, LLMError, ProviderUnavailable
 from planner.models import STAGE_LABELS, Item, ItemStatus
-from planner.services.dispatch import dispatch_text
 from planner.services.parse import PARSE_SCHEMA
 from planner.text.dates import WEEKDAY_SHORT, calendar_table, fmt_when
 from planner.text.glossary import glossary_prompt
@@ -82,9 +90,10 @@ SYSTEM_PROMPT = """Ты разбираешь файл (фото, скриншо�
 из таблицы «Календарь»."""
 
 FAILED = "Не смог разобрать файл: сервис недоступен. Попробуй позже."
+UNREADABLE = "Не смог прочитать файл."
 BUDGET = "Дневной лимит вызовов LLM исчерпан: файл не разобран, подпись разберу как текст."
 DOWNLOAD_FAILED = "Не смог скачать файл из Telegram, попробуй ещё раз."
-UNSUPPORTED = "…"
+UNSUPPORTED = "Этот формат не читаю (GIF, WebP и прочие): пришли фото, PNG, JPEG или PDF."
 IMAGE_TOO_BIG = "Картинка больше 5 МБ: пришли её как фото (Telegram сожмёт) или в PDF."
 
 
@@ -171,20 +180,24 @@ async def handle_file(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> N
     await ctx.messages.upsert(msg)
     if not file.is_pdf and (file.size or 0) > IMAGE_LIMIT:
         await reply(ctx, msg, IMAGE_TOO_BIG)
+        await caption_fallback(ctx, msg)
         return
     try:
         data = await ctx.tg.download(file.file_id)
     except Exception as exc:  # noqa: BLE001 - any Telegram/network failure ends with a short notice
         log.warning("file download failed: %s", type(exc).__name__)
         await reply(ctx, msg, DOWNLOAD_FAILED)
+        await caption_fallback(ctx, msg)
         return
-    declared = file.mime if file.mime in CLAUDE_IMAGES or file.mime == PDF else None
+    declared = file.mime if file.mime in VISION_IMAGE_TYPES or file.mime == PDF else None
     media_type = sniff_media_type(data) or declared
-    if media_type is None:
+    if media_type not in VISION_IMAGE_TYPES and media_type != PDF:
         await reply(ctx, msg, UNSUPPORTED)
+        await caption_fallback(ctx, msg)
         return
     if media_type != PDF and len(data) > IMAGE_LIMIT:
         await reply(ctx, msg, IMAGE_TOO_BIG)
+        await caption_fallback(ctx, msg)
         return
 
     open_items = await open_items_for(ctx, msg)
@@ -197,12 +210,13 @@ async def handle_file(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> N
                                         effort="low")
     except BudgetExceeded:
         await reply(ctx, msg, BUDGET)
-        await _caption_fallback(ctx, msg)
+        await caption_fallback(ctx, msg)
         return
     except LLMError as exc:
         log.warning("file analysis failed: %s", type(exc).__name__)
-        await reply(ctx, msg, FAILED)
-        await _caption_fallback(ctx, msg)
+        # LLMRefused or a 4xx (the provider rejected this file) is not an outage: say so honestly.
+        await reply(ctx, msg, FAILED if isinstance(exc, ProviderUnavailable) else UNREADABLE)
+        await caption_fallback(ctx, msg)
         return
 
     raws, segments = _segments_for(list(result.get("items") or []), msg)
@@ -230,20 +244,25 @@ async def handle_file(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> N
         await reply(ctx, msg, f"{head}…")
 
 
-async def _caption_fallback(ctx: AppContext, msg: IncomingMessage) -> None:
-    if msg.text.strip():
-        await dispatch_text(ctx, replace(msg, reply_to_msg_id=None))
-
-
 async def suggest_close(ctx: AppContext, msg: IncomingMessage, item: Item, head: str) -> int:
     kb = InlineKeyboardMarkup(inline_keyboard=[[
-        _btn(f"Закрыть «{_clip(item.title, 28)}»", f"m:close:{item.id}"),
+        _btn(f"Закрыть «{_clip(item.title, 28)}»", f"m:close:{item.id}:{item.stage or ''}"),
         _btn("Нет", f"m:keep:{item.id}"),
     ]])
     return await reply(ctx, msg, f"{head}…{escape(item.title)}…", kb=kb)
 
 
-async def close_answer(ctx: AppContext, item_id: int, *, close: bool, chat_id: int, msg_id: int) -> str:
+async def close_answer(ctx: AppContext, item_id: int, *, close: bool, chat_id: int, msg_id: int,
+                       stage: str | None = None) -> str:
+    """Buttons of the close suggestion. Returns the toast; the suggestion message loses its buttons.
+
+    stage: the item's stage when the suggestion was shown (None on old buttons: not checked)."""
+    async with media_state(ctx).setdefault("close_lock", asyncio.Lock()):  # two taps never interleave
+        return await _close_answer(ctx, item_id, close=close, chat_id=chat_id, msg_id=msg_id, stage=stage)
+
+
+async def _close_answer(ctx: AppContext, item_id: int, *, close: bool, chat_id: int, msg_id: int,
+                        stage: str | None) -> str:
     item = await ctx.items.get(item_id)
     if item is None:
         await ctx.tg.edit(msg_id, "Пункт уже удалён.", chat_id=chat_id)
@@ -255,6 +274,8 @@ async def close_answer(ctx: AppContext, item_id: int, *, close: bool, chat_id: i
     if not item.is_open:
         await ctx.tg.edit(msg_id, f"«{title}» уже закрыт.", chat_id=chat_id)
         return "Уже закрыт"
+    if stage is not None and (item.stage or "") != stage:
+        return "Уже отмечено"  # the stage moved since the suggestion (a double tap)
     saved = await ctx.actions.done(item_id)
     if saved.status == ItemStatus.DONE:
         note = f"✔️ «{title}» закрыт."

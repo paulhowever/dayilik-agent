@@ -100,3 +100,18 @@ class AccessMiddleware(BaseMiddleware):
         )
         return int(asked or 0) < GUEST_DAILY
 
+
+
+class InFlightMiddleware(BaseMiddleware):
+    """Registers each update's handling, so a deploy waits for a message being parsed instead of cutting it."""
+
+    async def __call__(
+        self,
+        handler: Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]],
+        event: TelegramObject,
+        data: dict[str, Any],
+    ) -> Any:
+        ctx = data.get("ctx")
+        if ctx is None:
+            return await handler(event, data)
+        return await ctx.inflight.run(handler(event, data))

@@ -13,6 +13,7 @@ from aiogram.types import LinkPreviewOptions
 from planner.bot.dispatcher import build_dispatcher, install_session_middlewares
 from planner.config import Settings
 from planner.context import build_context
+from planner.lifecycle import shutdown
 from planner.scheduler import CORE_JOBS, Scheduler
 from planner.tg import BotMessenger
 
@@ -58,12 +59,12 @@ async def main() -> None:
     log.info("planner bot started: %d features, %d jobs, setup_mode=%s",
              len(ctx.features), len(jobs), settings.setup_mode)
     try:
-        await dp.start_polling(bot, polling_timeout=50,
+        # A 50 s long poll answers as fast as a 10 s one (Telegram replies on the first update) with 5x fewer calls.
+        # The session stays open after polling: handlers still finishing may reply.
+        await dp.start_polling(bot, polling_timeout=50, close_bot_session=False,
                                allowed_updates=["message", "edited_message", "callback_query"])
     finally:
-        scheduler.shutdown()
-        await ctx.db.close()
-        await bot.session.close()
+        await shutdown(ctx, close_session=bot.session.close())
 
 
 def run() -> None:

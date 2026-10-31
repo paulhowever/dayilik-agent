@@ -13,6 +13,7 @@ from planner.clock import Clock
 from planner.config import Settings
 from planner.db import Database
 from planner.features.base import Feature
+from planner.lifecycle import InFlight
 from planner.migrations import migrate
 from planner.models import Item
 from planner.repo import (
@@ -75,6 +76,7 @@ class AppContext:
     features: list[Feature]
     pending_handlers: dict[str, PendingHandler]
     scheduler: Scheduler | None
+    inflight: InFlight  # update handlers and jobs running now: the shutdown waits for them
     extras: dict[str, Any]  # per-feature shared objects (e.g. a whisper model), keyed by feature name
     # Extension points between features (registered in Feature.on_startup):
     # morning_sections: async (ctx, day, shown) -> str | None, appended to the morning plan (e.g. ITMO-day list);
@@ -150,6 +152,7 @@ async def build_context(
     ctx.intake = Intake(ctx)
     ctx.pending_handlers = dict(CORE_PENDING)
     ctx.scheduler = None
+    ctx.inflight = InFlight()
     ctx.extras = {}
     ctx.morning_sections = []
     ctx.reminder_rules = []
@@ -158,15 +161,29 @@ async def build_context(
         from planner.features import load_features
 
         features = load_features()
-    ctx.features = features
+    ctx.features = []
 
     await ctx.glossary.seed(SEED)
+    failed: list[str] = []
     for feature in features:
-        await migrate(db, feature.name, feature.migrations())
-        await feature.on_startup(ctx)
+        await migrate(db, feature.name, feature.migrations())  # a broken migration stops the start: data first
+        try:
+            await feature.on_startup(ctx)
+        except Exception:
+            # One broken feature must not take the bot down: it runs without it (no router, no jobs, no events).
+            log.exception("feature %s failed to start: disabled", feature.name)
+            failed.append(feature.name)
+            continue
+        ctx.features.append(feature)
 
         async def forward(event: ItemEvent, f: Feature = feature) -> None:
             await f.on_item_event(ctx, event)
 
         ctx.bus.subscribe(forward)
+    if failed:
+        try:
+            await tg.send(f"⚠️ не запустилось: {', '.join(failed)} — работаю без этого, подробности в логах",
+                          thread_id=await ctx.topics.thread_for("bot"))
+        except Exception:  # noqa: BLE001 - the report is a bonus, the start goes on
+            log.warning("could not report the failed features")
     return ctx

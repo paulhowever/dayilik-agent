@@ -25,6 +25,7 @@ class JobSpec:
     schedule_setting: str | None = None
     schedule: str | None = None
     interval_seconds: int | None = None
+    after_start: JobFunc | None = None
 
 
 class Feature:
@@ -47,6 +48,9 @@ class Feature:
 
     async def on_startup(self, ctx: AppContext) -> None:
         """Create tables (ctx.db.apply_schema), register pending handlers (ctx.pending_handlers[kind])."""
+
+    async def on_shutdown(self, ctx: AppContext) -> None:
+        """Close own clients and tasks; called after the scheduler and the handlers have stopped."""
 
     async def pre_intake(self, ctx: AppContext, msg: IncomingMessage) -> bool:
         return False

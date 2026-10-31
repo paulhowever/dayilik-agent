@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from aiogram import Dispatcher
 
 from planner.bot import handlers_cards, handlers_core, handlers_messages
-from planner.bot.middleware import AccessMiddleware
+from planner.bot.middleware import AccessMiddleware, InFlightMiddleware
 from planner.bot.quiet import QuietTopics
 
 if TYPE_CHECKING:
@@ -23,6 +23,7 @@ def install_session_middlewares(bot: Bot, ctx: AppContext) -> None:
 def build_dispatcher(ctx: AppContext) -> Dispatcher:
     dp = Dispatcher()
     dp["ctx"] = ctx
+    dp.update.outer_middleware(InFlightMiddleware())
     dp.update.outer_middleware(AccessMiddleware(ctx.settings))
     dp.include_router(handlers_core.build_router())  # commands first, so features never swallow them
     for feature in ctx.features:

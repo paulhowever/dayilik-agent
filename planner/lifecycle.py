@@ -1,0 +1,72 @@
+"""Start and stop of the process: work in flight, the ordered shutdown, a failed feature, the catch-up runs.
+
+aiogram does not wait for running handlers when polling stops, and the scheduler's jobs are plain tasks: without
+this a message being parsed (the LLM takes up to 90 s) or a sync in the middle of a write would meet a closed
+database on every auto-deploy.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable
+from typing import TYPE_CHECKING, TypeVar
+
+if TYPE_CHECKING:
+    from planner.context import AppContext
+
+log = logging.getLogger(__name__)
+
+T = TypeVar("T")
+GRACE = 20.0
+
+
+class InFlight:
+    """Tasks running an update handler or a job, so the shutdown can wait for them."""
+
+    def __init__(self) -> None:
+        self._tasks: set[asyncio.Task] = set()
+
+    async def run(self, work: Awaitable[T]) -> T:
+        task = asyncio.current_task()
+        if task is not None:
+            self._tasks.add(task)
+        try:
+            return await work
+        finally:
+            if task is not None:
+                self._tasks.discard(task)
+
+    def __len__(self) -> int:
+        return len(self._tasks)
+
+    async def wait(self, grace: float = GRACE) -> bool:
+        """True when everything finished in time (the caller's own task is not waited for)."""
+        pending = self._tasks - {asyncio.current_task()}
+        if not pending:
+            return True
+        _, still = await asyncio.wait(pending, timeout=grace)
+        if still:
+            log.warning("shutdown: %d handlers/jobs still running after %.0f s", len(still), grace)
+        return not still
+
+
+async def shutdown(ctx: AppContext, *, close_session: Awaitable[None] | None = None) -> None:
+    """After polling has stopped: scheduler, in-flight work, features, database, the bot's HTTP session."""
+    if ctx.scheduler is not None:
+        ctx.scheduler.shutdown()
+    await ctx.inflight.wait()
+    for feature in ctx.features:
+        try:
+            await feature.on_shutdown(ctx)
+        except Exception:
+            log.exception("feature %s failed to shut down", feature.name)
+    aclose = getattr(ctx.llm, "aclose", None)
+    if aclose is not None:
+        try:
+            await aclose()
+        except Exception:
+            log.exception("closing the LLM providers failed")
+    await ctx.db.close()
+    if close_session is not None:
+        await close_session

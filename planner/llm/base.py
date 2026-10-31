@@ -92,6 +92,13 @@ class LLM:
             n for n, p in providers.items() if p.paid
         ]
 
+    async def aclose(self) -> None:
+        """Close the providers' HTTP clients (on shutdown)."""
+        for provider in self.providers.values():
+            close = getattr(provider, "aclose", None)
+            if close is not None:
+                await close()
+
     async def paid_calls_today(self) -> int:
         today = self.clock.today()
         total = 0

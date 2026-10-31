@@ -1,11 +1,13 @@
 
 from __future__ import annotations
 
+import logging
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from aiogram import Router
 
-from planner.features.base import Feature, JobSpec
+from planner.features.base import Feature, JobFunc, JobSpec
 from planner.features.proactive import routines, store
 from planner.features.proactive.deadlines import run_deadlines
 from planner.features.proactive.draft_reply import handle_draft_reply
@@ -18,6 +20,8 @@ if TYPE_CHECKING:
     from planner.context import AppContext
     from planner.models import IncomingMessage
     from planner.services.bus import ItemEvent
+
+log = logging.getLogger(__name__)
 
 
 async def morning_job(ctx: AppContext) -> None:
@@ -46,6 +50,36 @@ async def monthly_job(ctx: AppContext) -> None:
     await run_monthly(ctx)  # does something only on the 1st
 
 
+CATCH_UP = timedelta(minutes=30)
+
+
+def catch_up(kind: str, setting: str, job: JobFunc, *, first_of_month: bool = False) -> JobFunc:
+    """A run missed by a restart: the jobstore lives in memory, so a deploy at 10:01 would silently eat the
+    morning. Runs the job once when today's time passed less than CATCH_UP ago and proactive_log has no row of
+    this kind today (sent, muted or held all count as «ran»)."""
+
+    async def run(ctx: AppContext) -> None:
+        from planner.scheduler import parse_schedule
+
+        now = ctx.clock.now()
+        if first_of_month and now.day != 1:
+            return
+        try:
+            at = parse_schedule(str(await ctx.kv.get(setting)))
+        except ValueError:
+            return
+        due = now.replace(hour=at["hour"], minute=at["minute"], second=0, microsecond=0)
+        if not timedelta(0) <= now - due < CATCH_UP:
+            return
+        if await ctx.db.fetchval("SELECT 1 FROM proactive_log WHERE day = ? AND kind = ?",
+                                 (now.date().isoformat(), kind)):
+            return
+        log.info("catching up %s missed by a restart", kind)
+        await job(ctx)
+
+    return run
+
+
 class ProactiveFeature(Feature):
     name = "proactive"
 
@@ -54,11 +88,14 @@ class ProactiveFeature(Feature):
 
     def jobs(self) -> list[JobSpec]:
         return [
-            JobSpec("proactive.morning", morning_job, schedule_setting="morning_time"),
+            JobSpec("proactive.morning", morning_job, schedule_setting="morning_time",
+                    after_start=catch_up("morning", "morning_time", morning_job)),
             JobSpec("proactive.deadlines", deadlines_job, schedule_setting="deadlines_time"),
-            JobSpec("proactive.evening", evening_job, schedule_setting="evening_time"),
+            JobSpec("proactive.evening", evening_job, schedule_setting="evening_time",
+                    after_start=catch_up("evening", "evening_time", evening_job)),
             JobSpec("proactive.weekly", weekly_job, schedule_setting="weekly_time"),
-            JobSpec("proactive.monthly", monthly_job, schedule_setting="monthly_time"),
+            JobSpec("proactive.monthly", monthly_job, schedule_setting="monthly_time",
+                    after_start=catch_up("monthly", "monthly_time", monthly_job, first_of_month=True)),
         ]
 
     def help(self) -> list[str]:

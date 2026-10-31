@@ -163,6 +163,10 @@ class GigaChatProvider:
             self._client = httpx.AsyncClient(timeout=90.0, verify=ssl_context(self.ca_bundle))
         return self._client
 
+    async def aclose(self) -> None:
+        if self._client is not None:
+            await self._client.aclose()
+
     # --- auth ---
 
     async def _access_token(self, force: bool = False) -> str:

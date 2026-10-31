@@ -31,6 +31,10 @@ class OpenAICompatProvider:
             self._client = httpx.AsyncClient(timeout=60.0)
         return self._client
 
+    async def aclose(self) -> None:
+        if self._client is not None:
+            await self._client.aclose()
+
     async def complete(self, req: LLMRequest) -> dict[str, Any]:
         system = (
             f"{req.system}…"

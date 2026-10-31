@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
-from planner.features.base import JobSpec
+from planner.features.base import JobFunc, JobSpec
 from planner.repo.misc import DEFAULT_SETTINGS
 
 if TYPE_CHECKING:
@@ -19,6 +21,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 _DAYS = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
+START_DELAY = 60  # seconds after the start for JobSpec.after_start: the bot is polling by then
 
 
 def parse_schedule(spec: str) -> dict[str, Any]:
@@ -98,11 +101,11 @@ class Scheduler:
         self.sched = AsyncIOScheduler(timezone=ctx.clock.tz)
         self.jobs: list[JobSpec] = []
 
-    def _runner(self, job: JobSpec):
+    def _runner(self, job: JobSpec, func: JobFunc | None = None):
         async def run() -> None:
             key = f"job_fail:{job.id}"
             try:
-                await job.func(self.ctx)
+                await self.ctx.inflight.run((func or job.func)(self.ctx))
             except Exception as exc:
                 log.exception("job %s failed", job.id)
                 await self._report(key, f"…{job.id}…{type(exc).__name__}", once_a_day=True)
@@ -149,6 +152,10 @@ class Scheduler:
                 self._runner(job), await self._trigger(job), id=job.id, replace_existing=True,
                 misfire_grace_time=120, coalesce=True, max_instances=1,
             )
+            if job.after_start is not None:
+                at = self.ctx.clock.now() + timedelta(seconds=START_DELAY)
+                self.sched.add_job(self._runner(job, job.after_start), DateTrigger(at, timezone=self.ctx.clock.tz),
+                                   id=f"{job.id}:start", replace_existing=True, misfire_grace_time=600)
         self.sched.start()
 
     async def reschedule(self) -> None:

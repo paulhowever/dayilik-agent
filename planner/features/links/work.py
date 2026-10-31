@@ -198,7 +198,7 @@ async def vacancy_action(
     if status == "interview":
         prompt_id = await ctx.tg.send(
             INTERVIEW_PROMPT, thread_id=thread_id, reply_to=card_msg_id, chat_id=chat_id,
-            kb=ForceReply(selective=True, input_field_placeholder="21.10 15:00"),
+            kb=ForceReply(selective=False, input_field_placeholder="21.10 15:00"),
         )
         await ctx.pending.add(chat_id, prompt_id, INTERVIEW_PENDING, payload={"vacancy_id": vid})
         return "Жду дату и время"
@@ -260,7 +260,7 @@ async def handle_interview_reply(ctx: AppContext, pending: PendingInput, msg: In
         return
     item = await schedule_interview(ctx, vacancy, *parsed)
     when = fmt_when(item.start_at, item.end_at, item.all_day, ctx.clock.today())
-    note = f"📅 {escape(item.title)}: {when}…"
+    note = f"📅 {escape(item.title)}: {when}" + (" — в календаре" if ctx.calendar.enabled else "")
     await ctx.tg.edit(pending.prompt_msg_id, note, chat_id=msg.chat_id)
 
 

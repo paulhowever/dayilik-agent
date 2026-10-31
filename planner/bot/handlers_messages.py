@@ -10,7 +10,7 @@ from aiogram.types import CallbackQuery, Message
 from planner.bot.convert import resolve_topic, to_incoming
 from planner.context import AppContext
 from planner.services import assistant, chat_actions, reminders
-from planner.services.dispatch import dispatch_edit, dispatch_text
+from planner.services.dispatch import dispatch_edit, dispatch_reply, dispatch_text
 
 router = Router(name="core-messages")
 
@@ -26,6 +26,9 @@ async def on_text(message: Message, ctx: AppContext) -> None:
     if topic == "bot":
         text = message.text or ""
         where = {"chat_id": message.chat.id, "thread_id": message.message_thread_id}
+        if message.reply_to_message is not None and await dispatch_reply(
+                ctx, to_incoming(message, topic=topic, tz=ctx.clock.tz), chat=True):
+            return
         if text.strip().lower() in ("напоминания", "мои напоминания"):
             items = await reminders.upcoming(ctx)
             lines = [f"• {reminders.when_text(ctx, due)} — {escape(what)}" for _, due, what in items]

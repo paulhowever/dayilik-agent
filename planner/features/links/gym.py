@@ -225,4 +225,5 @@ async def create_plan(ctx: AppContext, args: str, *, source: tuple[int, int, int
     days = ", ".join(WEEKDAY_SHORT[d] for d in plan.weekdays)
     when = f" в {plan.at:%H:%M}" if plan.at else ""
     until = f" до {fmt_day(goal, today)}" if goal is not None and goal >= first else ""
-    return f"💪 Тренировки: {days}{when}{until}, первая — {fmt_day(first, today)}…"
+    cal = " В календаре." if ctx.calendar.enabled else ""
+    return f"💪 Тренировки: {days}{when}{until}, первая — {fmt_day(first, today)}.{cal}"

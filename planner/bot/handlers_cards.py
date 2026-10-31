@@ -30,7 +30,7 @@ async def card_action(ctx: AppContext, action: str, item_id: int, *, chat_id: in
     if action in PROMPTS:
         prompt_id = await ctx.tg.send(
             PROMPTS[action], thread_id=thread_id, reply_to=card_msg_id, chat_id=chat_id,
-            kb=ForceReply(selective=True, input_field_placeholder=TIME_HINT if action == "time" else DATE_HINT),
+            kb=ForceReply(selective=False, input_field_placeholder=TIME_HINT if action == "time" else DATE_HINT),
         )
         await ctx.pending.add(chat_id, prompt_id, action, item_id)
         return "Жду ответ"

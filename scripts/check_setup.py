@@ -53,11 +53,9 @@ async def check_telegram(s: Settings) -> list[Result]:
             out.append(Result(WARN, "Telegram", f"в группе «{chat.title}» не включены топики"))
         member = await bot.get_chat_member(s.planner_chat_id, me.id)
         if member.status == "administrator":
-            can_pin = getattr(member, "can_pin_messages", False)
-            out.append(Result(OK if can_pin else WARN, "Telegram",
-                              "бот админ" + ("" if can_pin else "…")))
+            out.append(Result(OK, "Telegram", "бот админ"))
         else:
-            out.append(Result(WARN, "Telegram", "…"))
+            out.append(Result(WARN, "Telegram", "бот не админ: перенос из General не заработает"))
     except TelegramUnauthorizedError:
         out.append(Result(FAIL, "Telegram", "Telegram не принял BOT_TOKEN"))
     except TelegramAPIError as exc:

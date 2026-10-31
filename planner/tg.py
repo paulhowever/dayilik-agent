@@ -75,8 +75,6 @@ class Messenger(Protocol):
         self, from_chat_id: int, msg_id: int, *, thread_id: int | None = None, chat_id: int | None = None
     ) -> int: ...
 
-    async def pin(self, msg_id: int, *, chat_id: int | None = None) -> None: ...
-
     async def react(self, msg_id: int, emoji: str, *, chat_id: int | None = None) -> None: ...
 
     async def get_pinned(self, *, chat_id: int | None = None) -> PinnedMessage | None: ...
@@ -171,9 +169,6 @@ class BotMessenger:
             chat_id=self._chat(chat_id), from_chat_id=from_chat_id, message_id=msg_id, message_thread_id=thread_id
         )
         return result.message_id
-
-    async def pin(self, msg_id: int, *, chat_id: int | None = None) -> None:
-        await self.bot.pin_chat_message(chat_id=self._chat(chat_id), message_id=msg_id, disable_notification=True)
 
     async def react(self, msg_id: int, emoji: str, *, chat_id: int | None = None) -> None:
         """Quiet acknowledgement instead of a message; chats with reactions disabled are ignored."""

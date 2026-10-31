@@ -8,7 +8,7 @@ from datetime import date, timedelta
 from html import escape
 from typing import TYPE_CHECKING, Any
 
-from planner.features.proactive import routines, store
+from planner.features.proactive import routines
 from planner.features.proactive.common import Target, active_between, day_start, deliver, hhmm, one_line, week_range
 from planner.llm.base import LLMError
 from planner.models import STAGE_LABELS, Item, ItemStatus, ItemType
@@ -232,33 +232,32 @@ async def build_draft(ctx: AppContext, monday: date) -> WeekDraft:
     return WeekDraft(monday, plain, entries)
 
 
-def summary_text(stats: WeekStats, comment: str | None, draft: WeekDraft, check: bool = False) -> str:
+def summary_text(stats: WeekStats, comment: str | None, draft: WeekDraft) -> str:
     parts = [stats_text(stats)]
     if comment:
         parts.append(escape(comment))
     if draft.empty:
         parts.append(f"На {week_range(draft.monday)} пока ничего не запланировано.")
-    elif check:  # the owner's pinned plan is the truth: the draft is only what the bot knows
+    else:  # the owner's pinned plan is the truth: the draft is only what the bot knows
         parts.append(f"Ниже {week_range(draft.monday)} так, как её видит бот. Если что-то не так, "
                      "поправь свой закреп — бот перечитает его сам.")
-    else:
-        parts.append(f"…{week_range(draft.monday)}…"
-                     "…")
     return "\n\n".join(parts)
 
 
 async def run_weekly(ctx: AppContext, target: Target | None = None) -> tuple[int | None, int | None]:
+    """Two messages (both count toward the daily limit). Returns their ids (None = not sent).
+
+    The draft covers plan_week_monday(today): next week on Sat/Sun.
+    A quiet week with an empty draft is not sent proactively."""
     today = ctx.clock.today()
     stats = await week_stats(ctx, today)
     draft = await build_draft(ctx, plan_week_monday(today))
     if target is None and stats.empty and draft.empty:
         return None, None
-    text = summary_text(stats, await week_comment(ctx, stats), draft, bool(await ctx.kv.get("evening_check")))
+    text = summary_text(stats, await week_comment(ctx, stats), draft)
     first = await deliver(ctx, "weekly", text, target=target)
     second = None
     if not draft.empty:
         sent = await deliver(ctx, "weekly", escape(draft.plain), target=target)
-        if sent is not None:
-            await store.save_draft(ctx.db, sent[0], sent[1], draft.monday, draft.entries)
-            second = sent[1]
+        second = sent[1] if sent is not None else None
     return (first[1] if first else None), second

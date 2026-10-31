@@ -7,11 +7,10 @@ from typing import TYPE_CHECKING
 
 from aiogram import Router
 
-from planner.features.base import TAKEN, Feature, JobFunc, JobSpec, Route
+from planner.features.base import Feature, JobFunc, JobSpec
 from planner.settings import SettingSpec, documented
 from planner.features.proactive import routines, store
 from planner.features.proactive.deadlines import run_deadlines
-from planner.features.proactive.draft_reply import handle_draft_reply
 from planner.features.proactive.evening import run_evening
 from planner.features.proactive.handlers import build_router
 from planner.features.proactive.morning import run_morning
@@ -19,7 +18,6 @@ from planner.features.proactive.weekly import run_weekly
 
 if TYPE_CHECKING:
     from planner.context import AppContext
-    from planner.models import IncomingMessage
     from planner.settings import SettingSpec
     from planner.services.bus import ItemEvent
 
@@ -127,15 +125,6 @@ class ProactiveFeature(Feature):
 
     async def on_startup(self, ctx: AppContext) -> None:
         await ctx.db.apply_schema(store.SCHEMA + routines.SCHEMA)
-
-    async def pre_intake(self, ctx: AppContext, msg: IncomingMessage) -> Route | None:
-        if msg.reply_to_msg_id is None or msg.edited_date is not None:
-            return None
-        draft = await store.load_draft(ctx.db, msg.chat_id, msg.reply_to_msg_id)
-        if draft is None:
-            return None
-        await handle_draft_reply(ctx, msg, draft)
-        return TAKEN
 
     async def on_item_event(self, ctx: AppContext, event: ItemEvent) -> None:
         """Any change to an item restarts its "moved once without an answer" streak."""

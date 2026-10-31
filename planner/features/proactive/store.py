@@ -1,10 +1,9 @@
+"""Feature tables: sent prompts and their per-item offers, deadline snoozes, auto-rolls."""
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import Any
 
 from planner.db import Database
 
@@ -53,14 +52,6 @@ CREATE TABLE IF NOT EXISTS proactive_autoroll (
     asked INTEGER NOT NULL DEFAULT 0
 );
 
--- Weekly drafts: segment hashes of the draft text mapped to the items each line came from.
-CREATE TABLE IF NOT EXISTS proactive_drafts (
-    chat_id INTEGER NOT NULL,
-    msg_id INTEGER NOT NULL,
-    monday TEXT NOT NULL,
-    entries TEXT NOT NULL,
-    PRIMARY KEY (chat_id, msg_id)
-);
 """
 
 
@@ -204,25 +195,3 @@ async def snoozed_on(db: Database, day: date) -> set[int]:
 async def purge_snoozes(db: Database, before: date) -> None:
     await db.execute("DELETE FROM proactive_snoozes WHERE remind_on < ?", (before.isoformat(),))
 
-
-
-@dataclass
-class StoredDraft:
-    monday: date
-    entries: list[dict[str, Any]]
-
-
-async def save_draft(db: Database, chat_id: int, msg_id: int, monday: date, entries: list[dict[str, Any]]) -> None:
-    await db.execute(
-        "INSERT OR REPLACE INTO proactive_drafts (chat_id, msg_id, monday, entries) VALUES (?, ?, ?, ?)",
-        (chat_id, msg_id, monday.isoformat(), json.dumps(entries, ensure_ascii=False)),
-    )
-
-
-async def load_draft(db: Database, chat_id: int, msg_id: int) -> StoredDraft | None:
-    row = await db.fetchone(
-        "SELECT monday, entries FROM proactive_drafts WHERE chat_id = ? AND msg_id = ?", (chat_id, msg_id)
-    )
-    if row is None:
-        return None
-    return StoredDraft(date.fromisoformat(row[0]), json.loads(row[1]))

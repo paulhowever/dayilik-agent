@@ -11,6 +11,7 @@ from planner.bot.convert import resolve_topic, to_incoming
 from planner.context import AppContext
 from planner.services import assistant, chat_actions, reminders
 from planner.services.dispatch import dispatch_edit, dispatch_reply, dispatch_text
+from planner.topics import CHAT_ROLES
 
 router = Router(name="core-messages")
 
@@ -23,7 +24,7 @@ async def topic_service(message: Message, ctx: AppContext) -> None:
 @router.message(F.text & ~F.text.startswith("/"))
 async def on_text(message: Message, ctx: AppContext) -> None:
     topic = await resolve_topic(ctx, message)
-    if topic == "bot":
+    if topic in CHAT_ROLES:  # the «бот» topic and his private chat: a chat with the model, never plan lines
         text = message.text or ""
         where = {"chat_id": message.chat.id, "thread_id": message.message_thread_id}
         if message.reply_to_message is not None and await dispatch_reply(
@@ -49,7 +50,7 @@ async def on_text(message: Message, ctx: AppContext) -> None:
 @router.edited_message(F.text)
 async def on_edit(message: Message, ctx: AppContext) -> None:
     topic = await resolve_topic(ctx, message)
-    if topic == "bot":
+    if topic in CHAT_ROLES:
         return
     await dispatch_edit(ctx, to_incoming(message, topic=topic, tz=ctx.clock.tz))
 

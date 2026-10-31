@@ -13,7 +13,6 @@ class Settings(BaseSettings):
     bot_token: str = ""
     owner_id: int | None = None
     planner_chat_id: int | None = None
-    rhythm_chat_id: int | None = None
     allowed_users: str = ""
 
     # Storage / time

@@ -27,8 +27,6 @@ def is_allowed(
     if settings.planner_chat_id is None:
         return is_whoami
     allowed_chats = {settings.planner_chat_id}
-    if settings.rhythm_chat_id:
-        allowed_chats.add(settings.rhythm_chat_id)
     return chat_id in allowed_chats or chat_type == "private"
 
 

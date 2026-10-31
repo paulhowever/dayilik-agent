@@ -13,8 +13,23 @@ def title_key(title: str) -> frozenset[str]:
     return frozenset(w if w.isdigit() else w[:_STEM] for w in words if w.isdigit() or len(w) >= 2)
 
 
+_ENDING_RE = re.compile(r"(ами|ями|ого|его|ому|ему|ыми|ими|ой|ей|ую|юю|ая|яя|ое|ее|ые|ие|ам|ям|ах|ях|ом|ем|ов|ев|"
+                        r"а|я|у|ю|ы|и|е|ь)$")
+
+
+def _word_key(title: str) -> frozenset[str]:
+    found = set()
+    for w in _WORD_RE.findall(title.lower().replace("ё", "е")):
+        if w.isdigit():
+            found.add(w)
+        elif len(w) >= 2:
+            stem = _ENDING_RE.sub("", w)
+            found.add(stem if len(stem) >= 3 else w)
+    return frozenset(found)
+
+
 def same_title(a: str, b: str) -> bool:
-    ka, kb = title_key(a), title_key(b)
+    ka, kb = _word_key(a), _word_key(b)
     return bool(ka) and ka == kb
 
 

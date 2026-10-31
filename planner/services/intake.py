@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from planner.services.bus import ItemEvent
-from planner.models import IncomingMessage, Item, ItemStatus, ItemType
+from planner.models import STAGE_LABELS, IncomingMessage, Item, ItemStatus, ItemType
 from planner.services.dedupe import find_twin
 from planner.services.parse import Draft
 from planner.text.diff import diff_segments
@@ -23,6 +24,9 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 REWRITE = 6  # more lines than this deleted at once: a rewritten plan
+_EXPLICIT_DATE_RE = re.compile(r"\d{1,2}[./]\d{1,2}|(?<![а-яё])(?:пн|вт|ср|чт|пт|сб|вс|сегодня|завтра|послезавтра)(?![а-яё])", re.I)
+_YEAR_RE = re.compile(r"\b20\d\d\b|\d{1,2}[./]\d{1,2}[./]\d{2,4}")
+_STAGE_WORDS = tuple(w.lower() for w in STAGE_LABELS.values())
 DONE_AHEAD = timedelta(days=3)  # a deleted line due within this is taken as done
 
 BUDGET_NOTICE = (
@@ -281,8 +285,20 @@ class Intake:
                 item = existing[i]
                 d = draft.item
                 dates = {"start_at": d.start_at, "end_at": d.end_at, "all_day": d.all_day} if d.start_at else {}
+                explicit = bool(_EXPLICIT_DATE_RE.search(new.text))
+                if (d.start_at and item.start_at and not _YEAR_RE.search(new.text)
+                        and (d.start_at.month, d.start_at.day) == (item.start_at.month, item.start_at.day)
+                        and d.start_at.year != item.start_at.year):  # a reworded old line keeps its year
+                    shift = item.start_at.year - d.start_at.year
+                    dates = {"start_at": d.start_at.replace(year=d.start_at.year + shift),
+                             "end_at": d.end_at.replace(year=d.end_at.year + shift) if d.end_at else None,
+                             "all_day": d.all_day}
+                if old.day is not None and new.day is None and not d.start_at and not explicit:
+                    dates = {"start_at": None, "end_at": None, "all_day": False}  # moved out of a day header
+                stage_named = any(w in new.text.lower() and w not in old.text.lower() for w in _STAGE_WORDS)
                 updated = item.copy(
-                    type=d.type, title=d.title, subject=d.subject or item.subject, stage=item.stage or d.stage,
+                    type=d.type, title=d.title, subject=d.subject or item.subject,
+                    stage=d.stage if stage_named and d.stage else (item.stage or d.stage),
                     source_line_hash=new.hash, **dates,
                 )
                 updated.meta["confidence"] = d.meta.get("confidence")
@@ -293,7 +309,9 @@ class Intake:
                     updated.meta.pop("routine", None)
                 await g.save(item, updated, "edit")
             else:
-                created.append(await g.save(None, self._initial(draft.item, silent), "create"))
+                item, made = await self._create_or_adopt(g, draft.item, silent, "create")
+                if made:
+                    created.append(item)
         for item in existing[len(drafts):]:
             await self._close(g, item)
         return created

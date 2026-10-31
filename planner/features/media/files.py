@@ -22,6 +22,8 @@ XLSX_MIMES = {
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "application/vnd.ms-excel.sheet.macroenabled.12",
 }
+RECORDING_EXTENSIONS = (".mp3", ".m4a", ".ogg", ".oga", ".opus", ".wav", ".flac", ".aac", ".mp4", ".mov", ".mkv",
+                        ".webm", ".avi")
 VISION_IMAGE_TYPES = {"image/jpeg", "image/png"}  # every vision provider reads these; GIF and WebP are refused
 
 TOO_BIG = "Файл больше 20 МБ: Telegram не даёт боту его скачать. Сожми его или пришли текстом."
@@ -35,6 +37,7 @@ class FileRef:
     size: int | None = None
     mime: str | None = None
     name: str | None = None
+    duration: int | None = None
 
     @property
     def too_big(self) -> bool:
@@ -49,17 +52,34 @@ class FileRef:
         return self.kind == "photo" or (self.mime or "").startswith("image/")
 
     @property
+    def is_recording(self) -> bool:
+        """Audio or video to transcribe: a voice, a video note, an audio or video, or such a file as a document."""
+        if self.kind in ("voice", "video_note", "audio", "video"):
+            return True
+        if self.kind != "document":
+            return False  # a photo, or a GIF animation (an mp4 without sound)
+        mime = self.mime or ""
+        return mime.startswith(("audio/", "video/")) or (self.name or "").lower().endswith(RECORDING_EXTENSIONS)
+
+    @property
     def is_xlsx(self) -> bool:
         return self.mime in XLSX_MIMES or (self.name or "").lower().endswith((".xlsx", ".xlsm"))
 
 
 def file_of(message: Message) -> FileRef | None:
+    """Pick the file of a voice, video note, audio, video, photo or document message."""
     if message.voice is not None:
         v = message.voice
-        return FileRef(v.file_id, "voice", v.file_size, v.mime_type or "audio/ogg")
+        return FileRef(v.file_id, "voice", v.file_size, v.mime_type or "audio/ogg", duration=v.duration)
     if message.video_note is not None:
         vn = message.video_note
-        return FileRef(vn.file_id, "video_note", vn.file_size, "video/mp4")
+        return FileRef(vn.file_id, "video_note", vn.file_size, "video/mp4", duration=vn.duration)
+    if message.audio is not None:
+        a = message.audio
+        return FileRef(a.file_id, "audio", a.file_size, a.mime_type, a.file_name, duration=a.duration)
+    if message.video is not None:
+        vd = message.video
+        return FileRef(vd.file_id, "video", vd.file_size, vd.mime_type, vd.file_name, duration=vd.duration)
     if message.photo:
         # The largest size Claude accepts; Telegram photos are JPEG.
         sizes = sorted(message.photo, key=lambda p: p.width * p.height)
@@ -68,7 +88,8 @@ def file_of(message: Message) -> FileRef | None:
         return FileRef(best.file_id, "photo", best.file_size, "image/jpeg")
     if message.document is not None:
         d = message.document
-        return FileRef(d.file_id, "document", d.file_size, d.mime_type, d.file_name)
+        kind = "animation" if message.animation is not None else "document"  # a GIF comes as an mp4 document
+        return FileRef(d.file_id, kind, d.file_size, d.mime_type, d.file_name)
     return None
 
 

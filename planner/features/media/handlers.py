@@ -19,8 +19,10 @@ from planner.topics import IGNORED_ROLES, NO_LLM_ROLES
 if TYPE_CHECKING:
     from planner.features.media import MediaFeature
 
-MESSAGE_KINDS = {"voice": "voice", "video_note": "video_note", "photo": "photo", "document": "doc"}
-MEDIA = F.voice | F.video_note | F.photo | F.document
+# messages.kind has no audio/video: a record is stored as a doc (only its caption is ever plan text)
+MESSAGE_KINDS = {"voice": "voice", "video_note": "video_note", "photo": "photo", "document": "doc", "audio": "doc",
+                 "video": "doc", "animation": "doc"}
+MEDIA = F.voice | F.video_note | F.audio | F.video | F.photo | F.document
 
 
 def build_router(feature: MediaFeature) -> Router:

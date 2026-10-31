@@ -170,7 +170,7 @@ async def build_context(
 
     await ctx.glossary.seed(SEED)
     failed: list[str] = []
-    for feature in features:
+    for feature in sorted(features, key=lambda f: f.priority):  # routers and pre_intake run in this order
         register(*feature.settings())
         await migrate(db, feature.name, feature.migrations())  # a broken migration stops the start: data first
         try:

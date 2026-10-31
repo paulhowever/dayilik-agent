@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from dataclasses import replace
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
@@ -19,6 +20,7 @@ from planner.topics import IGNORED_ROLES, NO_LLM_ROLES, NOTE_ROLES
 
 if TYPE_CHECKING:
     from planner.context import AppContext
+    from planner.features.base import Feature
     from planner.services.actions import Group
 
 log = logging.getLogger(__name__)
@@ -61,43 +63,28 @@ class Intake:
             else:
                 await self._edit(msg)
 
+    # --- one pipeline for a new message and an edit ----------------------------------------------
 
     async def _new(self, msg: IncomingMessage) -> list[Item]:
-        if msg.topic in IGNORED_ROLES:
-            return []
-        if await self._store_and_consume(msg):
-            return []
-        segments = self._segment(msg)
-        result = await self.ctx.parser.parse(msg, segments, list(segments))
-        await self._notice_fallback(result.fallback)
-        silent = await self._silent()
-        # Items and the segment snapshot are saved together: a crash never leaves lines without cards.
-        created: list[Item] = []
-        tracked: list[Item] = []
-        async with self.ctx.actions.group("create", actor="bot") as g:
-            for d in result.drafts:
-                item, new = await self._create_or_adopt(g, d.item, silent)
-                tracked.append(item)
-                if new:
-                    created.append(item)
-            await self.ctx.messages.replace_segments(msg.chat_id, msg.msg_id, segments)
-        await self.show_cards(msg, created, fallback=result.fallback, tracked=tracked)
-        return created
-
+        return await self._sync(msg, new_message=True)
 
     async def _edit(self, msg: IncomingMessage) -> None:
+        await self._sync(msg, new_message=False)
+
+    async def _sync(self, msg: IncomingMessage, *, new_message: bool) -> list[Item]:
         if msg.topic in IGNORED_ROLES:
-            return
-        if await self._store_and_consume(msg):
-            return
-        old = await self.ctx.messages.segments(msg.chat_id, msg.msg_id)
+            return []
+        msg, consumed = await self._store_and_consume(msg)
+        if consumed:
+            return []
+        old = [] if new_message else await self.ctx.messages.segments(msg.chat_id, msg.msg_id)
         new = self._segment(msg)
         diff = diff_segments(old, new)
         today = self.ctx.clock.today().isoformat()
         retry = [(o, n) for o, n in diff.unchanged if await self._kept_as_is(msg, o, today)]
         if diff.is_empty and not retry:
             await self.ctx.messages.replace_segments(msg.chat_id, msg.msg_id, new)
-            return
+            return []
 
         # LLM call happens before the DB transaction: parse changed and added lines in one request.
         # Lines saved as is without the LLM (meta.fallback) are parsed again, at most once a day.
@@ -118,7 +105,8 @@ class Intake:
         struck = {o.hash for o, _ in diff.closed}
         rewrite = len(diff.removed) > REWRITE  # a new week's plan, not a burst of done work
         occurrences: list[Item] = []
-        async with self.ctx.actions.group("edit", actor="bot") as g:
+        # Items and the segment snapshot are saved together: a crash never leaves lines without cards.
+        async with self.ctx.actions.group("create" if new_message else "edit", actor="bot") as g:
             for seg in diff.removed + [o for o, _ in diff.closed]:
                 for item in await self.ctx.items.by_line(msg.chat_id, msg.msg_id, seg.hash):
                     outcome = await self._close(g, item, struck=seg.hash in struck, was_struck=seg.struck,
@@ -150,19 +138,35 @@ class Intake:
             await self.ctx.bus.publish(ItemEvent("occurrence_done", item))
         if closed:  # the praise feature listens; the bus never lets a handler break the edit
             await self.ctx.bus.publish(LinesClosed(msg.topic, closed))
+        return new_items
 
     # --- helpers --------------------------------------------------------------
 
     async def _store(self, msg: IncomingMessage) -> None:
         await self.ctx.messages.upsert(msg, store_text=msg.topic not in NO_LLM_ROLES)
 
-    async def _store_and_consume(self, msg: IncomingMessage) -> bool:
-        topic = msg.topic
-        await self._store(msg)
-        consumed = await self._consumed(msg)
-        if msg.topic != topic:
+    async def route(self, msg: IncomingMessage, *, skip: Feature | None = None) -> tuple[IncomingMessage, bool]:
+        """The features' routes in priority order: (the message with its real topic, consumed). A later feature
+        sees the topic an earlier one found (rhythm reads an answer routed from General)."""
+        for feature in self.ctx.features:
+            if feature is skip:
+                continue
+            route = await feature.pre_intake(self.ctx, msg)
+            if route is None:
+                continue
+            if route.topic is not None and route.topic != msg.topic:
+                msg = replace(msg, topic=route.topic)
+            if route.consumed:
+                return msg, True
+        return msg, False
+
+    async def _store_and_consume(self, msg: IncomingMessage) -> tuple[IncomingMessage, bool]:
+        if msg.topic in IGNORED_ROLES:
             await self._store(msg)
-        return consumed
+            return msg, True
+        msg, consumed = await self.route(msg)
+        await self._store(msg)
+        return msg, consumed or await self._core_consumed(msg)
 
     async def _kept_as_is(self, msg: IncomingMessage, seg: Segment, today: str) -> bool:
         """The line's items were saved without the LLM (limit or error) and not retried today."""
@@ -172,12 +176,7 @@ class Intake:
     def _segment(self, msg: IncomingMessage) -> list[Segment]:
         return segment_message(msg.text, msg.struck, whole=msg.topic in NOTE_ROLES)
 
-    async def _consumed(self, msg: IncomingMessage) -> bool:
-        if msg.topic in IGNORED_ROLES:
-            return True
-        for feature in self.ctx.features:
-            if await feature.pre_intake(self.ctx, msg):
-                return True
+    async def _core_consumed(self, msg: IncomingMessage) -> bool:
         if await self._maybe_glossary(msg):
             return True
         return msg.topic in NO_LLM_ROLES

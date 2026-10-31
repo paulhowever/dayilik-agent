@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from aiogram import Router
 
-from planner.features.base import Feature, JobFunc, JobSpec
+from planner.features.base import TAKEN, Feature, JobFunc, JobSpec, Route
 from planner.features.proactive import routines, store
 from planner.features.proactive.deadlines import run_deadlines
 from planner.features.proactive.draft_reply import handle_draft_reply
@@ -82,6 +82,7 @@ def catch_up(kind: str, setting: str, job: JobFunc, *, first_of_month: bool = Fa
 
 class ProactiveFeature(Feature):
     name = "proactive"
+    priority = 30
 
     def router(self) -> Router:
         return build_router()
@@ -110,14 +111,14 @@ class ProactiveFeature(Feature):
     async def on_startup(self, ctx: AppContext) -> None:
         await ctx.db.apply_schema(store.SCHEMA + routines.SCHEMA)
 
-    async def pre_intake(self, ctx: AppContext, msg: IncomingMessage) -> bool:
+    async def pre_intake(self, ctx: AppContext, msg: IncomingMessage) -> Route | None:
         if msg.reply_to_msg_id is None or msg.edited_date is not None:
-            return False
+            return None
         draft = await store.load_draft(ctx.db, msg.chat_id, msg.reply_to_msg_id)
         if draft is None:
-            return False
+            return None
         await handle_draft_reply(ctx, msg, draft)
-        return True
+        return TAKEN
 
     async def on_item_event(self, ctx: AppContext, event: ItemEvent) -> None:
         """Any change to an item restarts its "moved once without an answer" streak."""

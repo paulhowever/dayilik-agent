@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from planner.features.base import Feature
+from planner.features.base import Feature, Route
 from planner.features.media import docs, sheets, vision
 from planner.features.media.files import TOO_BIG, FileRef, caption_fallback, reply
 from planner.features.media.transcribe import Transcriber
@@ -23,6 +23,7 @@ CHAT_HINT = ("…"
 
 class MediaFeature(Feature):
     name = "media"
+    priority = 20
 
     def __init__(self, transcriber: Transcriber | None = None) -> None:
         self.transcriber = transcriber
@@ -41,10 +42,10 @@ class MediaFeature(Feature):
     async def on_startup(self, ctx: AppContext) -> None:
         await ctx.db.apply_schema(docs.SCHEMA + sheets.SCHEMA)
 
-    async def pre_intake(self, ctx: AppContext, msg: IncomingMessage) -> bool:
+    async def pre_intake(self, ctx: AppContext, msg: IncomingMessage) -> Route | None:
         if msg.topic in NO_LLM_ROLES:
             await docs.index_text(ctx, msg)
-        return False
+        return None
 
     async def handle(self, ctx: AppContext, msg: IncomingMessage, file: FileRef) -> None:
         """One media message. msg.text is the caption; msg.kind is voice, video_note, photo or doc."""
@@ -66,18 +67,13 @@ class MediaFeature(Feature):
         if file.is_xlsx:
             await sheets.handle_xlsx(ctx, msg, file)
         elif file.is_pdf or file.is_image:
-            if not await self._taken_by_other_feature(ctx, msg):
+            msg, taken = await ctx.intake.route(msg, skip=self)
+            if not taken:
                 await vision.handle_file(ctx, msg, file)
             elif msg.topic in NO_LLM_ROLES:
                 await docs.index_file(ctx, msg, file)
         else:
             await caption_fallback(ctx, msg)  # a file type we do not read: its caption is still a normal message
-
-    async def _taken_by_other_feature(self, ctx: AppContext, msg: IncomingMessage) -> bool:
-        for feature in ctx.features:
-            if feature is not self and await feature.pre_intake(ctx, msg):
-                return True
-        return False
 
     async def button(self, ctx: AppContext, action: str, target: int, *, chat_id: int, msg_id: int,
                      arg: str | None = None) -> str:

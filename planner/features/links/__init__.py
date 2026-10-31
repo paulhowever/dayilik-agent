@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import httpx
 from aiogram import Router
 
-from planner.features.base import Feature, JobSpec
+from planner.features.base import TAKEN, Feature, JobSpec, Route
 from planner.features.links import fam, gym, inbox, itmo, me, week, work
 from planner.features.links.schema import SCHEMA
 from planner.services.bus import ItemEvent
@@ -22,6 +22,7 @@ log = logging.getLogger(__name__)
 
 class LinksFeature(Feature):
     name = "links"
+    priority = 40
 
     def __init__(self, *, http: httpx.AsyncClient | None = None, week_delay: float | None = 3.0) -> None:
         self.http = http
@@ -51,14 +52,15 @@ class LinksFeature(Feature):
         ctx.morning_sections.append(gym.morning_section)
         ctx.reminder_rules.append(itmo.reminder_rule)
 
-    async def pre_intake(self, ctx: AppContext, msg: IncomingMessage) -> bool:
-        if await inbox.route(ctx, msg):
-            return True
+    async def pre_intake(self, ctx: AppContext, msg: IncomingMessage) -> Route | None:
+        routed = await inbox.route(ctx, msg)
+        if routed is not None:
+            return routed
         if msg.topic in work.WORK_ROLES:
-            return await work.handle_links(ctx, msg, self.http)
+            return TAKEN if await work.handle_links(ctx, msg, self.http) else None
         if msg.topic == fam.ROLE:
-            return await fam.handle_market(ctx, msg)
-        return False
+            return TAKEN if await fam.handle_market(ctx, msg) else None
+        return None
 
     async def on_item_event(self, ctx: AppContext, event: ItemEvent) -> None:
         if week.affects_week(event):

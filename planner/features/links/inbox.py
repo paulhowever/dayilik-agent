@@ -5,6 +5,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from planner.llm.base import LLMError
+from planner.features.base import Route
 from planner.models import IncomingMessage
 from planner.topics import IGNORED_ROLES, NO_LLM_ROLES
 
@@ -64,14 +65,13 @@ async def is_inbox(ctx: AppContext, msg: IncomingMessage) -> bool:
     return msg.thread_id == inbox
 
 
-async def _replay(ctx: AppContext, msg: IncomingMessage) -> bool:
+async def _replay(ctx: AppContext, msg: IncomingMessage) -> Route | None:
     row = await ctx.db.fetchone(
         "SELECT role FROM inbox_routes WHERE chat_id = ? AND msg_id = ?", (msg.chat_id, msg.msg_id)
     )
     if row is None:
-        return False
-    msg.topic = row["role"]
-    return row["role"] in NO_LLM_ROLES
+        return None
+    return Route(consumed=row["role"] in NO_LLM_ROLES, topic=row["role"])
 
 
 async def classify(ctx: AppContext, msg: IncomingMessage, text: str, topics: dict[str, str]) -> str | None:
@@ -86,23 +86,23 @@ async def classify(ctx: AppContext, msg: IncomingMessage, text: str, topics: dic
     return role if isinstance(role, str) and role in topics else None
 
 
-async def route(ctx: AppContext, msg: IncomingMessage) -> bool:
+async def route(ctx: AppContext, msg: IncomingMessage) -> Route | None:
     if not await is_inbox(ctx, msg) or not await ctx.kv.get("inbox"):
-        return False
+        return None
     if msg.edited_date is not None:
         return await _replay(ctx, msg)
     text = (msg.text or msg.transcript or "").strip()
     if not text:
-        return False
+        return None
     known = {t.role: t for t in await ctx.topics.all()
              if t.thread_id is not None and t.role not in (GENERAL, "bot") and t.role not in IGNORED_ROLES}
     if msg.thread_id is not None:
         known.pop(msg.topic or "", None)
     if not known:
-        return False
+        return None
     role = await classify(ctx, msg, text, {r: t.name for r, t in sorted(known.items())})
     if role is None:
-        return False
+        return None
     target = known[role]
     await ctx.db.execute(
         "INSERT OR REPLACE INTO inbox_routes (chat_id, msg_id, role, thread_id, copy_msg_id, created_at)"
@@ -111,5 +111,4 @@ async def route(ctx: AppContext, msg: IncomingMessage) -> bool:
     )
     log.info("inbox message %s routed to %s", msg.msg_id, role)
     await ctx.tg.react(msg.msg_id, "👌", chat_id=msg.chat_id)
-    msg.topic = role
-    return role in NO_LLM_ROLES
+    return Route(consumed=role in NO_LLM_ROLES, topic=role)

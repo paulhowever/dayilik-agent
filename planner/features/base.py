@@ -29,8 +29,19 @@ class JobSpec:
     after_start: JobFunc | None = None
 
 
+@dataclass(frozen=True)
+class Route:
+
+    consumed: bool = False
+    topic: str | None = None
+
+
+TAKEN = Route(consumed=True)
+
+
 class Feature:
     name = "feature"
+    priority = 100
 
     def router(self) -> Router | None:
         return None
@@ -57,8 +68,8 @@ class Feature:
     async def on_shutdown(self, ctx: AppContext) -> None:
         """Close own clients and tasks; called after the scheduler and the handlers have stopped."""
 
-    async def pre_intake(self, ctx: AppContext, msg: IncomingMessage) -> bool:
-        return False
+    async def pre_intake(self, ctx: AppContext, msg: IncomingMessage) -> Route | None:
+        return None
 
     async def on_item_event(self, ctx: AppContext, event: ItemEvent) -> None:
         """Called after every item change (accept, edit, done, undo, ...)."""

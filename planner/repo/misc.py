@@ -55,6 +55,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "sport": False,
     "praise": True,
     "praise_sound": True,
+    "myitmo_hide": [],  # my.itmo lessons not to show, e.g. «чт python лаба» (all words in the title, weekday)
     "ping_stickers": "",
     "sport_ucl": False,
     "sport_teams": [],
@@ -196,6 +197,9 @@ def validate_setting(key: str, value: Any) -> Any:
         return role
     if key == "classes":
         return _classes_value(value)
+    if key == "myitmo_hide":
+        rules = value if isinstance(value, list) else [r for r in str(value or "").split(";") if r.strip()]
+        return [" ".join(str(r).lower().split()) for r in rules if str(r).strip()]
     if key == "ping_stickers":
         name = str(value or "").strip().removeprefix("https://t.me/addstickers/")
         if name.lower() in ("", "off", "no", "нет", "выкл"):

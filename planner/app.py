@@ -69,7 +69,8 @@ async def main() -> None:
     log.info("planner bot started: %d features, %d jobs, setup_mode=%s",
              len(ctx.features), len(jobs), settings.setup_mode)
     try:
-        await dp.start_polling(bot, allowed_updates=["message", "edited_message", "callback_query"])
+        await dp.start_polling(bot, polling_timeout=50,
+                               allowed_updates=["message", "edited_message", "callback_query"])
     finally:
         scheduler.shutdown()
         await ctx.db.close()

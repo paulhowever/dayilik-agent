@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS proactive_prompts (
     PRIMARY KEY (chat_id, msg_id)
 );
 
--- One row per item line in a prompt. kind: evening | stuck | deadline.
+-- One row per item line in a prompt. kind: evening | stuck | deadline | check | routine.
 CREATE TABLE IF NOT EXISTS proactive_offers (
     id INTEGER PRIMARY KEY,
     chat_id INTEGER NOT NULL,

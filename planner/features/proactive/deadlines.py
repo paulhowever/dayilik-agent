@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+DEADLINE_HORIZON = 3  # days ahead the morning plan lists deadlines, inclusive
 HORIZON_DAYS = 30  # reminder rules may pick any day before the deadline, so look this far ahead
 REPEAT_OFFSETS = (7, 3)  # «пора повторять» for tests (кр) a week and three days before
 _TEST_RE = re.compile(r"…", re.IGNORECASE)
@@ -86,8 +87,6 @@ async def due_deadlines(ctx: AppContext, today: date) -> list[tuple[Item, int]]:
 
 
 def beyond_morning(due: list[tuple[Item, int]]) -> list[tuple[Item, int]]:
-    from planner.features.proactive.morning import DEADLINE_HORIZON
-
     return [(item, left) for item, left in due if left > DEADLINE_HORIZON]
 
 

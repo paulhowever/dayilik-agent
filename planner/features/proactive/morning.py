@@ -16,7 +16,7 @@ from planner.features.proactive.common import (
     matches_word,
     one_line,
 )
-from planner.features.proactive.deadlines import REPEAT_OFFSETS, is_test
+from planner.features.proactive.deadlines import DEADLINE_HORIZON, REPEAT_OFFSETS, is_test
 from planner.features.proactive.evening import rollover_unanswered
 from planner.features.proactive.routines import status_on
 from planner.features.sport.service import is_own, own_team_ids
@@ -32,7 +32,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-DEADLINE_HORIZON = 3
 GYM = "gym"
 EMPTY = "На сегодня в плане пусто."
 

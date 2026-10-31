@@ -100,12 +100,29 @@ class Scheduler:
 
     def _runner(self, job: JobSpec):  # noqa: ANN202
         async def run() -> None:
+            key = f"job_fail:{job.id}"
             try:
                 await job.func(self.ctx)
-            except Exception:
+            except Exception as exc:
                 log.exception("job %s failed", job.id)
+                await self._report(key, f"…{job.id}…{type(exc).__name__}", once_a_day=True)
+                return
+            if await self.ctx.kv.get(key):
+                await self.ctx.kv.set(key, None)
+                await self._report(None, f"…{job.id}…")
 
         return run
+
+    async def _report(self, key: str | None, text: str, *, once_a_day: bool = False) -> None:
+        try:
+            if key is not None:
+                today = self.ctx.clock.today().isoformat()
+                if once_a_day and await self.ctx.kv.get(key) == today:
+                    return
+                await self.ctx.kv.set(key, today)
+            await self.ctx.tg.send(text, thread_id=await self.ctx.topics.thread_for("bot"))
+        except Exception:  # noqa: BLE001 - reporting must never break the scheduler
+            log.exception("job report failed")
 
     async def _trigger(self, job: JobSpec) -> CronTrigger | IntervalTrigger:
         if job.interval_seconds:

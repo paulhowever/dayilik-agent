@@ -74,9 +74,8 @@ async def handle_market(ctx: AppContext, msg: IncomingMessage) -> bool:
             (url, note or None, msg.chat_id, msg.msg_id, msg.thread_id, now),
         )
         added += 1
-    if added and msg.edited_date is None:
-        text = "…" + (f": {added}" if added > 1 else "")
-        await ctx.tg.send(text, thread_id=msg.thread_id, reply_to=msg.msg_id, chat_id=msg.chat_id)
+    if added and msg.edited_date is None:  # a reaction, not a reply: the bot writes only in «бот»
+        await ctx.tg.react(msg.msg_id, "🎉", chat_id=msg.chat_id)
     return is_only_noise(note)
 
 

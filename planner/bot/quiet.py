@@ -38,7 +38,7 @@ class QuietTopics(BaseRequestMiddleware):
 
     async def __call__(self, make_request: NextRequestMiddlewareType, bot: Bot, method: TelegramMethod[Any]) -> Any:
         name = type(method).__name__
-        if name.startswith("Send") and hasattr(method, "message_thread_id"):
+        if name.startswith(("Send", "Copy", "Forward")) and hasattr(method, "message_thread_id"):
             chat_id = getattr(method, "chat_id", None)
             if chat_id == self.ctx.chat_id:
                 redirect, thread = await self.target(method.message_thread_id)

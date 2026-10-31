@@ -4,10 +4,8 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from planner.features.links.common import linked
 from planner.llm.base import LLMError
 from planner.models import IncomingMessage
-from planner.text.links import message_link
 from planner.topics import IGNORED_ROLES, NO_LLM_ROLES
 
 if TYPE_CHECKING:
@@ -89,7 +87,7 @@ async def classify(ctx: AppContext, msg: IncomingMessage, text: str, topics: dic
 
 
 async def route(ctx: AppContext, msg: IncomingMessage) -> bool:
-    if not await is_inbox(ctx, msg):
+    if not await is_inbox(ctx, msg) or not await ctx.kv.get("inbox"):
         return False
     if msg.edited_date is not None:
         return await _replay(ctx, msg)
@@ -97,7 +95,7 @@ async def route(ctx: AppContext, msg: IncomingMessage) -> bool:
     if not text:
         return False
     known = {t.role: t for t in await ctx.topics.all()
-             if t.thread_id is not None and t.role != GENERAL and t.role not in IGNORED_ROLES}
+             if t.thread_id is not None and t.role not in (GENERAL, "bot") and t.role not in IGNORED_ROLES}
     if msg.thread_id is not None:
         known.pop(msg.topic or "", None)
     if not known:
@@ -106,18 +104,12 @@ async def route(ctx: AppContext, msg: IncomingMessage) -> bool:
     if role is None:
         return False
     target = known[role]
-    copy_id = await ctx.tg.copy(msg.chat_id, msg.msg_id, thread_id=target.thread_id, chat_id=msg.chat_id)
-    link = message_link(msg.chat_id, copy_id, target.thread_id)
-    await ctx.tg.send(f"→ {linked(target.name, link)}", thread_id=msg.thread_id, reply_to=msg.msg_id,
-                      chat_id=msg.chat_id)
     await ctx.db.execute(
         "INSERT OR REPLACE INTO inbox_routes (chat_id, msg_id, role, thread_id, copy_msg_id, created_at)"
         " VALUES (?, ?, ?, ?, ?, ?)",
-        (msg.chat_id, msg.msg_id, role, target.thread_id, copy_id, ctx.clock.now().isoformat()),
+        (msg.chat_id, msg.msg_id, role, target.thread_id, None, ctx.clock.now().isoformat()),
     )
     log.info("inbox message %s routed to %s", msg.msg_id, role)
-    if await ctx.kv.get("auto_delete_inbox"):
-        await ctx.tg.delete(msg.msg_id, chat_id=msg.chat_id)
-        msg.msg_id, msg.thread_id = copy_id, target.thread_id
+    await ctx.tg.react(msg.msg_id, "👌", chat_id=msg.chat_id)
     msg.topic = role
     return role in NO_LLM_ROLES

@@ -27,6 +27,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "itmo_day": None,
     "inbox_thread_id": 0,
     "auto_delete_inbox": False,
+    "inbox": True,
     "ask_mood": True,
     "evening_check": True,
     "glossary_msg_id": None,
@@ -69,7 +70,7 @@ _SCHEDULE_KEYS = {
     "weekly_rhythm_time", "me_review_time", "classes_question_time", "sport_time",
 }
 INTERNAL_SETTINGS = {"glossary_msg_id", "week_pin_msg_id", "auto_categories", "auto_offered"}
-_FLAGS = {"auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask", "week_board",
+_FLAGS = {"inbox", "auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask", "week_board",
           "evening_check", "sport", "sport_ucl", "praise", "praise_sound", "rhythm"}
 _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _RU_WEEKDAYS = {"пн": "mon", "вт": "tue", "ср": "wed", "чт": "thu", "пт": "fri", "сб": "sat", "вс": "sun"}

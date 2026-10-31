@@ -8,7 +8,7 @@ GENERAL_THREAD = 0  # topics table key for General (Telegram sends no thread id 
 
 KNOWN_ROLES = {
     "summary", "itmo", "gym", "work", "it", "docs", "fam", "me", "general", "rhythm",
-    "yt", "eng", "lve", "check_list", "bot",
+    "yt", "eng", "lve", "check_list", "bot", "reminds",
 }
 
 ALIASES = {
@@ -28,6 +28,8 @@ ALIASES = {
     "документы": "docs",
     "спорт": "gym",
     "checklist": "check_list",
+    "remind": "reminds",
+    "напоминалки": "reminds",
 }
 
 HARD_QUIET = frozenset({"summary", "itmo"})
@@ -40,7 +42,7 @@ CHAT_ROLES = frozenset({"bot", "private"})
 NOTE_ROLES = {"me", "it", "work"}
 # Topics whose content never reaches an LLM.
 NO_LLM_ROLES = {"docs"}
-IGNORED_ROLES = {"yt", "eng", "lve", "check_list", "docs"}
+IGNORED_ROLES = {"yt", "eng", "lve", "check_list", "docs", "reminds"}
 
 
 def topic_role(name: str) -> str:

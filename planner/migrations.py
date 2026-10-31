@@ -86,8 +86,18 @@ async def _state_prefix(db: Database) -> None:
     await db.execute("UPDATE OR REPLACE settings SET key = 'state:' || key WHERE substr(key, 1, 9) = 'job_fail:'")
 
 
+LLM_TOKENS = """CREATE TABLE IF NOT EXISTS llm_tokens (
+    day TEXT NOT NULL,
+    model TEXT NOT NULL,
+    prompt INTEGER NOT NULL DEFAULT 0,
+    completion INTEGER NOT NULL DEFAULT 0,
+    calls INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, model)
+);"""
+
 CORE_MIGRATIONS: list[Migration] = [
     ("0001_schema", Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")),
     ("0002_plan_events_group_id", _plan_events_group_id),
     ("0003_state_prefix", _state_prefix),
+    ("0004_llm_tokens", LLM_TOKENS),
 ]

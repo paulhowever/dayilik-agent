@@ -36,6 +36,10 @@ BUDGET_NOTICE = (
     "Дневной лимит вызовов LLM исчерпан, до завтра работаю в режиме «только календарь»: "
     "строки сохраняю как есть, без разбора дат. Разберу их заново, когда поправишь сообщение завтра."
 )
+POOLS_NOTICE = (
+    "⚠️ У GigaChat кончились токены во всех пулах (402 на каждой модели). Строки сохраняю как есть, без разбора "
+    "дат; разберу заново, когда поправишь сообщение после пополнения. Расход — /status."
+)
 _MAX_LOCKS = 500
 
 
@@ -202,13 +206,17 @@ class Intake:
         return True
 
     async def _notice_fallback(self, reason: str | None) -> None:
-        if reason != "budget":
+        if reason not in ("budget", "pools"):
             return
         day = self.ctx.clock.today().isoformat()
-        if await self.ctx.kv.get("state:budget_notice_day") == day:
+        key = f"state:{reason}_notice_day"
+        if await self.ctx.kv.get(key) == day:
             return
-        await self.ctx.kv.set("state:budget_notice_day", day)
-        await self.ctx.tg.send(BUDGET_NOTICE, thread_id=await self.ctx.topics.thread_for("summary"))
+        await self.ctx.kv.set(key, day)
+        if reason == "budget":
+            await self.ctx.tg.send(BUDGET_NOTICE, thread_id=await self.ctx.topics.thread_for("summary"))
+        else:
+            await self.ctx.tg.send(POOLS_NOTICE, thread_id=await self.ctx.topics.thread_for("bot"))
 
     async def _silent(self) -> bool:
         return not await self.ctx.kv.get("confirm_cards")

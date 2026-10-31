@@ -30,6 +30,7 @@ CORE_HELP = [
     "/glossary — ответом на сообщение: взять словарь сокращений из него; без ответа — показать",
     "/settings [ключ значение] — настройки (время рассылок, лимиты, тихие часы)",
     "/memory — что бот запомнил по твоим просьбам в «бот» («запомни: …»); /memory -2 — забыть пункт",
+    "…",
     "/mute <топик> [часы] и /unmute <топик> — тишина для проактивных сообщений",
 ]
 
@@ -164,6 +165,36 @@ async def settings_cmd(message: Message, command: CommandObject, ctx: AppContext
     await message.reply(await settings_answer(ctx, command.args or ""))
 
 
+def _tokens(n: int) -> str:
+    return f"{n:,}".replace(",", " ")
+
+
+async def status_answer(ctx: AppContext) -> str:
+    """Paid calls against the daily limit, tokens per model (today and 7 days) and empty GigaChat pools."""
+    today = ctx.clock.today()
+    calls = await ctx.usage.calls_on(today)
+    paid = await ctx.llm.paid_calls_today()
+    by = ", ".join(f"{escape(k)} {v}" for k, v in sorted(calls.items()))
+    lines = ["📊 <b>Статус</b>", f"Модель сегодня: {paid} из {ctx.settings.paid_daily_limit} вызовов"
+             + (f" ({by})" if by else "")]
+    for label, start in (("Токены сегодня", today), ("Токены за 7 дней", today - timedelta(days=6))):
+        tokens = await ctx.usage.tokens_between(start, today)
+        if not tokens:
+            lines.append(f"{label}: нет данных")
+            continue
+        lines.append(f"{label}:")
+        lines += [f"• {escape(model)}: {_tokens(p + c)} (вход {_tokens(p)}, выход {_tokens(c)})"
+                  for model, (p, c) in tokens.items()]
+    empty = sorted({m for p in getattr(ctx.llm, "providers", {}).values() for m in getattr(p, "exhausted", ())})
+    if empty:
+        lines.append("⚠️ Пусты пулы: " + ", ".join(escape(m) for m in empty))
+    return "\n".join(lines)
+
+
+async def status_cmd(message: Message, ctx: AppContext) -> None:
+    await message.reply(await status_answer(ctx))
+
+
 async def mute(message: Message, command: CommandObject, ctx: AppContext) -> None:
     parts = (command.args or "").split()
     if not parts:
@@ -201,6 +232,7 @@ def build_router() -> Router:
     router.message.register(what, Command("what"))
     router.message.register(glossary, Command("glossary"))
     router.message.register(settings_cmd, Command("settings"))
+    router.message.register(status_cmd, Command("status"))
     router.message.register(mute, Command("mute"))
     router.message.register(unmute, Command("unmute"))
     router.message.register(memory_cmd, Command("memory"))

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
-from planner.llm.base import BudgetExceeded, LLMError
+from planner.llm.base import BudgetExceeded, LLMError, PoolExhausted
 from planner.models import IncomingMessage, Item, ItemStatus, ItemType, Stage
 from planner.text.dates import (
     WEEKDAY_SHORT,
@@ -145,7 +145,7 @@ class Draft:
 @dataclass
 class ParseResult:
     drafts: list[Draft]
-    fallback: str | None = None
+    fallback: str | None = None  # "budget", "pools" or "error" when the LLM was not used
 
 
 def _parse_date(value: Any) -> date | None:
@@ -226,6 +226,8 @@ class Parser:
             )
         except BudgetExceeded:
             return ParseResult(self.fallback_drafts(msg, targets), fallback="budget")
+        except PoolExhausted:
+            return ParseResult(self.fallback_drafts(msg, targets), fallback="pools")
         except LLMError as exc:
             log.warning("parse failed: %s", type(exc).__name__)
             return ParseResult(self.fallback_drafts(msg, targets), fallback="error")

@@ -17,7 +17,7 @@ from typing import Any
 import certifi
 import httpx
 
-from planner.llm.base import LLMError, LLMRefused, LLMRequest, ProviderUnavailable
+from planner.llm.base import LLMError, LLMRefused, LLMRequest, PoolExhausted, ProviderUnavailable
 
 log = logging.getLogger(__name__)
 
@@ -292,14 +292,19 @@ class GigaChatProvider:
                     log.warning("gigachat: %s token pool is empty, trying the next model", model)
                     self.exhausted.add(model)
             else:
-                raise LLMError("gigachat status 402: every token pool is empty")
+                raise PoolExhausted("gigachat status 402: every token pool is empty")
         finally:
             for file_id in uploaded:
                 await self._delete_file(file_id)
         try:
-            choice = resp.json()["choices"][0]
+            payload = resp.json()
+            choice = payload["choices"][0]
         except (KeyError, IndexError, ValueError) as exc:
             raise LLMError(f"{req.task}: unexpected gigachat response") from exc
+        used = payload.get("usage") if isinstance(payload, dict) else None
+        if isinstance(used, dict):  # counted even when the answer below turns out unusable: the tokens are spent
+            req.usage = {"model": payload.get("model") or model, "prompt": used.get("prompt_tokens") or 0,
+                         "completion": used.get("completion_tokens") or 0}
         finish = choice.get("finish_reason")
         if finish == "blacklist":
             raise LLMRefused(req.task)

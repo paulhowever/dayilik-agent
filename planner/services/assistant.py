@@ -10,7 +10,7 @@ from html import escape
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from planner.llm.base import BudgetExceeded, LLMError, ProviderUnavailable
+from planner.llm.base import BudgetExceeded, LLMError, PoolExhausted, ProviderUnavailable
 from planner.services import chat_actions
 from planner.models import Item, ItemStatus, ItemType
 from planner.text.dates import WEEKDAY_UPPER, fmt_day
@@ -38,15 +38,18 @@ HISTORY_WINDOW = timedelta(hours=3)
 PLAN_DAYS = 14
 LIST_LIMIT = 40
 NOTE_ROLES_SHOWN = ("it", "work", "me")
-NOTES_LIMIT = 20
+NOTES_LIMIT = 5  # every turn pays for them: a short tail unless the talk is about his ideas
+NOTE_CHARS = 200
+NOTES_LIMIT_FULL = 20
+NOTE_CHARS_FULL = 500
 NOTES_DAYS = 90
-NOTE_CHARS = 500
 MAX_ANSWER = 3800  # Telegram allows 4096
 MAX_TOKENS = 2000  # room for a MAX_ANSWER reply in Russian
 RETRY_PAUSE = 3.0  # seconds before the second try when the provider is down
 # Only these are worth a second paid call; a refusal or a cut-off answer would come back the same.
 _BROKEN_OUTPUT_RE = re.compile(r"invalid JSON|not an object|output misses|unexpected .* response", re.I)
 # matches reach the model only when the talk is about them: otherwise it retells them unasked (quotes: markets)
+NOTES_RE = re.compile(r"иде[яюией]|замет|ваканс|хоч[уе]|мысл|развей|развить|придума", re.I)
 SPORT_RE = re.compile(r"футбол|матч|лч|лиг|игра[еюё]т|сыгра", re.I)
 
 ROLE = """Ты — ассистент внутри личного Telegram-бота-планера владельца. Бот сам ведёт его план: читает \
@@ -181,20 +184,21 @@ async def plan_text(ctx: AppContext, *, sport: bool = True) -> str:
     return "\n".join(lines)
 
 
-async def notes_text(ctx: AppContext) -> str | None:
+async def notes_text(ctx: AppContext, *, full: bool = False) -> str | None:
+    limit, chars = (NOTES_LIMIT_FULL, NOTE_CHARS_FULL) if full else (NOTES_LIMIT, NOTE_CHARS)
     since = (ctx.clock.now() - timedelta(days=NOTES_DAYS)).isoformat()
     marks = ", ".join("?" for _ in NOTE_ROLES_SHOWN)
     rows = await ctx.db.fetchall(
         f"SELECT topic, date, text FROM messages WHERE topic IN ({marks}) AND text IS NOT NULL AND text != ''"
-        " AND date >= ? ORDER BY date DESC LIMIT ?", (*NOTE_ROLES_SHOWN, since, NOTES_LIMIT),
+        " AND date >= ? ORDER BY date DESC LIMIT ?", (*NOTE_ROLES_SHOWN, since, limit),
     )
     if not rows:
         return None
     lines = []
     for topic, when, text in rows:
         body = " ".join(str(text).split())
-        if len(body) > NOTE_CHARS:
-            body = body[:NOTE_CHARS].rsplit(" ", 1)[0] + "…"
+        if len(body) > chars:
+            body = body[:chars].rsplit(" ", 1)[0] + "…"
         lines.append(f"- [{topic}, {ctx.clock.local(datetime.fromisoformat(when)):%d.%m}] {body}")
     return "Его последние заметки:\n" + "\n".join(lines)
 
@@ -242,7 +246,7 @@ async def build_content(ctx: AppContext, question: str, history: list[tuple[str,
     if not guest:
         talk = " ".join([question, quoted or "", *(text for role, text in history if role == "user")])
         lines += ["", await plan_text(ctx, sport=bool(SPORT_RE.search(talk)))]
-        extras = [await notes_text(ctx)]
+        extras = [await notes_text(ctx, full=bool(NOTES_RE.search(talk)))]
         for section in ctx.assistant_sections:  # features add what they know (markets: quotes and headlines)
             try:
                 extras.append(await section(ctx, talk))
@@ -272,6 +276,8 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
             break
         except BudgetExceeded:
             return "на сегодня лимит запросов к модели всё, завтра продолжим", None
+        except PoolExhausted:
+            return "у GigaChat кончились токены во всех пулах, отвечу после пополнения (расход — /status)", None
         except LLMError as exc:
             log.warning("assistant failed (attempt %d): %s: %s", attempt, type(exc).__name__, exc)
             down = isinstance(exc, ProviderUnavailable)

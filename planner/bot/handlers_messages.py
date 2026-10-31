@@ -9,8 +9,9 @@ from aiogram.types import CallbackQuery, Message
 
 from planner.bot.convert import resolve_topic, to_incoming
 from planner.context import AppContext
-from planner.services import assistant, chat_actions, reminders
-from planner.services.dispatch import dispatch_edit, dispatch_reply, dispatch_text
+from planner.services import chat_actions, reminders
+from planner.services.chat import chat_text
+from planner.services.dispatch import dispatch_edit, dispatch_text
 from planner.topics import CHAT_ROLES
 
 
@@ -22,24 +23,9 @@ async def topic_service(message: Message, ctx: AppContext) -> None:
 async def on_text(message: Message, ctx: AppContext) -> None:
     topic = await resolve_topic(ctx, message)
     if topic in CHAT_ROLES:  # the «бот» topic and his private chat: a chat with the model, never plan lines
-        text = message.text or ""
-        where = {"chat_id": message.chat.id, "thread_id": message.message_thread_id}
-        if message.reply_to_message is not None and await dispatch_reply(
-                ctx, to_incoming(message, topic=topic, tz=ctx.clock.tz), chat=True):
-            return
-        if text.strip().lower() in ("напоминания", "мои напоминания"):
-            items = await reminders.upcoming(ctx)
-            lines = [f"• {reminders.when_text(ctx, due)} — {escape(what)}" for _, due, what in items]
-            await ctx.tg.send("\n".join(["⏰ <b>Напоминания</b>", *lines]) if lines else "напоминаний нет",
-                              reply_to=message.message_id, **where)
-            return
-        if reminders.wants_reminder(text) and await reminders.handle(ctx, text, reply_to=message.message_id,
-                                                                      **where):
-            return
         quoted = message.reply_to_message.text if message.reply_to_message and message.reply_to_message.text \
             and message.reply_to_message.message_id != message.message_thread_id else None
-        await assistant.reply(ctx, message.text or "", chat_id=message.chat.id, thread_id=message.message_thread_id,
-                              reply_to=message.message_id, quoted=quoted)
+        await chat_text(ctx, to_incoming(message, topic=topic, tz=ctx.clock.tz), quoted=quoted)
         return
     await dispatch_text(ctx, to_incoming(message, topic=topic, tz=ctx.clock.tz))
 

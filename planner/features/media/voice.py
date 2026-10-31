@@ -7,8 +7,10 @@ from html import escape
 from typing import TYPE_CHECKING
 
 from planner.features.media.files import TOO_BIG, FileRef, reply
-from planner.features.media.transcribe import Transcriber, TranscriberUnavailable, get_transcriber, media_state
+from planner.features.media.transcribe import Transcriber, TranscriberUnavailable, get_transcriber, media_state, queue
+from planner.services.chat import chat_text
 from planner.services.dispatch import dispatch_text
+from planner.topics import CHAT_ROLES
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -25,6 +27,8 @@ NOT_HEARD = "🙈"  # every voice message without whisper gets it, the notice ab
 DOWNLOAD_FAILED = "Не смог скачать файл из Telegram, попробуй ещё раз."
 TRANSCRIBE_FAILED = "Не смог расшифровать сообщение."
 NO_SPEECH = "Не разобрал речь в сообщении."
+VOICE_LIMIT = 10 * 60  # seconds
+TOO_LONG = "…"
 
 
 def _short(text: str, limit: int = 300) -> str:
@@ -36,6 +40,9 @@ async def handle_voice(ctx: AppContext, msg: IncomingMessage, file: FileRef,
     """Download, transcribe locally and dispatch the transcript (so replies to prompts work by voice too)."""
     if file.too_big:
         await reply(ctx, msg, TOO_BIG)
+        return
+    if (file.duration or 0) > VOICE_LIMIT:
+        await reply(ctx, msg, TOO_LONG)
         return
     try:
         engine = await get_transcriber(ctx, transcriber)
@@ -58,7 +65,8 @@ async def handle_voice(ctx: AppContext, msg: IncomingMessage, file: FileRef,
         await reply(ctx, msg, DOWNLOAD_FAILED)
         return
     try:
-        transcript = (await engine.transcribe(data, kind=file.kind)).strip()
+        async with queue(ctx):
+            transcript = (await engine.transcribe(data, kind=file.kind)).strip()
     except Exception as exc:  # noqa: BLE001 - decoder errors must not kill the handler
         log.warning("transcription failed: %s", type(exc).__name__)
         await reply(ctx, msg, TRANSCRIBE_FAILED)
@@ -70,6 +78,9 @@ async def handle_voice(ctx: AppContext, msg: IncomingMessage, file: FileRef,
     caption = msg.text.strip()
     text = f"{caption}\n{transcript}" if caption else transcript
     incoming = replace(msg, text=text, transcript=transcript, struck=[])
+    if msg.topic in CHAT_ROLES:  # the chat with the bot: answered like a typed question
+        await chat_text(ctx, incoming)
+        return
     await dispatch_text(ctx, incoming)
     await _report_if_empty(ctx, incoming, transcript)
 

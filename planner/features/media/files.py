@@ -35,6 +35,7 @@ class FileRef:
     size: int | None = None
     mime: str | None = None
     name: str | None = None
+    duration: int | None = None
 
     @property
     def too_big(self) -> bool:
@@ -56,10 +57,10 @@ class FileRef:
 def file_of(message: Message) -> FileRef | None:
     if message.voice is not None:
         v = message.voice
-        return FileRef(v.file_id, "voice", v.file_size, v.mime_type or "audio/ogg")
+        return FileRef(v.file_id, "voice", v.file_size, v.mime_type or "audio/ogg", duration=v.duration)
     if message.video_note is not None:
         vn = message.video_note
-        return FileRef(vn.file_id, "video_note", vn.file_size, "video/mp4")
+        return FileRef(vn.file_id, "video_note", vn.file_size, "video/mp4", duration=vn.duration)
     if message.photo:
         # The largest size Claude accepts; Telegram photos are JPEG.
         sizes = sorted(message.photo, key=lambda p: p.width * p.height)

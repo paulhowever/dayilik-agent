@@ -103,7 +103,7 @@ async def overview(ctx: AppContext) -> tuple[str, InlineKeyboardMarkup]:
     return "\n".join(lines), kb
 
 
-async def morning_section(ctx: AppContext, day: date) -> str | None:
+async def morning_section(ctx: AppContext, day: date, shown: frozenset[int] = frozenset()) -> str | None:
     """On gym days (or days with a planned training): the countdown to the goal date (the week's count is in /gym).
 
     The proactive morning plan already lists today's training items, so they are not repeated here.

@@ -75,7 +75,10 @@ class AppContext:
     pending_handlers: dict[str, PendingHandler]
     scheduler: Scheduler | None
     extras: dict[str, Any]  # per-feature shared objects (e.g. a whisper model), keyed by feature name
-    morning_sections: list[Callable[[AppContext, date], Awaitable[str | None]]]
+    # Extension points between features (registered in Feature.on_startup):
+    # morning_sections: async (ctx, day, shown) -> str | None, appended to the morning plan (e.g. ITMO-day list);
+    # shown = ids of the items the plan's «Сегодня», «Дедлайны» and «Тренировка» already list
+    morning_sections: list[Callable[[AppContext, date, frozenset[int]], Awaitable[str | None]]]
     # reminder_rules: async (ctx, item, due, today) -> True (remind today) | False (suppress) | None (default
     # rule); due is the occurrence being reminded about (the next one of a recurring deadline)
     reminder_rules: list[Callable[[AppContext, Item, date, date], Awaitable[bool | None]]]

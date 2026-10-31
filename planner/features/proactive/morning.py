@@ -102,15 +102,17 @@ async def build_morning(ctx: AppContext, day: date) -> str | None:
     shown_ids = {i.id for i in shown}
 
     sections: list[str] = []
+    # Deadlines and trainings have their own sections (their twins too, hence by kind, not by id).
+    today_items = [i for _, i in await active_between(ctx, day, day + timedelta(days=1))
+                   if i.id not in shown_ids and i.type != ItemType.DEADLINE and i.topic not in (GYM, "sport")]
     today_lines = await _calendar_lines(ctx, day, {i.calendar_uid for i in shown if i.calendar_uid})
     if today_lines is None:
-        # Deadlines and trainings have their own sections (their twins too, hence by kind, not by id).
-        items = unique(ctx, [i for _, i in await active_between(ctx, day, day + timedelta(days=1))
-                             if i.id not in shown_ids and i.type != ItemType.DEADLINE
-                             and i.topic not in (GYM, "sport")],
-                       one_day=True)
+        items = unique(ctx, today_items, one_day=True)
         items.sort(key=lambda i: (not i.all_day, hhmm(ctx, i) or ""))
         today_lines = [_item_line(ctx, i) for i in items]
+    # The calendar mirrors today's items, so they count as shown either way; sections skip all of these.
+    shown_ids |= {i.id for i in today_items}
+    shown_ids.discard(None)
     try:
         today_lines += await sport_lines(ctx, day)
     except Exception:  # noqa: BLE001 - a broken sport setting never takes the morning plan down
@@ -130,7 +132,7 @@ async def build_morning(ctx: AppContext, day: date) -> str | None:
         sections.append("<b>Тренировка</b>\n" + "\n".join(_item_line(ctx, i) for i in trainings))
     for provider in ctx.morning_sections:
         try:
-            extra = await provider(ctx, day)
+            extra = await provider(ctx, day, frozenset(shown_ids))
         except Exception:
             log.exception("morning section %s failed", getattr(provider, "__name__", provider))
             continue

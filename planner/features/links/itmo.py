@@ -16,7 +16,6 @@ if TYPE_CHECKING:
 ROLE = "itmo"
 NO_SUBJECT = "без предмета"
 EMPTY_SUBJECTS = ("", "null", "none")  # the model now and then returns null as a string
-SHOWN_AHEAD = 3
 DEFAULT_ITMO_DAY = 0  # Monday
 TEXT_LIMIT = 3800  # Telegram allows 4096; a longer /itmo is not sent at all
 LAB_LINE_MAX = 12  # titles in the morning «Лабы:» line, the rest is counted
@@ -85,19 +84,13 @@ async def overview(ctx: AppContext) -> str:
     return "\n".join(kept + [f"…и ещё {rest}"])
 
 
-def _shown_above(item: Item, day: date, tz) -> bool:  # noqa: ANN001 - ZoneInfo
-    if item.start_at is None:
-        return False
-    left = (item.start_at.astimezone(tz).date() - day).days
-    return left == 0 or (item.type == ItemType.DEADLINE and 0 <= left <= SHOWN_AHEAD)
-
-
-async def morning_section(ctx: AppContext, day: date) -> str | None:
+async def morning_section(ctx: AppContext, day: date, shown: frozenset[int] = frozenset()) -> str | None:
+    """On the ITMO day: one line of the open study tasks the plan above does not show yet (`shown`, no
+    classes, no stages, no subjects — the full list is /itmo)."""
     if day.weekday() != await lab_weekday(ctx):
         return None
-    tz = ctx.clock.tz
     items = [i for i in await open_study_items(ctx)
-             if i.type in (ItemType.TASK, ItemType.DEADLINE) and not _shown_above(i, day, tz)]
+             if i.type in (ItemType.TASK, ItemType.DEADLINE) and i.id not in shown]
     if not items:
         return None
     items.sort(key=lambda i: (i.start_at is None, i.start_at or 0, i.id or 0))

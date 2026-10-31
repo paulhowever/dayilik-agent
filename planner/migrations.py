@@ -124,10 +124,15 @@ SELECT id, COALESCE(text, ''), COALESCE(transcript, ''), topic, date, chat_id, m
 WHERE topic IS NOT 'docs' AND (text IS NOT NULL OR transcript IS NOT NULL)
 AND id NOT IN (SELECT rowid FROM messages_fts);"""
 
+DROP_REMOVED = """DROP TABLE IF EXISTS docs_index;
+DROP TABLE IF EXISTS proactive_drafts;
+DELETE FROM settings WHERE key IN ('auto_categories', 'auto_offered', 'week_board', 'week_pin_msg_id');"""
+
 CORE_MIGRATIONS: list[Migration] = [
     ("0001_schema", Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")),
     ("0002_plan_events_group_id", _plan_events_group_id),
     ("0003_state_prefix", _state_prefix),
     ("0004_llm_tokens", LLM_TOKENS),  # tokens per day, model and task, as the provider reports them
     ("0005_messages_fts", MESSAGES_FTS),
+    ("0006_drop_removed", DROP_REMOVED),
 ]

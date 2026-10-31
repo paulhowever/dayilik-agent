@@ -231,6 +231,7 @@ CREATE TABLE IF NOT EXISTS captures (
     state TEXT NOT NULL CHECK (state IN ('offered', 'recorded', 'undone')),
     group_id TEXT,
     item_ids TEXT NOT NULL DEFAULT '[]',
+    kept_ids TEXT NOT NULL DEFAULT '[]',  -- lines that matched an open item: shown as «уже в плане», never undone
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS captures_bot_msg ON captures (chat_id, bot_msg_id);

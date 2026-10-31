@@ -10,7 +10,8 @@ from aiogram import Router
 
 from planner.features.base import TAKEN, Feature, JobSpec, Route
 from planner.settings import SettingSpec, documented
-from planner.features.links import fam, gym, inbox, itmo, me, work
+from planner.features.links import fam, gym, inbox, me, work
+from planner.features.schedule import itmo
 from planner.features.links.schema import SCHEMA
 from planner.services.bus import ItemEvent
 

@@ -7,7 +7,8 @@ from aiogram.types import CallbackQuery, Message
 
 from planner.bot.convert import thread_of
 from planner.context import AppContext
-from planner.features.links import fam, gym, itmo, me, work
+from planner.features.links import fam, gym, me, work
+from planner.features.schedule import itmo
 from planner.services.actions import ItemNotFound
 
 HELP = [

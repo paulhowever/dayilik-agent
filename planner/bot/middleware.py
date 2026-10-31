@@ -4,6 +4,8 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Awaitable, Callable
+from datetime import datetime
+from datetime import time as dtime
 from typing import Any
 
 from aiogram import BaseMiddleware
@@ -14,6 +16,9 @@ from planner.config import Settings
 log = logging.getLogger(__name__)
 
 THROTTLE = 600.0
+GUEST_DAILY = 20
+GUEST_SHARE = 0.7
+GUEST_LIMIT_TEXT = "…"
 
 
 def is_allowed(
@@ -69,6 +74,9 @@ class AccessMiddleware(BaseMiddleware):
         text = (message.text or "").strip()
         if user_id in self.settings.guest_ids:
             if text and not text.startswith("/"):
+                if not await self._guest_may_ask(ctx, message.chat.id):
+                    await ctx.tg.send(GUEST_LIMIT_TEXT, chat_id=message.chat.id, reply_to=message.message_id)
+                    return
                 await assistant.reply(ctx, text, chat_id=message.chat.id, thread_id=None,
                                       reply_to=message.message_id, guest=True)
             elif text.startswith("/"):
@@ -80,4 +88,15 @@ class AccessMiddleware(BaseMiddleware):
         self._refused[user_id] = now
         log.info("refused a private message from a stranger")
         await ctx.tg.send(assistant.refusal(), chat_id=message.chat.id)
+
+    async def _guest_may_ask(self, ctx: Any, chat_id: int) -> bool:
+        if await ctx.llm.paid_calls_today() >= GUEST_SHARE * self.settings.paid_daily_limit:
+            log.info("guest refused: %d%% of the paid limit is used", int(GUEST_SHARE * 100))
+            return False
+        midnight = datetime.combine(ctx.clock.today(), dtime(), tzinfo=ctx.clock.tz)
+        asked = await ctx.db.fetchval(
+            "SELECT COUNT(*) FROM assistant_turns WHERE chat_id = ? AND role = 'user' AND created_at >= ?",
+            (chat_id, midnight.isoformat()),
+        )
+        return int(asked or 0) < GUEST_DAILY
 

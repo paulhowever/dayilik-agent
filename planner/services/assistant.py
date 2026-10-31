@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import random
 import re
@@ -9,7 +10,7 @@ from html import escape
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from planner.llm.base import BudgetExceeded, LLMError
+from planner.llm.base import BudgetExceeded, LLMError, ProviderUnavailable
 from planner.services import chat_actions
 from planner.models import Item, ItemStatus, ItemType
 from planner.text.dates import WEEKDAY_UPPER, fmt_day
@@ -41,6 +42,10 @@ NOTES_LIMIT = 20
 NOTES_DAYS = 90
 NOTE_CHARS = 500
 MAX_ANSWER = 3800  # Telegram allows 4096
+MAX_TOKENS = 2000  # room for a MAX_ANSWER reply in Russian
+RETRY_PAUSE = 3.0  # seconds before the second try when the provider is down
+# Only these are worth a second paid call; a refusal or a cut-off answer would come back the same.
+_BROKEN_OUTPUT_RE = re.compile(r"invalid JSON|not an object|output misses|unexpected .* response", re.I)
 MARKETS_RE = re.compile(r"…"
                         r"…", re.I)
 SPORT_RE = re.compile(r"футбол|матч|лч|лиг|игра[еюё]т|сыгра", re.I)
@@ -286,15 +291,18 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
     for attempt in (1, 2):  # the model now and then answers with broken JSON: one more try costs little
         try:
             got = await ctx.llm.complete("assistant", ANSWER_SCHEMA if guest else OWNER_SCHEMA, "text",
-                                         system=system, content=content, max_tokens=800)
+                                         system=system, content=content, max_tokens=MAX_TOKENS)
             data = got if isinstance(got, dict) else {}
             break
         except BudgetExceeded:
             return "на сегодня лимит запросов к модели всё, завтра продолжим", None
         except LLMError as exc:
             log.warning("assistant failed (attempt %d): %s: %s", attempt, type(exc).__name__, exc)
-            if attempt == 2:
+            down = isinstance(exc, ProviderUnavailable)
+            if attempt == 2 or not (down or _BROKEN_OUTPUT_RE.search(str(exc))):
                 return "модель сейчас не отвечает, попробуй чуть позже", None
+            if down:
+                await asyncio.sleep(RETRY_PAUSE)
     text = str(data.get("text") or "").strip()
     proposed = None if guest else chat_actions.normalize(str(data.get("action") or ""),
                                                          str(data.get("action_arg") or ""))

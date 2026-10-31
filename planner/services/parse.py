@@ -124,7 +124,8 @@ def is_training(title: str) -> bool:
 
 _WHEN_RE = re.compile(
     r"\b\d{1,2}[:.]\d{2}\b|(?<![а-яё])(?:сегодня|завтра|послезавтра|пн|вт|ср|чт|пт|сб|вс|понедельник\w*|вторник\w*|"
-    r"…",
+    r"сред[аеуы]|четверг\w*|пятниц\w*|суббот\w*|воскресень\w*|до\s+(?:\d{1,2}|конца)|дедлайн\w*|собес\w*|"
+    r"созвон\w*)(?![а-яё])",
     re.IGNORECASE,
 )
 
@@ -171,7 +172,11 @@ class Parser:
         self.glossary = glossary
         self.clock = clock
         self.kv = kv
-        self.training_time = time(19, 0)
+
+    @property
+    def training_time(self) -> time:
+        value = self.kv.seen.get("training_time") if self.kv is not None else None
+        return _parse_time(value) or time(19, 0)
 
     def build_content(self, msg: IncomingMessage, segments: list[Segment], targets: list[Segment],
                       glossary: dict[str, str]) -> str:
@@ -203,13 +208,14 @@ class Parser:
         return "\n".join(lines)
 
     async def parse(self, msg: IncomingMessage, segments: list[Segment], targets: list[Segment]) -> ParseResult:
-        targets = [s for s in targets if not s.struck]
+        # Headings stay in the prompt as context but are never items: alone they are not worth a paid call.
+        targets = [s for s in targets if not s.struck and not s.heading]
         if not targets or msg.topic in NO_LLM_ROLES:  # docs content never reaches an LLM, whoever calls
             return ParseResult([])
         if msg.topic in NOTE_ROLES and not any(mentions_when(s.text) for s in targets):
             return ParseResult(self.note_drafts(msg, targets))
         if self.kv is not None:
-            self.training_time = _parse_time(await self.kv.get("training_time")) or self.training_time
+            await self.kv.get("training_time")  # refreshes kv.seen
         glossary = await self.glossary.all()
         try:
             data = await self.llm.complete(
@@ -218,19 +224,18 @@ class Parser:
                 content=self.build_content(msg, segments, targets, glossary),
                 effort="low",
             )
-            drafts = self.to_drafts(data, msg, targets)
-            skipped = {i for i in data.get("skipped", []) if isinstance(i, int)}
         except BudgetExceeded:
             return ParseResult(self.fallback_drafts(msg, targets), fallback="budget")
         except LLMError as exc:
             log.warning("parse failed: %s", type(exc).__name__)
             return ParseResult(self.fallback_drafts(msg, targets), fallback="error")
-        except Exception as exc:
-            log.warning("parse crashed: %s", type(exc).__name__)
-            return ParseResult(self.fallback_drafts(msg, targets), fallback="error")
+        # A malformed output shape is handled in to_drafts; our own bugs are not caught here.
+        drafts = self.to_drafts(data, msg, targets)
+        raw_skipped = data.get("skipped")
+        skipped = {i for i in raw_skipped if isinstance(i, int)} if isinstance(raw_skipped, list) else set()
         # A line the model silently dropped (neither an item nor skipped) still gets a plain card.
         covered = {d.segment.idx for d in drafts} | skipped
-        missing = [s for s in targets if s.idx not in covered and not s.heading]
+        missing = [s for s in targets if s.idx not in covered]
         return ParseResult(drafts + self.fallback_drafts(msg, missing))
 
     def _base_item(self, msg: IncomingMessage, seg: Segment) -> Item:
@@ -288,6 +293,7 @@ class Parser:
                 item.start_at = datetime.combine(plan, time(), tzinfo=self.clock.tz)
                 item.all_day = True
             item.meta["confidence"] = 0.0
+            item.meta["fallback"] = self.clock.today().isoformat()  # parsed again on a later edit, once a day
             self.apply_repeat(msg, seg, item)
             self._training_defaults(msg, item)
             drafts.append(Draft(seg, item, 0.0))
@@ -307,8 +313,11 @@ class Parser:
         by_idx = {s.idx: s for s in targets}
         msg_day = self.clock.local(msg.when).date()
         drafts: list[Draft] = []
-        for raw in data.get("items", []):
-            seg = by_idx.get(raw.get("segment"))
+        raws = data.get("items")
+        for raw in raws if isinstance(raws, list) else []:
+            if not isinstance(raw, dict) or not isinstance(raw.get("segment"), int):
+                continue  # malformed output: the line falls back to a plain card
+            seg = by_idx.get(raw["segment"])
             if seg is None or seg.heading:  # «сделать:», «эта неделя»: context for the lines below, never an item
                 continue
             item = self._base_item(msg, seg)
@@ -344,7 +353,7 @@ class Parser:
             subject = str(raw.get("subject") or "").strip()
             item.subject = subject[:100] if subject.lower() not in ("", "null", "none") else None
             stage = raw.get("stage")
-            item.stage = stage if stage in {s.value for s in Stage} else None
+            item.stage = stage if isinstance(stage, str) and stage in {s.value for s in Stage} else None
             try:
                 confidence = max(0.0, min(1.0, float(raw.get("confidence", 0.5))))
             except (TypeError, ValueError):

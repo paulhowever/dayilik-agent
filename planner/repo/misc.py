@@ -248,23 +248,26 @@ def validate_setting(key: str, value: Any) -> Any:
 class KVSettings:
     def __init__(self, db: Database) -> None:
         self.db = db
+        self.seen: dict[str, Any] = {}  # the last value read or written, for sync code (the parser)
 
     async def get(self, key: str) -> Any:
         row = await self.db.fetchone("SELECT value FROM settings WHERE key = ?", (key,))
-        if row is None:
-            return DEFAULT_SETTINGS.get(key)
-        return json.loads(row[0])
+        value = DEFAULT_SETTINGS.get(key) if row is None else json.loads(row[0])
+        self.seen[key] = value
+        return value
 
     async def set(self, key: str, value: Any) -> None:
         await self.db.execute(
             "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
             (key, json.dumps(value, ensure_ascii=False)),
         )
+        self.seen[key] = value
 
     async def all(self) -> dict[str, Any]:
         data = dict(DEFAULT_SETTINGS)
         for row in await self.db.fetchall("SELECT key, value FROM settings"):
             data[row[0]] = json.loads(row[1])
+        self.seen.update(data)
         return data
 
 

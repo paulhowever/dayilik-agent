@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, time
 
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.types import InlineKeyboardMarkup
 
 from planner.clock import Clock
@@ -102,11 +103,15 @@ class Notifier:
         for row in rows:
             if row["kind"] not in ESSENTIAL and await self.sent_today() >= await self._limit():
                 break
-            kb = InlineKeyboardMarkup.model_validate_json(row["kb"]) if row["kb"] else None
             try:
+                kb = InlineKeyboardMarkup.model_validate_json(row["kb"]) if row["kb"] else None
                 msg_id, reason = await self._deliver(
                     row["kind"], row["text"], topic=row["topic"], kb=kb, mute_topic=row["mute_topic"], defer=False
                 )
+            except (TelegramBadRequest, TelegramForbiddenError, ValueError) as exc:
+                log.warning("outbox row %s dropped: %s", row["id"], type(exc).__name__)
+                await self.db.execute("DELETE FROM outbox WHERE id = ?", (row["id"],))
+                continue
             except Exception as exc:
                 log.warning("outbox send failed: %s", type(exc).__name__)
                 break

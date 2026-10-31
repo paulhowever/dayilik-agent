@@ -2,12 +2,20 @@
 from __future__ import annotations
 
 import logging
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from html import escape
 from typing import TYPE_CHECKING
 
 from planner.features.proactive import routines, store
-from planner.features.proactive.common import Target, active_between, deliver, hhmm, one_line, planned_day
+from planner.features.proactive.common import (
+    Target,
+    active_between,
+    deliver,
+    hhmm,
+    matches_word,
+    one_line,
+    planned_day,
+)
 from planner.features.proactive.prompts import send_prompt
 from planner.features.proactive.store import Offer, Prompt
 from planner.models import Item, ItemStatus, ItemType
@@ -95,15 +103,37 @@ async def forgotten(ctx: AppContext, day: date) -> list[Item]:
     return [i for i in bot_made if not any(close_title(i.title, o.title) for o in owner)]
 
 
+def _started(ctx: AppContext, day: date, item: Item) -> bool:
+    """The occurrence on `day` has begun by now (a series item carries the first occurrence's time)."""
+    if item.start_at is None:
+        return False
+    at = time() if item.all_day else ctx.clock.local(item.start_at).time()
+    return datetime.combine(day, at, tzinfo=ctx.clock.tz) <= ctx.clock.now()
+
+
+async def _was(ctx: AppContext, events: list[Item]) -> list[str]:
+    """«Было» parts: the owner's events and his teams' matches one by one, the rest of the ЛЧ as a count."""
+    from planner.features.sport.service import is_own, own_team_ids
+
+    teams = await own_team_ids(ctx) if any(i.topic == "sport" for i in events) else set()
+    parts = [_event_brief(ctx, i) for i in events if i.topic != "sport" or is_own(i, teams)]
+    rest = sum(1 for i in events if i.topic == "sport" and not is_own(i, teams))
+    if rest:
+        parts.append(f"ЛЧ: {rest} {matches_word(rest)}")
+    return parts
+
+
 async def build_check(ctx: AppContext, day: date) -> Prompt | None:
     today = unique(ctx, [i for _, i in await active_between(ctx, day, day + timedelta(days=1))], one_day=True)
-    events = [i for i in today if i.type == ItemType.EVENT]
+    # «Было» is the past: an event that has not started yet (a late match) did not happen.
+    events = [i for i in today if i.type == ItemType.EVENT and _started(ctx, day, i)]
     todo = [i for i in today if i.type != ItemType.EVENT and not i.meta.get("rrule") and i.id]
     missing = await forgotten(ctx, day + timedelta(days=1))
     mood = 0 if await ctx.kv.get("ask_mood") else None
     header = f"🌙 <b>Вечер, {fmt_day(day)}</b>"
-    if events:
-        header += "\nБыло: " + " · ".join(_event_brief(ctx, i) for i in events)
+    was = await _was(ctx, events)
+    if was:
+        header += "\nБыло: " + " · ".join(was)
     if todo:
         header += "…"
     footer = ""
@@ -115,7 +145,7 @@ async def build_check(ctx: AppContext, day: date) -> Prompt | None:
     offers += [Offer(i.id, "routine", "🔁 " + evening_line(ctx, i)) for i in routine_todo if i.id]
     if routine_todo and not todo:
         header += "\n\nРутины на сегодня — отметь, что сделано:"
-    if not offers and not events and not missing and mood is None:
+    if not offers and not was and not missing and mood is None:
         return None
     return Prompt(kind="evening", day=day, header=header, offers=offers, footer=footer, mood=mood)
 

@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 GYM = "gym"
+SPORT = "sport"
 STUDY = "itmo"
 LIST_LIMIT = 25
 MAX_COMMENT = 800
@@ -75,17 +76,18 @@ async def week_stats(ctx: AppContext, today: date) -> WeekStats:
     async def load(kind: str, status: ItemStatus | None = None) -> list[Item]:
         items = [await ctx.items.get(i) for i in by_kind.get(kind, {})]
         # a line reopened after closing counts as open, not as done or dropped as well
-        return [i for i in items if i is not None and (status is None or i.status == status)]
+        return [i for i in items if i is not None and i.topic != SPORT and (status is None or i.status == status)]
 
     stats = WeekStats(monday, await load("day_closed", ItemStatus.DONE), await load("rolled_over"),
                       await load("dropped", ItemStatus.DROPPED))
-    stats.open = [i for _, i in await active_between(ctx, monday, monday + timedelta(days=7), recurring=False)]
+    stats.open = [i for _, i in await active_between(ctx, monday, monday + timedelta(days=7), recurring=False)
+                  if i.topic != SPORT]
     stats.trainings = sum(1 for e in events if e["kind"] == "training_done")
     if await ctx.kv.get("evening_check"):
         by_day: dict[date, list[Item]] = {}
         for day, item in await active_between(ctx, monday, today + timedelta(days=1), types=(ItemType.EVENT,)):
             by_day.setdefault(day, []).append(item)
-        happened = [i for items in by_day.values() for i in unique(ctx, items, one_day=True)]
+        happened = [i for items in by_day.values() for i in unique(ctx, items, one_day=True) if i.topic != SPORT]
         stats.trainings = max(stats.trainings, sum(1 for i in happened if i.topic == GYM))
         stats.classes = sum(1 for i in happened if i.meta.get("schedule_key"))
         stats.open = [i for i in stats.open if i.type != ItemType.EVENT]
@@ -193,6 +195,8 @@ async def build_draft(ctx: AppContext, monday: date) -> WeekDraft:
     trainings: list[list[Item]] = [[] for _ in range(7)]
     lines: list[list[Item]] = [[] for _ in range(7)]
     for day, item in await active_between(ctx, monday, monday + timedelta(days=7)):
+        if item.topic == SPORT:
+            continue
         wd = (day - monday).days
         (trainings if item.topic == GYM else lines)[wd].append(item)
     trainings = [unique(ctx, day_items, one_day=True) for day_items in trainings]

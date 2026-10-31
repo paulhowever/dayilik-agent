@@ -13,6 +13,7 @@ from planner.features.proactive.common import (
     deliver,
     hhmm,
     left_text,
+    matches_word,
     one_line,
 )
 from planner.features.proactive.deadlines import REPEAT_OFFSETS, is_test
@@ -78,12 +79,6 @@ async def trainings_on(ctx: AppContext, day: date) -> list[Item]:
                   one_day=True)
 
 
-def _matches_word(n: int) -> str:
-    if n % 10 == 1 and n % 100 != 11:
-        return "матч"
-    return "матча" if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else "матчей"
-
-
 async def sport_lines(ctx: AppContext, day: date) -> list[str]:
     """His teams' matches one per line; the rest of the Champions League as one counted line."""
     matches = unique(ctx, [i for _, i in await active_between(ctx, day, day + timedelta(days=1))
@@ -94,7 +89,7 @@ async def sport_lines(ctx: AppContext, day: date) -> list[str]:
     lines = [_item_line(ctx, i) for i in own]
     rest = len(matches) - len(own)
     if rest:
-        lines.append(f"• ⚽ ЛЧ: {'ещё ' if own else ''}{rest} {_matches_word(rest)}")
+        lines.append(f"• ⚽ ЛЧ: {'ещё ' if own else ''}{rest} {matches_word(rest)}")
     return lines
 
 

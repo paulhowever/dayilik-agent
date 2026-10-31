@@ -118,6 +118,12 @@ def left_text(days: int) -> str:
     return f"просрочен на {-days} дн."
 
 
+def matches_word(n: int) -> str:
+    if n % 10 == 1 and n % 100 != 11:
+        return "матч"
+    return "матча" if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else "матчей"
+
+
 def one_line(text: str) -> str:
     return " ".join(text.split())
 

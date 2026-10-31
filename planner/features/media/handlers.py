@@ -49,14 +49,16 @@ def build_router(feature: MediaFeature) -> Router:
 
     @router.callback_query(F.data.startswith("m:"))
     async def on_button(query: CallbackQuery, ctx: AppContext) -> None:
-        _, action, raw_id = ((query.data or "") + "::").split(":", 3)[:3]
+        parts = (query.data or "").split(":", 3)
+        action, raw_id = (parts + ["", ""])[1:3]
+        arg = parts[3] if len(parts) > 3 else None
         message = query.message if isinstance(query.message, Message) else None
         if message is None or not raw_id.isdigit():
             await query.answer("Сообщение устарело")
             return
         try:
             toast = await feature.button(ctx, action, int(raw_id), chat_id=message.chat.id,
-                                         msg_id=message.message_id)
+                                         msg_id=message.message_id, arg=arg)
         except ItemNotFound:
             toast = "Пункт не найден"
         await query.answer(toast)

@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 import openpyxl
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from planner.features.media.files import FileRef, reply
+from planner.features.media.files import FileRef, caption_fallback, reply
 from planner.llm.base import BudgetExceeded, LLMError
 from planner.models import Item, ItemStatus, ItemType
 from planner.services.dispatch import dispatch_text
@@ -200,6 +200,7 @@ async def handle_xlsx(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> N
     except Exception as exc:  # noqa: BLE001 - any Telegram/network failure ends with a short notice
         log.warning("xlsx download failed: %s", type(exc).__name__)
         await reply(ctx, msg, DOWNLOAD_FAILED)
+        await caption_fallback(ctx, msg)
         return
     gym = msg.topic == "gym"
     try:
@@ -207,9 +208,11 @@ async def handle_xlsx(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> N
     except Exception as exc:  # noqa: BLE001 - openpyxl raises many kinds of errors on broken files
         log.warning("xlsx open failed: %s", type(exc).__name__)
         await reply(ctx, msg, OPEN_FAILED)
+        await caption_fallback(ctx, msg)
         return
     if not sheet.text:
         await reply(ctx, msg, EMPTY)
+        await caption_fallback(ctx, msg)
         return
     if gym:
         await gym_plan(ctx, msg, file, sheet)

@@ -24,6 +24,7 @@ log = logging.getLogger(__name__)
 DEFAULT_CA = Path(__file__).with_name("certs") / "russian_trusted_root_ca.pem"
 DEFAULT_BASE_URL = "https://api.giga.chat/v1"
 DEFAULT_OAUTH_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
+MAX_ATTACHMENTS = 3  # files of one message (an album of photos); the rest are dropped
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
 _EMPTY_HINT = {
     "string": "Пустая строка, если значения нет.",
@@ -256,8 +257,8 @@ class GigaChatProvider:
         for block in content:
             if block.get("type") == "text":
                 texts.append(block["text"])
-            elif block.get("type") in ("image", "document") and not uploaded:
-                uploaded.append(await self._upload(block))
+            elif block.get("type") in ("image", "document") and len(uploaded) < MAX_ATTACHMENTS:
+                uploaded.append(await self._upload(block))  # an album sends up to MAX_ATTACHMENTS files at once
         message: dict[str, Any] = {"role": "user", "content": "\n\n".join(texts)}
         if uploaded:
             message["attachments"] = uploaded

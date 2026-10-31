@@ -32,8 +32,13 @@ def build_router(feature: MediaFeature) -> Router:
         if file is None:
             return
         topic = await resolve_topic(ctx, message)
-        incoming = to_incoming(message, topic=topic, tz=ctx.clock.tz, kind=MESSAGE_KINDS[file.kind])
-        await feature.handle(ctx, replace(incoming, file_name=file.name), file)
+        incoming = replace(to_incoming(message, topic=topic, tz=ctx.clock.tz, kind=MESSAGE_KINDS[file.kind]),
+                           file_name=file.name)
+        if message.media_group_id:  # an album: its parts are handled together once they have all arrived
+            feature.albums.add((message.chat.id, message.media_group_id), (incoming, file),
+                               lambda parts: feature.handle_album(ctx, parts))
+            return
+        await feature.handle(ctx, incoming, file)
 
     @router.callback_query(F.data.startswith("m:"))
     async def on_button(query: CallbackQuery, ctx: AppContext) -> None:

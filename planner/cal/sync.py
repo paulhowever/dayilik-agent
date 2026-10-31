@@ -1,11 +1,21 @@
+"""Keep the calendar equal to item state (reconcile), so accept, edit and undo share one code path.
+
+Bookkeeping lives in meta under «calendar_*» keys and is written as a delta on the fresh row:
+- calendar_hash: digest of the event last pushed, so an edit that does not change the event makes no call;
+- calendar_pending / calendar_attempts / calendar_retry_at: a failed call is retried with a backoff from 5 minutes
+  to 6 hours; after MAX_ATTEMPTS the item is calendar_failed and waits for its next edit;
+- calendar_busy: digest of the item's «Занят» block in «Занятость» (cal/busy.py), absent when there is none.
+"""
 
 from __future__ import annotations
 
 import hashlib
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from typing import Any
 
+from planner.cal.busy import BUSY_CALENDAR, build_busy_ics, busy_uid, wants_busy
 from planner.cal.client import CalendarPort
 from planner.cal.ical import build_ics, event_uid
 from planner.clock import Clock
@@ -18,7 +28,8 @@ log = logging.getLogger(__name__)
 RETRY_FIRST = timedelta(minutes=5)
 RETRY_MAX = timedelta(hours=6)
 MAX_ATTEMPTS = 10  # ≈ a day and a half of retries
-SYNC_KEYS = ("calendar_hash", "calendar_pending", "calendar_attempts", "calendar_retry_at", "calendar_failed")
+SYNC_KEYS = ("calendar_hash", "calendar_pending", "calendar_attempts", "calendar_retry_at", "calendar_failed",
+             "calendar_busy")
 _HASH_NOW = datetime(2000, 1, 1)  # dtstamp for the digest: the event's content, not the moment it was built
 
 
@@ -73,10 +84,25 @@ _CLEAR = {"calendar_pending": None, "calendar_attempts": None, "calendar_retry_a
 
 
 class CalendarSync:
-    def __init__(self, port: CalendarPort | None, items: ItemsRepo, clock: Clock) -> None:
+    def __init__(self, port: CalendarPort | None, items: ItemsRepo, clock: Clock,
+                 busy_on: Callable[[], Awaitable[Any]] | None = None) -> None:
         self.port = port
         self.items = items
         self.clock = clock
+        self.busy_on = busy_on  # the setting busy_calendar; None = no «Занятость» at all
+
+    async def _busy(self, item: Item, *, wanted: bool) -> dict[str, Any]:
+        """Put or remove the item's «Занят» block; the delta for meta.calendar_busy."""
+        assert self.port is not None
+        have = item.meta.get("calendar_busy")
+        if wanted and wants_busy(item) and self.busy_on is not None and await self.busy_on():
+            digest = _digest(build_busy_ics(item, now=_HASH_NOW))
+            if digest != have:
+                await self.port.put(busy_uid(item), build_busy_ics(item, now=self.clock.now()), BUSY_CALENDAR)
+            return {"calendar_busy": digest}
+        if have:
+            await self.port.delete(busy_uid(item), BUSY_CALENDAR)
+        return {"calendar_busy": None}
 
     @property
     def enabled(self) -> bool:
@@ -128,6 +154,7 @@ class CalendarSync:
                         await self.port.delete(item.calendar_uid, calendar)
                         uid = None
                     delta = {**_CLEAR, "calendar_hash": None}
+                delta.update(await self._busy(item, wanted=ics is not None))
             except Exception as exc:  # noqa: BLE001 - network or server error: keep local state, retry later
                 log.warning("calendar sync failed for item %s: %s", item.id, type(exc).__name__)
                 failed = True
@@ -160,3 +187,28 @@ class CalendarSync:
             if not stored.meta.get("calendar_pending"):
                 done += 1
         return done
+
+    async def refresh_busy(self) -> int:
+        """Bring «Занятость» in line with the plan and the setting (switched off: every block goes). Hourly; only
+        a difference costs a call, and the first failure ends the run. Returns the number of items changed."""
+        if self.port is None:
+            return 0
+        now = self.clock.now()
+        statuses = (ItemStatus.ACTIVE, ItemStatus.DONE)
+        candidates: dict[int, Item] = {}
+        for item in [*await self.items.query(statuses=statuses, start_from=now - timedelta(days=1)),
+                     *await self.items.recurring(statuses), *await self.items.by_meta("calendar_busy", prefix="")]:
+            if item.id is not None:
+                candidates.setdefault(item.id, item)
+        changed = 0
+        for item_id, item in candidates.items():
+            item = item.in_tz(self.clock.tz)
+            try:
+                delta = await self._busy(item, wanted=wants_event(item))
+            except Exception as exc:  # noqa: BLE001 - iCloud down: the next run tries again
+                log.warning("busy calendar: sync failed for item %s: %s", item_id, type(exc).__name__)
+                break
+            if _apply(item.meta, delta) != item.meta:
+                await self.items.update_sync_fields(item_id, item.calendar_uid, delta, seen=item, keys=SYNC_KEYS)
+                changed += 1
+        return changed

@@ -32,6 +32,10 @@ async def _calendar_retry_job(ctx: AppContext) -> None:
     await ctx.calendar.retry_pending()
 
 
+async def _calendar_busy_job(ctx: AppContext) -> None:
+    await ctx.calendar.refresh_busy()
+
+
 async def _heartbeat_job(ctx: AppContext) -> None:
     path = Path(ctx.settings.data_dir) / "heartbeat"
     try:
@@ -55,6 +59,7 @@ async def _reminders_job(ctx: AppContext) -> None:
 CORE_JOBS = [
     JobSpec("core.outbox", _outbox_job, interval_seconds=300),
     JobSpec("core.calendar_retry", _calendar_retry_job, interval_seconds=300),
+    JobSpec("core.calendar_busy", _calendar_busy_job, interval_seconds=3600, after_start=_calendar_busy_job),
     JobSpec("core.pinned", _pinned_job, schedule="07:00"),
     JobSpec("core.heartbeat", _heartbeat_job, interval_seconds=60),
     JobSpec("core.reminders", _reminders_job, interval_seconds=60),

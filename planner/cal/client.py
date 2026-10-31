@@ -59,8 +59,10 @@ def expand_events(calendars: list[Calendar], start: datetime, end: datetime, tz:
 class FakeCalendar:
     """In-memory calendar for tests and for running without iCloud credentials."""
 
-    def __init__(self, tz: str | ZoneInfo = "Europe/Moscow") -> None:
+    def __init__(self, tz: str | ZoneInfo = "Europe/Moscow", read: tuple[str | None, ...] = (None, "Спорт", "Пары"),
+                 ) -> None:
         self.tz = tz if isinstance(tz, ZoneInfo) else ZoneInfo(tz)
+        self.read = read  # calendars events_between sees, like CalDAVCalendar's name + extra
         self.events: dict[str, str] = {}
         self.calendar_of: dict[str, str | None] = {}
         self.fail = False
@@ -81,7 +83,7 @@ class FakeCalendar:
         self.calendar_of.pop(uid, None)
 
     async def events_between(self, start: datetime, end: datetime) -> list[CalEvent]:
-        cals = [Calendar.from_ical(ics) for ics in self.events.values()]
+        cals = [Calendar.from_ical(ics) for uid, ics in self.events.items() if self.calendar_of.get(uid) in self.read]
         return expand_events(cals, start, end, self.tz)
 
 

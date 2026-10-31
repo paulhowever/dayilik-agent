@@ -145,7 +145,7 @@ async def build_context(
             log.warning("iCloud credentials are not set: calendar sync is off")
             calendar_port = None
     ctx.calendar_port = calendar_port
-    ctx.calendar = CalendarSync(calendar_port, ctx.items, ctx.clock)
+    ctx.calendar = CalendarSync(calendar_port, ctx.items, ctx.clock, busy_on=lambda: ctx.kv.get("busy_calendar"))
 
     ctx.bus = EventBus()
     ctx.notifier = Notifier(tg=tg, kv=ctx.kv, mutes=ctx.mutes, topics=ctx.topics, db=db, clock=ctx.clock)

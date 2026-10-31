@@ -57,11 +57,17 @@ async def whoami(message: Message, ctx: AppContext) -> None:
 
 
 async def calendar_help(ctx: AppContext) -> list[str]:
+    """iCloud lines of /help: the public «Занятость» and items the calendar gave up on (retried on their next edit)."""
     if not ctx.calendar.enabled:
         return []
+    lines = []
+    if await ctx.kv.get("busy_calendar"):
+        lines.append("«Занятость» в iCloud — только «Занят» (пары, фокус, тренировки, собесы): открыть всем — iPhone → "
+                     "Календарь → ⓘ у «Занятость» → Публичный календарь; выключить — /settings busy_calendar off")
     failed = await ctx.items.calendar_failed_count()
-    return [f"⚠️ календарь: {failed}…"] \
-        if failed else []
+    if failed:
+        lines.append(f"⚠️ календарь: {failed} пункт(ов) не записалось после повторов — поправь их, бот попробует снова")
+    return lines
 
 
 async def help_(message: Message, ctx: AppContext) -> None:

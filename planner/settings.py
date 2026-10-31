@@ -75,6 +75,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "sport_teams": [],
     "sport_days": 14,
     "sport_time": "06:00",
+    # iCloud «Занятость»: «Занят» blocks for classes, the focus block, trainings and interviews (no titles)
+    "busy_calendar": True,
 }
 
 
@@ -89,7 +91,7 @@ _NOT_EDITABLE = {
     "memory_facts": [],  # /memory and «запомни: …»
 }
 _FLAGS = {"inbox", "auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask", "week_board",
-          "evening_check", "sport", "sport_ucl", "rhythm"}
+          "evening_check", "sport", "sport_ucl", "rhythm", "busy_calendar"}
 _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _RU_WEEKDAYS = {"пн": "mon", "вт": "tue", "ср": "wed", "чт": "thu", "пт": "fri", "сб": "sat", "вс": "sun"}
 

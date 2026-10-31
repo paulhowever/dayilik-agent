@@ -18,6 +18,7 @@ from planner.features.proactive.common import (
 )
 from planner.features.proactive.prompts import send_prompt
 from planner.features.proactive.store import Offer, Prompt
+from planner.features.sport.service import is_own, own_team_ids
 from planner.models import Item, ItemStatus, ItemType
 from planner.services.actions import ItemNotFound
 from planner.services.dedupe import unique
@@ -113,8 +114,6 @@ def _started(ctx: AppContext, day: date, item: Item) -> bool:
 
 async def _was(ctx: AppContext, events: list[Item]) -> list[str]:
     """«Было» parts: the owner's events and his teams' matches one by one, the rest of the ЛЧ as a count."""
-    from planner.features.sport.service import is_own, own_team_ids
-
     teams = await own_team_ids(ctx) if any(i.topic == "sport" for i in events) else set()
     parts = [_event_brief(ctx, i) for i in events if i.topic != "sport" or is_own(i, teams)]
     rest = sum(1 for i in events if i.topic == "sport" and not is_own(i, teams))

@@ -19,6 +19,7 @@ from planner.features.proactive.common import (
 from planner.features.proactive.deadlines import REPEAT_OFFSETS, is_test
 from planner.features.proactive.evening import rollover_unanswered
 from planner.features.proactive.routines import status_on
+from planner.features.sport.service import is_own, own_team_ids
 from planner.models import Item, ItemType
 from planner.services.dedupe import unique
 from planner.text.dates import fmt_day
@@ -83,8 +84,8 @@ async def sport_lines(ctx: AppContext, day: date) -> list[str]:
     """His teams' matches one per line; the rest of the Champions League as one counted line."""
     matches = unique(ctx, [i for _, i in await active_between(ctx, day, day + timedelta(days=1))
                            if i.topic == "sport"], one_day=True)
-    names = [str(t.get("name", "")) for t in await ctx.kv.get("sport_teams") or [] if t.get("name")]
-    own = [i for i in matches if any(n in i.title for n in names)]
+    teams = await own_team_ids(ctx)
+    own = [i for i in matches if is_own(i, teams)]
     own.sort(key=lambda i: hhmm(ctx, i) or "")
     lines = [_item_line(ctx, i) for i in own]
     rest = len(matches) - len(own)

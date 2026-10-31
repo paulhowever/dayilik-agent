@@ -17,6 +17,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
 
+from planner.text.dates import WEEKDAY_KEYS, WEEKDAY_SHORT
 from planner.text.schedule import parse_schedule
 from planner.topics import HARD_QUIET, KNOWN_ROLES, topic_role
 
@@ -100,14 +101,13 @@ _NOT_EDITABLE = {
 }
 _FLAGS = {"inbox", "auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask",
           "evening_check", "sport", "sport_ucl", "rhythm", "busy_calendar"}
-_WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-_RU_WEEKDAYS = {"пн": "mon", "вт": "tue", "ср": "wed", "чт": "thu", "пт": "fri", "сб": "sat", "вс": "sun"}
+_RU_WEEKDAYS = dict(zip(WEEKDAY_SHORT, WEEKDAY_KEYS, strict=True))
 
 
 def _weekday(value: Any) -> str:
     key = str(value).strip().lower()
     key = _RU_WEEKDAYS.get(key, key)
-    if key not in _WEEKDAYS:
+    if key not in WEEKDAY_KEYS:
         raise ValueError("день недели: mon..sun или пн..вс")
     return key
 

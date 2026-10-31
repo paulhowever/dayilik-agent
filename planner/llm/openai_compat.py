@@ -2,15 +2,13 @@
 from __future__ import annotations
 
 import json
-import re
 from typing import Any
 
 import httpx
 
 from planner.config import Settings
-from planner.llm.base import LLMRequest, ProviderUnavailable
+from planner.llm.base import LLMRequest, ProviderUnavailable, parse_json_object
 
-_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
 
 
 class OpenAICompatProvider:
@@ -59,13 +57,9 @@ class OpenAICompatProvider:
             raise ProviderUnavailable(f"{self.name}: status {resp.status_code}")
         try:
             text = resp.json()["choices"][0]["message"]["content"] or ""
-            data = json.loads(_FENCE_RE.sub("", text.strip()))
         except (KeyError, IndexError, TypeError, ValueError) as exc:
             raise ProviderUnavailable(f"{self.name}: unusable output") from exc
-        missing = [k for k in req.schema.get("required", []) if k not in data]
-        if not isinstance(data, dict) or missing:
-            raise ProviderUnavailable(f"{self.name}: output misses {missing}")
-        return data
+        return parse_json_object(text, req.schema, ProviderUnavailable, self.name)
 
 
 def free_providers(settings: Settings, client: httpx.AsyncClient | None = None) -> dict[str, OpenAICompatProvider]:

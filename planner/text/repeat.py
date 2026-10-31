@@ -9,8 +9,10 @@ import re
 from dataclasses import dataclass
 from datetime import date, timedelta
 
+from planner.text.dates import WEEKDAY_SHORT
+
 BYDAY = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
-SHORT_DAYS = ("пн", "вт", "ср", "чт", "пт", "сб", "вс")
+SHORT_DAYS = WEEKDAY_SHORT
 _NO_CYR = r"(?<![а-яё])"
 _END = r"(?![а-яё])"
 _DAY = (

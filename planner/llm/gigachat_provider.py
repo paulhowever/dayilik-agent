@@ -5,7 +5,6 @@ import asyncio
 import base64
 import json
 import logging
-import re
 import ssl
 import time
 import uuid
@@ -17,14 +16,13 @@ from typing import Any
 import certifi
 import httpx
 
-from planner.llm.base import LLMError, LLMRefused, LLMRequest, PoolExhausted, ProviderUnavailable
+from planner.llm.base import LLMError, LLMRefused, LLMRequest, PoolExhausted, ProviderUnavailable, parse_json_object
 
 log = logging.getLogger(__name__)
 
 DEFAULT_CA = Path(__file__).with_name("certs") / "russian_trusted_root_ca.pem"
 DEFAULT_BASE_URL = "https://api.giga.chat/v1"
 DEFAULT_OAUTH_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
-_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
 _EMPTY_HINT = {
     "string": "Пустая строка, если значения нет.",
     "integer": "0, если значения нет.",
@@ -166,6 +164,10 @@ class GigaChatProvider:
     async def aclose(self) -> None:
         if self._client is not None:
             await self._client.aclose()
+
+    async def list_models(self) -> list[str]:
+        data = (await self._call("GET", "/models")).json().get("data", [])
+        return [m["id"] for m in data if isinstance(m, dict) and m.get("id")]
 
     # --- auth ---
 
@@ -311,13 +313,5 @@ class GigaChatProvider:
         if finish == "length":
             raise LLMError(f"{req.task}: output truncated")
         text = (choice.get("message") or {}).get("content") or ""
-        try:
-            data = json.loads(_FENCE_RE.sub("", text.strip()))
-        except ValueError as exc:
-            raise LLMError(f"{req.task}: invalid JSON from gigachat") from exc
-        if not isinstance(data, dict):
-            raise LLMError(f"{req.task}: gigachat returned {type(data).__name__}, not an object")
-        missing = [k for k in req.schema.get("required", []) if k not in data]
-        if missing:
-            raise LLMError(f"{req.task}: gigachat output misses {missing}")
+        data = parse_json_object(text, req.schema, LLMError, f"{req.task}: gigachat")
         return restore_nulls(data, nullable)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -47,6 +48,25 @@ class LLMRequest:
     effort: str | None = "low"
     model: str | None = None
     usage: dict[str, Any] | None = None
+
+
+_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
+
+
+def parse_json_object(text: str, schema: dict[str, Any], error_cls: type[LLMError], who: str) -> dict[str, Any]:
+    """The model's reply as a dict with every schema-required key, else error_cls (a bare number or list included).
+
+    The messages keep the phrases services/assistant.py:_BROKEN_OUTPUT_RE looks for."""
+    try:
+        data = json.loads(_FENCE_RE.sub("", text.strip()))
+    except ValueError as exc:
+        raise error_cls(f"{who}: invalid JSON") from exc
+    if not isinstance(data, dict):
+        raise error_cls(f"{who}: returned {type(data).__name__}, not an object")
+    missing = [k for k in schema.get("required", []) if k not in data]
+    if missing:
+        raise error_cls(f"{who}: output misses {missing}")
+    return data
 
 
 PAID_ALIASES = {"paid", "anthropic", "gigachat"}

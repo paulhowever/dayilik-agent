@@ -75,11 +75,11 @@ async def run(path: Path, names: list[str] | None) -> int:
     for name in available:
         print(f"\n## {name}\n")
         good = total = 0
+        llm = build_llm(settings, UsageRepo(db), FixedClock(datetime.now(), settings.tz))  # one LLM per provider
+        llm.paid_order = [name]  # this provider only, no fallback
         for i, sample in enumerate(samples, 1):
             when = datetime.fromisoformat(sample.get("date") or datetime.now().isoformat(timespec="minutes"))
             clock = FixedClock(when, settings.tz)
-            llm = build_llm(settings, UsageRepo(db), clock)
-            llm.paid_order = [name]  # this provider only, no fallback
             parser = Parser(llm=llm, glossary=glossary, clock=clock)
             topic = sample.get("topic", "summary")
             msg = IncomingMessage(chat_id=0, msg_id=i, thread_id=None, date=clock.now(), text=sample["text"],

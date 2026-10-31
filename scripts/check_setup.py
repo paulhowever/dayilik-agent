@@ -4,12 +4,17 @@ from __future__ import annotations
 import asyncio
 import imaplib
 import sys
+import tempfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
 
 from planner.config import Settings
+from planner.features.myitmo.client import ItmoAuthError, ItmoUnavailable, MyItmoClient
 
 OK, WARN, FAIL, SKIP = "✅", "⚠️", "❌", "➖"
 
@@ -77,13 +82,13 @@ async def _check_gigachat(s: Settings) -> Result:
     provider = GigaChatProvider(s.gigachat_auth_key or "", scope=s.gigachat_scope, base_url=s.gigachat_base_url,
                                 ca_bundle=s.gigachat_ca_bundle)
     try:
-        models = [m.get("id") for m in (await provider._call("GET", "/models")).json().get("data", [])]
+        models = await provider.list_models()
     except LLMError as exc:
         return Result(FAIL, "GigaChat", f"не удалось получить токен или список моделей: {exc}")
     finally:
-        await provider.client.aclose()
+        await provider.aclose()
     if s.gigachat_model not in models:
-        return Result(WARN, "GigaChat", f"модели {s.gigachat_model} нет в доступных: {', '.join(m for m in models if m)}")
+        return Result(WARN, "GigaChat", f"модели {s.gigachat_model} нет в доступных: {', '.join(models)}")
     return Result(OK, "GigaChat", f"ключ принят, модель {s.gigachat_model} доступна")
 
 
@@ -148,6 +153,23 @@ async def check_icloud(s: Settings) -> list[Result]:
 
 
 
+async def check_itmo(s: Settings) -> list[Result]:
+    if not (s.itmo_username and s.itmo_password):
+        return [Result(SKIP, "my.itmo", "…")]
+    with tempfile.TemporaryDirectory() as tmp:
+        client = MyItmoClient(s.itmo_username, s.itmo_password, Path(tmp) / "itmo_tokens.json")
+        try:
+            today = datetime.now(ZoneInfo(s.tz)).date()
+            days = await client.personal_schedule(today, today)
+        except ItmoAuthError as exc:
+            return [Result(FAIL, "my.itmo", str(exc))]
+        except ItmoUnavailable as exc:
+            return [Result(WARN, "my.itmo", f"…{exc})")]
+    return [Result(OK, "my.itmo", f"…{len(days)}…")]
+
+
+
+
 def _imap_login(host: str, user: str, password: str) -> None:
     conn = imaplib.IMAP4_SSL(host, timeout=20)
     try:
@@ -196,7 +218,7 @@ async def check_markets(s: Settings) -> list[Result]:
     return out
 
 
-CHECKS: list[Check] = [check_telegram, check_llm, check_icloud, check_mail, check_markets]
+CHECKS: list[Check] = [check_telegram, check_llm, check_icloud, check_itmo, check_mail, check_markets]
 
 
 async def run_checks(settings: Settings, checks: list[Check] = CHECKS) -> list[Result]:

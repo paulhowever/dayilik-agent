@@ -11,6 +11,7 @@ from planner.features.media.transcribe import Transcriber, TranscriberUnavailabl
 from planner.services.chat import chat_text
 from planner.services.dispatch import dispatch_text
 from planner.topics import CHAT_ROLES
+from planner.text.ru import clip
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -30,10 +31,6 @@ NO_SPEECH = "Не разобрал речь в сообщении."
 VOICE_LIMIT = 10 * 60  # seconds
 TOO_LONG = ("Запись длиннее 10 минут — в план такие не разбираю. Кинь её в «бот»: пришлю расшифровку файлом "
             "и выжимку.")
-
-
-def _short(text: str, limit: int = 300) -> str:
-    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 async def handle_voice(ctx: AppContext, msg: IncomingMessage, file: FileRef,
@@ -92,4 +89,4 @@ async def _report_if_empty(ctx: AppContext, msg: IncomingMessage, transcript: st
         return  # answered a prompt or consumed before parsing (glossary, another feature)
     if await ctx.items.by_source(msg.chat_id, msg.msg_id):
         return
-    await reply(ctx, msg, f"🎙 «{escape(_short(transcript))}»\nДел не нашёл.")
+    await reply(ctx, msg, f"🎙 «{escape(clip(transcript, 300))}»\nДел не нашёл.")

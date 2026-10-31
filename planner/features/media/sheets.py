@@ -19,6 +19,7 @@ from planner.models import Item, ItemStatus, ItemType
 from planner.services.dispatch import dispatch_text
 from planner.text.dates import WEEKDAY_KEYS, WEEKDAY_SHORT, fmt_day
 from planner.text.redact import redact
+from planner.text.ru import plural
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -164,16 +165,8 @@ def clean_trainings(raw: Any) -> list[dict[str, Any]]:
     return result[:MAX_TRAININGS]
 
 
-def _plural(n: int, one: str, few: str, many: str) -> str:
-    if n % 10 == 1 and n % 100 != 11:
-        return one
-    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
-        return few
-    return many
-
-
 def _count(n: int) -> str:
-    return f"{n} {_plural(n, '…', '…', '…')}"
+    return f"{n} {plural(n, '…', '…', '…')}"
 
 
 def _span(trainings: list[dict[str, Any]], start: date, today: date) -> tuple[str, str]:

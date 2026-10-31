@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from planner.features.base import Feature, Route
-from planner.features.media import docs, sheets, vision
+from planner.features.media import docs, longform, sheets, vision
 from planner.features.media.files import TOO_BIG, FileRef, caption_fallback, reply
 from planner.features.media.transcribe import Transcriber, shutdown_executor
 from planner.features.media.voice import handle_voice
@@ -37,12 +37,14 @@ class MediaFeature(Feature):
         return [
             "…",
             "…",
+            "Длинная запись (голосовое, аудио, видео до 20 МБ и 60 мин) в «бот» — расшифровка .txt и выжимка",
         ]
 
     async def on_startup(self, ctx: AppContext) -> None:
         await ctx.db.apply_schema(docs.SCHEMA + sheets.SCHEMA)
 
     async def on_shutdown(self, ctx: AppContext) -> None:
+        await longform.cancel_jobs(ctx)
         shutdown_executor(ctx)
 
     async def pre_intake(self, ctx: AppContext, msg: IncomingMessage) -> Route | None:
@@ -56,6 +58,9 @@ class MediaFeature(Feature):
             return
         if msg.topic in NO_LLM_ROLES:
             await docs.index_file(ctx, msg, file)
+            return
+        if msg.topic in CHAT_ROLES and longform.wants(file):
+            await longform.start(ctx, msg, file, self.transcriber)  # .txt with [mm:ss] + a summary, in the background
             return
         if file.kind in ("voice", "video_note"):
             # A plan topic: the intake runs the other features' hooks; the chat with the bot: the chat path.

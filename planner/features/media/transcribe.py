@@ -8,6 +8,7 @@ import os
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -24,8 +25,44 @@ class Transcriber(Protocol):
     async def transcribe(self, data: bytes, *, kind: str) -> str: ...
 
 
+@dataclass(frozen=True)
+class Segment:
+    """A piece of a long record: seconds from its start, and what was said."""
+
+    start: float
+    end: float
+    text: str
+
+
+@dataclass
+class RecordProgress:
+    """Shared between the event loop and the whisper thread: the thread writes total and done (plain floats),
+    the loop reads them for the progress line and sets cancel on shutdown (checked between segments)."""
+
+    limit: float  # seconds; a longer record raises TooLong once its real length is known
+    total: float | None = None
+    done: float = 0.0
+    cancel: threading.Event = field(default_factory=threading.Event)
+
+
+class LongTranscriber(Protocol):
+    async def segments(self, data: bytes, *, kind: str, progress: RecordProgress) -> list[Segment]: ...
+
+
 class TranscriberUnavailable(RuntimeError):
     """faster-whisper is not installed (uv sync --extra voice)."""
+
+
+class TooLong(ValueError):
+    """The decoded record is longer than RecordProgress.limit (files without a duration from Telegram)."""
+
+    def __init__(self, seconds: float) -> None:
+        super().__init__(f"record is {seconds:.0f} s long")
+        self.seconds = seconds
+
+
+class Cancelled(RuntimeError):
+    """RecordProgress.cancel was set: the bot is shutting down."""
 
 
 def _lower_priority() -> None:
@@ -67,6 +104,24 @@ class WhisperTranscriber:
 
     async def transcribe(self, data: bytes, *, kind: str) -> str:
         return await asyncio.get_running_loop().run_in_executor(self.executor, self._run, data)
+
+    def _run_segments(self, data: bytes, progress: RecordProgress) -> list[Segment]:
+        pieces, info = self.model.transcribe(io.BytesIO(data), language="ru", vad_filter=True)
+        progress.total = float(info.duration)
+        if progress.total > progress.limit:
+            raise TooLong(progress.total)
+        out: list[Segment] = []
+        for piece in pieces:  # lazy: each step decodes the next ~30 s window
+            if progress.cancel.is_set():
+                raise Cancelled("shutdown")
+            text = piece.text.strip()
+            if text:
+                out.append(Segment(float(piece.start), float(piece.end), text))
+            progress.done = float(piece.end)
+        return out
+
+    async def segments(self, data: bytes, *, kind: str, progress: RecordProgress) -> list[Segment]:
+        return await asyncio.get_running_loop().run_in_executor(self.executor, self._run_segments, data, progress)
 
 
 def media_state(ctx: AppContext) -> dict[str, Any]:

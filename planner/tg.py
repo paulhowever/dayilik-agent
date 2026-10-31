@@ -62,6 +62,11 @@ class Messenger(Protocol):
     async def send_clip(self, kind: str, file_id: str, *, thread_id: int | None = None,
                         chat_id: int | None = None) -> int: ...
 
+    async def send_document(
+        self, data: bytes, filename: str, *, caption: str = "", thread_id: int | None = None,
+        reply_to: int | None = None, chat_id: int | None = None,
+    ) -> int: ...
+
     async def sticker_set(self, name: str) -> list[str]: ...
 
     async def send_sticker(self, file_id: str, *, thread_id: int | None = None, chat_id: int | None = None) -> int: ...
@@ -113,6 +118,19 @@ class BotMessenger:
         msg = await self.bot.send_photo(
             chat_id=self._chat(chat_id), photo=BufferedInputFile(photo, filename="month.png"), caption=caption or None,
             message_thread_id=thread_id,
+        )
+        return msg.message_id
+
+    async def send_document(
+        self, data: bytes, filename: str, *, caption: str = "", thread_id: int | None = None,
+        reply_to: int | None = None, chat_id: int | None = None,
+    ) -> int:
+        msg = await self.bot.send_document(
+            chat_id=self._chat(chat_id), document=BufferedInputFile(data, filename=filename), caption=caption or None,
+            message_thread_id=thread_id,
+            reply_parameters=ReplyParameters(message_id=reply_to, allow_sending_without_reply=True)
+            if reply_to
+            else None,
         )
         return msg.message_id
 

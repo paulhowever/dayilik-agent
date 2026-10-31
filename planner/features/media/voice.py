@@ -28,7 +28,8 @@ DOWNLOAD_FAILED = "Не смог скачать файл из Telegram, попр
 TRANSCRIBE_FAILED = "Не смог расшифровать сообщение."
 NO_SPEECH = "Не разобрал речь в сообщении."
 VOICE_LIMIT = 10 * 60  # seconds
-TOO_LONG = "…"
+TOO_LONG = ("Запись длиннее 10 минут — в план такие не разбираю. Кинь её в «бот»: пришлю расшифровку файлом "
+            "и выжимку.")
 
 
 def _short(text: str, limit: int = 300) -> str:

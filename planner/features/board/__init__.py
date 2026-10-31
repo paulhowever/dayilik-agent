@@ -50,7 +50,8 @@ class BoardFeature(Feature):
         self.board.cancel()
 
     async def on_item_event(self, ctx: AppContext, event: ItemEvent) -> None:
-        self.board.touch(ctx)
+        if service.affects(event):
+            self.board.touch(ctx)
 
     async def refresh_job(self, ctx: AppContext) -> None:
         await self.board.refresh(ctx)

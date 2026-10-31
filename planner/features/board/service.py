@@ -20,6 +20,7 @@ from planner.topics import IGNORED_ROLES, NON_PLAN_TOPICS, plan_post
 
 if TYPE_CHECKING:
     from planner.context import AppContext
+    from planner.services.bus import ItemEvent
 
 log = logging.getLogger(__name__)
 
@@ -88,6 +89,11 @@ async def plan_items(ctx: AppContext) -> list[Item]:
     items = await ctx.items.query(statuses=[ItemStatus.ACTIVE], types=DAY_TYPES)
     return [i for i in items if i.topic != "itmo" and i.topic not in NON_PLAN_TOPICS
             and i.topic not in IGNORED_ROLES and _shown(ctx, i)]
+
+
+def affects(event: ItemEvent) -> bool:
+    return any(i is not None and i.status == ItemStatus.ACTIVE and i.type in DAY_TYPES
+               and i.topic not in NON_PLAN_TOPICS for i in (event.item, event.before))
 
 
 def _url(item: Item) -> str | None:
@@ -178,7 +184,9 @@ async def _put(ctx: AppContext, state: dict[str, Any], role: str, text: str, for
         return
     entry = state.get(role) or {}
     new_hash = digest(text)
-    if entry.get("id") and entry.get("thread") == thread:
+    if entry.get("id") and entry.get("thread") != thread:  # the topic moved: the old message must not stay
+        await ctx.tg.delete(int(entry["id"]))
+    elif entry.get("id"):
         if entry.get("hash") == new_hash and not force:
             return
         try:

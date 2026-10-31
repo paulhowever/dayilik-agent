@@ -6,7 +6,6 @@ from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Iterable
 
 from planner.models import Item, ItemStatus
-from planner.text.segment import is_plain_heading
 from planner.text.similar import close_title, same_title
 
 if TYPE_CHECKING:
@@ -15,7 +14,6 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 OPEN = (ItemStatus.ACTIVE, ItemStatus.PROPOSED)
-DONE_FLAG = "state:dedupe_v1_done"
 
 
 def _day(ctx: AppContext, item: Item) -> date | None:
@@ -94,20 +92,3 @@ async def find_twin(ctx: AppContext, item: Item) -> Item | None:
         if twins(ctx, item, other):
             return other
     return None
-
-
-async def merge_existing(ctx: AppContext) -> int:
-    if await ctx.kv.get(DONE_FLAG):
-        return 0
-    items = [i for i in await ctx.items.query(statuses=OPEN) if not i.meta.get("rrule") and i.source_msg_id]
-    drop: list[Item] = [i for i in items if is_plain_heading(i.title.strip())]
-    rest = [i for i in items if i not in drop]
-    for keep in unique(ctx, rest):
-        drop += [i for i in rest if i is not keep and twins(ctx, i, keep)]
-    async with ctx.actions.group("dedupe", actor="bot", background=True) as g:
-        for item in drop:
-            await g.save(item, item.copy(status=ItemStatus.DROPPED))
-    await ctx.kv.set(DONE_FLAG, True)
-    if drop:
-        log.info("dedupe: dropped %d duplicate or heading items", len(drop))
-    return len(drop)

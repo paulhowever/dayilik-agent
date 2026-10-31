@@ -44,3 +44,10 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "BLE", "ASYNC", "RUF100"]
+
+[tool.pyright]
+# basic mode over the code, the ports and the fakes; scripts/typecheck.py compares with pyright_baseline.json,
+# so old findings are tolerated and new ones fail
+include = ["planner", "tests/fakes.py", "tests/tg_session.py"]
+typeCheckingMode = "basic"
+pythonVersion = "3.12"

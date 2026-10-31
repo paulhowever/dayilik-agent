@@ -1,6 +1,13 @@
+"""Telegram port: the few bot operations services need, and the aiogram-backed implementation.
+
+Services see plain DTOs (ids, IncomingMessage, PinnedMessage), with one deliberate exception: keyboards are
+aiogram's InlineKeyboardMarkup / ForceReply, used as plain data (a pydantic model the services build and the
+outbox stores as JSON), never as a handle to the Bot.
+"""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Protocol
 
 from aiogram import Bot
@@ -14,7 +21,26 @@ from aiogram.types import (
     ReplyParameters,
 )
 
+from planner.models import IncomingMessage
+
 Markup = InlineKeyboardMarkup | ForceReply | None
+
+
+@dataclass(frozen=True)
+class PinnedMessage:
+    """The chat's pinned message: who wrote it and the message itself (UTC dates, topic not resolved)."""
+
+    author_id: int | None
+    message: IncomingMessage
+
+
+def pinned_from(message: Message) -> PinnedMessage:
+    from datetime import UTC
+
+    from planner.bot.convert import to_incoming
+
+    return PinnedMessage(message.from_user.id if message.from_user else None,
+                         to_incoming(message, topic=None, tz=UTC))
 
 
 class Messenger(Protocol):
@@ -48,7 +74,7 @@ class Messenger(Protocol):
 
     async def react(self, msg_id: int, emoji: str, *, chat_id: int | None = None) -> None: ...
 
-    async def get_pinned(self, *, chat_id: int | None = None) -> Message | None: ...
+    async def get_pinned(self, *, chat_id: int | None = None) -> PinnedMessage | None: ...
 
     async def delete(self, msg_id: int, *, chat_id: int | None = None) -> None: ...
 
@@ -140,10 +166,10 @@ class BotMessenger:
         except TelegramBadRequest:
             pass
 
-    async def get_pinned(self, *, chat_id: int | None = None) -> Message | None:
+    async def get_pinned(self, *, chat_id: int | None = None) -> PinnedMessage | None:
         """The chat's most recent pinned message (the owner's plan in summary)."""
         chat = await self.bot.get_chat(self._chat(chat_id))
-        return chat.pinned_message
+        return pinned_from(chat.pinned_message) if chat.pinned_message is not None else None
 
     async def delete(self, msg_id: int, *, chat_id: int | None = None) -> None:
         try:

@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import logging
+
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+log = logging.getLogger(__name__)
 
 
 class Settings(BaseSettings):
@@ -66,6 +71,18 @@ class Settings(BaseSettings):
     # Speech to text on the server
     whisper_model: str = "small"
     whisper_compute_type: str = "int8"
+
+    @model_validator(mode="after")
+    def _only_a_real_group_chat(self) -> Settings:
+        """GROUP_CHAT_ID must be a group of its own: the planner's id would hand the whole plan to the group's gate
+        (everyone allowed, nothing parsed), a private chat (a positive id) the owner's chat with the bot."""
+        wrong = self.group_chat_id is not None and (self.group_chat_id == self.planner_chat_id
+                                                    or self.group_chat_id > 0)
+        if wrong:
+            log.warning("GROUP_CHAT_ID %s is the planner group or a private chat, not a chat with groupmates: ignored",
+                        self.group_chat_id)
+            self.group_chat_id = None
+        return self
 
     @property
     def calendar_configured(self) -> bool:

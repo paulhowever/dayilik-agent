@@ -31,7 +31,7 @@ from planner.repo import (
     UsageRepo,
 )
 from planner.services.actions import Actions
-from planner.services.bus import EventBus, ItemEvent
+from planner.services.bus import Event, EventBus, ItemEvent
 from planner.services.cards import CardService
 from planner.services.dispatch import CORE_PENDING, PendingHandler
 from planner.services.intake import Intake
@@ -182,8 +182,11 @@ async def build_context(
             continue
         ctx.features.append(feature)
 
-        async def forward(event: ItemEvent, f: Feature = feature) -> None:
-            await f.on_item_event(ctx, event)
+        async def forward(event: Event, f: Feature = feature) -> None:
+            if isinstance(event, ItemEvent):
+                await f.on_item_event(ctx, event)
+            else:
+                await f.on_event(ctx, event)
 
         ctx.bus.subscribe(forward)
     if failed:

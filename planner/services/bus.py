@@ -20,7 +20,16 @@ class ItemEvent:
     group_id: str | None = None  # the journal group of the change: a consequence joins it to be undone with it
 
 
-Handler = Callable[[ItemEvent], Awaitable[None]]
+@dataclass
+class LinesClosed:
+    """Plan lines an edit of the owner's message just closed: (item, struck through) each (the praise listens)."""
+
+    topic: str | None
+    closed: list[tuple[Item, bool]]
+
+
+Event = ItemEvent | LinesClosed
+Handler = Callable[[Event], Awaitable[None]]
 
 
 class EventBus:
@@ -30,9 +39,12 @@ class EventBus:
     def subscribe(self, handler: Handler) -> None:
         self._handlers.append(handler)
 
-    async def publish(self, event: ItemEvent) -> None:
+    async def publish(self, event: Event) -> None:
         for handler in self._handlers:
             try:
                 await handler(event)
             except Exception:
-                log.exception("item event handler failed (%s, item %s)", event.kind, event.item.id)
+                if isinstance(event, ItemEvent):
+                    log.exception("item event handler failed (%s, item %s)", event.kind, event.item.id)
+                else:
+                    log.exception("%s handler failed", type(event).__name__)

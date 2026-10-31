@@ -111,19 +111,6 @@ CREATE TABLE IF NOT EXISTS plan_events (
 );
 CREATE INDEX IF NOT EXISTS plan_events_ts ON plan_events (ts);
 
-CREATE TABLE IF NOT EXISTS rhythm_facts (
-    id INTEGER PRIMARY KEY,
-    text TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('pattern', 'preference')),
-    status TEXT NOT NULL CHECK (status IN ('hypothesis', 'confirmed', 'rejected', 'unknown')),
-    evidence TEXT,
-    confidence REAL,
-    key TEXT,
-    effect TEXT,
-    created_at TEXT NOT NULL,
-    recheck_at TEXT
-);
-
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -217,22 +204,6 @@ CREATE TABLE IF NOT EXISTS reminders (
 );
 CREATE INDEX IF NOT EXISTS reminders_due ON reminders (sent, due_at);
 
-CREATE TABLE IF NOT EXISTS praise_sounds (
-    file_unique_id TEXT PRIMARY KEY,
-    file_id TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('audio', 'voice')),
-    title TEXT NOT NULL,
-    added_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS sheet_watch (
-    sheet_id TEXT NOT NULL,
-    gid TEXT NOT NULL,
-    name TEXT NOT NULL,
-    slots TEXT NOT NULL,
-    seen_at TEXT NOT NULL,
-    PRIMARY KEY (sheet_id, gid)
-);
 
 -- Actions proposed from the «бот» chat (hide classes, remember, a setting): applied only on «Да».
 CREATE TABLE IF NOT EXISTS chat_actions (

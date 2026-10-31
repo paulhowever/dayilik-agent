@@ -8,7 +8,7 @@ import re
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from planner.services.bus import ItemEvent
+from planner.services.bus import ItemEvent, LinesClosed
 from planner.models import STAGE_LABELS, IncomingMessage, Item, ItemStatus, ItemType, PlanEventKind
 from planner.services.dedupe import find_twin
 from planner.services.parse import Draft
@@ -148,13 +148,8 @@ class Intake:
         await self.show_cards(msg, new_items, fallback=fallback, tracked=new_items + adopted)
         for item in occurrences:  # a struck routine: today's occurrence is done, the series lives on
             await self.ctx.bus.publish(ItemEvent("occurrence_done", item))
-        if closed:
-            from planner.services.praise import on_closed
-
-            try:
-                await on_closed(self.ctx, msg.topic, closed)
-            except Exception:
-                log.exception("praise failed")
+        if closed:  # the praise feature listens; the bus never lets a handler break the edit
+            await self.ctx.bus.publish(LinesClosed(msg.topic, closed))
 
     # --- helpers --------------------------------------------------------------
 

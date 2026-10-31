@@ -29,9 +29,7 @@ CORE_HELP = [
     "/what — ответом на своё сообщение: что бот из него понял",
     "/glossary — ответом на сообщение: взять словарь сокращений из него; без ответа — показать",
     "/settings [ключ значение] — настройки (время рассылок, лимиты, тихие часы)",
-    "…",
     "/memory — что бот запомнил по твоим просьбам в «бот» («запомни: …»); /memory -2 — забыть пункт",
-    "…",
     "/mute <топик> [часы] и /unmute <топик> — тишина для проактивных сообщений",
 ]
 
@@ -185,79 +183,6 @@ async def unmute(message: Message, command: CommandObject, ctx: AppContext) -> N
     await message.reply(f"«{escape(role)}» снова говорит.")
 
 
-
-async def _bot_topic_clip(message: Message, ctx: AppContext) -> bool:
-    from planner.services.sounds import clip_of
-
-    return clip_of(message) is not None and await resolve_topic(ctx, message) == "bot"
-
-
-async def on_clip(message: Message, ctx: AppContext) -> None:
-    from planner.services import sounds
-
-    unique_id, file_id, kind, title = sounds.clip_of(message)  # type: ignore[misc]
-    added = await sounds.add(ctx, unique_id, file_id, kind, title)
-    total = await sounds.count(ctx)
-    note = f"🔊 «{escape(title)}…{total})" if added else f"…{total})"
-    await ctx.tg.send(note, thread_id=thread_of(message), reply_to=message.message_id, chat_id=message.chat.id)
-
-
-async def sounds_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
-    from planner.services import sounds
-
-    if (command.args or "").strip().lower() in ("clear", "…"):
-        n = await sounds.clear(ctx)
-        await message.reply(f"…{n}.")
-        return
-    names = await sounds.titles(ctx)
-    if not names:
-        await message.reply("…")
-        return
-    lines = [f"…{len(names)})</b>"] + [f"• {escape(n)}" for n in names[:30]]
-    lines.append("…")
-    await message.reply("\n".join(lines))
-
-
-async def watch_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
-    from planner.services.sheetwatch import availability, favorites_of, sheet_id
-
-    urls = list(await ctx.kv.get("watch_sheets") or [])
-    args = (command.args or "").split()
-    if len(args) >= 2 and args[0] == "add":
-        if sheet_id(args[1]) is None:
-            await message.reply("…")
-            return
-        if args[1] not in urls:
-            urls.append(args[1])
-            await ctx.kv.set("watch_sheets", urls)
-        await message.reply("…"
-                            "…")
-        return
-    if len(args) == 2 and args[0] == "rm" and args[1].isdigit() and 1 <= int(args[1]) <= len(urls):
-        urls.pop(int(args[1]) - 1)
-        await ctx.kv.set("watch_sheets", urls)
-        await message.reply("…")
-        return
-    if args and args[0] == "fav":
-        favs = await favorites_of(ctx)
-        for name in args[1:]:
-            match = next((f for f in favs if f.lower() == name.lower()), None)
-            favs.remove(match) if match else favs.append(name)
-        await ctx.kv.set("watch_teachers", favs)
-        await message.reply("…" + (", ".join(escape(f) for f in favs) or "…")
-                            + "…")
-        return
-    if not urls:
-        await message.reply("…")
-        return
-    lines = ["…"]
-    for n, url in enumerate(urls, 1):
-        lines.append(f"{n}. {escape(url)}")
-        lines += [f"   {line}" for line in await availability(ctx, url)]
-    lines.append("…")
-    await message.reply("\n".join(lines), disable_web_page_preview=True)
-
-
 async def memory_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
     from planner.services.chat_actions import memory_command
 
@@ -278,8 +203,5 @@ def build_router() -> Router:
     router.message.register(settings_cmd, Command("settings"))
     router.message.register(mute, Command("mute"))
     router.message.register(unmute, Command("unmute"))
-    router.message.register(on_clip, _bot_topic_clip)
-    router.message.register(sounds_cmd, Command("sounds"))
-    router.message.register(watch_cmd, Command("watch"))
     router.message.register(memory_cmd, Command("memory"))
     return router

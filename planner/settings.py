@@ -69,8 +69,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "market_alert_pct": 5,
     "market_alert_crypto_pct": 8,
     "sport": False,
-    "praise": True,
-    "praise_sound": True,
     "myitmo_hide": [],  # my.itmo lessons not to show, e.g. «чт python лаба» (all words in the title, weekday)
     "ping_stickers": "",  # a public sticker pack: after the morning brief, the monthly digest, sign-up pings
     "sport_ucl": False,
@@ -88,11 +86,10 @@ _SCHEDULE_KEYS = {
 # changes them.
 _NOT_EDITABLE = {
     "glossary_msg_id": None, "week_pin_msg_id": None, "auto_categories": [], "auto_offered": [],
-    "watch_sheets": [], "watch_teachers": [],
     "memory_facts": [],  # /memory and «запомни: …»
 }
 _FLAGS = {"inbox", "auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask", "week_board",
-          "evening_check", "sport", "sport_ucl", "praise", "praise_sound", "rhythm"}
+          "evening_check", "sport", "sport_ucl", "rhythm"}
 _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _RU_WEEKDAYS = {"пн": "mon", "вт": "tue", "ср": "wed", "чт": "thu", "пт": "fri", "сб": "sat", "вс": "sun"}
 
@@ -105,7 +102,7 @@ def _weekday(value: Any) -> str:
     return key
 
 
-def _flag(value: Any) -> bool:
+def parse_flag(value: Any) -> bool:
     if isinstance(value, bool):
         return value
     text = str(value).strip().lower()
@@ -198,7 +195,7 @@ def _check(key: str, value: Any) -> Any:
             raise ValueError("процент от 0,5 до 50")
         return pct
     if key in _FLAGS:
-        return _flag(value)
+        return parse_flag(value)
     if key == "training_time":
         return _hhmm_value(value)
     if key == "quiet_topics":

@@ -89,3 +89,20 @@ async def resolve_topic(ctx: AppContext, message: Message) -> str | None:
     if message.forum_topic_edited is not None and message.forum_topic_edited.name and thread_id is not None:
         await ctx.topics.rename(thread_id, message.forum_topic_edited.name)
     return await ctx.topics.role_for(thread_id)
+
+
+# --- praise clips (sent from the @sounds inline bot into the «бот» topic) ---
+
+SOUND_BOTS = ("sounds",)  # @sounds; clips via other inline audio bots can be added here
+
+
+def clip_of(message: Message) -> tuple[str, str, str, str] | None:
+    """(file_unique_id, file_id, kind, title) of an audio file or of a voice sent via a sounds bot."""
+    if message.audio is not None:
+        a = message.audio
+        title = " — ".join(p for p in (a.performer, a.title) if p) or a.file_name or "звук"
+        return a.file_unique_id, a.file_id, "audio", title
+    via = (message.via_bot.username or "").lower() if message.via_bot else ""
+    if message.voice is not None and via in SOUND_BOTS:
+        return message.voice.file_unique_id, message.voice.file_id, "voice", message.caption or "звук"
+    return None

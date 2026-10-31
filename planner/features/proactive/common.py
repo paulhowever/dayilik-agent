@@ -18,6 +18,7 @@ from planner.services.agenda import (  # noqa: F401 - re-exported for the proact
     planned_day,
 )
 from planner.text.dates import MONTH_SHORT
+from planner.text.ru import plural
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -65,9 +66,7 @@ def left_text(days: int) -> str:
 
 
 def matches_word(n: int) -> str:
-    if n % 10 == 1 and n % 100 != 11:
-        return "матч"
-    return "матча" if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else "матчей"
+    return plural(n, "матч", "матча", "матчей")
 
 
 def one_line(text: str) -> str:

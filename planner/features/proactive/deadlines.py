@@ -58,7 +58,8 @@ async def due_deadlines(ctx: AppContext, today: date) -> list[tuple[Item, int]]:
     offsets = _offsets(await ctx.kv.get("deadline_offsets"))
     snoozed = await store.snoozed_on(ctx.db, today)
     due_on: dict[int, tuple[Item, date]] = {}
-    for day, item in await active_between(ctx, today, today + timedelta(days=HORIZON_DAYS + 1),
+    horizon = max(HORIZON_DAYS, max(offsets, default=0) + 1)
+    for day, item in await active_between(ctx, today, today + timedelta(days=horizon + 1),
                                           types=(ItemType.DEADLINE,)):
         if item.id is None:
             continue

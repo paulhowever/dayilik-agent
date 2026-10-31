@@ -16,8 +16,8 @@ from datetime import date, datetime, timedelta
 from html import escape
 from typing import TYPE_CHECKING
 
-from planner.features.proactive.common import Target, active_between, day_start
-from planner.models import Item, ItemType
+from planner.features.proactive.common import SUMMARY, Target, active_between, day_start
+from planner.models import Item, ItemStatus, ItemType
 from planner.services.dedupe import unique
 
 if TYPE_CHECKING:
@@ -98,9 +98,9 @@ async def _closed_by_day(ctx: AppContext, first: date, end: date) -> tuple[dict[
     by_topic: dict[str, int] = {}
     for item_id, when in seen.items():
         item = await ctx.items.get(item_id)
-        if not _counted(item):
+        if item is None or not _counted(item) or item.status != ItemStatus.DONE:  # reopened since: it is open
             continue
-        topic = item.topic or "summary"  # type: ignore[union-attr]
+        topic = item.topic or "summary"
         by_day[when.day] = by_day.get(when.day, 0) + 1
         by_topic[topic] = by_topic.get(topic, 0) + 1
     return by_day, by_topic
@@ -131,7 +131,7 @@ async def _trainings(ctx: AppContext, first: date, end: date, today: date) -> tu
 
 async def _series(ctx: AppContext, first: date, end: date) -> tuple[str, list[float]]:
     try:
-        positions = await ctx.db.fetchall("SELECT key, qty FROM portfolio_positions")
+        positions = await ctx.db.fetchall("SELECT key, qty FROM portfolio_positions WHERE key LIKE 'share:%'")
     except Exception:  # noqa: BLE001 - markets feature off: no table
         positions = []
     qty = {r["key"]: float(r["qty"]) for r in positions} or {"index:IMOEX": 1.0}
@@ -277,9 +277,26 @@ async def run_monthly(ctx: AppContext, target: Target | None = None, *, previous
     picture, text = built
     if target is not None:
         return await ctx.tg.send_photo(picture, caption=text, thread_id=target.thread_id, chat_id=target.chat_id)
+    return await _push(ctx, picture, text)
+
+
+async def _push(ctx: AppContext, picture: bytes, text: str) -> int | None:
+    from planner.services.notify import in_quiet_hours
     from planner.services.stickers import send_random
 
-    thread = await ctx.topics.thread_for("bot")
+    notifier, now = ctx.notifier, ctx.clock.now()
+    reason = None
+    if await notifier.mutes.is_muted(SUMMARY, now):
+        reason = "muted"
+    elif in_quiet_hours(now, await notifier.kv.get("quiet_hours")):
+        reason = "quiet_hours"
+    elif await notifier.sent_today() >= await notifier._limit():
+        reason = "daily_limit"
+    if reason:
+        await notifier._log("monthly", False, reason)
+        return None
+    thread = await notifier.topics.thread_for("bot")
     msg_id = await ctx.tg.send_photo(picture, caption=text, thread_id=thread)
+    await notifier._log("monthly", True)
     await send_random(ctx, thread_id=thread)
     return msg_id

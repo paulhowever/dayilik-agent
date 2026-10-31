@@ -23,15 +23,22 @@ def target_of(message: Message) -> Target:
     return Target(chat_id=message.chat.id, thread_id=thread_of(message), reply_to=message.message_id)
 
 
+def pressed_on(query: CallbackQuery, ctx: AppContext) -> tuple[int, int | None]:
+    """(chat_id, msg_id) of the pressed message; a message too old to read (InaccessibleMessage) still has both."""
+    message = query.message
+    if message is None:
+        return int(ctx.tg.chat_id or 0), None
+    return message.chat.id, message.message_id
+
+
 def build_router() -> Router:
     """A fresh router per call: an aiogram router can be attached to one dispatcher only."""
     router = Router(name="proactive")
 
     @router.callback_query(F.data.startswith("p:"))
     async def on_button(query: CallbackQuery, ctx: AppContext) -> None:
-        message = query.message if isinstance(query.message, Message) else None
-        chat_id = message.chat.id if message else int(ctx.tg.chat_id or 0)
-        toast = await press(ctx, query.data or "", chat_id=chat_id, msg_id=message.message_id if message else None)
+        chat_id, msg_id = pressed_on(query, ctx)
+        toast = await press(ctx, query.data or "", chat_id=chat_id, msg_id=msg_id)
         await query.answer(toast)
 
     @router.message(Command("today"))

@@ -25,7 +25,11 @@ async def morning_job(ctx: AppContext) -> None:
 
 
 async def deadlines_job(ctx: AppContext) -> None:
-    await run_deadlines(ctx, skip_morning=True)
+    # the next few days are left out only when the morning plan (sent or held for after quiet hours) lists them
+    morning = await ctx.db.fetchval(
+        "SELECT COUNT(*) FROM proactive_log WHERE day = ? AND kind = 'morning'"
+        " AND (sent = 1 OR reason = 'quiet_hours')", (ctx.clock.today().isoformat(),))
+    await run_deadlines(ctx, skip_morning=bool(morning))
 
 
 async def evening_job(ctx: AppContext) -> None:

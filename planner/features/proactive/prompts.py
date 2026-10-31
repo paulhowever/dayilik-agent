@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import date
 from typing import TYPE_CHECKING
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -25,10 +26,11 @@ def _btn(text: str, data: str) -> InlineKeyboardButton:
     return InlineKeyboardButton(text=text, callback_data=data)
 
 
-def offer_buttons(offer: Offer, prefix: str = "") -> list[InlineKeyboardButton]:
+def offer_buttons(offer: Offer, prefix: str = "", day: date | None = None) -> list[InlineKeyboardButton]:
     iid = offer.item_id
+    on = f":{day:%Y%m%d}" if day else ""
     if offer.kind == "routine":  # one day of a series: done or skipped, the series stays
-        spec = [("Сделано", f"p:rdone:{iid}"), ("Пропустить", f"p:rskip:{iid}")]
+        spec = [("Сделано", f"p:rdone:{iid}{on}"), ("Пропустить", f"p:rskip:{iid}{on}")]
     elif offer.kind == "check":  # the owner's plan is the truth: only mark done, never move or drop
         spec = [("Сделано", f"p:done:{iid}")]
     elif offer.kind == "deadline":
@@ -38,8 +40,9 @@ def offer_buttons(offer: Offer, prefix: str = "") -> list[InlineKeyboardButton]:
     return [_btn(prefix + text, data) for text, data in spec]
 
 
-def mood_row() -> list[InlineKeyboardButton]:
-    return [_btn(str(n), f"p:mood:{n}") for n in range(1, 6)]
+def mood_row(day: date | None = None) -> list[InlineKeyboardButton]:
+    on = f":{day:%Y%m%d}" if day else ""
+    return [_btn(str(n), f"p:mood:{n}{on}") for n in range(1, 6)]
 
 
 def render(prompt: Prompt) -> tuple[str, InlineKeyboardMarkup | None]:
@@ -61,14 +64,14 @@ def render(prompt: Prompt) -> tuple[str, InlineKeyboardMarkup | None]:
             if offer.answer:
                 text += f" — {offer.note or 'ок'}"
             else:
-                rows.append(offer_buttons(offer, f"{n}: " if numbered else ""))
+                rows.append(offer_buttons(offer, f"{n}: " if numbered else "", prompt.day))
             lines.append(text)
     if prompt.footer:
         lines.append(prompt.footer)
     if prompt.mood is not None:
         lines += ["", MOOD_QUESTION if prompt.mood == 0 else f"Оценка дня: {prompt.mood}"]
         if prompt.mood == 0:
-            rows.append(mood_row())
+            rows.append(mood_row(prompt.day))
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
 
 

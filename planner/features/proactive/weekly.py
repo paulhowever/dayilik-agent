@@ -72,11 +72,13 @@ async def week_stats(ctx: AppContext, today: date) -> WeekStats:
         if e["item_id"] is not None:
             by_kind.setdefault(e["kind"], {})[e["item_id"]] = None
 
-    async def load(kind: str) -> list[Item]:
+    async def load(kind: str, status: ItemStatus | None = None) -> list[Item]:
         items = [await ctx.items.get(i) for i in by_kind.get(kind, {})]
-        return [i for i in items if i is not None]
+        # a line reopened after closing counts as open, not as done or dropped as well
+        return [i for i in items if i is not None and (status is None or i.status == status)]
 
-    stats = WeekStats(monday, await load("day_closed"), await load("rolled_over"), await load("dropped"))
+    stats = WeekStats(monday, await load("day_closed", ItemStatus.DONE), await load("rolled_over"),
+                      await load("dropped", ItemStatus.DROPPED))
     stats.open = [i for _, i in await active_between(ctx, monday, monday + timedelta(days=7), recurring=False)]
     stats.trainings = sum(1 for e in events if e["kind"] == "training_done")
     if await ctx.kv.get("evening_check"):

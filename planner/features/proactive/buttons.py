@@ -1,8 +1,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from datetime import timedelta
+import weakref
+from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from planner.features.proactive import routines, store
@@ -19,16 +21,36 @@ log = logging.getLogger(__name__)
 
 STALE = "Кнопка устарела"
 MAX_SNOOZE_DAYS = 30
+_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
 
 
-async def _mood(ctx: AppContext, raw: str, chat_id: int, msg_id: int | None) -> str:
+def _lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    if loop not in _LOCKS:
+        _LOCKS[loop] = asyncio.Lock()
+    return _LOCKS[loop]
+
+
+def _parse_day(raw: str | None) -> date | None:
+    try:
+        return datetime.strptime(raw, "%Y%m%d").date() if raw else None
+    except ValueError:
+        return None
+
+
+async def _day(ctx: AppContext, raw: str | None, chat_id: int, msg_id: int | None) -> tuple[date, bool]:
+    """The day a prompt is about (from the button, else the stored prompt, else today); True when it is stored."""
+    prompt = await store.load_prompt(ctx.db, chat_id, msg_id) if msg_id is not None else None
+    return _parse_day(raw) or (prompt.day if prompt else ctx.clock.today()), prompt is not None
+
+
+async def _mood(ctx: AppContext, raw: str, chat_id: int, msg_id: int | None, day_raw: str | None) -> str:
     if not raw.isdigit() or not 1 <= int(raw) <= 5:
         return STALE
     score = int(raw)
-    prompt = await store.load_prompt(ctx.db, chat_id, msg_id) if msg_id is not None else None
-    day = prompt.day if prompt else ctx.clock.today()  # an answer after midnight still rates the reviewed day
+    day, stored = await _day(ctx, day_raw, chat_id, msg_id)  # an answer after midnight still rates the reviewed day
     await store.save_day_score(ctx.db, day, score, ctx.clock.now())
-    if prompt is not None and msg_id is not None:
+    if stored and msg_id is not None:
         await store.set_mood(ctx.db, chat_id, msg_id, score)
         await refresh_prompt(ctx, chat_id, msg_id)
     return f"Оценка {score} записана"
@@ -69,7 +91,8 @@ async def _apply(ctx: AppContext, action: str, item_id: int, arg: str | None) ->
     raise ValueError(action)
 
 
-async def _routine_day(ctx: AppContext, action: str, item_id: int, chat_id: int, msg_id: int | None) -> str:
+async def _routine_day(ctx: AppContext, action: str, item_id: int, chat_id: int, msg_id: int | None,
+                       day_raw: str | None) -> str:
     """One day of a routine: «Сделано» / «Пропустить» never touch the series itself."""
     try:
         item = await ctx.actions.get(item_id)
@@ -77,8 +100,7 @@ async def _routine_day(ctx: AppContext, action: str, item_id: int, chat_id: int,
         return "Пункт не найден"
     if item.status != ItemStatus.ACTIVE:
         return "Рутина уже убрана"
-    prompt = await store.load_prompt(ctx.db, chat_id, msg_id) if msg_id is not None else None
-    day = prompt.day if prompt else ctx.clock.today()
+    day, _ = await _day(ctx, day_raw, chat_id, msg_id)
     done = action == "rdone"
     await routines.mark(ctx.db, item_id, day, "done" if done else "skipped", ctx.clock.now())
     await store.answer(ctx.db, chat_id, msg_id, item_id, "done" if done else "skipped",
@@ -90,12 +112,18 @@ async def _routine_day(ctx: AppContext, action: str, item_id: int, chat_id: int,
 
 async def press(ctx: AppContext, data: str, *, chat_id: int, msg_id: int | None) -> str:
     """Handle one p:* button press. Returns the toast text."""
+    async with _lock():  # a double tap must not advance a stage twice
+        return await _press(ctx, data, chat_id=chat_id, msg_id=msg_id)
+
+
+async def _press(ctx: AppContext, data: str, *, chat_id: int, msg_id: int | None) -> str:
     parts = data.split(":")
     if len(parts) < 3 or parts[0] != "p":
         return STALE
     action, raw = parts[1], parts[2]
+    arg = parts[3] if len(parts) > 3 else None
     if action == "mood":
-        return await _mood(ctx, raw, chat_id, msg_id)
+        return await _mood(ctx, raw, chat_id, msg_id, arg)
     if action not in ("done", "tmr", "drop", "snz", "rdone", "rskip") or not raw.isdigit():
         return STALE
     item_id = int(raw)
@@ -104,9 +132,9 @@ async def press(ctx: AppContext, data: str, *, chat_id: int, msg_id: int | None)
         if offer is not None and offer.answer:
             return "Уже отмечено"
     if action in ("rdone", "rskip"):
-        return await _routine_day(ctx, action, item_id, chat_id, msg_id)
+        return await _routine_day(ctx, action, item_id, chat_id, msg_id, arg)
     try:
-        answer, note, toast = await _apply(ctx, action, item_id, parts[3] if len(parts) > 3 else None)
+        answer, note, toast = await _apply(ctx, action, item_id, arg)
     except ItemNotFound:
         return "Пункт не найден"
     await store.answer(ctx.db, chat_id, msg_id, item_id, answer, note)

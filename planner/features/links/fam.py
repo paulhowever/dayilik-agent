@@ -16,7 +16,9 @@ if TYPE_CHECKING:
     from planner.context import AppContext
 
 ROLE = "fam"
-BIRTHDAY_RE = re.compile(r"…", re.IGNORECASE)
+# «и др.» is «and others», not a birthday
+BIRTHDAY_RE = re.compile(r"(?<!\w)(?:(?<!\bи )др|д\.р\.|днюха|день рождения|дня рождения|birthday|bday)(?!\w)",
+                         re.IGNORECASE)
 BIRTHDAY_EVENTS = frozenset({"create", "accept", "update", "edit", "set_date", "reopen"})
 BIRTHDAY_ACTION = "birthday"
 # Relative to the all-day start (00:00): 09:00 fourteen days before, and 09:00 on the day.

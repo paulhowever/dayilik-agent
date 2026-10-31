@@ -32,7 +32,32 @@ class Stage(StrEnum):
     UPLOAD = "upload"
 
 
-STAGE_LABELS = {Stage.DO: "сделать", Stage.DEFEND: "задефать", Stage.UPLOAD: "залить"}
+class MessageKind(StrEnum):
+    TEXT = "text"
+    VOICE = "voice"
+    VIDEO_NOTE = "video_note"
+    PHOTO = "photo"
+    DOC = "doc"
+    FORWARD = "forward"
+
+
+class PlanEventKind(StrEnum):
+    """plan_events.kind (CHECK in schema.sql)."""
+
+    DAY_CLOSED = "day_closed"
+    ROLLED_OVER = "rolled_over"
+    DROPPED = "dropped"
+    TRAINING_DONE = "training_done"
+    STAGE_CHANGED = "stage_changed"
+
+
+class Actor(StrEnum):
+
+    USER = "user"
+    BOT = "bot"
+
+
+STAGE_LABELS ={Stage.DO: "сделать", Stage.DEFEND: "задефать", Stage.UPLOAD: "залить"}
 
 
 def _dt(value: str | None) -> datetime | None:

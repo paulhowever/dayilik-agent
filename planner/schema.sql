@@ -1,3 +1,6 @@
+-- Core schema (SQLite). Timestamps are TEXT in ISO 8601 with offset, JSON is stored as TEXT.
+-- CREATE IF NOT EXISTS never changes a table that already exists: a new column or an index on one goes into
+-- planner/migrations.py (the column may be listed here too, for fresh databases; its index never).
 
 CREATE TABLE IF NOT EXISTS items (
     id INTEGER PRIMARY KEY,
@@ -103,7 +106,8 @@ CREATE TABLE IF NOT EXISTS plan_events (
     kind TEXT NOT NULL CHECK (kind IN ('day_closed', 'rolled_over', 'dropped', 'training_done', 'stage_changed')),
     item_id INTEGER,
     planned_for TEXT,
-    meta TEXT NOT NULL DEFAULT '{}'
+    meta TEXT NOT NULL DEFAULT '{}',
+    group_id TEXT  -- the action group that wrote the fact (migration 0002), so /undo takes it back
 );
 CREATE INDEX IF NOT EXISTS plan_events_ts ON plan_events (ts);
 

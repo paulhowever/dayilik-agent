@@ -13,6 +13,7 @@ from planner.clock import Clock
 from planner.config import Settings
 from planner.db import Database
 from planner.features.base import Feature
+from planner.migrations import migrate
 from planner.models import Item
 from planner.repo import (
     CardsRepo,
@@ -161,6 +162,7 @@ async def build_context(
 
     await ctx.glossary.seed(SEED)
     for feature in features:
+        await migrate(db, feature.name, feature.migrations())
         await feature.on_startup(ctx)
 
         async def forward(event: ItemEvent, f: Feature = feature) -> None:

@@ -10,6 +10,7 @@ from aiogram import Router
 
 if TYPE_CHECKING:
     from planner.context import AppContext
+    from planner.migrations import Migration
     from planner.models import IncomingMessage
     from planner.services.bus import ItemEvent
 
@@ -37,6 +38,11 @@ class Feature:
 
     def help(self) -> list[str]:
         """Lines for /help, e.g. '/mute <топик> — тишина в топике'."""
+        return []
+
+    def migrations(self) -> list[Migration]:
+        """Ordered (name, sql or async fn(db)) changes of this feature's existing tables, each applied once before
+        on_startup (planner/migrations.py). A migration of a table on_startup creates must create it first."""
         return []
 
     async def on_startup(self, ctx: AppContext) -> None:

@@ -9,6 +9,7 @@ from typing import Any
 
 from planner.clock import Clock
 from planner.db import Database
+from planner.models import PlanEventKind
 from planner.topics import HARD_QUIET, KNOWN_ROLES, thread_from_key, thread_key, topic_role
 
 DEFAULT_SETTINGS: dict[str, Any] = {
@@ -440,13 +441,26 @@ class PlanEventsRepo:
         self.clock = clock
 
     async def add(
-        self, kind: str, item_id: int | None, planned_for: date | None = None, meta: dict[str, Any] | None = None
+        self, kind: PlanEventKind, item_id: int | None, planned_for: date | None = None,
+        meta: dict[str, Any] | None = None, *, group_id: str | None = None,
     ) -> int:
         return await self.db.execute(
-            "INSERT INTO plan_events (ts, kind, item_id, planned_for, meta) VALUES (?, ?, ?, ?, ?)",
-            (self.clock.now().isoformat(), kind, item_id, planned_for.isoformat() if planned_for else None,
-             json.dumps(meta or {}, ensure_ascii=False)),
+            "INSERT INTO plan_events (ts, kind, item_id, planned_for, meta, group_id) VALUES (?, ?, ?, ?, ?, ?)",
+            (self.clock.now().isoformat(), PlanEventKind(kind).value, item_id,
+             planned_for.isoformat() if planned_for else None, json.dumps(meta or {}, ensure_ascii=False), group_id),
         )
+
+    async def forget_group(self, group_id: str, item_id: int | None = None) -> None:
+        """Take back the facts an undone action group wrote (only one item's, when item_id is given)."""
+        sql, params = "DELETE FROM plan_events WHERE group_id = ?", [group_id]
+        if item_id is not None:
+            sql, params = sql + " AND item_id = ?", [group_id, item_id]
+        await self.db.execute(sql, params)
+
+    async def forget_last(self, kind: PlanEventKind, item_id: int) -> None:
+        await self.db.execute(
+            "DELETE FROM plan_events WHERE id = (SELECT MAX(id) FROM plan_events WHERE kind = ? AND item_id = ?)",
+            (PlanEventKind(kind).value, item_id))
 
     async def since(self, since: datetime) -> list[dict[str, Any]]:
         rows = await self.db.fetchall(

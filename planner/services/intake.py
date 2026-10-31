@@ -9,7 +9,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from planner.services.bus import ItemEvent
-from planner.models import STAGE_LABELS, IncomingMessage, Item, ItemStatus, ItemType
+from planner.models import STAGE_LABELS, IncomingMessage, Item, ItemStatus, ItemType, PlanEventKind
 from planner.services.dedupe import find_twin
 from planner.services.parse import Draft
 from planner.text.diff import diff_segments
@@ -133,6 +133,8 @@ class Intake:
                 for item in await self.ctx.items.by_line(msg.chat_id, msg.msg_id, old_seg.hash):
                     if item.status in (ItemStatus.DONE, ItemStatus.DROPPED):
                         await g.save(item, item.copy(status=ItemStatus.ACTIVE, source_line_hash=new_seg.hash), "reopen")
+                        if item.status == ItemStatus.DONE and item.id:  # struck by mistake: not done after all
+                            await self.ctx.plan_events.forget_last(PlanEventKind.DAY_CLOSED, item.id)
             for old_seg, new_seg in diff.changed + retry:
                 # Without the LLM a changed line keeps its items as they are (only the link moves).
                 drafts = [] if fallback else drafts_by_seg.get(new_seg.idx, [])
@@ -273,12 +275,12 @@ class Intake:
         far = planned is not None and planned > self.ctx.clock.today() + DONE_AHEAD
         if not struck and far and item.type == ItemType.DEADLINE:
             await g.save(item, item.copy(status=ItemStatus.DROPPED), "drop")
-            await self.ctx.plan_events.add("dropped", item.id, planned, {"via": "edit"})
+            await g.fact(PlanEventKind.DROPPED, item.id, planned, {"via": "edit"})
             return None
         await g.save(item, item.copy(status=ItemStatus.DONE), "done")
         if rewrite and not struck:
             return None
-        await self.ctx.plan_events.add("day_closed", item.id, planned, {"via": "edit"})
+        await g.fact(PlanEventKind.DAY_CLOSED, item.id, planned, {"via": "edit"})
         return "done"
 
     async def _rehash(self, g: Group, msg: IncomingMessage, old: Segment, new: Segment) -> None:

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from planner.features.links.common import day_start, item_title_html, occurrences, week_monday
-from planner.models import Item, ItemStatus, ItemType
+from planner.models import Item, ItemStatus, ItemType, PlanEventKind
 from planner.services.bus import ItemEvent
 from planner.text.dates import WEEKDAY_KEYS, WEEKDAY_SHORT, fmt_day, parse_time_input, weekday_index
 
@@ -135,7 +135,7 @@ async def mark_done(ctx: AppContext) -> str:
         return "Сегодня уже отмечено"
     todays = await trainings_between(ctx, today, today + timedelta(days=1))
     item_id = todays[0][1].id if todays else None
-    await ctx.plan_events.add("training_done", item_id, today)
+    await ctx.plan_events.add(PlanEventKind.TRAINING_DONE, item_id, today)
     return "Тренировка засчитана"
 
 
@@ -143,19 +143,19 @@ async def on_item_event(ctx: AppContext, event: ItemEvent) -> None:
     """Done on a gym training -> training_done; a recurring plan stays active for the next sessions."""
     item = event.item
     if event.kind == "occurrence_done" and is_training(item):  # a struck training line of a series
-        await ctx.plan_events.add("training_done", item.id, ctx.clock.today())
+        await ctx.plan_events.add(PlanEventKind.TRAINING_DONE, item.id, ctx.clock.today())
         return
     if event.kind != "done" or not is_training(item) or item.status != ItemStatus.DONE:
         return
     today = ctx.clock.today()
     if item.meta.get("rrule"):
-        await ctx.plan_events.add("training_done", item.id, today)
+        await ctx.plan_events.add(PlanEventKind.TRAINING_DONE, item.id, today)
         assert item.id is not None
         status = event.before.status if event.before is not None else ItemStatus.ACTIVE
         await ctx.actions.update(item.id, actor="bot", action=REOPEN_ACTION, group_id=event.group_id, status=status)
         return
     planned = ctx.clock.local(item.start_at).date() if item.start_at else today
-    await ctx.plan_events.add("training_done", item.id, planned)
+    await ctx.plan_events.add(PlanEventKind.TRAINING_DONE, item.id, planned)
 
 
 # --- /gym_plan ------------------------------------------------------------------

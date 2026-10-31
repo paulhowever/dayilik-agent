@@ -36,6 +36,9 @@ class Database:
         await self._conn.execute("PRAGMA foreign_keys=ON")
         await self._conn.execute("PRAGMA busy_timeout=5000")
         await self.apply_schema(CORE_SCHEMA.read_text(encoding="utf-8"))
+        from planner.migrations import CORE_MIGRATIONS, migrate
+
+        await migrate(self, "core", CORE_MIGRATIONS)
 
     async def close(self) -> None:
         if self._conn is not None:

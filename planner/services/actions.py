@@ -9,7 +9,7 @@ from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from planner.models import Item, ItemStatus, Stage
+from planner.models import Item, ItemStatus, PlanEventKind, Stage
 from planner.services.bus import ItemEvent
 from planner.text.dates import TimeInput
 
@@ -60,6 +60,11 @@ class Group:
         )
         self.changes.append((kind, before, saved))
         return saved
+
+    async def fact(self, kind: PlanEventKind, item_id: int | None, planned_for: date | None = None,
+                   meta: dict[str, Any] | None = None) -> None:
+        """A plan-vs-fact record tied to this group: undoing the group takes it back."""
+        await self.ctx.plan_events.add(kind, item_id, planned_for, meta, group_id=self.id)
 
     async def restore(self, target: Item) -> Item:
         saved = await self.ctx.items.restore(target)
@@ -137,13 +142,13 @@ class Actions:
                 return item
             if item.stage in NEXT_STAGE and item.status == ItemStatus.ACTIVE:
                 saved = await g.save(item, item.copy(stage=NEXT_STAGE[item.stage]), "stage")
-                await self.ctx.plan_events.add(
-                    "stage_changed", item.id, _planned_for(item), {"from": item.stage, "to": saved.stage}
+                await g.fact(
+                    PlanEventKind.STAGE_CHANGED, item.id, _planned_for(item), {"from": item.stage, "to": saved.stage}
                 )
             else:
                 saved = await g.save(item, item.copy(status=ItemStatus.DONE))
                 if item.status == ItemStatus.ACTIVE:
-                    await self.ctx.plan_events.add("day_closed", item.id, _planned_for(item))
+                    await g.fact(PlanEventKind.DAY_CLOSED, item.id, _planned_for(item))
         return saved
 
     async def drop(self, item_id: int, actor: str = "user") -> Item:
@@ -151,7 +156,7 @@ class Actions:
             item = await self.get(item_id)
             saved = await g.save(item, item.copy(status=ItemStatus.DROPPED))
             if item.status == ItemStatus.ACTIVE:
-                await self.ctx.plan_events.add("dropped", item.id, _planned_for(item))
+                await g.fact(PlanEventKind.DROPPED, item.id, _planned_for(item))
         return saved
 
     # --- dates ----------------------------------------------------------------
@@ -201,7 +206,7 @@ class Actions:
                                     end_at=item.end_at + shift if item.end_at else None)
             changed.meta["rolled_over"] = int(item.meta.get("rolled_over", 0)) + 1
             saved = await g.save(item, changed)
-            await self.ctx.plan_events.add("rolled_over", item.id, _planned_for(item), {"days": days})
+            await g.fact(PlanEventKind.ROLLED_OVER, item.id, _planned_for(item), {"days": days})
         return saved
 
     async def update(self, item_id: int, actor: str = "user", action: str = "update", *, group_id: str | None = None,
@@ -237,4 +242,5 @@ class Actions:
                 target.calendar_uid = current.calendar_uid
                 restored[entry.item_id] = await g.save(current, target, "undo")
             await self.ctx.journal.mark_undone_entries([e.id for e in entries])
+            await self.ctx.plan_events.forget_group(gid, item_id)  # the week's numbers must not keep them
         return list(restored.values())

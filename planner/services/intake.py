@@ -211,9 +211,9 @@ class Intake:
         if reason != "budget":
             return
         day = self.ctx.clock.today().isoformat()
-        if await self.ctx.kv.get("budget_notice_day") == day:
+        if await self.ctx.kv.get("state:budget_notice_day") == day:
             return
-        await self.ctx.kv.set("budget_notice_day", day)
+        await self.ctx.kv.set("state:budget_notice_day", day)
         await self.ctx.tg.send(BUDGET_NOTICE, thread_id=await self.ctx.topics.thread_for("summary"))
 
     async def _silent(self) -> bool:

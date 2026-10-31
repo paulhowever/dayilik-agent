@@ -75,7 +75,19 @@ async def _plan_events_group_id(db: Database) -> None:
     await db.execute("CREATE INDEX IF NOT EXISTS plan_events_group ON plan_events (group_id)")
 
 
+STATE_KEYS = ("praise_week", "praise_last", "praise_sound_last", "budget_notice_day", "dedupe_v1_done",
+              "myitmo_status", "myitmo_auth_block")
+
+
+async def _state_prefix(db: Database) -> None:
+    """The bot's own bookkeeping leaves the settings namespace (/settings lists only real settings)."""
+    for key in STATE_KEYS:
+        await db.execute("UPDATE OR REPLACE settings SET key = ? WHERE key = ?", (f"state:{key}", key))
+    await db.execute("UPDATE OR REPLACE settings SET key = 'state:' || key WHERE substr(key, 1, 9) = 'job_fail:'")
+
+
 CORE_MIGRATIONS: list[Migration] = [
     ("0001_schema", Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")),
     ("0002_plan_events_group_id", _plan_events_group_id),
+    ("0003_state_prefix", _state_prefix),
 ]

@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 OPEN = (ItemStatus.ACTIVE, ItemStatus.PROPOSED)
-DONE_FLAG = "dedupe_v1_done"
+DONE_FLAG = "state:dedupe_v1_done"
 
 
 def _day(ctx: AppContext, item: Item) -> date | None:

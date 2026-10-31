@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -13,35 +13,15 @@ from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from planner.features.base import JobFunc, JobSpec
-from planner.repo.misc import DEFAULT_SETTINGS
+from planner.settings import DEFAULT_SETTINGS
+from planner.text.schedule import parse_schedule
 
 if TYPE_CHECKING:
     from planner.context import AppContext
 
 log = logging.getLogger(__name__)
 
-_DAYS = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
 START_DELAY = 60  # seconds after the start for JobSpec.after_start: the bot is polling by then
-
-
-def parse_schedule(spec: str) -> dict[str, Any]:
-    """'08:30' -> daily; 'sun 18:00' / 'mon,thu 09:00' -> on those weekdays."""
-    parts = spec.strip().lower().split()
-    if len(parts) == 1:
-        days, hhmm = None, parts[0]
-    elif len(parts) == 2:
-        days, hhmm = parts
-        if not set(days.split(",")) <= _DAYS:
-            raise ValueError(f"bad weekdays in {spec!r}")
-    else:
-        raise ValueError(f"bad schedule {spec!r}")
-    hour, minute = (int(x) for x in hhmm.split(":"))
-    if not (0 <= hour < 24 and 0 <= minute < 60):
-        raise ValueError(f"bad time in {spec!r}")
-    kwargs: dict[str, Any] = {"hour": hour, "minute": minute}
-    if days:
-        kwargs["day_of_week"] = days
-    return kwargs
 
 
 async def _outbox_job(ctx: AppContext) -> None:
@@ -103,7 +83,7 @@ class Scheduler:
 
     def _runner(self, job: JobSpec, func: JobFunc | None = None):
         async def run() -> None:
-            key = f"job_fail:{job.id}"
+            key = f"state:job_fail:{job.id}"
             try:
                 await self.ctx.inflight.run((func or job.func)(self.ctx))
             except Exception as exc:

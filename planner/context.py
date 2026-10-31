@@ -15,6 +15,7 @@ from planner.db import Database
 from planner.features.base import Feature
 from planner.lifecycle import InFlight
 from planner.migrations import migrate
+from planner.settings import register
 from planner.models import Item
 from planner.repo import (
     CardsRepo,
@@ -170,6 +171,7 @@ async def build_context(
     await ctx.glossary.seed(SEED)
     failed: list[str] = []
     for feature in features:
+        register(*feature.settings())
         await migrate(db, feature.name, feature.migrations())  # a broken migration stops the start: data first
         try:
             await feature.on_startup(ctx)

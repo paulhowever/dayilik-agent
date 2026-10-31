@@ -13,7 +13,7 @@ from aiogram.types import Message
 
 from planner.bot.convert import resolve_topic, thread_of
 from planner.context import AppContext
-from planner.repo.misc import DEFAULT_SETTINGS, INTERNAL_SETTINGS, validate_setting
+from planner.settings import REGISTRY, default_of, editable_keys, validate_setting
 from planner.text.glossary import parse_glossary
 from planner.models import ItemStatus
 from planner.text.dates import fmt_when
@@ -129,22 +129,24 @@ async def settings_answer(ctx: AppContext, args: str) -> str:
     args = args.strip()
     if not args:
         current = await ctx.kv.all()
-        lines = [f"{k} = {json.dumps(v, ensure_ascii=False)}" for k, v in sorted(current.items())
-                 if k in DEFAULT_SETTINGS and k not in INTERNAL_SETTINGS]
+        lines = [f"{k} = {json.dumps(current[k], ensure_ascii=False)}" for k in editable_keys()]
         return "<pre>" + escape("\n".join(lines)) + "</pre>"
     key, _, raw = args.partition(" ")
     raw = raw.strip()
     if not raw:
-        if key not in DEFAULT_SETTINGS or key in INTERNAL_SETTINGS:
+        if key not in editable_keys():
             return f"Нет такой настройки: {escape(key)}"
         now = json.dumps(await ctx.kv.get(key), ensure_ascii=False)
-        default = json.dumps(DEFAULT_SETTINGS[key], ensure_ascii=False)
+        default = json.dumps(default_of(key), ensure_ascii=False)
+        doc = REGISTRY[key].doc
+        if doc:
+            default += f" — {doc}"
         return f"{escape(key)} = {escape(now)}\n<i>по умолчанию: {escape(default)}</i>"
     try:
         value = json.loads(raw)
     except json.JSONDecodeError:
         value = raw
-    if value == "off" and isinstance(DEFAULT_SETTINGS.get(key), list):
+    if value == "off" and isinstance(default_of(key), list):
         value = []
     try:
         value = validate_setting(key, value)

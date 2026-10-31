@@ -1,0 +1,153 @@
+"""Small core tables: glossary, LLM usage, pending inputs, mutes, plan events."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Any
+
+from planner.clock import Clock
+from planner.db import Database
+from planner.models import PlanEventKind
+
+
+class GlossaryRepo:
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    async def all(self) -> dict[str, str]:
+        rows = await self.db.fetchall("SELECT short, full FROM glossary ORDER BY short")
+        return {r[0]: r[1] for r in rows}
+
+    async def upsert_many(self, entries: dict[str, str], source: str) -> None:
+        await self.db.executemany(
+            "INSERT INTO glossary (short, full, source) VALUES (?, ?, ?)"
+            " ON CONFLICT (short) DO UPDATE SET full = excluded.full, source = excluded.source",
+            [(k.lower(), v, source) for k, v in entries.items()],
+        )
+
+    async def seed(self, entries: dict[str, str]) -> None:
+        await self.db.executemany(
+            "INSERT OR IGNORE INTO glossary (short, full, source) VALUES (?, ?, 'seed')",
+            [(k.lower(), v) for k, v in entries.items()],
+        )
+
+
+class UsageRepo:
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    async def incr(self, day: date, provider: str) -> int:
+        await self.db.execute(
+            "INSERT INTO llm_usage (day, provider, calls) VALUES (?, ?, 1)"
+            " ON CONFLICT (day, provider) DO UPDATE SET calls = calls + 1",
+            (day.isoformat(), provider),
+        )
+        return await self.get(day, provider)
+
+    async def get(self, day: date, provider: str) -> int:
+        value = await self.db.fetchval(
+            "SELECT calls FROM llm_usage WHERE day = ? AND provider = ?", (day.isoformat(), provider)
+        )
+        return int(value or 0)
+
+
+@dataclass
+class PendingInput:
+    id: int
+    chat_id: int
+    prompt_msg_id: int
+    kind: str
+    item_id: int | None
+    payload: dict[str, Any]
+
+
+class PendingRepo:
+    """Bot prompts that wait for a typed reply ("напиши время")."""
+
+    def __init__(self, db: Database, clock: Clock) -> None:
+        self.db = db
+        self.clock = clock
+
+    async def add(
+        self, chat_id: int, prompt_msg_id: int, kind: str, item_id: int | None = None,
+        payload: dict[str, Any] | None = None,
+    ) -> None:
+        await self.db.execute(
+            "INSERT OR REPLACE INTO pending_inputs (chat_id, prompt_msg_id, kind, item_id, payload, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (chat_id, prompt_msg_id, kind, item_id, json.dumps(payload or {}, ensure_ascii=False),
+             self.clock.now().isoformat()),
+        )
+
+    async def get(self, chat_id: int, prompt_msg_id: int) -> PendingInput | None:
+        row = await self.db.fetchone(
+            "SELECT * FROM pending_inputs WHERE chat_id = ? AND prompt_msg_id = ?", (chat_id, prompt_msg_id)
+        )
+        if row is None:
+            return None
+        return PendingInput(row["id"], row["chat_id"], row["prompt_msg_id"], row["kind"], row["item_id"],
+                            json.loads(row["payload"]))
+
+    async def delete(self, pending_id: int) -> None:
+        await self.db.execute("DELETE FROM pending_inputs WHERE id = ?", (pending_id,))
+
+
+class MutesRepo:
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    async def mute(self, topic: str, until: datetime | None) -> None:
+        await self.db.execute(
+            "INSERT INTO mutes (topic, until) VALUES (?, ?) ON CONFLICT (topic) DO UPDATE SET until = excluded.until",
+            (topic, until.isoformat() if until else None),
+        )
+
+    async def unmute(self, topic: str) -> None:
+        await self.db.execute("DELETE FROM mutes WHERE topic = ?", (topic,))
+
+    async def is_muted(self, topic: str, now: datetime) -> bool:
+        row = await self.db.fetchone("SELECT until FROM mutes WHERE topic = ?", (topic,))
+        if row is None:
+            return False
+        return row[0] is None or datetime.fromisoformat(row[0]) > now
+
+    async def all(self) -> dict[str, str | None]:
+        return {r[0]: r[1] for r in await self.db.fetchall("SELECT topic, until FROM mutes")}
+
+
+class PlanEventsRepo:
+    """Plan-vs-fact facts for the Rhythm module."""
+
+    def __init__(self, db: Database, clock: Clock) -> None:
+        self.db = db
+        self.clock = clock
+
+    async def add(
+        self, kind: PlanEventKind, item_id: int | None, planned_for: date | None = None,
+        meta: dict[str, Any] | None = None, *, group_id: str | None = None,
+    ) -> int:
+        return await self.db.execute(
+            "INSERT INTO plan_events (ts, kind, item_id, planned_for, meta, group_id) VALUES (?, ?, ?, ?, ?, ?)",
+            (self.clock.now().isoformat(), PlanEventKind(kind).value, item_id,
+             planned_for.isoformat() if planned_for else None, json.dumps(meta or {}, ensure_ascii=False), group_id),
+        )
+
+    async def forget_group(self, group_id: str, item_id: int | None = None) -> None:
+        """Take back the facts an undone action group wrote (only one item's, when item_id is given)."""
+        sql, params = "DELETE FROM plan_events WHERE group_id = ?", [group_id]
+        if item_id is not None:
+            sql, params = sql + " AND item_id = ?", [group_id, item_id]
+        await self.db.execute(sql, params)
+
+    async def forget_last(self, kind: PlanEventKind, item_id: int) -> None:
+        await self.db.execute(
+            "DELETE FROM plan_events WHERE id = (SELECT MAX(id) FROM plan_events WHERE kind = ? AND item_id = ?)",
+            (PlanEventKind(kind).value, item_id))
+
+    async def since(self, since: datetime) -> list[dict[str, Any]]:
+        rows = await self.db.fetchall(
+            "SELECT * FROM plan_events WHERE ts >= ? ORDER BY ts", (since.isoformat(),)
+        )
+        return [dict(r) for r in rows]

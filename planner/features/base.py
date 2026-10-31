@@ -11,6 +11,7 @@ from aiogram import Router
 if TYPE_CHECKING:
     from planner.context import AppContext
     from planner.migrations import Migration
+    from planner.settings import SettingSpec
     from planner.models import IncomingMessage
     from planner.services.bus import ItemEvent
 
@@ -39,6 +40,10 @@ class Feature:
 
     def help(self) -> list[str]:
         """Lines for /help, e.g. '/mute <топик> — тишина в топике'."""
+        return []
+
+    def settings(self) -> list[SettingSpec]:
+        """This feature's runtime settings (planner/settings.py); registered before on_startup."""
         return []
 
     def migrations(self) -> list[Migration]:

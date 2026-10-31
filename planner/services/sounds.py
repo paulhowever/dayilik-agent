@@ -52,8 +52,8 @@ async def pick(ctx: AppContext) -> tuple[str, str] | None:
     rows = await ctx.db.fetchall("SELECT file_unique_id, file_id, kind FROM praise_sounds")
     if not rows:
         return None
-    last = await ctx.kv.get("praise_sound_last")
+    last = await ctx.kv.get("state:praise_sound_last")
     choices = [r for r in rows if r["file_unique_id"] != last] or list(rows)
     row = random.choice(choices)
-    await ctx.kv.set("praise_sound_last", row["file_unique_id"])
+    await ctx.kv.set("state:praise_sound_last", row["file_unique_id"])
     return row["kind"], row["file_id"]

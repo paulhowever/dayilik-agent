@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import datetime, time
 
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
@@ -67,29 +68,52 @@ class Notifier:
         msg_id, _ = await self._deliver(kind, text, topic=topic, kb=kb, mute_topic=mute_topic, defer=defer)
         return msg_id
 
+    async def send_photo(
+        self, kind: str, photo: bytes, caption: str = "", *, topic: str = "summary", mute_topic: str | None = None,
+    ) -> int | None:
+        """A proactive picture under the same rules as send. The outbox keeps text only, so a picture that lands
+        in quiet hours is dropped (with a log row) instead of deferred."""
+        if await self._blocked(kind, mute_topic):
+            return None
+        msg_id = await self.tg.send_photo(photo, caption=caption, thread_id=await self.topics.thread_for(topic))
+        await self._log(kind, True)
+        return msg_id
+
     async def _limit(self) -> int:
         return int(await self.kv.get("push_limit"))
+
+    async def _blocked(
+        self, kind: str, mute_topic: str | None, on_quiet: Callable[[datetime], Awaitable[None]] | None = None
+    ) -> str | None:
+        """Why the message may not go out now (logged), or None. on_quiet runs before a quiet-hours refusal."""
+        now = self.clock.now()
+        reason = None
+        if mute_topic and await self.mutes.is_muted(mute_topic, now):
+            reason = "muted"
+        elif in_quiet_hours(now, await self.kv.get("quiet_hours")):
+            reason = "quiet_hours"
+            if on_quiet is not None:
+                await on_quiet(now)
+        elif kind not in ESSENTIAL and await self.sent_today() >= await self._limit():
+            reason = "daily_limit"
+            log.info("proactive %s skipped: daily limit", kind)
+        if reason:
+            await self._log(kind, False, reason)
+        return reason
 
     async def _deliver(
         self, kind: str, text: str, *, topic: str, kb: InlineKeyboardMarkup | None, mute_topic: str | None,
         defer: bool,
     ) -> tuple[int | None, str | None]:
-        now = self.clock.now()
-        if mute_topic and await self.mutes.is_muted(mute_topic, now):
-            await self._log(kind, False, "muted")
-            return None, "muted"
-        if in_quiet_hours(now, await self.kv.get("quiet_hours")):
-            if defer:
-                await self.db.execute(
-                    "INSERT INTO outbox (created_at, kind, topic, text, kb, mute_topic) VALUES (?, ?, ?, ?, ?, ?)",
-                    (now.isoformat(), kind, topic, text, kb.model_dump_json() if kb else None, mute_topic),
-                )
-            await self._log(kind, False, "quiet_hours")
-            return None, "quiet_hours"
-        if kind not in ESSENTIAL and await self.sent_today() >= await self._limit():
-            await self._log(kind, False, "daily_limit")
-            log.info("proactive %s skipped: daily limit", kind)
-            return None, "daily_limit"
+        async def to_outbox(now: datetime) -> None:
+            await self.db.execute(
+                "INSERT INTO outbox (created_at, kind, topic, text, kb, mute_topic) VALUES (?, ?, ?, ?, ?, ?)",
+                (now.isoformat(), kind, topic, text, kb.model_dump_json() if kb else None, mute_topic),
+            )
+
+        reason = await self._blocked(kind, mute_topic, to_outbox if defer else None)
+        if reason:
+            return None, reason
         thread_id = await self.topics.thread_for(topic)
         msg_id = await self.tg.send(text, thread_id=thread_id, kb=kb)
         await self._log(kind, True)

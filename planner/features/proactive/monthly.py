@@ -281,22 +281,9 @@ async def run_monthly(ctx: AppContext, target: Target | None = None, *, previous
 
 
 async def _push(ctx: AppContext, picture: bytes, text: str) -> int | None:
-    from planner.services.notify import in_quiet_hours
     from planner.services.stickers import send_random
 
-    notifier, now = ctx.notifier, ctx.clock.now()
-    reason = None
-    if await notifier.mutes.is_muted(SUMMARY, now):
-        reason = "muted"
-    elif in_quiet_hours(now, await notifier.kv.get("quiet_hours")):
-        reason = "quiet_hours"
-    elif await notifier.sent_today() >= await notifier._limit():
-        reason = "daily_limit"
-    if reason:
-        await notifier._log("monthly", False, reason)
-        return None
-    thread = await notifier.topics.thread_for("bot")
-    msg_id = await ctx.tg.send_photo(picture, caption=text, thread_id=thread)
-    await notifier._log("monthly", True)
-    await send_random(ctx, thread_id=thread)
+    msg_id = await ctx.notifier.send_photo("monthly", picture, text, topic="bot", mute_topic=SUMMARY)
+    if msg_id is not None:
+        await send_random(ctx, thread_id=await ctx.topics.thread_for("bot"))
     return msg_id

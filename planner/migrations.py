@@ -89,15 +89,45 @@ async def _state_prefix(db: Database) -> None:
 LLM_TOKENS = """CREATE TABLE IF NOT EXISTS llm_tokens (
     day TEXT NOT NULL,
     model TEXT NOT NULL,
+    task TEXT NOT NULL DEFAULT '',
     prompt INTEGER NOT NULL DEFAULT 0,
     completion INTEGER NOT NULL DEFAULT 0,
     calls INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (day, model)
+    PRIMARY KEY (day, model, task)
 );"""
+
+# Full-text search over the stored messages (history questions). docs is never indexed; the bot keeps no docs
+# text anyway. The triggers follow every write of messages (an upsert fires the update one); the last statement
+# indexes what is already there, once.
+MESSAGES_FTS = """CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+    text, transcript, topic UNINDEXED, date UNINDEXED, chat_id UNINDEXED, msg_id UNINDEXED, thread_id UNINDEXED,
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER IF NOT EXISTS messages_fts_insert AFTER INSERT ON messages
+WHEN new.topic IS NOT 'docs' AND (new.text IS NOT NULL OR new.transcript IS NOT NULL) BEGIN
+    INSERT INTO messages_fts (rowid, text, transcript, topic, date, chat_id, msg_id, thread_id)
+    VALUES (new.id, COALESCE(new.text, ''), COALESCE(new.transcript, ''), new.topic, new.date, new.chat_id,
+            new.msg_id, new.thread_id);
+END;
+CREATE TRIGGER IF NOT EXISTS messages_fts_update AFTER UPDATE ON messages BEGIN
+    DELETE FROM messages_fts WHERE rowid = old.id;
+    INSERT INTO messages_fts (rowid, text, transcript, topic, date, chat_id, msg_id, thread_id)
+    SELECT new.id, COALESCE(new.text, ''), COALESCE(new.transcript, ''), new.topic, new.date, new.chat_id,
+           new.msg_id, new.thread_id
+    WHERE new.topic IS NOT 'docs' AND (new.text IS NOT NULL OR new.transcript IS NOT NULL);
+END;
+CREATE TRIGGER IF NOT EXISTS messages_fts_delete AFTER DELETE ON messages BEGIN
+    DELETE FROM messages_fts WHERE rowid = old.id;
+END;
+INSERT INTO messages_fts (rowid, text, transcript, topic, date, chat_id, msg_id, thread_id)
+SELECT id, COALESCE(text, ''), COALESCE(transcript, ''), topic, date, chat_id, msg_id, thread_id FROM messages
+WHERE topic IS NOT 'docs' AND (text IS NOT NULL OR transcript IS NOT NULL)
+AND id NOT IN (SELECT rowid FROM messages_fts);"""
 
 CORE_MIGRATIONS: list[Migration] = [
     ("0001_schema", Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")),
     ("0002_plan_events_group_id", _plan_events_group_id),
     ("0003_state_prefix", _state_prefix),
-    ("0004_llm_tokens", LLM_TOKENS),
+    ("0004_llm_tokens", LLM_TOKENS),  # tokens per day, model and task, as the provider reports them
+    ("0005_messages_fts", MESSAGES_FTS),
 ]

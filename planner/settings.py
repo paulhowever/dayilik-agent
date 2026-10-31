@@ -83,6 +83,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "sport_teams": [],
     "sport_days": 14,
     "sport_time": "06:00",
+    # History questions in «бот» and /q: the topics whose messages and items are searched (docs never) and the
+    # daily tokens of the second, answering model call
+    "history_topics": ["summary", "itmo", "gym", "work", "it"],
+    "history_daily_tokens": 40000,
 }
 
 
@@ -212,6 +216,22 @@ def _check(key: str, value: Any) -> Any:
         if unknown:
             raise ValueError(f"неизвестные топики: {', '.join(unknown)}")
         return list(dict.fromkeys([*sorted(HARD_QUIET), *roles]))
+    if key == "history_topics":
+        roles = list(dict.fromkeys(topic_role(str(v)) for v in _items(value)))
+        unknown = [r for r in roles if r not in KNOWN_ROLES]
+        if unknown:
+            raise ValueError(f"неизвестные топики: {', '.join(unknown)}")
+        if "docs" in roles:
+            raise ValueError("docs боту недоступен")
+        return roles
+    if key == "history_daily_tokens":
+        try:
+            tokens = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("нужно число токенов от 0 до 1000000") from exc
+        if not 0 <= tokens <= 1_000_000:
+            raise ValueError("нужно число токенов от 0 до 1000000")
+        return tokens
     if key == "bot_topic":
         role = topic_role(str(value or ""))
         if role not in KNOWN_ROLES or role in HARD_QUIET:

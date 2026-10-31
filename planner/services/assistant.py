@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from planner.llm.base import BudgetExceeded, LLMError, PoolExhausted, ProviderUnavailable
-from planner.services import chat_actions
+from planner.services import chat_actions, history
 from planner.models import Item, ItemStatus, ItemType
 from planner.text.dates import WEEKDAY_UPPER, fmt_day
 from planner.topics import NO_LLM_ROLES
@@ -27,12 +27,16 @@ ANSWER_SCHEMA: dict[str, Any] = {
     "required": ["text"],
     "additionalProperties": False,
 }
+# The owner's chat may also propose an action (applied only after «Да») or name a history tool (services/history)
+_TOOL_FIELDS = ("tool", "tool_query", "tool_topic", "tool_from", "tool_to")
 OWNER_SCHEMA: dict[str, Any] = {
     "type": "object",
-    "properties": {"text": {"type": "string"}, "action": {"type": "string"}, "action_arg": {"type": "string"}},
-    "required": ["text", "action", "action_arg"],
+    "properties": {"text": {"type": "string"}, "action": {"type": "string"}, "action_arg": {"type": "string"},
+                   **{f: {"type": "string"} for f in _TOOL_FIELDS}},
+    "required": ["text", "action", "action_arg", *_TOOL_FIELDS],
     "additionalProperties": False,
 }
+HISTORY_HINT = "(это вопрос по истории его плана и сообщений: выбери инструмент)"
 HISTORY_TURNS = 6  # a question and an answer are two
 HISTORY_WINDOW = timedelta(hours=3)
 PLAN_DAYS = 14
@@ -219,6 +223,7 @@ async def system_prompt(ctx: AppContext, *, guest: bool) -> str:
         parts.append("Уже скрытые пары my.itmo (их нет в плане, не предлагай скрыть другие вместо них): "
                      + "; ".join(hidden))
     parts.append(chat_actions.prompt_part())
+    parts.append(history.prompt_part(await history.history_topics(ctx)))
     return "\n\n".join(parts)
 
 
@@ -238,13 +243,13 @@ async def _remember(ctx: AppContext, chat_id: int, thread_id: int | None, role: 
     )
 
 
-async def build_content(ctx: AppContext, question: str, history: list[tuple[str, str]], *, guest: bool,
+async def build_content(ctx: AppContext, question: str, turns: list[tuple[str, str]], *, guest: bool,
                         quoted: str | None = None) -> str:
     now = ctx.clock.now()
     lines = [f"Сегодня {WEEKDAY_UPPER[now.weekday()].lower()}, {now:%d.%m.%Y}, сейчас {now:%H:%M} "
              "по Москве. Дни недели бери только отсюда и из дат в плане, сам не вычисляй."]
     if not guest:
-        talk = " ".join([question, quoted or "", *(text for role, text in history if role == "user")])
+        talk = " ".join([question, quoted or "", *(text for role, text in turns if role == "user")])
         lines += ["", await plan_text(ctx, sport=bool(SPORT_RE.search(talk)))]
         extras = [await notes_text(ctx, full=bool(NOTES_RE.search(talk)))]
         for section in ctx.assistant_sections:  # features add what they know (markets: quotes and headlines)
@@ -253,9 +258,9 @@ async def build_content(ctx: AppContext, question: str, history: list[tuple[str,
             except Exception:
                 log.exception("assistant section %s failed", getattr(section, "__name__", section))
         lines += [part for extra in extras if extra for part in ("", extra)]
-    if history:
+    if turns:
         lines += ["", "Предыдущие сообщения этого диалога:"]
-        lines += [f"{'Собеседник' if role == 'user' else 'Ты'}: {text}" for role, text in history]
+        lines += [f"{'Собеседник' if role == 'user' else 'Ты'}: {text}" for role, text in turns]
     if quoted:
         lines += ["", f"Он отвечает на сообщение: «{quoted}»"]
     lines += ["", f"Новое сообщение: {question}"]
@@ -263,10 +268,11 @@ async def build_content(ctx: AppContext, question: str, history: list[tuple[str,
 
 
 async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None, guest: bool,
-               quoted: str | None) -> tuple[str, chat_actions.Proposed | None]:
-    history = await _history(ctx, chat_id, thread_id)
+               quoted: str | None, ask_history: bool = False) -> tuple[str, chat_actions.Proposed | None]:
+    turns = await _history(ctx, chat_id, thread_id)
     system = await system_prompt(ctx, guest=guest)
-    content = await build_content(ctx, question, history, guest=guest, quoted=quoted)
+    asked = f"{question} {HISTORY_HINT}" if ask_history and not guest else question
+    content = await build_content(ctx, asked, turns, guest=guest, quoted=quoted)
     data: dict[str, Any] = {}
     for attempt in (1, 2):  # the model now and then answers with broken JSON: one more try costs little
         try:
@@ -288,6 +294,12 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
     text = str(data.get("text") or "").strip()
     proposed = None if guest else chat_actions.normalize(str(data.get("action") or ""),
                                                          str(data.get("action_arg") or ""))
+    query = None if guest or proposed is not None else history.from_answer(data, await history.history_topics(ctx))
+    if query is not None:  # the model asked for a tool: the answer comes from the found lines
+        html = await history.answer(ctx, question, query)
+        await _remember(ctx, chat_id, thread_id, "user", question)
+        await _remember(ctx, chat_id, thread_id, "assistant", re.sub(r"<[^>]+>", "", html))
+        return html, None
     if not text and proposed is None:
         return "хм, модель промолчала. переформулируй?", None
     if len(text) > MAX_ANSWER:
@@ -305,8 +317,9 @@ async def answer(ctx: AppContext, question: str, *, chat_id: int, thread_id: int
 
 
 async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None, reply_to: int | None,
-                guest: bool = False, quoted: str | None = None) -> int:
-    text, proposed = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id, guest=guest, quoted=quoted)
+                guest: bool = False, quoted: str | None = None, ask_history: bool = False) -> int:
+    text, proposed = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id, guest=guest, quoted=quoted,
+                                ask_history=ask_history)
     kb = None
     caught: list[str] = []
     if proposed is not None and proposed.kind == "hide_lessons":

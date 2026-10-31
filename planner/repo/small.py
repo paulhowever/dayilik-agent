@@ -52,13 +52,21 @@ class UsageRepo:
         )
         return int(value or 0)
 
-    async def add_tokens(self, day: date, model: str, prompt: int, completion: int) -> None:
+    async def add_tokens(self, day: date, model: str, prompt: int, completion: int, task: str = "") -> None:
         await self.db.execute(
-            "INSERT INTO llm_tokens (day, model, prompt, completion, calls) VALUES (?, ?, ?, ?, 1)"
-            " ON CONFLICT (day, model) DO UPDATE SET prompt = prompt + excluded.prompt,"
+            "INSERT INTO llm_tokens (day, model, task, prompt, completion, calls) VALUES (?, ?, ?, ?, ?, 1)"
+            " ON CONFLICT (day, model, task) DO UPDATE SET prompt = prompt + excluded.prompt,"
             " completion = completion + excluded.completion, calls = calls + 1",
-            (day.isoformat(), model, prompt, completion),
+            (day.isoformat(), model, task, prompt, completion),
         )
+
+    async def task_tokens(self, day: date, *tasks: str) -> int:
+        marks = ", ".join("?" for _ in tasks)
+        value = await self.db.fetchval(
+            f"SELECT SUM(prompt + completion) FROM llm_tokens WHERE day = ? AND task IN ({marks})",
+            (day.isoformat(), *tasks),
+        )
+        return int(value or 0)
 
     async def tokens_between(self, start: date, end: date) -> dict[str, tuple[int, int]]:
         """(prompt, completion) tokens per model over the days start..end inclusive."""

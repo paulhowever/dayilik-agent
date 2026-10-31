@@ -185,7 +185,7 @@ class LLM:
             return
         model = str(used.get("model") or req.model or provider)
         await self.usage.add_tokens(self.clock.today(), model, int(used.get("prompt") or 0),
-                                    int(used.get("completion") or 0))
+                                    int(used.get("completion") or 0), task=req.task)
 
     def _audit(self, provider: str, task: str, payload: Any) -> None:
         if self.audit_path is None:

@@ -1,3 +1,4 @@
+"""Commands: /whoami /help /topic /topics /undo /what /glossary /settings /status /q /mute /unmute /memory."""
 
 from __future__ import annotations
 
@@ -30,6 +31,7 @@ CORE_HELP = [
     "/glossary — ответом на сообщение: взять словарь сокращений из него; без ответа — показать",
     "/settings [ключ значение] — настройки (время рассылок, лимиты, тихие часы)",
     "/memory — что бот запомнил по твоим просьбам в «бот» («запомни: …»); /memory -2 — забыть пункт",
+    "/q <вопрос> — вопрос по истории («когда я последний раз сдавал лабу по стате?»), ответ в «бот»",
     "…",
     "/mute <топик> [часы] и /unmute <топик> — тишина для проактивных сообщений",
 ]
@@ -195,6 +197,21 @@ async def status_cmd(message: Message, ctx: AppContext) -> None:
     await message.reply(await status_answer(ctx))
 
 
+async def q_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
+    """/q from any topic: the question goes to the «бот» chat model with a hint to use a history tool."""
+    from planner.services import assistant
+
+    question = (command.args or "").strip()
+    if not question:
+        await message.reply("Пример: /q когда я последний раз сдавал лабу по стате?")
+        return
+    in_group = message.chat.id == ctx.chat_id
+    thread = await ctx.thread_for("bot") if in_group else message.message_thread_id
+    await assistant.reply(ctx, question, chat_id=message.chat.id, thread_id=thread,
+                          reply_to=message.message_id if thread == message.message_thread_id else None,
+                          ask_history=True)
+
+
 async def mute(message: Message, command: CommandObject, ctx: AppContext) -> None:
     parts = (command.args or "").split()
     if not parts:
@@ -233,6 +250,7 @@ def build_router() -> Router:
     router.message.register(glossary, Command("glossary"))
     router.message.register(settings_cmd, Command("settings"))
     router.message.register(status_cmd, Command("status"))
+    router.message.register(q_cmd, Command("q"))
     router.message.register(mute, Command("mute"))
     router.message.register(unmute, Command("unmute"))
     router.message.register(memory_cmd, Command("memory"))

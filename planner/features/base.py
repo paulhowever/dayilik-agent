@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from planner.migrations import Migration
     from planner.settings import SettingSpec
     from planner.models import IncomingMessage
-    from planner.services.bus import ItemEvent, LinesClosed
+    from planner.services.bus import EveningDone, ItemEvent, LinesClosed
 
 JobFunc = Callable[["AppContext"], Awaitable[None]]
 
@@ -76,5 +76,5 @@ class Feature:
     async def on_item_event(self, ctx: AppContext, event: ItemEvent) -> None:
         """Called after every item change (accept, edit, done, undo, ...)."""
 
-    async def on_event(self, ctx: AppContext, event: LinesClosed) -> None:
-        pass
+    async def on_event(self, ctx: AppContext, event: LinesClosed | EveningDone) -> None:
+        """Other bus events (LinesClosed: plan lines an edit just closed; EveningDone: «Сделано» in the evening)."""

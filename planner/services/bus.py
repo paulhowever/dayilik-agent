@@ -28,7 +28,14 @@ class LinesClosed:
     closed: list[tuple[Item, bool]]
 
 
-Event = ItemEvent | LinesClosed
+@dataclass
+class EveningDone:
+    """«Сделано» pressed on a line of the evening message (the praise listens)."""
+
+    item: Item
+
+
+Event = ItemEvent | LinesClosed | EveningDone
 Handler = Callable[[Event], Awaitable[None]]
 
 

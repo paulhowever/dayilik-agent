@@ -18,6 +18,7 @@ from planner.features.proactive.common import occurrences, planned_day
 from planner.features.proactive.prompts import ITEM_ACTIONS, refresh_prompt
 from planner.models import ItemStatus, stage_label
 from planner.services.actions import ItemNotFound
+from planner.services.bus import EveningDone
 from planner.text.dates import fmt_day
 
 if TYPE_CHECKING:
@@ -27,6 +28,7 @@ log = logging.getLogger(__name__)
 
 STALE = "Кнопка устарела"
 MAX_SNOOZE_DAYS = 30
+EVENING_KINDS = ("evening", "check")  # lines of the evening message: «Сделано» there is praised (EveningDone)
 _LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
 
 
@@ -133,10 +135,9 @@ async def _press(ctx: AppContext, data: str, *, chat_id: int, msg_id: int | None
     if action not in ITEM_ACTIONS or not raw.isdigit():
         return STALE
     item_id = int(raw)
-    if msg_id is not None:
-        offer = await store.find_offer(ctx.db, chat_id, msg_id, item_id)
-        if offer is not None and offer.answer:
-            return "Уже отмечено"
+    offer = await store.find_offer(ctx.db, chat_id, msg_id, item_id) if msg_id is not None else None
+    if offer is not None and offer.answer:
+        return "Уже отмечено"
     if action in ("rdone", "rskip"):
         return await _routine_day(ctx, action, item_id, chat_id, msg_id, arg)
     try:
@@ -146,4 +147,6 @@ async def _press(ctx: AppContext, data: str, *, chat_id: int, msg_id: int | None
     await store.answer(ctx.db, chat_id, msg_id, item_id, answer, note)
     if msg_id is not None:
         await refresh_prompt(ctx, chat_id, msg_id)
+        if answer == "done" and offer is not None and offer.kind in EVENING_KINDS:
+            await ctx.bus.publish(EveningDone(await ctx.actions.get(item_id)))
     return toast

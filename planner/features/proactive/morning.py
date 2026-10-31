@@ -14,7 +14,6 @@ from planner.features.proactive.common import (
     hhmm,
     left_text,
     one_line,
-    planned_day,
 )
 from planner.features.proactive.deadlines import REPEAT_OFFSETS, is_test
 from planner.features.proactive.evening import rollover_unanswered

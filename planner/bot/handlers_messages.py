@@ -9,7 +9,7 @@ from aiogram.types import CallbackQuery, Message
 
 from planner.bot.convert import resolve_topic, to_incoming
 from planner.context import AppContext
-from planner.services import assistant, reminders
+from planner.services import assistant, chat_actions, reminders
 from planner.services.dispatch import dispatch_edit, dispatch_text
 
 router = Router(name="core-messages")
@@ -75,3 +75,16 @@ async def on_reminder_button(query: CallbackQuery, ctx: AppContext) -> None:
         await ctx.tg.edit(message.message_id, f"{message.html_text} — отложено на {when}", chat_id=message.chat.id)
         return
     await query.answer()
+
+
+@router.callback_query(F.data.startswith("ia:"))
+async def on_chat_action(query: CallbackQuery, ctx: AppContext) -> None:
+    """«Да / Нет» under a chat answer that proposed an action (hide classes, remember, a setting)."""
+    parts = (query.data or "").split(":")
+    message = query.message if isinstance(query.message, Message) else None
+    if message is None or len(parts) != 3 or not parts[1].isdigit():
+        await query.answer("Устарело")
+        return
+    result = await chat_actions.resolve(ctx, int(parts[1]), parts[2] == "y")
+    await query.answer()
+    await ctx.tg.edit(message.message_id, f"{message.html_text}\n{result}", chat_id=message.chat.id)

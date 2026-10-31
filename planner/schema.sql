@@ -229,3 +229,12 @@ CREATE TABLE IF NOT EXISTS sheet_watch (
     seen_at TEXT NOT NULL,
     PRIMARY KEY (sheet_id, gid)
 );
+
+-- Actions proposed from the «бот» chat (hide classes, remember, a setting): applied only on «Да».
+CREATE TABLE IF NOT EXISTS chat_actions (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    arg TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'done', 'cancelled'))
+);

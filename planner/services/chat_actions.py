@@ -1,0 +1,163 @@
+
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import dataclass
+from html import escape
+from typing import TYPE_CHECKING, Any
+
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+from planner.repo.misc import validate_setting
+
+if TYPE_CHECKING:
+    from planner.context import AppContext
+
+log = logging.getLogger(__name__)
+
+KINDS = ("hide_lessons", "remember", "setting")
+SETTINGS_ALLOWED = {
+    "ping_stickers": "пак стикеров к пингам записи (имя пака или off)",
+    "praise": "похвала за вычеркнутые пункты (true/false)",
+    "praise_sound": "звук после похвалы (true/false)",
+    "market_morning": "рынки в утреннем плане (true/false)",
+    "market_alert_pct": "порог алерта по акциям в процентах",
+    "market_alert_crypto_pct": "порог алерта по крипте в процентах",
+    "sport": "футбол в плане (true/false)",
+    "sport_ucl": "вся Лига чемпионов, а не только его команды (true/false)",
+    "ask_mood": "вопрос «оценка дня» вечером (true/false)",
+    "morning_time": "время утреннего плана, ЧЧ:ММ",
+    "evening_time": "время вечерней проверки, ЧЧ:ММ",
+    "quiet_hours": "тихие часы, например 23:30-08:00",
+    "training_time": "время тренировки по умолчанию, ЧЧ:ММ",
+    "gym_days": "дни зала, например вт,чт",
+}
+MAX_FACTS = 30
+WEEKDAY_WORDS = ("пн", "вт", "ср", "чт", "пт", "сб", "вс")
+
+
+def prompt_part() -> str:
+    keys = "; ".join(f"{k} — {v}" for k, v in SETTINGS_ALLOWED.items())
+    return f"""…
+
+
+
+
+{keys}…
+
+"""
+
+
+@dataclass(frozen=True)
+class Proposed:
+    kind: str
+    arg: str
+
+
+def _setting_value(raw: str) -> Any:
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return raw
+
+
+def normalize(kind: str, arg: str) -> Proposed | None:
+    """The action as the bot will apply it, or None when the model's proposal is not acceptable."""
+    arg = " ".join(str(arg or "").split())
+    if kind == "hide_lessons":
+        rule = arg.lower()
+        if not rule or len(rule) > 80 or all(w in WEEKDAY_WORDS for w in rule.split()):
+            return None
+        return Proposed(kind, rule)
+    if kind == "remember":
+        return Proposed(kind, arg[:300]) if arg else None
+    if kind == "setting":
+        key, _, raw = arg.partition(" ")
+        if key not in SETTINGS_ALLOWED or not raw:
+            return None
+        try:
+            value = validate_setting(key, _setting_value(raw))
+        except ValueError:
+            return None
+        return Proposed(kind, f"{key} {json.dumps(value, ensure_ascii=False)}")
+    return None
+
+
+def describe(p: Proposed) -> str:
+    if p.kind == "hide_lessons":
+        return f"не показывать пары «{escape(p.arg)}»"
+    if p.kind == "remember":
+        return f"запомнить: «{escape(p.arg)}»"
+    key, _, value = p.arg.partition(" ")
+    return f"настройка {escape(key)} = {escape(value)}"
+
+
+async def propose(ctx: AppContext, p: Proposed) -> InlineKeyboardMarkup:
+    action_id = await ctx.db.execute("INSERT INTO chat_actions (kind, arg, created_at) VALUES (?, ?, ?)",
+                                     (p.kind, p.arg, ctx.clock.now().isoformat()))
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✅ Да", callback_data=f"ia:{action_id}:y"),
+        InlineKeyboardButton(text="✖ Нет", callback_data=f"ia:{action_id}:n"),
+    ]])
+
+
+async def resolve(ctx: AppContext, action_id: int, accept: bool) -> str:
+    row = await ctx.db.fetchone("SELECT kind, arg, state FROM chat_actions WHERE id = ?", (action_id,))
+    if row is None or row["state"] != "pending":
+        return "<i>уже решено</i>"
+    if not accept:
+        await ctx.db.execute("UPDATE chat_actions SET state = 'cancelled' WHERE id = ?", (action_id,))
+        return "<i>ок, ничего не меняю</i>"
+    result = await _apply(ctx, Proposed(row["kind"], row["arg"]))
+    await ctx.db.execute("UPDATE chat_actions SET state = 'done' WHERE id = ?", (action_id,))
+    return result
+
+
+async def _apply(ctx: AppContext, p: Proposed) -> str:
+    if p.kind == "hide_lessons":
+        rules = [str(r) for r in await ctx.kv.get("myitmo_hide") or []]
+        if p.arg not in rules:
+            await ctx.kv.set("myitmo_hide", [*rules, p.arg])
+        feature = next((f for f in ctx.features if f.name == "myitmo"), None)
+        if feature is not None:
+            try:
+                await feature.sync_job(ctx)  # type: ignore[attr-defined]
+            except Exception:  # noqa: BLE001 - the rule is saved; the next sync applies it anyway
+                log.exception("sync after a hide rule failed")
+        return f"✅ <i>скрываю пары «{escape(p.arg)}» (список: /myitmo hide)</i>"
+    if p.kind == "remember":
+        facts = list(await ctx.kv.get("memory_facts") or [])
+        facts.append({"text": p.arg, "at": ctx.clock.now().date().isoformat()})
+        await ctx.kv.set("memory_facts", facts[-MAX_FACTS:])
+        return "✅ <i>запомнил (список: /memory)</i>"
+    key, _, raw = p.arg.partition(" ")
+    value = validate_setting(key, _setting_value(raw))  # checked again: the list or the rules may have changed
+    await ctx.kv.set(key, value)
+    if ctx.scheduler is not None:
+        await ctx.scheduler.reschedule()
+    return f"✅ <i>{escape(key)} = {escape(json.dumps(value, ensure_ascii=False))}</i>"
+
+
+async def facts_text(ctx: AppContext) -> str | None:
+    facts = [f for f in await ctx.kv.get("memory_facts") or [] if isinstance(f, dict) and f.get("text")]
+    if not facts:
+        return None
+    return "Он просил запомнить:\n" + "\n".join(f"- {f['text']} ({f.get('at', '')})" for f in facts)
+
+
+async def memory_command(ctx: AppContext, args: str) -> str:
+    """/memory — what the bot remembers about him; /memory -2 — forget fact 2; /memory clear — forget all."""
+    facts = list(await ctx.kv.get("memory_facts") or [])
+    arg = args.strip()
+    if arg == "clear":
+        await ctx.kv.set("memory_facts", [])
+        return "Забыл всё, что ты просил запомнить."
+    if arg.startswith("-") and arg[1:].isdigit() and 1 <= int(arg[1:]) <= len(facts):
+        gone = facts.pop(int(arg[1:]) - 1)
+        await ctx.kv.set("memory_facts", facts)
+        return f"Забыл: «{escape(str(gone.get('text', '')))}»"
+    if not facts:
+        return "Пока ничего не запоминал. Напиши в «бот», например: «запомни: зал теперь вт и чт»."
+    lines = [f"{n}. {escape(str(f.get('text', '')))}" for n, f in enumerate(facts, 1)]
+    return "🧠 <b>Помню</b>\n" + "\n".join(lines) + "\n<i>/memory -2 — забыть пункт, /memory clear — всё</i>"

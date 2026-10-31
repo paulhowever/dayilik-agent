@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from planner.llm.base import BudgetExceeded, LLMError
+from planner.services import chat_actions
 from planner.models import Item, ItemStatus, ItemType
 from planner.text.dates import WEEKDAY_UPPER, fmt_day
 from planner.topics import NO_LLM_ROLES
@@ -23,6 +24,12 @@ ANSWER_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {"text": {"type": "string"}},
     "required": ["text"],
+    "additionalProperties": False,
+}
+OWNER_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"text": {"type": "string"}, "action": {"type": "string"}, "action_arg": {"type": "string"}},
+    "required": ["text", "action", "action_arg"],
     "additionalProperties": False,
 }
 HISTORY_TURNS = 6  # a question and an answer are two
@@ -213,6 +220,10 @@ async def system_prompt(ctx: AppContext, *, guest: bool) -> str:
     if about:
         parts.append("О владельце:\n" + about)
     parts.append("Постоянное расписание:\n" + await facts(ctx))
+    remembered = await chat_actions.facts_text(ctx)
+    if remembered:
+        parts.append(remembered)
+    parts.append(chat_actions.prompt_part())
     return "\n\n".join(parts)
 
 
@@ -253,35 +264,48 @@ async def build_content(ctx: AppContext, question: str, history: list[tuple[str,
     return "\n".join(lines)
 
 
-async def answer(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None, guest: bool = False,
-                 quoted: str | None = None) -> str:
-    """Ask the model, remember the turn, return the reply (HTML-escaped)."""
+async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None, guest: bool,
+               quoted: str | None) -> tuple[str, chat_actions.Proposed | None]:
     history = await _history(ctx, chat_id, thread_id)
     system = await system_prompt(ctx, guest=guest)
     content = await build_content(ctx, question, history, guest=guest, quoted=quoted)
-    text = ""
+    data: dict[str, Any] = {}
     for attempt in (1, 2):  # the model now and then answers with broken JSON: one more try costs little
         try:
-            data = await ctx.llm.complete("assistant", ANSWER_SCHEMA, "text", system=system, content=content,
-                                          max_tokens=800)
-            text = str(data.get("text") or "").strip() if isinstance(data, dict) else ""
+            got = await ctx.llm.complete("assistant", ANSWER_SCHEMA if guest else OWNER_SCHEMA, "text",
+                                         system=system, content=content, max_tokens=800)
+            data = got if isinstance(got, dict) else {}
             break
         except BudgetExceeded:
-            return "на сегодня лимит запросов к модели всё, завтра продолжим"
+            return "на сегодня лимит запросов к модели всё, завтра продолжим", None
         except LLMError as exc:
             log.warning("assistant failed (attempt %d): %s: %s", attempt, type(exc).__name__, exc)
             if attempt == 2:
-                return "модель сейчас не отвечает, попробуй чуть позже"
-    if not text:
-        return "хм, модель промолчала. переформулируй?"
+                return "модель сейчас не отвечает, попробуй чуть позже", None
+    text = str(data.get("text") or "").strip()
+    proposed = None if guest else chat_actions.normalize(str(data.get("action") or ""),
+                                                         str(data.get("action_arg") or ""))
+    if not text and proposed is None:
+        return "хм, модель промолчала. переформулируй?", None
     if len(text) > MAX_ANSWER:
         text = text[:MAX_ANSWER].rsplit(" ", 1)[0] + "…"
     await _remember(ctx, chat_id, thread_id, "user", question)
     await _remember(ctx, chat_id, thread_id, "assistant", text)
-    return to_html(text)
+    return to_html(text), proposed
+
+
+async def answer(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None, guest: bool = False,
+                 quoted: str | None = None) -> str:
+    """Ask the model, remember the turn, return the reply (HTML-escaped)."""
+    text, _ = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id, guest=guest, quoted=quoted)
+    return text
 
 
 async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None, reply_to: int | None,
                 guest: bool = False, quoted: str | None = None) -> int:
-    text = await answer(ctx, question, chat_id=chat_id, thread_id=thread_id, guest=guest, quoted=quoted)
-    return await ctx.tg.send(text, thread_id=thread_id, reply_to=reply_to, chat_id=chat_id)
+    text, proposed = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id, guest=guest, quoted=quoted)
+    kb = None
+    if proposed is not None:
+        kb = await chat_actions.propose(ctx, proposed)
+        text = f"{text}…{chat_actions.describe(proposed)}".strip()
+    return await ctx.tg.send(text, thread_id=thread_id, reply_to=reply_to, chat_id=chat_id, kb=kb)

@@ -31,6 +31,7 @@ CORE_HELP = [
     "/glossary — ответом на сообщение: взять словарь сокращений из него; без ответа — показать",
     "/settings [ключ значение] — настройки (время рассылок, лимиты, тихие часы)",
     "…",
+    "/memory — что бот запомнил по твоим просьбам в «бот» («запомни: …»); /memory -2 — забыть пункт",
     "…",
     "/mute <топик> [часы] и /unmute <топик> — тишина для проактивных сообщений",
 ]
@@ -263,3 +264,10 @@ async def watch_cmd(message: Message, command: CommandObject, ctx: AppContext) -
         lines += [f"   {line}" for line in await availability(ctx, url)]
     lines.append("…")
     await message.reply("\n".join(lines), disable_web_page_preview=True)
+
+
+@router.message(Command("memory"))
+async def memory_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
+    from planner.services.chat_actions import memory_command
+
+    await message.reply(await memory_command(ctx, command.args or ""))

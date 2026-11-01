@@ -1,3 +1,15 @@
+"""Questions about the owner's history («когда я последний раз сдавал лабу по стате?») in the «бот» chat and /q.
+
+The assistant's own call picks a tool and its parameters, the same way it proposes actions (chat_actions):
+no extra call to choose. The code runs the tool read-only over items and the full-text index of messages, only
+in the topics of the setting history_topics (docs never). Only when the tool found something, a second call
+phrases the answer from the found lines; the links to the messages are added by the code, never by the model.
+Without the model (the daily token sublimit, the budget, an outage) the answer is the found lines themselves.
+
+The vault tool works the same way over the owner's Obsidian pages from his Mac (repo/vault.py): the prompt lists
+their titles only, the second call (task "vault", its own sublimit vault_daily_tokens) sees at most three found
+pages, and the code adds «из ваулта: …»; without the model the answer is the pages' gists.
+"""
 
 from __future__ import annotations
 
@@ -10,8 +22,10 @@ from typing import TYPE_CHECKING, Any
 
 from planner.llm.base import LLMError
 from planner.models import STAGE_LABELS, Item, ItemStatus, Stage
+from planner.repo.vault import Page
 from planner.text.dates import WEEKDAY_UPPER, fmt_day
 from planner.text.links import message_link
+from planner.text.ru import clip
 from planner.topics import NO_LLM_ROLES, topic_role
 
 if TYPE_CHECKING:
@@ -19,11 +33,13 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-TOOLS = ("last", "count", "timeline", "search", "status")
+TOOLS = ("last", "count", "timeline", "search", "status", "vault")
 TASK = "history_answer"
+VAULT_TASK = "vault"
 MAX_LINES = 20
 LINKS_SHOWN = 5
 LINE_CHARS = 200
+GIST_CHARS = 400
 DEFAULT_DAYS = {"count": 30, "timeline": 7}
 _ENDINGS_RE = re.compile(r"(ами|ями|ого|его|ому|ему|ыми|ими|ах|ях|ов|ев|ей|ой|ий|ый|ая|яя|ое|ее|ую|юю|ам|ям|"
                          r"ом|ем|у|ю|а|я|ы|и|е|о|ь)$")
@@ -38,9 +54,24 @@ SYSTEM = """Ты отвечаешь владельцу личного бота-�
 коротко, 1–3 предложения, только по этим строкам: даты и числа бери из них, ничего не придумывай; если строки \
 не отвечают на вопрос, так и скажи. Ссылки на сообщения не пиши — бот добавит их сам. Оформление — только \
 <b> и <i>, без markdown."""
+VAULT_SYSTEM = """Ты отвечаешь владельцу личного бота-планера на вопрос о его проектах, решениях, учёбе и \
+инструментах. Ниже — куски страниц его заметок в Obsidian, которые бот нашёл (название, дата обновления, текст). \
+Отвечай по-русски, коротко, 1–4 предложения, только по этим кускам: ничего не придумывай; если они не отвечают \
+на вопрос, так и скажи. Названия страниц и ссылки в конце не пиши — бот добавит их сам. Оформление — только \
+<b> и <i>, без markdown."""
 
 
-def prompt_part(topics: list[str]) -> str:
+def vault_part(titles: list[str]) -> str:
+    """The vault tool's lines of the prompt: only the page titles, never their texts; nothing without pages."""
+    if not titles:
+        return ""
+    return f"""…
+
+{"; ".join(titles)}."""
+
+
+def prompt_part(topics: list[str], vault_titles: list[str] | None = None) -> str:
+    vault = vault_part(vault_titles or [])
     return f"""…
 
 
@@ -49,7 +80,7 @@ def prompt_part(topics: list[str]) -> str:
 
 
 
-
+{vault}…
 
 {", ".join(topics)}…
 """
@@ -86,6 +117,8 @@ def from_answer(data: dict[str, Any], topics: list[str]) -> Query | None:
     if tool not in TOOLS:
         return None
     words = " ".join(str(data.get("tool_query") or "").split())[:120]
+    if tool == "vault":  # no topics and dates: the pages are not the plan
+        return Query(tool, words, None, None, None) if words else None
     raw_topic = str(data.get("tool_topic") or "").strip()
     topic = topic_role(raw_topic) if raw_topic else None
     if topic is not None and topic not in topics:
@@ -219,7 +252,7 @@ def plain(lines: list[Line], summary: str, note: str = "") -> str:
 
 def understood(q: Query) -> str:
     what = {"last": "последний раз", "count": "сколько раз", "timeline": "что было", "search": "сообщения",
-            "status": "открытое"}[q.tool]
+            "status": "открытое", "vault": "в ваулте"}[q.tool]
     parts = [what]
     if q.words:
         parts.append(f"«{q.words}»")
@@ -234,6 +267,8 @@ async def answer(ctx: AppContext, question: str, q: Query) -> str:
     """The reply (HTML) to a history question the assistant turned into a tool call."""
     from planner.services.assistant import to_html
 
+    if q.tool == "vault":
+        return await vault_answer(ctx, question, q)
     topics = await history_topics(ctx)
     lines, summary = await run(ctx, q, topics)
     log.info("history %s: %d lines", q.tool, len(lines))
@@ -259,6 +294,43 @@ async def answer(ctx: AppContext, question: str, q: Query) -> str:
     if not text:
         return plain(lines, summary)
     return to_html(text) + _links(lines)
+
+
+def _vault_source(pages: list[Page]) -> str:
+    return "\n<i>из ваулта: " + escape(", ".join(p.title for p in pages)) + "</i>"
+
+
+def vault_plain(pages: list[Page], note: str = "") -> str:
+    """The answer without the model: each found page's gist (its first paragraph)."""
+    rows = [f"<b>{escape(p.title)}</b>: {escape(clip(p.gist or p.text, GIST_CHARS, squash=True))}" for p in pages]
+    return "\n".join(rows) + (f"\n<i>{escape(note)}</i>" if note else "") + _vault_source(pages)
+
+
+async def vault_answer(ctx: AppContext, question: str, q: Query) -> str:
+    """The reply (HTML) to a question about the owner's projects and decisions, from his Obsidian pages."""
+    from planner.services.assistant import to_html
+
+    pages = await ctx.vault.find(q.words, question=question)
+    log.info("vault: %d pages", len(pages))
+    if not pages:
+        return f"В ваулте про это нет: искал «{escape(q.words)}»."
+    limit = int(await ctx.kv.get("vault_daily_tokens") or 0)
+    if await ctx.usage.task_tokens(ctx.clock.today(), VAULT_TASK) >= limit:
+        return vault_plain(pages, "лимит вопросов к ваулту на сегодня исчерпан, дальше — только сути страниц")
+    content = "\n\n".join([
+        f"Вопрос: {question}",
+        *(f"## {p.title}" + (f" (по данным на {p.updated})" if p.updated else "") + f"\n{p.text}" for p in pages),
+    ])
+    try:
+        data = await ctx.llm.complete(VAULT_TASK, ANSWER_SCHEMA, "text", system=VAULT_SYSTEM, content=content,
+                                      max_tokens=600)
+    except LLMError as exc:
+        log.warning("vault answer failed: %s", type(exc).__name__)
+        return vault_plain(pages)
+    text = str(data.get("text") or "").strip()
+    if not text:
+        return vault_plain(pages)
+    return to_html(text) + _vault_source(pages)
 
 
 async def history_topics(ctx: AppContext) -> list[str]:

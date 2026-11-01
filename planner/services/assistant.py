@@ -249,7 +249,7 @@ async def system_prompt(ctx: AppContext, *, guest: bool, capture_on: bool = Fals
         parts.append("Уже скрытые пары my.itmo (их нет в плане, не предлагай скрыть другие вместо них): "
                      + "; ".join(hidden))
     parts.append(chat_actions.prompt_part())
-    parts.append(history.prompt_part(await history.history_topics(ctx)))
+    parts.append(history.prompt_part(await history.history_topics(ctx), await ctx.vault.titles()))
     if capture_on:
         parts.append(capture.prompt_part())
     return "\n\n".join(parts)

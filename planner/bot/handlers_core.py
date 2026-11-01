@@ -19,6 +19,7 @@ from planner.settings import REGISTRY, default_of, editable_keys, validate_setti
 from planner.text.glossary import parse_glossary
 from planner.models import ItemStatus
 from planner.text.dates import fmt_when
+from planner.text.ru import with_count
 from planner.topics import topic_role
 
 log = logging.getLogger(__name__)
@@ -33,7 +34,7 @@ CORE_HELP = [
     "/settings [ключ значение] — настройки (время рассылок, лимиты, тихие часы)",
     "/memory — что бот запомнил по твоим просьбам в «бот» («запомни: …»); /memory -2 — забыть пункт",
     "/q <вопрос> — вопрос по истории («когда я последний раз сдавал лабу по стате?»), ответ в «бот»",
-    "…",
+    "/status — вызовы и токены модели за сегодня и неделю, когда пришёл ваулт",
     "/mute <топик> [часы] и /unmute <топик> — тишина для проактивных сообщений",
 ]
 
@@ -205,6 +206,20 @@ def _version_line(data_dir: str) -> str | None:
     return line
 
 
+VAULT_STALE = timedelta(hours=48)  # the Mac sends it hourly: two days of silence means the sync is broken
+
+
+async def _vault_line(ctx: AppContext) -> str:
+    """When the owner's Obsidian pages last came from his Mac and how many are indexed (the sync is alive)."""
+    synced = ctx.vault.synced_at()
+    if synced is None:
+        return "Ваулт: ещё не приходил"
+    count = await ctx.vault.count()
+    local = ctx.clock.local(synced)
+    stale = "⚠️ " if ctx.clock.now() - synced > VAULT_STALE else ""
+    return f"{stale}Ваулт: {with_count(count, 'страница', 'страницы', 'страниц')}, пришёл {local:%d.%m %H:%M}"
+
+
 async def status_answer(ctx: AppContext) -> str:
     """Paid calls against the daily limit, tokens per model (today and 7 days) and empty GigaChat pools."""
     today = ctx.clock.today()
@@ -224,6 +239,7 @@ async def status_answer(ctx: AppContext) -> str:
     empty = sorted({m for p in getattr(ctx.llm, "providers", {}).values() for m in getattr(p, "exhausted", ())})
     if empty:
         lines.append("⚠️ Пусты пулы: " + ", ".join(escape(m) for m in empty))
+    lines.append(await _vault_line(ctx))
     version = _version_line(ctx.settings.data_dir)
     if version:
         lines.append(version)

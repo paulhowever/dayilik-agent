@@ -68,6 +68,10 @@ async def _undated_job(ctx: AppContext) -> None:
     await review_job(ctx)
 
 
+async def _vault_job(ctx: AppContext) -> None:
+    await ctx.vault.reindex()
+
+
 CORE_JOBS = [
     JobSpec("core.outbox", _outbox_job, interval_seconds=300),
     JobSpec("core.calendar_retry", _calendar_retry_job, interval_seconds=300),
@@ -77,6 +81,7 @@ CORE_JOBS = [
     JobSpec("core.reminders", _reminders_job, interval_seconds=60),
     JobSpec("core.housekeeping", _housekeeping_job, schedule="04:30"),
     JobSpec("core.undated", _undated_job, schedule_setting="undated_time"),
+    JobSpec("core.vault", _vault_job, interval_seconds=600, after_start=_vault_job),
 ]
 
 

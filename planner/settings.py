@@ -86,6 +86,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # daily tokens of the second, answering model call
     "history_topics": ["summary", "itmo", "gym", "work", "it"],
     "history_daily_tokens": 40000,
+    # The vault tool (the owner's Obsidian pages from his Mac): daily tokens of its second, answering model call
+    "vault_daily_tokens": 60000,
     "asks_capture": True,
     "undated_time": "sun 17:00",
 }
@@ -225,7 +227,7 @@ def _check(key: str, value: Any) -> Any:
         if "docs" in roles:
             raise ValueError("docs боту недоступен")
         return roles
-    if key == "history_daily_tokens":
+    if key in ("history_daily_tokens", "vault_daily_tokens"):
         try:
             tokens = int(value)
         except (TypeError, ValueError) as exc:

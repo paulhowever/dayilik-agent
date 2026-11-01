@@ -134,6 +134,11 @@ WHERE topic IN ('docs', 'reminds', 'yt', 'eng', 'lve', 'check_list', 'bot', 'pri
 AND (SELECT m.topic FROM messages m WHERE m.chat_id = items.source_chat_id AND m.msg_id = items.source_msg_id)
     IN ('summary', 'itmo', 'gym', 'work', 'it', 'fam', 'me');"""
 
+VAULT_PAGES = """CREATE VIRTUAL TABLE IF NOT EXISTS vault_pages USING fts5(
+    title, aliases, body, path UNINDEXED, kind UNINDEXED, updated UNINDEXED, mtime UNINDEXED,
+    tokenize = 'unicode61 remove_diacritics 2'
+);"""
+
 CORE_MIGRATIONS: list[Migration] = [
     ("0001_schema", Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")),
     ("0002_plan_events_group_id", _plan_events_group_id),
@@ -142,4 +147,5 @@ CORE_MIGRATIONS: list[Migration] = [
     ("0005_messages_fts", MESSAGES_FTS),
     ("0006_drop_removed", DROP_REMOVED),
     ("0007_plan_topics", PLAN_TOPICS),
+    ("0008_vault_pages", VAULT_PAGES),
 ]

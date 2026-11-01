@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import date
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from planner.cal.client import CalDAVCalendar, CalendarPort
@@ -31,6 +32,7 @@ from planner.repo import (
     UsageRepo,
 )
 from planner.repo.search import SqliteTextSearch, TextSearch
+from planner.repo.vault import VaultIndex
 from planner.services.actions import Actions
 from planner.services.bus import Event, EventBus, ItemEvent
 from planner.services.cards import CardService
@@ -69,6 +71,7 @@ class AppContext:
     mutes: MutesRepo
     plan_events: PlanEventsRepo
     search: TextSearch  # full-text search over stored messages (history questions)
+    vault: VaultIndex  # the owner's Obsidian pages from his Mac (data/vault, the vault tool)
     calendar: CalendarSync
     bus: EventBus
     notifier: Notifier
@@ -131,6 +134,7 @@ async def build_context(
     ctx.mutes = MutesRepo(db)
     ctx.plan_events = PlanEventsRepo(db, ctx.clock)
     ctx.search = SqliteTextSearch(db)
+    ctx.vault = VaultIndex(db, Path(settings.data_dir) / "vault", ctx.clock.tz)
 
     if llm is None:
         from planner.llm import build_llm

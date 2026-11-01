@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass
 from typing import Sequence
 
-DAY_WORDS = ("понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье")
+from planner.text.dates import WEEKDAY_NAMES
 
 _HEADER_RE = re.compile(
     r"^(?P<day>понедельник|вторник|среда|четверг|пятница|суббота|воскресенье)(?![а-яё])(?P<rest>.*)$",
@@ -117,7 +117,7 @@ def _parse_day_header(line: str) -> tuple[int, list[tuple[int, str]]] | None:
     )
     if not is_header:
         return None
-    weekday = DAY_WORDS.index(word.lower())
+    weekday = WEEKDAY_NAMES.index(word.lower())
     offset = m.start("rest")
     pieces: list[tuple[int, str]] = []
     body = rest

@@ -7,11 +7,12 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from planner.features.proactive.monthly import MONTHS, TOPIC_NAMES, gather, month_of
+from planner.features.proactive.monthly import TOPIC_NAMES, gather, month_of
 from planner.features.proactive.weekly import week_stats
 from planner.models import Item, ItemStatus, ItemType
 from planner.services.agenda import active_between, day_start, trainings_done
 from planner.services.dedupe import unique
+from planner.text.dates import MONTH_NAMES, MONTH_OF, WEEKDAY_NAMES
 from planner.text.ru import clip, fmt_decimal
 from planner.topics import IGNORED_ROLES, NO_LLM_ROLES, NON_PLAN_TOPICS
 
@@ -26,9 +27,6 @@ HIDDEN = NO_LLM_ROLES | IGNORED_ROLES | NON_PLAN_TOPICS
 NOTE_TOPICS = ("it", "work", "me")
 NOTE_CHARS = 300
 TITLE_CHARS = 120  # a plan line, not a pasted letter: a long item (a whole cover letter) is cut
-MONTHS_OF = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
-             "ноября", "декабря")
-WEEKDAYS = ("понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье")
 
 
 def _shown(item: Item | None) -> bool:
@@ -102,7 +100,7 @@ async def day_text(ctx: AppContext, day: date) -> str | None:
     ]
     if not body:
         return None
-    return "\n".join([f"# {day.day} {MONTHS_OF[day.month - 1]} {day.year}, {WEEKDAYS[day.weekday()]}", "", *body])
+    return "\n".join([f"# {day.day} {MONTH_OF[day.month - 1]} {day.year}, {WEEKDAY_NAMES[day.weekday()]}", "", *body])
 
 
 async def week_text(ctx: AppContext, monday: date) -> str | None:
@@ -135,7 +133,7 @@ async def month_text(ctx: AppContext, first: date) -> str | None:
     known = [s for s in m.mood if s]
     if not m.closed and not sum(m.trainings) and not known:
         return None
-    lines = [f"# {MONTHS[first.month - 1]} {first.year}", "", f"Закрыто: {m.closed} из {m.planned}"]
+    lines = [f"# {MONTH_NAMES[first.month - 1]} {first.year}", "", f"Закрыто: {m.closed} из {m.planned}"]
     if m.tracked_from:
         lines.append(f"Бот считает с {m.tracked_from:%d.%m}")
     if m.best_day:

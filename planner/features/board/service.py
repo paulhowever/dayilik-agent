@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from planner.models import Item, ItemStatus, ItemType
 from planner.services.agenda import DAY_TYPES, hhmm, local_day
 from planner.text.dates import fmt_day
-from planner.text.links import message_link
+from planner.text.links import linked, message_link
 from planner.text.study import when as study_when, work_url
 from planner.text.ru import plural
 from planner.topics import IGNORED_ROLES, NON_PLAN_TOPICS, plan_post
@@ -100,10 +100,7 @@ def study_line(ctx: AppContext, item: Item, *, link: bool = True) -> str:
     title = " ".join(item.title.split())
     if item.subject and item.subject.lower() not in title.lower():
         title = f"{item.subject}: {title}"
-    label = escape(title)
-    url = work_url(item) if link else None
-    if url:
-        label = f'<a href="{escape(url, quote=True)}">{label}</a>'
+    label = linked(title, work_url(item) if link else None)
     said = study_when(ctx, item)
     return f"{label} · {said}" if said else label
 

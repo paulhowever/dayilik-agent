@@ -14,6 +14,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from planner.models import STAGE_LABELS, Item, ItemStatus, ItemType, Stage
 from planner.repo.misc import validate_setting
 from planner.services.actions import NEXT_STAGE
+from planner.text.dates import WEEKDAY_SHORT
 from planner.topics import NO_LLM_ROLES
 
 if TYPE_CHECKING:
@@ -39,7 +40,6 @@ SETTINGS_ALLOWED = {
     "gym_days": "дни зала, например вт,чт",
 }
 MAX_FACTS = 30
-WEEKDAY_WORDS = ("пн", "вт", "ср", "чт", "пт", "сб", "вс")
 WEEKDAY_SYNONYMS = {
     "пон": "пн", "понедельник": "пн", "вто": "вт", "вторник": "вт", "сре": "ср", "среда": "ср", "среду": "ср",
     "чет": "чт", "четверг": "чт", "пят": "пт", "пятница": "пт", "пятницу": "пт", "суб": "сб", "субб": "сб",
@@ -85,7 +85,7 @@ def normalize(kind: str, arg: str) -> Proposed | None:
     if kind == "hide_lessons":
         words = [WEEKDAY_SYNONYMS.get(w, WORD_SYNONYMS.get(w, w)) for w in arg.lower().replace(",", " ").split()]
         rule = " ".join(dict.fromkeys(words))
-        if not rule or len(rule) > 80 or all(w in WEEKDAY_WORDS for w in rule.split()):
+        if not rule or len(rule) > 80 or all(w in WEEKDAY_SHORT for w in rule.split()):
             return None
         return Proposed(kind, rule)
     if kind == "remember":

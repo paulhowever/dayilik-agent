@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 from planner.features.proactive.common import SUMMARY, Target, active_between, day_start
 from planner.models import Item, ItemStatus, ItemType
 from planner.services.agenda import trainings_done
+from planner.text.dates import MONTH_IN, MONTH_LOWER, MONTH_NAMES
 from planner.text.ru import fmt_decimal, plural
 
 if TYPE_CHECKING:
@@ -26,12 +27,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-MONTHS = ("Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь",
-          "Декабрь")
-MONTHS_IN = ("январе", "феврале", "марте", "апреле", "мае", "июне", "июле", "августе", "сентябре", "октябре",
-             "ноябре", "декабре")
-MONTHS_TO = ("…", "…", "…", "…", "май", "…", "…", "…", "…", "…", "…",
-             "…")
 TOPIC_NAMES = {"itmo": "ИТМО", "summary": "план", "work": "работа"}
 PLAN_TOPICS = ("summary", "itmo", "work", "general", None)  # notes (me/it) and docs never count or show
 CAPTION_LIMIT = 1024
@@ -185,7 +180,7 @@ async def gather(ctx: AppContext, first: date) -> Month:
 def highlight(m: Month) -> str:
     """One finding, by priority: beat the last month, a streak, the best week, else «starting point»."""
     if m.prev_done is not None and m.closed > m.prev_done:
-        return f"закрыл больше, чем в {MONTHS_IN[m.first.month - 2]}: {m.closed} против {m.prev_done}"
+        return f"закрыл больше, чем в {MONTH_IN[m.first.month - 2]}: {m.closed} против {m.prev_done}"
     if m.streak >= 3:
         return f"{m.streak} {plural(m.streak, 'день', 'дня', 'дней')} подряд с закрытыми пунктами"
     weeks = [sum(m.done[i:i + 7]) for i in range(0, m.days, 7)]
@@ -206,7 +201,7 @@ def caption(m: Month) -> str:
     if m.best_day:
         head += f". Лучший день — <b>{m.best_day:02d}.{m.first.month:02d}</b>: {m.done[m.best_day - 1]} закрыто"
     since = f" <i>(бот считает с {m.tracked_from:%d.%m})</i>" if m.tracked_from else ""
-    lines = [f"🗓 <b>{MONTHS[idx]} в цифрах</b>{since}", head + "."]
+    lines = [f"🗓 <b>{MONTH_NAMES[idx]} в цифрах</b>{since}", head + "."]
     if sum(m.trainings):
         lines.append(f"Тренировок: <b>{sum(m.trainings)}</b> 💪")
     lines.append(f"<b>Главное:</b> {escape(highlight(m))} ✨")
@@ -224,7 +219,7 @@ def caption(m: Month) -> str:
     if m.series:
         details.append(fmt_decimal(f"{m.series_name}: {m.series[-1]:+.1f}% за месяц").replace("-", "−"))
     if m.carried:
-        details.append(f"В {MONTHS_TO[(idx + 1) % 12]} переходит: {m.carried}")
+        details.append(f"В {MONTH_LOWER[(idx + 1) % 12]} переходит: {m.carried}")
     text = "\n".join(lines)
     if details:
         text += "\n<blockquote expandable>" + "\n".join(details) + "</blockquote>"
@@ -241,7 +236,7 @@ async def build_monthly(ctx: AppContext, first: date) -> tuple[bytes, str] | Non
     if m.planned:
         tiles.append((f"{round(100 * m.closed / m.planned)}%", "…"))
     tiles.append((str(sum(m.trainings)), "тренировок"))
-    data = ChartData(first.year, first.month, f"{MONTHS[first.month - 1]} {first.year}", tiles, m.done, m.total,
+    data = ChartData(first.year, first.month, f"{MONTH_NAMES[first.month - 1]} {first.year}", tiles, m.done, m.total,
                      m.best_day, m.trainings, len(await ctx.kv.get("gym_days") or []) or None, m.mood,
                      m.series_name, m.series, m.week_labels)
     picture = await asyncio.to_thread(render, data)

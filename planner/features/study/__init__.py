@@ -127,11 +127,11 @@ class StudyFeature(Feature):
             await message.reply(await pairs.pairs_text(ctx, command.args or "", lessons=lambda d: lessons(ctx, d)))
 
         @router.message(Command("day", "день"))
-        async def _day(message: Message, ctx: AppContext) -> None:
+        async def _day(message: Message, command: CommandObject, ctx: AppContext) -> None:
             if layer(ctx) is None:
                 await message.reply(NO_LAYER)
                 return
-            await message.reply(await pairs.day_text(ctx, lessons=lambda d: lessons(ctx, d),
+            await message.reply(await pairs.day_text(ctx, command.args or "", lessons=lambda d: lessons(ctx, d),
                                                      work=lambda: work(ctx)))
 
         @router.message(Command("dd", "дд"))

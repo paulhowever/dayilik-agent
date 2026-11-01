@@ -8,6 +8,8 @@ from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from planner.text.links import sheet_id
+
 if TYPE_CHECKING:
     from planner.context import AppContext
 
@@ -61,8 +63,6 @@ async def housekeeping(ctx: AppContext) -> dict[str, int]:
 
 
 def _sheet_id(url: object) -> str | None:
-    from planner.features.signup.sheets import sheet_id
-
     return sheet_id(str(url))
 
 

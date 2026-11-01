@@ -18,7 +18,7 @@ from planner.features.proactive.common import (
 )
 from planner.features.proactive.prompts import send_prompt
 from planner.features.proactive.store import Offer, Prompt
-from planner.features.sport.service import is_own, own_team_ids
+from planner.services.agenda import is_own, own_team_ids
 from planner.models import Item, ItemStatus, ItemType
 from planner.services.actions import ItemNotFound
 from planner.services.dedupe import unique

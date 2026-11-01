@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import datetime, time
+from typing import TYPE_CHECKING
 
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.types import InlineKeyboardMarkup
@@ -12,6 +13,9 @@ from planner.clock import Clock
 from planner.db import Database
 from planner.repo.misc import KVSettings, MutesRepo, TopicsRepo
 from planner.tg import Messenger
+
+if TYPE_CHECKING:
+    from planner.context import AppContext
 
 log = logging.getLogger(__name__)
 
@@ -151,3 +155,20 @@ class Notifier:
             await self.db.execute("DELETE FROM outbox WHERE id = ?", (row["id"],))
             sent += 1 if msg_id else 0
         return sent
+
+
+async def ping_owner(ctx: AppContext, text: str, *, who: str,
+                     then: Callable[[int | None, int | None], Awaitable[object]] | None = None) -> None:
+    owner = ctx.owner.dm_chat
+    if owner:
+        try:
+            await ctx.tg.send(text, chat_id=owner)
+            if then is not None:
+                await then(owner, None)
+            return
+        except Exception as exc:  # noqa: BLE001 - e.g. Forbidden: bot can't initiate conversation
+            log.warning("%s: DM failed (%s), using the bot topic", who, type(exc).__name__)
+    thread = await ctx.topics.thread_for("bot")
+    await ctx.tg.send(text, thread_id=thread)
+    if then is not None:
+        await then(None, thread)

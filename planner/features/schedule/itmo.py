@@ -6,8 +6,8 @@ from datetime import date, timedelta
 from html import escape
 from typing import TYPE_CHECKING
 
-from planner.features.links.common import item_title_html, stage_label
-from planner.models import Item, ItemStatus, ItemType
+from planner.models import Item, ItemStatus, ItemType, stage_label
+from planner.text.links import item_title_html
 from planner.text.dates import fmt_day, weekday_index
 
 if TYPE_CHECKING:
@@ -41,7 +41,7 @@ async def open_study_items(ctx: AppContext) -> list[Item]:
 
 def _line(item: Item, today: date, tz) -> str:  # ZoneInfo
     parts = [item_title_html(item)]
-    stage = stage_label(item)
+    stage = stage_label(item.stage) if item.stage else None
     if stage:
         parts.append(stage)
     if item.start_at is not None:

@@ -176,10 +176,8 @@ async def settings_answer(ctx: AppContext, args: str) -> str:
     await ctx.kv.set(key, value)
     if ctx.scheduler is not None:
         await ctx.scheduler.reschedule()
-    if key == "classes" and any(f.name == "schedule" for f in ctx.features):
-        from planner.features.schedule.service import sync_weekly
-
-        await sync_weekly(ctx)
+    for hook in ctx.setting_hooks.get(key, []):
+        await hook(ctx)  # e.g. classes: the plan follows now, not on the next restart or Sunday
     return f"{escape(key)} = {escape(json.dumps(value, ensure_ascii=False))}"
 
 

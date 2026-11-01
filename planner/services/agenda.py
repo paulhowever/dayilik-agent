@@ -107,3 +107,20 @@ async def trainings_done(ctx: AppContext, start: date, end: date) -> int:
             days |= {d for d, _ in await active_between(ctx, start, until, types=(ItemType.EVENT, ItemType.TASK),
                                                         statuses=(ItemStatus.ACTIVE, ItemStatus.DONE), topic=GYM)}
     return len(days)
+
+
+# --- sport matches (the sport feature makes them; the morning and the evening show his teams' ones) --------------
+
+def is_own(item: Item, team_ids: set[int]) -> bool:
+    """A match of one of his teams (setting sport_teams), by ESPN team id."""
+    return any(int(t) in team_ids for t in item.meta.get("teams") or [] if str(t).isdigit())
+
+
+async def own_team_ids(ctx: AppContext) -> set[int]:
+    ids = set()
+    for entry in await ctx.kv.get("sport_teams") or []:
+        try:
+            ids.add(int(entry["id"]))
+        except (KeyError, ValueError, TypeError):
+            continue
+    return ids

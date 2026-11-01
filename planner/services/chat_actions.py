@@ -192,9 +192,9 @@ async def memory_command(ctx: AppContext, args: str) -> str:
 
 async def lessons_matched(ctx: AppContext, rule: str) -> list[str]:
     """The upcoming my.itmo lessons a hide rule would catch, as «сб, 31 окт 15:30 Title» (empty: no title fits)."""
-    from planner.features.myitmo.service import hidden_by, is_myitmo
     from planner.models import ItemStatus
     from planner.text.dates import fmt_day
+    from planner.text.study import hidden_by, is_myitmo
 
     items = await ctx.items.query(statuses=[ItemStatus.ACTIVE], start_from=ctx.clock.now())
     found = sorted((i for i in items if is_myitmo(i) and i.start_at and hidden_by(i, [rule], ctx.clock.tz)),

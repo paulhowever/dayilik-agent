@@ -19,7 +19,7 @@ from planner.features.proactive.common import (
 from planner.features.proactive.deadlines import DEADLINE_HORIZON, REPEAT_OFFSETS, is_test
 from planner.features.proactive.evening import rollover_unanswered
 from planner.features.proactive.routines import status_on
-from planner.features.sport.service import is_own, own_team_ids
+from planner.services.agenda import is_own, own_team_ids
 from planner.models import Item, ItemType
 from planner.services.dedupe import unique
 from planner.text.dates import fmt_day

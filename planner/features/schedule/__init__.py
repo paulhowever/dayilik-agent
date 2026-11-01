@@ -43,6 +43,7 @@ class ScheduleFeature(Feature):
     async def on_startup(self, ctx: AppContext) -> None:
         await ctx.db.apply_schema(service.SCHEMA)
         await service.sync_weekly(ctx)
+        ctx.setting_hooks.setdefault("classes", []).append(service.sync_weekly)  # /settings classes: sync now
 
 
 feature = ScheduleFeature()

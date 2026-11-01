@@ -94,6 +94,7 @@ class AppContext:
     # assistant_sections: async (ctx, talk) -> str | None, added to what the «бот» chat model is told; talk is the
     # question with the dialog so far, so a section can stay out when the talk is not about it
     assistant_sections: list[Callable[[AppContext, str], Awaitable[str | None]]]
+    setting_hooks: dict[str, list[Callable[[AppContext], Awaitable[object]]]]
 
     @property
     def owner(self) -> Owner:
@@ -173,6 +174,7 @@ async def build_context(
     ctx.morning_sections = []
     ctx.reminder_rules = []
     ctx.assistant_sections = []
+    ctx.setting_hooks = {}
 
     if features is None:
         from planner.features import load_features

@@ -233,8 +233,10 @@ async def status_answer(ctx: AppContext) -> str:
         if not tokens:
             lines.append(f"{label}: нет данных")
             continue
+        cached = await ctx.usage.precached_between(start, today)
         lines.append(f"{label}:")
-        lines += [f"• {escape(model)}: {_tokens(p + c)} (вход {_tokens(p)}, выход {_tokens(c)})"
+        lines += [f"• {escape(model)}: {_tokens(p + c)} (вход {_tokens(p)}, выход {_tokens(c)}"
+                  + (f", кэш {_tokens(cached[model])}" if cached.get(model) else "") + ")"
                   for model, (p, c) in tokens.items()]
     empty = sorted({m for p in getattr(ctx.llm, "providers", {}).values() for m in getattr(p, "exhausted", ())})
     if empty:

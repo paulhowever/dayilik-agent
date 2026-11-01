@@ -1,3 +1,18 @@
+"""Paid provider usable from Russia: Sber GigaChat with structured JSON output (response_format json_schema).
+
+Notes from the official OpenAPI spec (developers.sber.ru, /docs/files/openapi/gigachat/api.yml):
+- token: POST https://ngw.devices.sberbank.ru:9443/api/v2/oauth, `Authorization: Basic <authorization key>`,
+  `RqUID: <uuid4>`, form `scope=GIGACHAT_API_PERS` (individuals); the token lives 30 minutes;
+- chat: POST https://api.giga.chat/v1/chat/completions with `response_format: {type: json_schema, schema, strict}`;
+  the JSON comes back as a string in choices[0].message.content;
+- files: POST /files (multipart `file`, `purpose=general`), then `attachments: [id]` on the user message
+  (one image per message, so an album of up to MAX_ATTACHMENTS files goes as that many user messages, the text
+  on the last; only the first text document is used);
+- finish_reason: stop | length | blacklist (topic restrictions) | error;
+- context cache: requests with the same `X-Session-ID` reuse the cached prompt prefix; usage reports it as
+  `precached_prompt_tokens` (part of prompt_tokens).
+Sber endpoints are signed by the Russian Trusted Root CA, which is trusted here for this client only.
+"""
 
 from __future__ import annotations
 
@@ -36,6 +51,10 @@ Path_ = tuple[str, ...]
 
 class _PoolExhausted(Exception):
     """402 Payment Required: this model's token pool is used up."""
+
+
+class _Refused(LLMError):
+    """Another 4xx: the request itself was not accepted (a header, the schema)."""
 
 
 def ssl_context(ca_bundle: str | None = None) -> ssl.SSLContext:
@@ -155,6 +174,7 @@ class GigaChatProvider:
         # Freemium allows one request at a time: a second concurrent one gets 429. Queue them instead.
         self._one_stream = asyncio.Lock()
         self.retry_delay = 2.0  # one retry after a 429 (another process or a burst)
+        self.sessions = True  # X-Session-ID is sent until the API refuses it once (then off until a restart)
 
     @property
     def client(self) -> httpx.AsyncClient:
@@ -211,7 +231,7 @@ class GigaChatProvider:
         if resp.status_code == 402:
             raise _PoolExhausted()
         if resp.status_code >= 400:
-            raise LLMError(f"gigachat status {resp.status_code}")
+            raise _Refused(f"gigachat status {resp.status_code}")
         return resp
 
     async def _call_once(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
@@ -289,10 +309,19 @@ class GigaChatProvider:
             "max_tokens": min(req.max_tokens, 8000),
             "temperature": 0.1,
         }
+        headers = {"X-Session-ID": req.session} if req.session and self.sessions else {}
         try:
             for model in self._models(req):
                 try:
-                    resp = await self._call("POST", "/chat/completions", json={"model": model, **body})
+                    try:
+                        resp = await self._call("POST", "/chat/completions", json={"model": model, **body},
+                                                headers=headers)
+                    except _Refused as exc:
+                        if not headers:
+                            raise
+                        log.warning("gigachat refused X-Session-ID (%s): the cache is off until a restart", exc)
+                        self.sessions, headers = False, {}
+                        resp = await self._call("POST", "/chat/completions", json={"model": model, **body})
                     break
                 except _PoolExhausted:
                     log.warning("gigachat: %s token pool is empty, trying the next model", model)
@@ -310,7 +339,8 @@ class GigaChatProvider:
         used = payload.get("usage") if isinstance(payload, dict) else None
         if isinstance(used, dict):  # counted even when the answer below turns out unusable: the tokens are spent
             req.usage = {"model": payload.get("model") or model, "prompt": used.get("prompt_tokens") or 0,
-                         "completion": used.get("completion_tokens") or 0}
+                         "completion": used.get("completion_tokens") or 0,
+                         "precached": used.get("precached_prompt_tokens") or 0}
         finish = choice.get("finish_reason")
         if finish == "blacklist":
             raise LLMRefused(req.task)

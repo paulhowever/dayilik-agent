@@ -47,7 +47,8 @@ class LLMRequest:
     max_tokens: int = 8000
     effort: str | None = "low"
     model: str | None = None
-    usage: dict[str, Any] | None = None
+    usage: dict[str, Any] | None = None  # the provider fills {"model", "prompt", "completion", "precached"}
+    session: str | None = None  # GigaChat caches the context per X-Session-ID: the same prefix is billed once
 
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
@@ -146,8 +147,11 @@ class LLM:
         effort: str | None = "low",
         max_tokens: int = 8000,
         model: str | None = None,
+        session: str | None = None,
     ) -> dict[str, Any]:
         req = LLMRequest(task, system, content, schema, max_tokens, effort, model or self.task_models.get(task))
+        # One session per task and day: a task's system prompt is the same in every chat, so its prefix is shared
+        req.session = session or f"dayilik-{task}-{self.clock.today().isoformat()}"
         # (providers resolve their own model per task when req.model is None)
         if data_class == "text":
             req.content = redact_content(content)
@@ -205,7 +209,8 @@ class LLM:
             return
         model = str(used.get("model") or req.model or provider)
         await self.usage.add_tokens(self.clock.today(), model, int(used.get("prompt") or 0),
-                                    int(used.get("completion") or 0), task=req.task)
+                                    int(used.get("completion") or 0), task=req.task,
+                                    precached=int(used.get("precached") or 0))
 
     def _audit(self, provider: str, task: str, payload: Any) -> None:
         if self.audit_path is None:

@@ -236,10 +236,16 @@ async def notes_text(ctx: AppContext, *, full: bool = False) -> str | None:
 async def system_prompt(ctx: AppContext, *, guest: bool, capture_on: bool = False) -> str:
     if guest:
         return GUEST_ROLE
+    # What rarely changes goes first, what changes goes last: GigaChat caches the prompt's prefix per session
+    # (X-Session-ID), so a /memory fact or a hidden class must not move the role and the rules out of the cache.
     parts = [ROLE_CAPTURE if capture_on else ROLE]
     about = about_text(ctx)
     if about:
         parts.append("О владельце:\n" + about)
+    parts.append(chat_actions.prompt_part())
+    parts.append(history.prompt_part(await history.history_topics(ctx), await ctx.vault.titles()))
+    if capture_on:
+        parts.append(capture.prompt_part())
     parts.append("Постоянное расписание:\n" + await facts(ctx))
     remembered = await chat_actions.facts_text(ctx)
     if remembered:
@@ -248,10 +254,6 @@ async def system_prompt(ctx: AppContext, *, guest: bool, capture_on: bool = Fals
     if hidden:  # hidden classes are not in the plan below: without this the model offers to hide what is left
         parts.append("Уже скрытые пары my.itmo (их нет в плане, не предлагай скрыть другие вместо них): "
                      + "; ".join(hidden))
-    parts.append(chat_actions.prompt_part())
-    parts.append(history.prompt_part(await history.history_topics(ctx), await ctx.vault.titles()))
-    if capture_on:
-        parts.append(capture.prompt_part())
     return "\n\n".join(parts)
 
 
@@ -304,10 +306,12 @@ async def _complete(ctx: AppContext, question: str, turns: list[tuple[str, str]]
     system = await system_prompt(ctx, guest=guest, capture_on=capture_on)
     schema = ANSWER_SCHEMA if guest else CAPTURE_SCHEMA if capture_on else OWNER_SCHEMA
     content = await build_content(ctx, question, turns, guest=guest, quoted=quoted, exclude=exclude)
+    variant = "-guest" if guest else "-capture" if capture_on else ""  # each system prompt caches on its own
+    session = f"dayilik-assistant{variant}-{ctx.clock.today().isoformat()}"
     for attempt in (1, 2):  # the model now and then answers with broken JSON: one more try costs little
         try:
             got = await ctx.llm.complete("assistant", schema, "text", system=system, content=content,
-                                         max_tokens=MAX_TOKENS)
+                                         max_tokens=MAX_TOKENS, session=session)
             return got if isinstance(got, dict) else {}
         except BudgetExceeded:
             return "на сегодня лимит запросов к модели всё, завтра продолжим"

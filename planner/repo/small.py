@@ -52,12 +52,16 @@ class UsageRepo:
         )
         return int(value or 0)
 
-    async def add_tokens(self, day: date, model: str, prompt: int, completion: int, task: str = "") -> None:
+    async def add_tokens(self, day: date, model: str, prompt: int, completion: int, task: str = "",
+                         precached: int = 0) -> None:
+        """precached: the part of prompt GigaChat took from its context cache (X-Session-ID)."""
         await self.db.execute(
-            "INSERT INTO llm_tokens (day, model, task, prompt, completion, calls) VALUES (?, ?, ?, ?, ?, 1)"
+            "INSERT INTO llm_tokens (day, model, task, prompt, completion, calls, precached)"
+            " VALUES (?, ?, ?, ?, ?, 1, ?)"
             " ON CONFLICT (day, model, task) DO UPDATE SET prompt = prompt + excluded.prompt,"
-            " completion = completion + excluded.completion, calls = calls + 1",
-            (day.isoformat(), model, task, prompt, completion),
+            " completion = completion + excluded.completion, calls = calls + 1,"
+            " precached = precached + excluded.precached",
+            (day.isoformat(), model, task, prompt, completion, precached),
         )
 
     async def task_tokens(self, day: date, *tasks: str) -> int:
@@ -75,6 +79,14 @@ class UsageRepo:
             " GROUP BY model ORDER BY SUM(prompt) + SUM(completion) DESC", (start.isoformat(), end.isoformat()),
         )
         return {r[0]: (int(r[1] or 0), int(r[2] or 0)) for r in rows}
+
+    async def precached_between(self, start: date, end: date) -> dict[str, int]:
+        """Prompt tokens served from the context cache per model over the days start..end inclusive."""
+        rows = await self.db.fetchall(
+            "SELECT model, SUM(precached) FROM llm_tokens WHERE day BETWEEN ? AND ? GROUP BY model",
+            (start.isoformat(), end.isoformat()),
+        )
+        return {r[0]: int(r[1] or 0) for r in rows}
 
     async def calls_on(self, day: date) -> dict[str, int]:
         rows = await self.db.fetchall("SELECT provider, calls FROM llm_usage WHERE day = ?", (day.isoformat(),))

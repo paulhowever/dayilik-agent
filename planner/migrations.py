@@ -139,6 +139,12 @@ VAULT_PAGES = """CREATE VIRTUAL TABLE IF NOT EXISTS vault_pages USING fts5(
     tokenize = 'unicode61 remove_diacritics 2'
 );"""
 
+
+async def _llm_tokens_precached(db: Database) -> None:
+    """The prompt tokens GigaChat served from its context cache (X-Session-ID), to see what the cache saves."""
+    await add_column(db, "llm_tokens", "precached", "INTEGER NOT NULL DEFAULT 0")
+
+
 CORE_MIGRATIONS: list[Migration] = [
     ("0001_schema", Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")),
     ("0002_plan_events_group_id", _plan_events_group_id),
@@ -148,4 +154,5 @@ CORE_MIGRATIONS: list[Migration] = [
     ("0006_drop_removed", DROP_REMOVED),
     ("0007_plan_topics", PLAN_TOPICS),
     ("0008_vault_pages", VAULT_PAGES),
+    ("0009_llm_tokens_precached", _llm_tokens_precached),
 ]

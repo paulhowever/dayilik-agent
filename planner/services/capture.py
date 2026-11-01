@@ -13,8 +13,7 @@ from typing import TYPE_CHECKING, Any
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from planner.models import IncomingMessage, Item, ItemType
-from planner.services.dispatch import UNDO_WORDS, mark_handled, reply_to_card
-from planner.text.dates import WEEKDAY_SHORT, parse_date_input, parse_time_input
+from planner.text.dates import WEEKDAY_SHORT
 from planner.text.ru import clip
 from planner.topics import ALIASES, NOTE_ROLES, PLAN_ROLES
 
@@ -41,7 +40,6 @@ MANY_HINT = ("…"
 UNDONE = "↩️ убрал"
 NOTHING = "<i>записать нечего</i>"  # the press is answered before the work: the outcome goes in the message
 KEPT_TOAST = "Уже в закрепе — не трогаю"
-EDIT_LOCKS = 100  # «Не то» on items a pinned line took over (or already closed)
 
 
 def prompt_part() -> str:
@@ -300,113 +298,4 @@ async def _undo(ctx: AppContext, row: Any) -> bool:
     await ctx.db.execute("UPDATE captures SET state = 'undone' WHERE id = ?", (row["id"],))
     await ctx.db.execute("UPDATE messages SET topic = ? WHERE chat_id = ? AND msg_id = ?",
                          (row["src_topic"], row["chat_id"], row["src_msg_id"]))
-    return True
-
-
-# --- an edit of a recorded message --------------------------------------------------------------------------
-
-
-async def on_edit(ctx: AppContext, msg: IncomingMessage) -> bool:
-    """An edit of a chat message whose news is in the plan: the lines are asked anew (a note topic keeps the new
-    text, no model) and run as an edit of that message, so a changed line updates its item and a deed edited out
-    is dropped; the receipt shows the result in place. False: nothing of this message is recorded (offered,
-    undone by «Не то», or never news) — such edits are ignored, as before. Not news any more: nothing changes."""
-    row = await ctx.db.fetchone("SELECT * FROM captures WHERE chat_id = ? AND src_msg_id = ? AND state = 'recorded'"
-                                " ORDER BY id DESC LIMIT 1", (msg.chat_id, msg.msg_id))
-    if row is None or not await enabled(ctx):
-        return False
-    async with _edit_lock(ctx, msg):  # quick edits one after another: an older text's slow answer never lands last
-        return await _reparse(ctx, msg, row["id"])
-
-
-def _edit_lock(ctx: AppContext, msg: IncomingMessage) -> asyncio.Lock:
-    locks: dict[tuple[int, int], asyncio.Lock] = ctx.extras.setdefault("capture_edit_locks", {})
-    if len(locks) > EDIT_LOCKS:
-        for key in [k for k, v in locks.items() if not v.locked()]:
-            del locks[key]
-    return locks.setdefault((msg.chat_id, msg.msg_id), asyncio.Lock())
-
-
-async def _reparse(ctx: AppContext, msg: IncomingMessage, capture_id: int) -> bool:
-    row = await _row(ctx, capture_id)
-    if row["state"] != "recorded":
-        return True
-    if " ".join(msg.text.split()) == " ".join(str(row["text"]).split()):
-        return True
-    topic = row["topic"]
-    if topic in NOTE_ROLES:
-        lines = msg.text
-    else:
-        from planner.services import assistant
-
-        own = frozenset(i.id for i in await ctx.items.by_source(msg.chat_id, msg.msg_id) if i.id is not None)
-        wanted = await assistant.capture_again(ctx, msg, own)
-        if wanted is None or not wanted.lines:
-            log.info("edited message %s is not news any more: the plan is left as it is", msg.msg_id)
-            return True
-        lines = wanted.lines
-    async with _lock(ctx):
-        row = await _row(ctx, row["id"])  # «Не то» may have been pressed during the model call
-        if row["state"] != "recorded":
-            return True
-        rec = await ctx.intake.recapture(replace(msg, topic=topic, text=lines, struck=[], reply_to_msg_id=None))
-        owned = [i for i in await ctx.items.by_source(msg.chat_id, msg.msg_id) if i.is_open]
-        kept_ids = dict.fromkeys([*json.loads(row["kept_ids"] or "[]"), *(i.id for i in rec.kept if i.id is not None)])
-        kept = [k for k in [await ctx.items.get(int(i)) for i in kept_ids] if k is not None and k.is_open]
-        await ctx.db.execute("UPDATE captures SET text = ?, lines = ?, item_ids = ?, kept_ids = ?, state = ?"
-                             " WHERE id = ?",
-                             (msg.text, lines, json.dumps([i.id for i in owned]), json.dumps(list(kept_ids)),
-                              "recorded" if owned else "undone", row["id"]))
-        if not owned:  # nothing left under it: the chat again, as after «Не то»
-            await ctx.db.execute("UPDATE messages SET topic = ? WHERE chat_id = ? AND msg_id = ?",
-                                 (row["src_topic"], msg.chat_id, msg.msg_id))
-        if row["bot_msg_id"] is None:
-            return True
-        if not owned:
-            await _edit(ctx, row["bot_msg_id"], receipt_text(ctx, [], kept) if kept else UNDONE, chat_id=msg.chat_id)
-        else:
-            await _edit(ctx, row["bot_msg_id"], receipt_text(ctx, owned, kept), kb=_kb(row["id"], "undo"),
-                        chat_id=msg.chat_id)
-    return True
-
-
-async def _receipt_row(ctx: AppContext, chat_id: int, bot_msg_id: int) -> Any:
-    return await ctx.db.fetchone("SELECT * FROM captures WHERE chat_id = ? AND bot_msg_id = ? AND state = 'recorded'",
-                                 (chat_id, bot_msg_id))
-
-
-async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
-    if msg.reply_to_msg_id is None or await _receipt_row(ctx, msg.chat_id, msg.reply_to_msg_id) is None:
-        return False
-    text = msg.text.strip().lower()
-    undo = text in UNDO_WORDS
-    if not (undo or parse_date_input(text, ctx.clock.today()) is not None or parse_time_input(text) is not None):
-        return False
-    await mark_handled(ctx, msg)
-    where = {"thread_id": msg.thread_id, "reply_to": msg.msg_id, "chat_id": msg.chat_id}
-    async with _lock(ctx):  # read again: «Не то» may have been pressed meanwhile
-        row = await _receipt_row(ctx, msg.chat_id, msg.reply_to_msg_id)
-        if row is None:
-            await ctx.tg.send("Уже убрал.", **where)
-            return True
-        owned = await _owned(ctx, row)
-        if len(owned) > 1:
-            await ctx.tg.send(MANY_HINT, **where)
-            return True
-        if not owned:
-            await ctx.tg.send(KEPT_TOAST + ".", **where)
-            return True
-        if undo:
-            await _undo(ctx, row)
-            await _edit(ctx, row["bot_msg_id"], UNDONE, chat_id=msg.chat_id)
-            await ctx.tg.send("↩️ откатил", **where)
-            return True
-        item = owned[0]
-        assert item.id is not None
-        await reply_to_card(ctx, item.id, msg)
-        changed = await ctx.items.get(item.id)
-        kept = [k for k in [await ctx.items.get(int(i)) for i in json.loads(row["kept_ids"] or "[]")] if k]
-        if changed is not None:  # the receipt shows the new date: the only answer, as on a card
-            await _edit(ctx, row["bot_msg_id"], receipt_text(ctx, [changed], kept), kb=_kb(row["id"], "undo"),
-                        chat_id=msg.chat_id)
     return True

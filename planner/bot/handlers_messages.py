@@ -9,7 +9,7 @@ from aiogram.types import CallbackQuery, Message
 
 from planner.bot.convert import resolve_topic, to_incoming
 from planner.context import AppContext
-from planner.services import capture, chat_actions, reminders, undated
+from planner.services import capture, capture_edits, chat_actions, reminders, undated
 from planner.services.chat import chat_text
 from planner.services.dispatch import dispatch_edit, dispatch_text
 from planner.topics import CHAT_ROLES
@@ -33,7 +33,7 @@ async def on_text(message: Message, ctx: AppContext) -> None:
 async def on_edit(message: Message, ctx: AppContext) -> None:
     topic = await resolve_topic(ctx, message)
     if topic in CHAT_ROLES:  # only an edit of news already in the plan means something there
-        await capture.on_edit(ctx, to_incoming(message, topic=topic, tz=ctx.clock.tz))
+        await capture_edits.on_edit(ctx, to_incoming(message, topic=topic, tz=ctx.clock.tz))
         return
     await dispatch_edit(ctx, to_incoming(message, topic=topic, tz=ctx.clock.tz))
 

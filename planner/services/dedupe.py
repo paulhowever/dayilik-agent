@@ -66,11 +66,18 @@ def unique(ctx: AppContext, items: Iterable[Item], *, one_day: bool = False) -> 
 
 
 def _other_message(ctx: AppContext, a: Item, b: Item) -> bool:
+    """b comes from another message of the owner's: the same chat, or the group and his private chat with the bot
+    (a line sent there is recorded under the private chat's message id). A line recorded from the groupmates'
+    chat counts as his too: news there must not double what his plan has."""
     if b.source_msg_id is None:
         return False
     if a.source_chat_id == b.source_chat_id:
         return a.source_msg_id != b.source_msg_id
-    return ctx.owner.owns_chat(a.source_chat_id) and ctx.owner.owns_chat(b.source_chat_id)
+    return _his(ctx, a.source_chat_id) and _his(ctx, b.source_chat_id)
+
+
+def _his(ctx: AppContext, chat_id: int | None) -> bool:
+    return ctx.owner.owns_chat(chat_id) or (chat_id is not None and chat_id == ctx.group_chat)
 
 
 async def _routine_twin(ctx: AppContext, item: Item) -> Item | None:

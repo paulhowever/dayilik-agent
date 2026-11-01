@@ -113,10 +113,12 @@ async def enabled(ctx: AppContext) -> bool:
     return bool(await ctx.kv.get("asks_capture"))
 
 
-async def record(ctx: AppContext, src: IncomingMessage, topic: str, lines: str) -> Recorded:
+async def record(ctx: AppContext, src: IncomingMessage, topic: str, lines: str, *, quiet: bool = False
+                 ) -> Recorded:
     if topic in NOTE_ROLES:
-        return await ctx.intake.capture(replace(src, topic=topic, reply_to_msg_id=None))
-    return await ctx.intake.capture(replace(src, topic=topic, text=lines, struck=[], reply_to_msg_id=None))
+        return await ctx.intake.capture(replace(src, topic=topic, reply_to_msg_id=None), quiet=quiet)
+    return await ctx.intake.capture(replace(src, topic=topic, text=lines, struck=[], reply_to_msg_id=None),
+                                    quiet=quiet)
 
 
 # --- the receipt -----------------------------------------------------------------------------------------
@@ -199,13 +201,15 @@ async def _edit(ctx: AppContext, msg_id: int, text: str, *, chat_id: int, kb: In
 
 
 async def send_receipt(ctx: AppContext, src: IncomingMessage, rec: Recorded, *, topic: str, lines: str = "",
-                       head: str | None = None, extra: list[InlineKeyboardButton] | None = None) -> int | None:
+                       head: str | None = None, extra: list[InlineKeyboardButton] | None = None,
+                       to: tuple[int | None, int | None] | None = None) -> int | None:
     if not rec.created and not rec.kept:
         return None
-    if await ctx.kv.get("confirm_cards") and rec.created:
+    if to is None and await ctx.kv.get("confirm_cards") and rec.created:
         return None
     text = receipt_text(ctx, rec.created, rec.kept, head, topic=topic if extra else None)
-    where = {"thread_id": src.thread_id, "reply_to": src.msg_id, "chat_id": src.chat_id}
+    where: dict[str, Any] = ({"chat_id": to[0], "thread_id": to[1]} if to is not None
+                             else {"thread_id": src.thread_id, "reply_to": src.msg_id, "chat_id": src.chat_id})
     rows = [[b] for b in extra or []]
     if not rec.created:
         return await ctx.tg.send(text, kb=InlineKeyboardMarkup(inline_keyboard=rows) if rows else None, **where)

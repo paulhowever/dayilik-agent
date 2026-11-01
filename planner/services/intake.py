@@ -70,9 +70,9 @@ class Intake:
         async with self._lock(msg):
             return await self._new(msg)
 
-    async def capture(self, msg: IncomingMessage) -> Recorded:
+    async def capture(self, msg: IncomingMessage, *, quiet: bool = False) -> Recorded:
         async with self._lock(msg):
-            return await self._sync(msg, new_message=True, keep_twins=True)
+            return await self._sync(msg, new_message=True, keep_twins=True, quiet=quiet)
 
     async def track_external(self, msg: IncomingMessage, drafts: list[Draft], fallback: str | None = None) -> Recorded:
         silent = await self._silent()
@@ -107,7 +107,7 @@ class Intake:
         await self._sync(msg, new_message=False)
 
     async def _sync(self, msg: IncomingMessage, *, new_message: bool, keep_twins: bool = False,
-                    retract: bool = False) -> Recorded:
+                    retract: bool = False, quiet: bool = False) -> Recorded:
         if msg.topic in IGNORED_ROLES:
             return Recorded()
         msg, consumed = await self._store_and_consume(msg)
@@ -170,7 +170,8 @@ class Intake:
                     item, created = await self._create_or_adopt(g, d.item, silent, "create", keep_twins=keep_twins)
                     (new_items if created else adopted).append(item)
             await self.ctx.messages.replace_segments(msg.chat_id, msg.msg_id, new)
-        await self.show_cards(msg, new_items, fallback=fallback, tracked=new_items + adopted)
+        if not quiet:
+            await self.show_cards(msg, new_items, fallback=fallback, tracked=new_items + adopted)
         for item in occurrences:  # a struck routine: today's occurrence is done, the series lives on
             await self.ctx.bus.publish(ItemEvent("occurrence_done", item))
         if closed:  # the praise feature listens; the bus never lets a handler break the edit

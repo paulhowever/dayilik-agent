@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import datetime, time
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
@@ -12,6 +12,7 @@ from aiogram.types import InlineKeyboardMarkup
 from planner.clock import Clock
 from planner.db import Database
 from planner.repo.misc import KVSettings, MutesRepo, TopicsRepo
+from planner.text.schedule import hhmm
 from planner.tg import Messenger
 
 if TYPE_CHECKING:
@@ -22,15 +23,10 @@ log = logging.getLogger(__name__)
 ESSENTIAL = frozenset({"morning", "evening"})
 
 
-def _hhmm(value: str) -> time:
-    h, m = value.strip().split(":")
-    return time(int(h), int(m))
-
-
 def in_quiet_hours(now: datetime, spec: str) -> bool:
     """spec like '23:30-08:00'; windows may wrap midnight."""
     start_s, end_s = spec.split("-")
-    start, end = _hhmm(start_s), _hhmm(end_s)
+    start, end = hhmm(start_s), hhmm(end_s)
     t = now.timetz().replace(tzinfo=None)
     if start <= end:
         return start <= t < end

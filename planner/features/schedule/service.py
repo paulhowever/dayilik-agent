@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from html import escape
 from typing import TYPE_CHECKING, Any
@@ -11,8 +10,9 @@ from typing import TYPE_CHECKING, Any
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from planner.models import Item, ItemStatus, ItemType
-from planner.text.dates import WEEKDAY_KEYS, WEEKDAY_SHORT, fmt_day, plan_week_monday
+from planner.text.dates import fmt_day, plan_week_monday
 from planner.text.repeat import BYDAY
+from planner.text.schedule import ClassSlot, parse_classes
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -29,37 +29,6 @@ CREATE TABLE IF NOT EXISTS schedule_asks (
     created_at TEXT NOT NULL
 );
 """
-
-
-@dataclass(frozen=True)
-class ClassSlot:
-    key: str
-    title: str
-    day: int  # 0 = Monday
-    start: time
-    end: time
-    weekly: bool
-
-    def label(self) -> str:
-        return f"{self.title} · {WEEKDAY_SHORT[self.day]} {self.start:%H:%M}–{self.end:%H:%M}"
-
-
-def _hhmm(value: str) -> time:
-    h, m = str(value).split(":")
-    return time(int(h), int(m))
-
-
-def parse_classes(raw: Any) -> list[ClassSlot]:
-    slots = []
-    for entry in raw or []:
-        try:
-            slots.append(ClassSlot(
-                key=str(entry["key"]), title=str(entry["title"]), day=WEEKDAY_KEYS.index(entry["day"]),
-                start=_hhmm(entry["start"]), end=_hhmm(entry["end"]), weekly=entry.get("every", "week") == "week",
-            ))
-        except (KeyError, ValueError, TypeError):
-            log.warning("skipping an invalid entry in setting classes")
-    return slots
 
 
 async def classes(ctx: AppContext) -> list[ClassSlot]:

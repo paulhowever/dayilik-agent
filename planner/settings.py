@@ -18,7 +18,7 @@ from datetime import date
 from typing import Any
 
 from planner.text.dates import WEEKDAY_KEYS, WEEKDAY_SHORT
-from planner.text.schedule import parse_schedule
+from planner.text.schedule import parse_classes, parse_schedule
 from planner.topics import ALWAYS_QUIET, HARD_QUIET, IGNORED_ROLES, KNOWN_ROLES, topic_role
 
 log = logging.getLogger(__name__)
@@ -146,8 +146,6 @@ def _hhmm_value(value: Any) -> str:
 
 
 def _classes_value(value: Any) -> list[dict[str, Any]]:
-    from planner.features.schedule.service import parse_classes
-
     if not isinstance(value, list):
         raise ValueError('нужен JSON-список: [{"key": "eng", "title": "английский", "day": "mon", '
                          '"start": "10:00", "end": "11:30", "every": "week"}]')

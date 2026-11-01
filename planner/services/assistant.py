@@ -227,19 +227,11 @@ async def system_prompt(ctx: AppContext, *, guest: bool, capture_on: bool = Fals
 
 
 async def _history(ctx: AppContext, chat_id: int, thread_id: int | None) -> list[tuple[str, str]]:
-    since = (ctx.clock.now() - HISTORY_WINDOW).isoformat()
-    rows = await ctx.db.fetchall(
-        "SELECT role, text FROM assistant_turns WHERE chat_id = ? AND thread_id IS ? AND created_at >= ?"
-        " ORDER BY id DESC LIMIT ?", (chat_id, thread_id, since, HISTORY_TURNS),
-    )
-    return [(r[0], r[1]) for r in reversed(rows)]
+    return await ctx.turns.recent(chat_id, thread_id, ctx.clock.now() - HISTORY_WINDOW, HISTORY_TURNS)
 
 
 async def _remember(ctx: AppContext, chat_id: int, thread_id: int | None, role: str, text: str) -> None:
-    await ctx.db.execute(
-        "INSERT INTO assistant_turns (chat_id, thread_id, role, text, created_at) VALUES (?, ?, ?, ?, ?)",
-        (chat_id, thread_id, role, text, ctx.clock.now().isoformat()),
-    )
+    await ctx.turns.add(chat_id, thread_id, role, text)
 
 
 async def build_content(ctx: AppContext, question: str, turns: list[tuple[str, str]], *, guest: bool,

@@ -101,11 +101,7 @@ class AccessMiddleware(BaseMiddleware):
             log.info("guest refused: %d%% of the paid limit is used", int(GUEST_SHARE * 100))
             return False
         midnight = datetime.combine(ctx.clock.today(), dtime(), tzinfo=ctx.clock.tz)
-        asked = await ctx.db.fetchval(
-            "SELECT COUNT(*) FROM assistant_turns WHERE chat_id = ? AND role = 'user' AND created_at >= ?",
-            (chat_id, midnight.isoformat()),
-        )
-        return int(asked or 0) < GUEST_DAILY
+        return await ctx.turns.asked_since(chat_id, midnight) < GUEST_DAILY
 
 
 

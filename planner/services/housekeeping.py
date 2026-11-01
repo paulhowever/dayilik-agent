@@ -29,8 +29,6 @@ AUDIT_KEY = "state:audit_rotated"
 async def housekeeping(ctx: AppContext) -> dict[str, int]:
     """One transaction; returns how many rows each table lost (empty counts left out)."""
     now = ctx.clock.now()
-    owner_chats = ctx.owner.chats
-    marks = ",".join("?" * len(owner_chats)) or "NULL"
     watched = {sid for url in await ctx.kv.get("watch_sheets") or [] if (sid := _sheet_id(url))}
     removed: dict[str, int] = {}
 
@@ -41,9 +39,8 @@ async def housekeeping(ctx: AppContext) -> dict[str, int]:
             removed[name] = int(n)
 
     async with ctx.db.transaction():
-        await run("assistant_turns", f"assistant_turns WHERE (chat_id NOT IN ({marks}) AND created_at < ?)"
-                  " OR created_at < ?",
-                  (*owner_chats, (now - GUEST_TURNS).isoformat(), (now - OWNER_TURNS).isoformat()))
+        if n := await ctx.turns.prune(ctx.owner.chats, now - GUEST_TURNS, now - OWNER_TURNS):
+            removed["assistant_turns"] = n
         await run("reminders", "reminders WHERE sent = 1 AND due_at < ?", ((now - SENT_REMINDERS).isoformat(),))
         await run("pending_inputs", "pending_inputs WHERE created_at < ?", ((now - PENDING_INPUTS).isoformat(),))
         await run("proactive_log", "proactive_log WHERE day < ?", ((now - PROACTIVE_LOG).date().isoformat(),))

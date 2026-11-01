@@ -32,6 +32,7 @@ from planner.repo import (
     UsageRepo,
 )
 from planner.repo.search import SqliteTextSearch, TextSearch
+from planner.repo.turns import TurnsRepo
 from planner.repo.vault import VaultIndex
 from planner.services.actions import Actions
 from planner.services.bus import Event, EventBus, ItemEvent
@@ -70,6 +71,7 @@ class AppContext:
     pending: PendingRepo
     mutes: MutesRepo
     plan_events: PlanEventsRepo
+    turns: TurnsRepo  # the «бот» chat's dialog memory
     search: TextSearch  # full-text search over stored messages (history questions)
     vault: VaultIndex  # the owner's Obsidian pages from his Mac (data/vault, the vault tool)
     calendar: CalendarSync
@@ -139,6 +141,7 @@ async def build_context(
     ctx.pending = PendingRepo(db, ctx.clock)
     ctx.mutes = MutesRepo(db)
     ctx.plan_events = PlanEventsRepo(db, ctx.clock)
+    ctx.turns = TurnsRepo(db, ctx.clock)
     ctx.search = SqliteTextSearch(db)
     ctx.vault = VaultIndex(db, Path(settings.data_dir) / "vault", ctx.clock.tz)
 

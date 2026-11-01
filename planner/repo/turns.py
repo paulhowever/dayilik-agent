@@ -27,13 +27,6 @@ class TurnsRepo:
         )
         return [(r[0], r[1]) for r in reversed(rows)]
 
-    async def asked_since(self, chat_id: int, since: datetime) -> int:
-        n = await self.db.fetchval(
-            "SELECT COUNT(*) FROM assistant_turns WHERE chat_id = ? AND role = 'user' AND created_at >= ?",
-            (chat_id, since.isoformat()),
-        )
-        return int(n or 0)
-
     async def prune(self, keep_chats: tuple[int, ...], others_before: datetime, all_before: datetime) -> int:
         """Delete the turns of chats outside keep_chats older than others_before, and every turn older than
         all_before; returns how many went."""

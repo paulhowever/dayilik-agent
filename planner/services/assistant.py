@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from html import escape
 from typing import TYPE_CHECKING, Any
 
-from planner.llm.base import ANSWER_SCHEMA, BudgetExceeded, LLMError, PoolExhausted, ProviderUnavailable
+from planner.llm.base import BudgetExceeded, LLMError, PoolExhausted, ProviderUnavailable
 from planner.services import capture, chat_actions, history
 from planner.models import IncomingMessage, Item, ItemStatus, ItemType
 from planner.text.dates import WEEKDAY_UPPER, fmt_day
@@ -125,11 +125,6 @@ def role_of(ctx: AppContext, *, capture_on: bool) -> str:
     return role.replace(_OWNER_INTRO, PERSON_INTRO, 1).replace(" в этом топике", " здесь")
 
 
-GUEST_ROLE = """…
-…
-…"""
-
-
 REFUSALS = (
     "…",
     "…",
@@ -222,9 +217,7 @@ async def notes_text(ctx: AppContext, *, full: bool = False) -> str | None:
     return "Его последние заметки:\n" + "\n".join(lines)
 
 
-async def system_prompt(ctx: AppContext, *, guest: bool, capture_on: bool = False) -> str:
-    if guest:
-        return GUEST_ROLE
+async def system_prompt(ctx: AppContext, *, capture_on: bool = False) -> str:
     # What rarely changes goes first, what changes goes last: GigaChat caches the prompt's prefix per session
     # (X-Session-ID), so a /memory fact or a hidden class must not move the role and the rules out of the cache.
     parts = [role_of(ctx, capture_on=capture_on)]
@@ -255,21 +248,20 @@ async def _remember(ctx: AppContext, chat_id: int, thread_id: int | None, role: 
     await ctx.turns.add(chat_id, thread_id, role, text)
 
 
-async def build_content(ctx: AppContext, question: str, turns: list[tuple[str, str]], *, guest: bool,
+async def build_content(ctx: AppContext, question: str, turns: list[tuple[str, str]], *,
                         quoted: str | None = None, exclude: frozenset[int] = frozenset()) -> str:
     now = ctx.clock.now()
     lines = [f"Сегодня {WEEKDAY_UPPER[now.weekday()].lower()}, {now:%d.%m.%Y}, сейчас {now:%H:%M} "
              "по Москве. Дни недели бери только отсюда и из дат в плане, сам не вычисляй."]
-    if not guest:
-        talk = " ".join([question, quoted or "", *(text for role, text in turns if role == "user")])
-        lines += ["", await plan_text(ctx, sport=bool(SPORT_RE.search(talk)), exclude=exclude)]
-        extras = [await notes_text(ctx, full=bool(NOTES_RE.search(talk)))]
-        for section in ctx.assistant_sections:  # features add what they know (markets: quotes and headlines)
-            try:
-                extras.append(await section(ctx, talk))
-            except Exception:
-                log.exception("assistant section %s failed", getattr(section, "__name__", section))
-        lines += [part for extra in extras if extra for part in ("", extra)]
+    talk = " ".join([question, quoted or "", *(text for role, text in turns if role == "user")])
+    lines += ["", await plan_text(ctx, sport=bool(SPORT_RE.search(talk)), exclude=exclude)]
+    extras = [await notes_text(ctx, full=bool(NOTES_RE.search(talk)))]
+    for section in ctx.assistant_sections:  # features add what they know (markets: quotes and headlines)
+        try:
+            extras.append(await section(ctx, talk))
+        except Exception:
+            log.exception("assistant section %s failed", getattr(section, "__name__", section))
+    lines += [part for extra in extras if extra for part in ("", extra)]
     if turns:
         lines += ["", "Предыдущие сообщения этого диалога:"]
         lines += [f"{'Собеседник' if role == 'user' else 'Ты'}: {text}" for role, text in turns]
@@ -282,13 +274,13 @@ async def build_content(ctx: AppContext, question: str, turns: list[tuple[str, s
 Asked = tuple[str, chat_actions.Proposed | None, capture.Wanted | None]
 
 
-async def _complete(ctx: AppContext, question: str, turns: list[tuple[str, str]], *, guest: bool,
+async def _complete(ctx: AppContext, question: str, turns: list[tuple[str, str]], *,
                     quoted: str | None, capture_on: bool, exclude: frozenset[int] = frozenset()
                     ) -> dict[str, Any] | str:
-    system = await system_prompt(ctx, guest=guest, capture_on=capture_on)
-    schema = ANSWER_SCHEMA if guest else CAPTURE_SCHEMA if capture_on else OWNER_SCHEMA
-    content = await build_content(ctx, question, turns, guest=guest, quoted=quoted, exclude=exclude)
-    variant = "-guest" if guest else "-capture" if capture_on else ""  # each system prompt caches on its own
+    system = await system_prompt(ctx, capture_on=capture_on)
+    schema = CAPTURE_SCHEMA if capture_on else OWNER_SCHEMA
+    content = await build_content(ctx, question, turns, quoted=quoted, exclude=exclude)
+    variant = "-capture" if capture_on else ""  # each system prompt caches on its own
     session = f"dayilik-assistant{variant}-{ctx.clock.today().isoformat()}"
     for attempt in (1, 2):  # the model now and then answers with broken JSON: one more try costs little
         try:
@@ -313,7 +305,7 @@ async def _complete(ctx: AppContext, question: str, turns: list[tuple[str, str]]
 
 async def capture_again(ctx: AppContext, msg: IncomingMessage, exclude: frozenset[int]) -> capture.Wanted | None:
     turns = await _history(ctx, msg.chat_id, msg.thread_id)
-    data = await _complete(ctx, msg.text, turns, guest=False, quoted=None, capture_on=True, exclude=exclude)
+    data = await _complete(ctx, msg.text, turns, quoted=None, capture_on=True, exclude=exclude)
     if isinstance(data, str) or chat_actions.normalize(str(data.get("action") or ""),
                                                        str(data.get("action_arg") or "")) is not None:
         return None
@@ -321,18 +313,16 @@ async def capture_again(ctx: AppContext, msg: IncomingMessage, exclude: frozense
     return wanted if wanted is not None and wanted.mode == "yes" else None
 
 
-async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None, guest: bool,
+async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None,
                quoted: str | None, ask_history: bool = False, capture_on: bool = False) -> Asked:
-    capture_on = capture_on and not guest
     turns = await _history(ctx, chat_id, thread_id)
-    asked = f"{question} {HISTORY_HINT}" if ask_history and not guest else question
-    data = await _complete(ctx, asked, turns, guest=guest, quoted=quoted, capture_on=capture_on)
+    asked = f"{question} {HISTORY_HINT}" if ask_history else question
+    data = await _complete(ctx, asked, turns, quoted=quoted, capture_on=capture_on)
     if isinstance(data, str):
         return data, None, None
     text = str(data.get("text") or "").strip()
-    proposed = None if guest else chat_actions.normalize(str(data.get("action") or ""),
-                                                         str(data.get("action_arg") or ""))
-    tools = not guest and ctx.is_main and proposed is None
+    proposed = chat_actions.normalize(str(data.get("action") or ""), str(data.get("action_arg") or ""))
+    tools = ctx.is_main and proposed is None
     query = history.from_answer(data, await history.history_topics(ctx)) if tools else None
     if query is not None:  # the model asked for a tool: the answer comes from the found lines
         html = await history.answer(ctx, question, query)
@@ -340,7 +330,7 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
         await _remember(ctx, chat_id, thread_id, "assistant", re.sub(r"<[^>]+>", "", html))
         return html, None, None
     wanted = capture.from_answer(data) if capture_on and proposed is None else None
-    if not guest and proposed is None and CLAIM_RE.search(text):  # the receipt or nothing: never the model's word
+    if proposed is None and CLAIM_RE.search(text):  # the receipt or nothing: never the model's word
         text = "" if wanted is not None else NOT_DONE
     if not text and proposed is None and wanted is None:
         return "хм, модель промолчала. переформулируй?", None, None
@@ -352,18 +342,18 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
     return to_html(text), proposed, wanted
 
 
-async def answer(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None, guest: bool = False,
+async def answer(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None,
                  quoted: str | None = None) -> str:
     """Ask the model, remember the turn, return the reply (HTML-escaped)."""
-    text, _, _ = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id, guest=guest, quoted=quoted)
+    text, _, _ = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id, quoted=quoted)
     return text
 
 
 async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None, reply_to: int | None,
-                guest: bool = False, quoted: str | None = None, ask_history: bool = False,
+                quoted: str | None = None, ask_history: bool = False,
                 msg: IncomingMessage | None = None) -> int:
-    capture_on = msg is not None and not guest and await capture.enabled(ctx)
-    text, proposed, wanted = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id, guest=guest,
+    capture_on = msg is not None and await capture.enabled(ctx)
+    text, proposed, wanted = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id,
                                         quoted=quoted, ask_history=ask_history, capture_on=capture_on)
     if wanted is not None and msg is not None:
         return await _record(ctx, msg, wanted, text)

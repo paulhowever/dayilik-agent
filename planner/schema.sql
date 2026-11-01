@@ -182,6 +182,7 @@ CREATE TABLE IF NOT EXISTS handled_replies (
     PRIMARY KEY (chat_id, msg_id)
 );
 
+-- Chat with the model in the «бот» topic and the private chat: recent turns for follow-ups.
 CREATE TABLE IF NOT EXISTS assistant_turns (
     id INTEGER PRIMARY KEY,
     chat_id INTEGER NOT NULL,

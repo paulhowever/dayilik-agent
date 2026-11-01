@@ -18,6 +18,7 @@ log = logging.getLogger(__name__)
 DataClass = Literal["text", "aggregate"]
 
 
+# A plain answer: the history and vault answers
 ANSWER_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {"text": {"type": "string"}},

@@ -27,7 +27,8 @@ from planner.topics import NO_LLM_ROLES, NOTE_ROLES, PLAN_ROLES
 if TYPE_CHECKING:
     from planner.clock import Clock
     from planner.llm.base import LLM
-    from planner.repo.misc import GlossaryRepo, KVSettings
+    from planner.repo.small import GlossaryRepo
+    from planner.repo.settings import KVSettings
 
 log = logging.getLogger(__name__)
 

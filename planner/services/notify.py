@@ -11,7 +11,9 @@ from aiogram.types import InlineKeyboardMarkup
 
 from planner.clock import Clock
 from planner.db import Database
-from planner.repo.misc import KVSettings, MutesRepo, TopicsRepo
+from planner.repo.settings import KVSettings
+from planner.repo.small import MutesRepo
+from planner.repo.topics import TopicsRepo
 from planner.text.schedule import hhmm
 from planner.tg import Messenger
 

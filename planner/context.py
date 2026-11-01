@@ -29,10 +29,10 @@ from planner.repo import (
     PendingRepo,
     PlanEventsRepo,
     TopicsRepo,
+    TurnsRepo,
     UsageRepo,
 )
 from planner.repo.search import SqliteTextSearch, TextSearch
-from planner.repo.turns import TurnsRepo
 from planner.repo.vault import VaultIndex
 from planner.services.actions import Actions
 from planner.services.bus import Event, EventBus, ItemEvent

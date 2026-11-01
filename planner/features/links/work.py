@@ -18,7 +18,7 @@ from planner.text.dates import TimeInput, fmt_when, parse_date_input, parse_time
 
 if TYPE_CHECKING:
     from planner.context import AppContext
-    from planner.repo.misc import PendingInput
+    from planner.repo.small import PendingInput
 
 log = logging.getLogger(__name__)
 

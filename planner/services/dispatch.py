@@ -6,7 +6,7 @@ from html import escape
 from typing import TYPE_CHECKING
 
 from planner.models import IncomingMessage
-from planner.repo.misc import PendingInput
+from planner.repo.small import PendingInput
 from planner.text.dates import fmt_day, parse_date_input, parse_time_input
 
 if TYPE_CHECKING:

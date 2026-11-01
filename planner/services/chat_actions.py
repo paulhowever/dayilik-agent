@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from planner.models import STAGE_LABELS, Item, ItemStatus, ItemType, Stage
-from planner.repo.misc import validate_setting
+from planner.settings import validate_setting
 from planner.services.actions import NEXT_STAGE
 from planner.text.dates import WEEKDAY_SHORT
 from planner.topics import NO_LLM_ROLES

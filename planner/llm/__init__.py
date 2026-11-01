@@ -19,7 +19,7 @@ from planner.llm.base import (
 )
 from planner.llm.guard import AggregateViolation, assert_aggregate_only, collect_numbers
 from planner.llm.openai_compat import OpenAICompatProvider, free_providers
-from planner.repo.misc import UsageRepo
+from planner.repo.small import UsageRepo
 
 log = logging.getLogger(__name__)
 

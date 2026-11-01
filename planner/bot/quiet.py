@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiogram.client.session.middlewares.base import BaseRequestMiddleware, NextRequestMiddlewareType
 
-from planner.repo.misc import DEFAULT_SETTINGS
+from planner.settings import DEFAULT_SETTINGS
 from planner.topics import ALWAYS_QUIET, PLAN_POST
 
 if TYPE_CHECKING:

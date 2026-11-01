@@ -10,7 +10,7 @@ from typing import Any, Literal, Protocol
 
 from planner.clock import Clock
 from planner.llm.guard import assert_aggregate_only
-from planner.repo.misc import UsageRepo
+from planner.repo.small import UsageRepo
 from planner.text.redact import redact
 
 log = logging.getLogger(__name__)

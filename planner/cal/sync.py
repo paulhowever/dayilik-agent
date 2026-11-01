@@ -44,8 +44,10 @@ def wants_event(item: Item) -> bool:
 
 def describe(item: Item) -> str:
     lines = []
-    if item.source_chat_id and item.source_msg_id:
-        lines.append(message_link(item.source_chat_id, item.source_msg_id, item.source_thread_id))
+    link = (message_link(item.source_chat_id, item.source_msg_id, item.source_thread_id)
+            if item.source_chat_id and item.source_msg_id else None)
+    if link:
+        lines.append(link)
     if item.meta.get("description"):
         lines.append(str(item.meta["description"]))
     if item.topic:

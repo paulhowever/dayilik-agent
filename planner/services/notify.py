@@ -158,17 +158,18 @@ class Notifier:
 
 
 async def ping_owner(ctx: AppContext, text: str, *, who: str,
-                     then: Callable[[int | None, int | None], Awaitable[object]] | None = None) -> None:
+                     then: Callable[[int | None, int | None], Awaitable[object]] | None = None) -> int | None:
     owner = ctx.owner.dm_chat
     if owner:
         try:
-            await ctx.tg.send(text, chat_id=owner)
+            msg_id = await ctx.tg.send(text, chat_id=owner)
             if then is not None:
                 await then(owner, None)
-            return
+            return msg_id
         except Exception as exc:  # noqa: BLE001 - e.g. Forbidden: bot can't initiate conversation
             log.warning("%s: DM failed (%s), using the bot topic", who, type(exc).__name__)
     thread = await ctx.bot_thread()
-    await ctx.tg.send(text, thread_id=thread)
+    msg_id = await ctx.tg.send(text, thread_id=thread)
     if then is not None:
         await then(None, thread)
+    return msg_id

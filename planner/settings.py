@@ -42,6 +42,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "weekly_time": "sun 18:00",
     "monthly_time": "12:00",
     "mail_time": "mon,thu 10:30",
+    "mail_watch": True,  # every 15 minutes: job letters and interviews come at once as a ping, not in the digest
     "rhythm_question_time": "20:00",
     "rhythm": False,
     "quiet_hours": "23:30-08:00",
@@ -111,7 +112,7 @@ _NOT_EDITABLE = {
 }
 _FLAGS = {"inbox", "auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask",
           "evening_check", "sport", "sport_ucl", "rhythm", "busy_calendar", "asks_capture",
-          "vault_out", "undated_review"}
+          "vault_out", "undated_review", "mail_watch"}
 _RU_WEEKDAYS: dict[str, str] = dict(zip(WEEKDAY_SHORT, WEEKDAY_KEYS, strict=True))
 
 

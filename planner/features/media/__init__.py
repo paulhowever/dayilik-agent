@@ -11,7 +11,7 @@ from planner.features.media.files import TOO_BIG, FileRef, caption_fallback, rep
 from planner.features.media.transcribe import Transcriber, shutdown_executor
 from planner.features.media.voice import handle_voice
 from planner.services import capture
-from planner.topics import CHAT_ROLES, IGNORED_ROLES, NO_LLM_ROLES
+from planner.topics import CHAT_ROLES, IGNORED_ROLES, NO_LLM_ROLES, UNREAD_ROLES
 
 if TYPE_CHECKING:
     from aiogram import Router
@@ -60,8 +60,8 @@ class MediaFeature(Feature):
 
     async def handle(self, ctx: AppContext, msg: IncomingMessage, file: FileRef) -> None:
         """One media message. msg.text is the caption; msg.kind is voice, video_note, photo or doc."""
-        if msg.topic in IGNORED_ROLES or msg.topic in NO_LLM_ROLES:
-            return
+        if msg.topic in IGNORED_ROLES or msg.topic in NO_LLM_ROLES or msg.topic in UNREAD_ROLES:
+            return  # docs: the bot has no access at all (no download, no LLM, no index); it, work...: not read
         if msg.topic in CHAT_ROLES and longform.wants(file):
             await longform.start(ctx, msg, file, self.transcriber)  # .txt with [mm:ss] + a summary, in the background
             return
@@ -90,7 +90,7 @@ class MediaFeature(Feature):
         album's one caption and get one answer; anything else is handled part by part."""
         parts = sorted(parts, key=lambda p: p[0].msg_id)
         first = parts[0][0]
-        if first.topic in IGNORED_ROLES or first.topic in NO_LLM_ROLES:
+        if first.topic in IGNORED_ROLES or first.topic in NO_LLM_ROLES or first.topic in UNREAD_ROLES:
             return
         if len(parts) > 1 and all((f.is_image or f.is_pdf) and not f.too_big for _, f in parts):
             caption = next((m.text for m, _ in parts if m.text.strip()), "")

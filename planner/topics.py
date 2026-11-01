@@ -79,6 +79,7 @@ CHAT_ROLES = frozenset({"bot", "private", "feed"})
 # Topics whose messages are free-form notes: the whole message is one note the bot remembers (no tasks).
 # it / work: ideas and improvements, vacancies; me: own ideas and wishes. The «бот» chat can develop them.
 NOTE_ROLES = {"me", "it", "work"}
+UNREAD_ROLES = frozenset({"it", "work", "me", "gym", "fam"})
 # Topics whose content never reaches an LLM.
 NO_LLM_ROLES = {"docs"}
 IGNORED_ROLES = {"yt", "eng", "lve", "check_list", "docs", "reminds"}

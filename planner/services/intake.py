@@ -16,7 +16,7 @@ from planner.services.parse import Draft
 from planner.text.diff import diff_segments
 from planner.text.glossary import is_glossary_message, parse_glossary
 from planner.text.segment import Segment, segment_message
-from planner.topics import IGNORED_ROLES, NO_LLM_ROLES, NOTE_ROLES
+from planner.topics import IGNORED_ROLES, NO_LLM_ROLES, NOTE_ROLES, UNREAD_ROLES
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -67,6 +67,8 @@ class Intake:
     # --- entry points ---------------------------------------------------------
 
     async def handle_message(self, msg: IncomingMessage) -> list[Item]:
+        if msg.topic in UNREAD_ROLES:
+            return []
         async with self._lock(msg):
             return await self._new(msg)
 
@@ -92,6 +94,8 @@ class Intake:
             return await self._sync(msg, new_message=False, keep_twins=True, retract=True)
 
     async def handle_edit(self, msg: IncomingMessage) -> None:
+        if msg.topic in UNREAD_ROLES:
+            return
         async with self._lock(msg):
             if await self.ctx.messages.get(msg.chat_id, msg.msg_id) is None:
                 await self._new(msg)

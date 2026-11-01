@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 from planner.llm.base import LLMError
 from planner.features.base import Route
 from planner.models import IncomingMessage
-from planner.topics import IGNORED_ROLES, NO_LLM_ROLES
+from planner.topics import IGNORED_ROLES, NO_LLM_ROLES, UNREAD_ROLES
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -95,7 +95,8 @@ async def route(ctx: AppContext, msg: IncomingMessage) -> Route | None:
     if not text:
         return None
     known = {t.role: t for t in await ctx.topics.all()
-             if t.thread_id is not None and t.role not in (GENERAL, "bot") and t.role not in IGNORED_ROLES}
+             if t.thread_id is not None and t.role not in (GENERAL, "bot") and t.role not in IGNORED_ROLES
+             and t.role not in UNREAD_ROLES}
     if msg.thread_id is not None:
         known.pop(msg.topic or "", None)
     if not known:

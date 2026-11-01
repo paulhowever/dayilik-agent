@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import shutil
@@ -26,6 +27,11 @@ class Layout:
     db: str  # his planner.db
     vault: Path  # his Obsidian pages (the owner's: data/vault, synced from the Mac)
     vault_out: Path  # his closed days, weeks and months for the vault (the owner's: data/vault_out)
+
+
+def log_tag(user_id: int | None) -> str:
+    """A person in the logs: a short hash of his id, never the id itself."""
+    return "u" + hashlib.sha256(str(user_id).encode()).hexdigest()[:8]
 
 
 def user_dir(data_dir: str | Path, user_id: int) -> Path:

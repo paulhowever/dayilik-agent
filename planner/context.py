@@ -259,5 +259,11 @@ async def build_tenant(
     if db is None:
         db = Database(layout.db)
         await db.connect()
+    if llm is None:
+        from planner.repo import UsageRepo
+        from planner.tenants import tenant_llm
+
+        group = main.tenants.tokens_today if main.tenants is not None else None
+        llm = tenant_llm(main, UsageRepo(db), user_id, group_today=group)
     return await build_context(settings, tg=tg, llm=llm, calendar_port=None, clock=main.clock, features=features,
                                db=db, layout=layout, person=Owner(user_id, None), inflight=main.inflight)

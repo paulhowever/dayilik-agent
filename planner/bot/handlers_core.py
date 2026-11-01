@@ -38,6 +38,22 @@ CORE_HELP = [
 ]
 
 
+MAIN_ONLY = ("topic", "topics", "settings", "memory", "q", "status", "mute", "unmute")
+NOT_YOURS = "…"
+
+
+def _command_of(line: str) -> str:
+    return line.split()[0].lstrip("/")
+
+
+async def _not_main(_event: object, ctx: AppContext) -> bool:
+    return not ctx.is_main
+
+
+async def not_yours(message: Message) -> None:
+    await message.reply(NOT_YOURS)
+
+
 async def whoami(message: Message, ctx: AppContext) -> None:
     # In setup mode anyone may call /whoami, so nothing is learned or stored then.
     configured = not ctx.settings.setup_mode and ctx.owner.chat_id is not None
@@ -75,10 +91,11 @@ async def calendar_help(ctx: AppContext) -> list[str]:
 
 
 async def help_(message: Message, ctx: AppContext) -> None:
-    lines = list(CORE_HELP)
+    lines = [line for line in CORE_HELP if ctx.is_main or _command_of(line) not in MAIN_ONLY]
     for feature in ctx.features:
         lines += feature.help()
-    lines += await calendar_help(ctx)
+    if ctx.is_main:
+        lines += await calendar_help(ctx)
     await message.reply("\n".join(escape(line) for line in lines))
 
 
@@ -296,6 +313,7 @@ def build_router() -> Router:
     """Commands first in the dispatcher, so features never swallow them.
     A fresh router per call: an aiogram router can be attached to one dispatcher only."""
     router = Router(name="core-commands")
+    router.message.register(not_yours, Command(*MAIN_ONLY), _not_main)
     router.message.register(whoami, Command("whoami"))
     router.message.register(help_, Command("help", "start"))
     router.message.register(bind_topic, Command("topic"))

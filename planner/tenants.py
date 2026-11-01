@@ -2,14 +2,41 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
-from planner.features.base import JobSpec
+from planner.features.base import Feature, JobSpec
+from planner.llm.base import LLM, TokenLimits
 
 if TYPE_CHECKING:
     from planner.context import AppContext
+    from planner.repo.small import UsageRepo
 
 log = logging.getLogger(__name__)
+
+TENANT_FEATURES = ("proactive",)
+TENANT_FEATURE_JOBS = ("proactive.morning", "proactive.deadlines")
+TENANT_MODEL = "GigaChat-2-Max"
+DAILY_TOKENS = 40_000
+MONTHLY_TOKENS = 1_000_000
+GROUP_DAILY_TOKENS = 120_000
+
+
+def tenant_features(features: list[Feature]) -> list[Feature]:
+    return [f for f in features if f.name in TENANT_FEATURES]
+
+
+def tenant_jobs(features: list[Feature]) -> list[JobSpec]:
+    from planner.scheduler import tenant_core_jobs
+
+    return tenant_core_jobs() + [j for f in features for j in f.jobs() if j.id in TENANT_FEATURE_JOBS]
+
+
+def tenant_llm(main: AppContext, usage: UsageRepo, user_id: int, *,
+               group_today: Callable[[], Awaitable[int]] | None = None) -> LLM:
+    return LLM(providers=main.llm.providers, usage=usage, clock=main.clock,
+               paid_daily_limit=main.settings.paid_daily_limit, only_model=TENANT_MODEL, session_tag=f"u{user_id}",
+               limits=TokenLimits(DAILY_TOKENS, MONTHLY_TOKENS, GROUP_DAILY_TOKENS, group_today))
 
 
 class Tenants:
@@ -23,6 +50,13 @@ class Tenants:
 
     def contexts(self) -> list[AppContext]:
         return [self.main, *self._people.values()]
+
+    async def tokens_today(self) -> int:
+        today = self.main.clock.today()
+        total = 0
+        for ctx in self._people.values():
+            total += sum(p + c for p, c in (await ctx.usage.tokens_between(today, today)).values())
+        return total
 
     def add(self, ctx: AppContext) -> None:
         user_id = ctx.owner.id

@@ -14,6 +14,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 
 from planner.features.base import JobFunc, JobSpec
 from planner.settings import DEFAULT_SETTINGS
+from planner.storage import log_tag
 from planner.text.schedule import parse_schedule
 
 if TYPE_CHECKING:
@@ -111,6 +112,7 @@ class Scheduler:
         self.sched = shared.sched if shared is not None else AsyncIOScheduler(timezone=ctx.clock.tz)
         self.owns = shared is None
         self.prefix = "" if self.owns else f"{ctx.owner.id}:"
+        self.log_prefix = "" if self.owns else f"{log_tag(ctx.owner.id)}:"
         self.jobs: list[JobSpec] = []
         self.report_to = ctx if shared is None else shared.ctx  # a tenant's failing job is the owner's to see
 
@@ -120,7 +122,7 @@ class Scheduler:
             try:
                 await self.ctx.inflight.run((func or job.func)(self.ctx))
             except Exception as exc:
-                log.exception("job %s failed", self.prefix + job.id)
+                log.exception("job %s failed", self.log_prefix + job.id)
                 await self._report(key, f"…{self.prefix}{job.id}…{type(exc).__name__}", once_a_day=True)
                 return
             if await self.ctx.kv.get(key):

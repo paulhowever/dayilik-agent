@@ -113,6 +113,18 @@ ROLE_CAPTURE = _swap(_swap(
 с кнопкой «Да»; убрать записанное — кнопка «Не то» под квитанцией; напоминание он ставит сам сообщением \
 «напомни … в …» в этом топике; не придумывай, кто что может править: если не умеешь, честно скажи «не умею»;\n")
 
+PERSON_INTRO = """…
+…"""
+_OWNER_INTRO = ROLE.split("\n\n", 1)[0]
+
+
+def role_of(ctx: AppContext, *, capture_on: bool) -> str:
+    role = ROLE_CAPTURE if capture_on else ROLE
+    if ctx.is_main:
+        return role
+    return role.replace(_OWNER_INTRO, PERSON_INTRO, 1).replace(" в этом топике", " здесь")
+
+
 GUEST_ROLE = """…
 …
 …"""
@@ -215,12 +227,13 @@ async def system_prompt(ctx: AppContext, *, guest: bool, capture_on: bool = Fals
         return GUEST_ROLE
     # What rarely changes goes first, what changes goes last: GigaChat caches the prompt's prefix per session
     # (X-Session-ID), so a /memory fact or a hidden class must not move the role and the rules out of the cache.
-    parts = [ROLE_CAPTURE if capture_on else ROLE]
-    about = about_text(ctx)
+    parts = [role_of(ctx, capture_on=capture_on)]
+    about = about_text(ctx) if ctx.is_main else ""
     if about:
         parts.append("О владельце:\n" + about)
     parts.append(chat_actions.prompt_part())
-    parts.append(history.prompt_part(await history.history_topics(ctx), await ctx.vault.titles()))
+    if ctx.is_main:
+        parts.append(history.prompt_part(await history.history_topics(ctx), await ctx.vault.titles()))
     if capture_on:
         parts.append(capture.prompt_part())
     parts.append("Постоянное расписание:\n" + await facts(ctx))
@@ -317,7 +330,8 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
     text = str(data.get("text") or "").strip()
     proposed = None if guest else chat_actions.normalize(str(data.get("action") or ""),
                                                          str(data.get("action_arg") or ""))
-    query = None if guest or proposed is not None else history.from_answer(data, await history.history_topics(ctx))
+    tools = not guest and ctx.is_main and proposed is None
+    query = history.from_answer(data, await history.history_topics(ctx)) if tools else None
     if query is not None:  # the model asked for a tool: the answer comes from the found lines
         html = await history.answer(ctx, question, query)
         await _remember(ctx, chat_id, thread_id, "user", question)

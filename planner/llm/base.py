@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -97,6 +98,17 @@ def redact_content(content: Any) -> Any:
     return content
 
 
+@dataclass(frozen=True)
+class TokenLimits:
+    """A person's token ceilings: his own per day and month, and all the people's together per day
+    (group_today sums them over every tenant's base). None of this applies to the owner."""
+
+    daily: int
+    monthly: int
+    group_daily: int = 0
+    group_today: Callable[[], Awaitable[int]] | None = None
+
+
 class LLM:
     def __init__(
         self,
@@ -107,8 +119,16 @@ class LLM:
         paid_daily_limit: int,
         task_models: dict[str, str] | None = None,
         paid_order: list[str] | None = None,
+        only_model: str | None = None,
+        session_tag: str | None = None,
+        limits: TokenLimits | None = None,
     ) -> None:
         self.providers = providers
+        # Another person's LLM (planner/tenants.py): every task on his model whatever the code asks (never Ultra),
+        # his own cache sessions, his token ceilings.
+        self.only_model = only_model
+        self.session_tag = session_tag
+        self.limits = limits
         self.usage = usage
         self.clock = clock
         self.paid_daily_limit = paid_daily_limit
@@ -149,9 +169,12 @@ class LLM:
         model: str | None = None,
         session: str | None = None,
     ) -> dict[str, Any]:
-        req = LLMRequest(task, system, content, schema, max_tokens, effort, model or self.task_models.get(task))
+        req = LLMRequest(task, system, content, schema, max_tokens, effort,
+                         self.only_model or model or self.task_models.get(task))
         # One session per task and day: a task's system prompt is the same in every chat, so its prefix is shared
         req.session = session or f"dayilik-{task}-{self.clock.today().isoformat()}"
+        if self.session_tag:  # people's prompts never share a cached prefix
+            req.session = f"{req.session}-{self.session_tag}"
         # (providers resolve their own model per task when req.model is None)
         if data_class == "text":
             req.content = redact_content(content)
@@ -168,6 +191,7 @@ class LLM:
         if not self.paid_order:
             raise LLMError("paid provider is not configured")
         failed: list[tuple[str, ProviderUnavailable]] = []
+        await self._within_limits()
         for name in self.paid_order:
             if await self.budget_exhausted():
                 raise BudgetExceeded(f"{self.paid_daily_limit} paid calls used today")
@@ -183,6 +207,20 @@ class LLM:
         if all(isinstance(exc, PoolExhausted) for _, exc in failed):
             raise PoolExhausted(f"paid providers have no tokens left: {[n for n, _ in failed]}")
         raise ProviderUnavailable(f"paid providers failed: {[n for n, _ in failed]}")
+
+    async def _within_limits(self) -> None:
+        limits = self.limits
+        if limits is None:
+            return
+        today = self.clock.today()
+        day = sum(p + c for p, c in (await self.usage.tokens_between(today, today)).values())
+        if day >= limits.daily:
+            raise BudgetExceeded(f"{limits.daily} tokens used today")
+        month = sum(p + c for p, c in (await self.usage.tokens_between(today.replace(day=1), today)).values())
+        if month >= limits.monthly:
+            raise BudgetExceeded(f"{limits.monthly} tokens used this month")
+        if limits.group_today is not None and await limits.group_today() >= limits.group_daily:
+            raise BudgetExceeded(f"{limits.group_daily} tokens used today by everyone but the owner")
 
     async def _count_tokens(self, provider: str, req: LLMRequest) -> None:
         used = req.usage

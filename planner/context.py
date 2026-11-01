@@ -17,7 +17,7 @@ from planner.features.base import Feature
 from planner.lifecycle import InFlight
 from planner.migrations import migrate
 from planner.settings import register
-from planner.storage import Layout, owner_layout
+from planner.storage import Layout, owner_layout, person_layout
 from planner.models import Item
 from planner.repo import (
     CardsRepo,
@@ -48,6 +48,7 @@ from planner.tg import Messenger
 if TYPE_CHECKING:
     from planner.llm.base import LLM
     from planner.scheduler import Scheduler
+    from planner.tenants import Tenants
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +57,7 @@ _DEFAULT = object()
 
 class AppContext:
     settings: Settings
+    person: Owner
     layout: Layout  # where this context's person keeps his files (planner/storage.py)
     db: Database
     clock: Clock
@@ -86,6 +88,7 @@ class AppContext:
     features: list[Feature]
     pending_handlers: dict[str, PendingHandler]
     scheduler: Scheduler | None
+    tenants: Tenants | None  # every person's context: set on the owner's only (app.py), never on another's
     inflight: InFlight  # update handlers and jobs running now: the shutdown waits for them
     extras: dict[str, Any]  # per-feature shared objects (e.g. a whisper model), keyed by feature name
     # Extension points between features (registered in Feature.on_startup):
@@ -102,11 +105,17 @@ class AppContext:
 
     @property
     def owner(self) -> Owner:
-        return self.settings.owner
+        return self.person
+
+    @property
+    def is_main(self) -> bool:
+        return self.person == self.settings.owner
 
     @property
     def group_chat(self) -> int | None:
-        return self.settings.group_chat_id
+        """The groupmates' chat (GROUP_CHAT_ID, the group feature), only in the owner's context: read it here, not from
+        settings."""
+        return self.settings.group_chat_id if self.is_main else None
 
     def path(self, name: str) -> Path:
         """A data file of this context's person (tokens, sessions, about.md) in his folder data/users/<id>/: read
@@ -136,9 +145,12 @@ async def build_context(
     features: list[Feature] | None = None,
     db: Database | None = None,
     layout: Layout | None = None,
+    person: Owner | None = None,
+    inflight: InFlight | None = None,
 ) -> AppContext:
     ctx = AppContext()
     ctx.settings = settings
+    ctx.person = person or settings.owner
     ctx.layout = layout or owner_layout(settings)
     ctx.clock = clock or Clock(settings.tz)
     if db is None:
@@ -189,7 +201,8 @@ async def build_context(
     ctx.intake = Intake(ctx)
     ctx.pending_handlers = dict(CORE_PENDING)
     ctx.scheduler = None
-    ctx.inflight = InFlight()
+    ctx.tenants = None
+    ctx.inflight = inflight if inflight is not None else InFlight()  # empty is falsy (len)
     ctx.extras = {}
     ctx.morning_sections = []
     ctx.reminder_rules = []
@@ -223,10 +236,28 @@ async def build_context(
                 await f.on_event(ctx, event)
 
         ctx.bus.subscribe(forward)
-    if failed:
+    if failed and ctx.is_main:
         try:
             await tg.send(f"⚠️ не запустилось: {', '.join(failed)} — работаю без этого, подробности в логах",
                           thread_id=await ctx.bot_thread())
         except Exception:  # noqa: BLE001 - the report is a bonus, the start goes on
             log.warning("could not report the failed features")
     return ctx
+
+
+async def build_tenant(
+    main: AppContext,
+    user_id: int,
+    *,
+    tg: Messenger,
+    features: list[Feature],
+    llm: LLM | None = None,
+    db: Database | None = None,
+) -> AppContext:
+    settings = main.settings
+    layout = person_layout(settings, user_id)
+    if db is None:
+        db = Database(layout.db)
+        await db.connect()
+    return await build_context(settings, tg=tg, llm=llm, calendar_port=None, clock=main.clock, features=features,
+                               db=db, layout=layout, person=Owner(user_id, None), inflight=main.inflight)

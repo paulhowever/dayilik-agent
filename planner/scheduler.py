@@ -95,11 +95,24 @@ CORE_JOBS = [
 ]
 
 
+TENANT_CORE = ("core.outbox", "core.reminders", "core.housekeeping", "core.undated")
+
+
+def tenant_core_jobs() -> list[JobSpec]:
+    return [job for job in CORE_JOBS if job.id in TENANT_CORE]
+
+
 class Scheduler:
-    def __init__(self, ctx: AppContext) -> None:
+    """One context's jobs. The owner's owns the process's APScheduler; a tenant's adds his jobs to it (shared=the
+    owner's Scheduler) under ids `<uid>:<job>`, and its shutdown removes only them."""
+
+    def __init__(self, ctx: AppContext, *, shared: Scheduler | None = None) -> None:
         self.ctx = ctx
-        self.sched = AsyncIOScheduler(timezone=ctx.clock.tz)
+        self.sched = shared.sched if shared is not None else AsyncIOScheduler(timezone=ctx.clock.tz)
+        self.owns = shared is None
+        self.prefix = "" if self.owns else f"{ctx.owner.id}:"
         self.jobs: list[JobSpec] = []
+        self.report_to = ctx if shared is None else shared.ctx  # a tenant's failing job is the owner's to see
 
     def _runner(self, job: JobSpec, func: JobFunc | None = None):
         async def run() -> None:
@@ -107,12 +120,12 @@ class Scheduler:
             try:
                 await self.ctx.inflight.run((func or job.func)(self.ctx))
             except Exception as exc:
-                log.exception("job %s failed", job.id)
-                await self._report(key, f"…{job.id}…{type(exc).__name__}", once_a_day=True)
+                log.exception("job %s failed", self.prefix + job.id)
+                await self._report(key, f"…{self.prefix}{job.id}…{type(exc).__name__}", once_a_day=True)
                 return
             if await self.ctx.kv.get(key):
                 await self.ctx.kv.set(key, None)
-                await self._report(None, f"…{job.id}…")
+                await self._report(None, f"…{self.prefix}{job.id}…")
 
         return run
 
@@ -123,7 +136,7 @@ class Scheduler:
                 if once_a_day and await self.ctx.kv.get(key) == today:
                     return
                 await self.ctx.kv.set(key, today)
-            await self.ctx.tg.send(text, thread_id=await self.ctx.bot_thread())
+            await self.report_to.tg.send(text, thread_id=await self.report_to.bot_thread())
         except Exception:  # reporting must never break the scheduler
             log.exception("job report failed")
 
@@ -149,23 +162,29 @@ class Scheduler:
         self.jobs = list(jobs)
         for job in self.jobs:
             self.sched.add_job(
-                self._runner(job), await self._trigger(job), id=job.id, replace_existing=True,
+                self._runner(job), await self._trigger(job), id=self.prefix + job.id, replace_existing=True,
                 misfire_grace_time=120, coalesce=True, max_instances=1,
             )
             if job.after_start is not None:
                 at = self.ctx.clock.now() + timedelta(seconds=START_DELAY)
                 self.sched.add_job(self._runner(job, job.after_start), DateTrigger(at, timezone=self.ctx.clock.tz),
-                                   id=f"{job.id}:start", replace_existing=True, misfire_grace_time=600)
-        self.sched.start()
+                                   id=f"{self.prefix}{job.id}:start", replace_existing=True, misfire_grace_time=600)
+        if self.owns:
+            self.sched.start()
 
     async def reschedule(self) -> None:
         for job in self.jobs:
             if job.schedule_setting:
                 try:
-                    self.sched.reschedule_job(job.id, trigger=await self._trigger(job))
+                    self.sched.reschedule_job(self.prefix + job.id, trigger=await self._trigger(job))
                 except ValueError:
                     log.warning("invalid schedule for %s, keeping the previous one", job.id)
 
     def shutdown(self) -> None:
+        if not self.owns:
+            for job in self.sched.get_jobs():
+                if job.id.startswith(self.prefix):
+                    job.remove()
+            return
         if self.sched.running:
             self.sched.shutdown(wait=False)

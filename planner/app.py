@@ -18,6 +18,7 @@ from planner.context import build_context
 from planner.lifecycle import shutdown
 from planner.scheduler import CORE_JOBS, Scheduler
 from planner.storage import prepare_owner
+from planner.tenants import Tenants
 from planner.tg import BotMessenger
 
 log = logging.getLogger("planner")
@@ -51,7 +52,8 @@ async def main() -> None:
 
     install_session_middlewares(bot, ctx)
     liveness.install(bot, settings.data_dir)  # the heartbeat follows real Bot API successes, 409 leaves a marker
-    dp = build_dispatcher(ctx)
+    ctx.tenants = Tenants(ctx)
+    dp = build_dispatcher(ctx, ctx.tenants)
 
     scheduler = Scheduler(ctx)
     ctx.scheduler = scheduler

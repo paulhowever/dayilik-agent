@@ -78,7 +78,7 @@ def _reply_target(message: Message) -> int | None:
 
 
 async def resolve_topic(ctx: AppContext, message: Message) -> str | None:
-    if ctx.owner.chat_id is not None and message.chat.id != ctx.owner.chat_id:
+    if message.chat.type == "private" or (ctx.owner.chat_id is not None and message.chat.id != ctx.owner.chat_id):
         return "private"
     thread_id = thread_of(message)
     created = message.forum_topic_created or (

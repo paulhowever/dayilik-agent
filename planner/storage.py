@@ -46,6 +46,12 @@ def owner_layout(settings: Settings) -> Layout:
     return Layout(root, str(root / DB_NAME), data / "vault", data / "vault_out")
 
 
+def person_layout(settings: Settings, user_id: int) -> Layout:
+    """Anyone else's folder: everything of his in it, his vault too (he has none in v1)."""
+    root = user_dir(settings.data_dir, user_id)
+    return Layout(root, str(root / DB_NAME), root / "vault", root / "vault_out")
+
+
 def table_counts(path: str | Path) -> dict[str, int]:
     with closing(sqlite3.connect(path)) as conn:
         names = [n for (n,) in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]

@@ -6,12 +6,15 @@ import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from datetime import time as dtime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from aiogram import BaseMiddleware
 from aiogram.types import TelegramObject
 
 from planner.config import Settings
+
+if TYPE_CHECKING:
+    from planner.tenants import Tenants
 
 log = logging.getLogger(__name__)
 
@@ -41,8 +44,9 @@ def is_allowed(
 
 
 class AccessMiddleware(BaseMiddleware):
-    def __init__(self, settings: Settings, *, group_open: bool = False) -> None:
+    def __init__(self, settings: Settings, *, group_open: bool = False, tenants: Tenants | None = None) -> None:
         self.settings = settings
+        self.tenants = tenants
         self.group_open = group_open  # the group feature's gate router takes the groupmates' chat
         self._refused: dict[int, float] = {}
 
@@ -56,6 +60,10 @@ class AccessMiddleware(BaseMiddleware):
         chat = data.get("event_chat")
         message = getattr(event, "message", None) or getattr(event, "edited_message", None)
         text = getattr(message, "text", None) if message is not None else None
+        person = self._person(user, chat)
+        if person is not None:
+            data["ctx"] = person  # every handler below works on his base, his chat and his features only
+            return await handler(event, data)
         if is_allowed(
             self.settings,
             user_id=user.id if user else None,
@@ -72,6 +80,13 @@ class AccessMiddleware(BaseMiddleware):
             return None
         log.debug("update dropped by access control")
         return None
+
+    def _person(self, user: Any, chat: Any) -> Any:
+        if self.tenants is None or self.settings.setup_mode or user is None or chat is None:
+            return None
+        if chat.type != "private" or chat.id != user.id:
+            return None
+        return self.tenants.get(user.id)
 
     async def _outsider(self, message: Any, user_id: int, ctx: Any) -> None:
         from planner.services import assistant

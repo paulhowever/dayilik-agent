@@ -12,9 +12,13 @@ from planner.bot.middleware import AccessMiddleware, InFlightMiddleware
 from planner.bot.quiet import GroupOutput, QuietTopics
 
 if TYPE_CHECKING:
-    from aiogram import Bot
+    from aiogram import Bot, Router
 
     from planner.context import AppContext
+    from planner.features.base import Feature
+    from planner.tenants import Tenants
+
+OBSERVERS = ("message", "edited_message", "callback_query")
 
 
 def install_session_middlewares(bot: Bot, ctx: AppContext) -> None:
@@ -22,20 +26,33 @@ def install_session_middlewares(bot: Bot, ctx: AppContext) -> None:
     bot.session.middleware(GroupOutput(ctx))  # the groupmates' chat: the study layer's own sends only
 
 
-def build_dispatcher(ctx: AppContext) -> Dispatcher:
+def only_where_on(router: Router, feature: Feature) -> Router:
+
+    async def on(_event: object, ctx: AppContext) -> bool:  # async: a sync filter would run in a thread
+        return feature in ctx.features
+
+    for r in router.chain_tail:
+        for name in OBSERVERS:
+            r.observers[name].filter(on)
+    return router
+
+
+def build_dispatcher(ctx: AppContext, tenants: Tenants | None = None) -> Dispatcher:
+    """Access check (it picks the update's context), then core commands, the features in order, cards and plain
+    messages last."""
     dp = Dispatcher()
-    dp["ctx"] = ctx
+    dp["ctx"] = ctx  # the owner's; an approved person's update gets his own from AccessMiddleware
     dp.errors.register(build_error_handler(ctx))  # a failed handler: the log and one line to the owner in «бот»
     dp.update.outer_middleware(InFlightMiddleware())
-    gates = [g for g in (f.gate_router() for f in ctx.features) if g is not None]
-    dp.update.outer_middleware(AccessMiddleware(ctx.settings, group_open=bool(gates)))
+    gates = [only_where_on(g, f) for f in ctx.features if (g := f.gate_router()) is not None]
+    dp.update.outer_middleware(AccessMiddleware(ctx.settings, group_open=bool(gates), tenants=tenants))
     for gate in gates:  # chats of a feature's own (the groupmates' chat) before any owner command
         dp.include_router(gate)
     dp.include_router(handlers_core.build_router())  # commands first, so features never swallow them
     for feature in ctx.features:
         router = feature.router()
         if router is not None:
-            dp.include_router(router)
+            dp.include_router(only_where_on(router, feature))
     dp.include_router(handlers_cards.build_router())
     dp.include_router(handlers_messages.build_router())
     return dp

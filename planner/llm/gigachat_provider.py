@@ -321,9 +321,10 @@ class GigaChatProvider:
                     except _Refused as exc:
                         if not headers:
                             raise
+                        # Off only when the call without the header goes through: else the request was the cause
+                        resp = await self._call("POST", "/chat/completions", json={"model": model, **body})
                         log.warning("gigachat refused X-Session-ID (%s): the cache is off until a restart", exc)
                         self.sessions, headers = False, {}
-                        resp = await self._call("POST", "/chat/completions", json={"model": model, **body})
                     break
                 except _PoolExhausted:
                     log.warning("gigachat: %s token pool is empty, trying the next model", model)

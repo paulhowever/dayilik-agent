@@ -47,6 +47,11 @@ NOTE_CHARS = 200
 NOTES_LIMIT_FULL = 20
 NOTE_CHARS_FULL = 500
 NOTES_DAYS = 90
+CLAIM_RE = re.compile(r"…"
+                      r"…"
+                      r"…", re.I)
+NOT_DONE = ("Этого я не делал: сам план не меняю. Перенести пункт — ответь на его квитанцию «в itmo» или «без "
+            "…")
 NOTHING_RECORDED = "Не понял, что записать в план. Напиши дело одной строкой, например «дз вычгем до 24.11»."
 MAX_ANSWER = 3800  # Telegram allows 4096
 MAX_TOKENS = 2000  # room for a MAX_ANSWER reply in Russian
@@ -77,8 +82,10 @@ ROLE = """Ты — ассистент внутри личного Telegram-бо�
 так и скажи («завтра пусто»), не подменяй ближайшим днём с делами;
 - его заметки из топиков it, work и me — это идеи и мысли; если просит развить идею, опирайся на них;
 …
-…
-…
+бот меняет план только по кнопке «Да» под твоим предложением (см. «Действия»); добавить дело — правка его \
+закреплённого сообщения, её делает он сам; перенести дело в другую тему или снять дату — действие move; \
+напоминание он ставит сам сообщением «напомни … в …» в этом топике; не придумывай, кто что может править: \
+если не умеешь, честно скажи «не умею»;
 - у тебя нет интернета: про свежие новости и курсы, которых нет в данных ниже, честно скажи, что не знаешь;
 - не давай персональных инвестиционных рекомендаций (купить/продать конкретную бумагу), можно объяснять и \
 рассуждать в общем;
@@ -100,10 +107,11 @@ ROLE_CAPTURE = _swap(_swap(
     ROLE, "- если он просто сообщает новость", "тапом;\n",
     "- если он сообщает новость, которой ещё нет в плане ниже, не пересказывай её и не давай строку для закрепа: \
 заполни capture (см. «Запись в план»);\n"),
-    "…", "…",
-    "…\
+    "- план ты сам не меняешь", "«не умею»;\n",
+    "- план ты сам не меняешь и никогда не пишешь, что сделал («добавил в план», «записал», «перенёс», «удалил», \
 …\
-…")
+с кнопкой «Да»; убрать записанное — кнопка «Не то» под квитанцией; напоминание он ставит сам сообщением \
+«напомни … в …» в этом топике; не придумывай, кто что может править: если не умеешь, честно скажи «не умею»;\n")
 
 GUEST_ROLE = """…
 …
@@ -315,6 +323,8 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
         await _remember(ctx, chat_id, thread_id, "assistant", re.sub(r"<[^>]+>", "", html))
         return html, None, None
     wanted = capture.from_answer(data) if capture_on and proposed is None else None
+    if not guest and proposed is None and CLAIM_RE.search(text):  # the receipt or nothing: never the model's word
+        text = "" if wanted is not None else NOT_DONE
     if not text and proposed is None and wanted is None:
         return "хм, модель промолчала. переформулируй?", None, None
     if len(text) > MAX_ANSWER:
@@ -360,6 +370,12 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
         else:
             proposed = chat_actions.Proposed("done", str(found[0].id))
             closing = chat_actions.done_question(found[0], capture.line(ctx, found[0], topic=False))
+    if proposed is not None and proposed.kind == "move":
+        question, proposed = await chat_actions.move_question(ctx, proposed)
+        if proposed is None:
+            text = question
+        else:
+            closing = question
     if proposed is not None:  # nothing changes until he presses «Да»; the model's own words could say «done»
         kb = await chat_actions.propose(ctx, proposed)
         text = closing or f"<b>Сделать?</b> {chat_actions.describe(proposed)}"
@@ -375,9 +391,10 @@ async def _record(ctx: AppContext, msg: IncomingMessage, wanted: capture.Wanted,
         return await capture.offer(ctx, msg, wanted, html)
     rec = await capture.record(ctx, msg, wanted.topic, wanted.lines)
     answer_id = await ctx.tg.send(html, **where) if html else None
-    receipt_id = await capture.send_receipt(ctx, msg, rec, topic=wanted.topic, lines=wanted.lines)
+    moves = [await chat_actions.move_button(ctx, i, wanted.topic) for i in capture.strays(rec.kept, wanted.topic)]
+    receipt_id = await capture.send_receipt(ctx, msg, rec, topic=wanted.topic, lines=wanted.lines, extra=moves)
     if receipt_id is not None and not html:
-        receipt = capture.receipt_text(ctx, rec.created, rec.kept)
+        receipt = capture.receipt_text(ctx, rec.created, rec.kept, topic=wanted.topic if moves else None)
         await _remember(ctx, msg.chat_id, msg.thread_id, "assistant", re.sub(r"<[^>]+>", "", receipt))
     if receipt_id is None and answer_id is None and not rec.created and not rec.consumed:
         return await ctx.tg.send(NOTHING_RECORDED, **where)

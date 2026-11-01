@@ -5,7 +5,7 @@ from __future__ import annotations
 from html import escape
 
 from aiogram import F, Router
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from planner.bot.convert import resolve_topic, to_incoming
 from planner.context import AppContext
@@ -72,7 +72,12 @@ async def on_chat_action(query: CallbackQuery, ctx: AppContext) -> None:
         return
     result = await chat_actions.resolve(ctx, int(parts[1]), parts[2] == "y")
     await query.answer()
-    await ctx.tg.edit(message.message_id, f"{message.html_text}\n{result}", chat_id=message.chat.id)
+    # a move button under a receipt: its «Не то» and the other moves stay
+    rows = message.reply_markup.inline_keyboard if message.reply_markup else []
+    rest = [r for r in ([b for b in row if not (b.callback_data or "").startswith(f"ia:{parts[1]}:")] for row in rows)
+            if r]
+    await ctx.tg.edit(message.message_id, f"{message.html_text}\n{result}", chat_id=message.chat.id,
+                      kb=InlineKeyboardMarkup(inline_keyboard=rest) if rest else None)
 
 
 async def on_capture_button(query: CallbackQuery, ctx: AppContext) -> None:

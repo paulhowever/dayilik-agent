@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from planner.cal.sync import keep_sync_meta
-from planner.models import Item, ItemStatus, PlanEventKind, Stage
+from planner.models import Item, ItemStatus, ItemType, PlanEventKind, Stage
 from planner.services.bus import ItemEvent
 from planner.text.dates import TimeInput
 
@@ -208,6 +208,18 @@ class Actions:
             changed.meta["rolled_over"] = int(item.meta.get("rolled_over", 0)) + 1
             saved = await g.save(item, changed)
             await g.fact(PlanEventKind.ROLLED_OVER, item.id, _planned_for(item), {"days": days})
+        return saved
+
+    async def move(self, item_id: int, *, topic: str | None = None, undated: bool = False, actor: str = "user"
+                   ) -> Item:
+        async with self.group("move", actor) as g:
+            item = await self.get(item_id)
+            changes: dict[str, Any] = {"topic": topic} if topic else {}
+            if undated:
+                changes.update(start_at=None, end_at=None, all_day=False)
+                if item.type in (ItemType.DEADLINE, ItemType.EVENT):
+                    changes["type"] = ItemType.TASK
+            saved = await g.save(item, item.copy(**changes))
         return saved
 
     async def update(self, item_id: int, actor: str = "user", action: str = "update", *, group_id: str | None = None,

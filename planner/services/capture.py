@@ -35,7 +35,7 @@ RECEIPT_LINES = 5
 TITLE_CHARS = 60
 LINES_CHARS = 1500  # the model's lines for one message: a few deeds, not a plan of the month
 OFFER_TEXT = "Похоже на дело. Записать в план?"
-MANY_HINT = ("…"
+MANY_HINT = ("В этой квитанции несколько пунктов: дату, время или тему ответом не поправить. «Не то» уберёт все — "
              "тогда напиши дела по одному.")
 UNDONE = "↩️ убрал"
 NOTHING = "<i>записать нечего</i>"  # the press is answered before the work: the outcome goes in the message
@@ -145,9 +145,20 @@ def line(ctx: AppContext, item: Item, *, topic: bool = True) -> str:
     return "📌 " + " · ".join([title, *([when] if when else []), role])
 
 
-def receipt_text(ctx: AppContext, created: list[Item], kept: list[Item], head: str | None = None) -> str:
+def strays(kept: list[Item], topic: str) -> list[Item]:
+    """The matched items that live in another plan topic than the news asked for: offered to move there. summary
+    holds everything, so nothing is moved into or out of it this way."""
+    return [i for i in kept if topic != "summary" and i.topic not in (topic, "summary", None)
+            and i.type != ItemType.NOTE]
+
+
+def receipt_text(ctx: AppContext, created: list[Item], kept: list[Item], head: str | None = None,
+                 topic: str | None = None) -> str:
     rows = [line(ctx, i) for i in created]
-    rows += [f"☑️ уже в плане: «{escape(clip(i.title, TITLE_CHARS, squash=True))}»" for i in kept]
+    away = {i.id for i in strays(kept, topic)} if topic else set()
+    rows += [f"☑️ уже есть в {escape(i.topic or '')}: «{escape(clip(i.title, TITLE_CHARS, squash=True))}» — "
+             f"…{escape(topic or '')}?" if i.id in away
+             else f"☑️ уже в плане: «{escape(clip(i.title, TITLE_CHARS, squash=True))}»" for i in kept]
     shown = rows[:RECEIPT_LINES]
     if len(rows) > RECEIPT_LINES:
         shown.append(f"и ещё {len(rows) - RECEIPT_LINES}")
@@ -188,17 +199,19 @@ async def _edit(ctx: AppContext, msg_id: int, text: str, *, chat_id: int, kb: In
 
 
 async def send_receipt(ctx: AppContext, src: IncomingMessage, rec: Recorded, *, topic: str, lines: str = "",
-                       head: str | None = None) -> int | None:
+                       head: str | None = None, extra: list[InlineKeyboardButton] | None = None) -> int | None:
     if not rec.created and not rec.kept:
         return None
     if await ctx.kv.get("confirm_cards") and rec.created:
         return None
-    text = receipt_text(ctx, rec.created, rec.kept, head)
+    text = receipt_text(ctx, rec.created, rec.kept, head, topic=topic if extra else None)
     where = {"thread_id": src.thread_id, "reply_to": src.msg_id, "chat_id": src.chat_id}
+    rows = [[b] for b in extra or []]
     if not rec.created:
-        return await ctx.tg.send(text, **where)
+        return await ctx.tg.send(text, kb=InlineKeyboardMarkup(inline_keyboard=rows) if rows else None, **where)
     capture_id = await _insert(ctx, src, "recorded", topic, lines, rec)
-    msg_id = await ctx.tg.send(text, kb=_kb(capture_id, "undo"), **where)
+    kb = _kb(capture_id, "undo")
+    msg_id = await ctx.tg.send(text, kb=InlineKeyboardMarkup(inline_keyboard=[*kb.inline_keyboard, *rows]), **where)
     await ctx.db.execute("UPDATE captures SET bot_msg_id = ? WHERE id = ?", (msg_id, capture_id))
     return msg_id
 
@@ -299,3 +312,17 @@ async def _undo(ctx: AppContext, row: Any) -> bool:
     await ctx.db.execute("UPDATE messages SET topic = ? WHERE chat_id = ? AND msg_id = ?",
                          (row["src_topic"], row["chat_id"], row["src_msg_id"]))
     return True
+
+
+async def follow_move(ctx: AppContext, item: Item) -> None:
+    """An item moved to another topic (services/chat_actions.move): when it is the one deed its chat message
+    recorded, the message is a message of that topic now and an edit of it asks anew there."""
+    if item.source_chat_id is None or item.source_msg_id is None or not item.topic:
+        return
+    row = await ctx.db.fetchone("SELECT * FROM captures WHERE chat_id = ? AND src_msg_id = ? AND state = 'recorded'"
+                                " ORDER BY id DESC LIMIT 1", (item.source_chat_id, item.source_msg_id))
+    if row is None or [i.id for i in await _owned(ctx, row)] != [item.id]:
+        return
+    await ctx.db.execute("UPDATE captures SET topic = ? WHERE id = ?", (item.topic, row["id"]))
+    await ctx.db.execute("UPDATE messages SET topic = ? WHERE chat_id = ? AND msg_id = ?",
+                         (item.topic, item.source_chat_id, item.source_msg_id))

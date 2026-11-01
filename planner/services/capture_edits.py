@@ -12,7 +12,7 @@ import logging
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from planner.services import assistant
+from planner.services import assistant, chat_actions
 from planner.services.capture import (
     KEPT_TOAST, MANY_HINT, UNDONE, _edit, _kb, _lock, _owned, _row, _undo, enabled, receipt_text,
 )
@@ -104,7 +104,9 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
         return False
     text = msg.text.strip().lower()
     undo = text in UNDO_WORDS
-    if not (undo or parse_date_input(text, ctx.clock.today()) is not None or parse_time_input(text) is not None):
+    dated = parse_date_input(text, ctx.clock.today()) is not None or parse_time_input(text) is not None
+    moved = None if undo or dated else chat_actions.move_asked(text)
+    if not (undo or moved or dated):
         return False
     await mark_handled(ctx, msg)
     where = {"thread_id": msg.thread_id, "reply_to": msg.msg_id, "chat_id": msg.chat_id}
@@ -127,7 +129,10 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
             return True
         item = owned[0]
         assert item.id is not None
-        await reply_to_card(ctx, item.id, msg)
+        if moved is not None:
+            await chat_actions.move(ctx, item.id, *moved)
+        else:
+            await reply_to_card(ctx, item.id, msg)
         changed = await ctx.items.get(item.id)
         kept = [k for k in [await ctx.items.get(int(i)) for i in json.loads(row["kept_ids"] or "[]")] if k]
         if changed is not None:  # the receipt shows the new date: the only answer, as on a card

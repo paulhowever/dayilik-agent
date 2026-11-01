@@ -123,7 +123,7 @@ class Scheduler:
                 if once_a_day and await self.ctx.kv.get(key) == today:
                     return
                 await self.ctx.kv.set(key, today)
-            await self.ctx.tg.send(text, thread_id=await self.ctx.topics.thread_for("bot"))
+            await self.ctx.tg.send(text, thread_id=await self.ctx.bot_thread())
         except Exception:  # reporting must never break the scheduler
             log.exception("job report failed")
 

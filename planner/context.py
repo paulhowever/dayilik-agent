@@ -102,6 +102,10 @@ class AppContext:
     def owner(self) -> Owner:
         return self.settings.owner
 
+    @property
+    def group_chat(self) -> int | None:
+        return self.settings.group_chat_id
+
     def path(self, name: str) -> Path:
         return Path(self.settings.data_dir) / name
 
@@ -215,7 +219,7 @@ async def build_context(
     if failed:
         try:
             await tg.send(f"⚠️ не запустилось: {', '.join(failed)} — работаю без этого, подробности в логах",
-                          thread_id=await ctx.topics.thread_for("bot"))
+                          thread_id=await ctx.bot_thread())
         except Exception:  # noqa: BLE001 - the report is a bonus, the start goes on
             log.warning("could not report the failed features")
     return ctx

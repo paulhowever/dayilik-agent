@@ -166,7 +166,7 @@ async def ping_owner(ctx: AppContext, text: str, *, who: str,
             return
         except Exception as exc:  # noqa: BLE001 - e.g. Forbidden: bot can't initiate conversation
             log.warning("%s: DM failed (%s), using the bot topic", who, type(exc).__name__)
-    thread = await ctx.topics.thread_for("bot")
+    thread = await ctx.bot_thread()
     await ctx.tg.send(text, thread_id=thread)
     if then is not None:
         await then(None, thread)

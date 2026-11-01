@@ -41,7 +41,7 @@ async def post(ctx: AppContext, text: str, *, defer: bool = True) -> bool:
 
 async def post_id(ctx: AppContext, text: str, *, defer: bool = True) -> int | None:
     """post(), with the id of the message when it went out now."""
-    chat = ctx.settings.group_chat_id
+    chat = ctx.group_chat
     if chat is None:
         return None
     if in_quiet_hours(ctx.clock.now(), await ctx.kv.get("quiet_hours")):
@@ -57,7 +57,7 @@ async def post_id(ctx: AppContext, text: str, *, defer: bool = True) -> int | No
 
 async def flush(ctx: AppContext) -> None:
     """The night's news, once the quiet hours are over (within the daily limit; the rest is dropped)."""
-    chat = ctx.settings.group_chat_id
+    chat = ctx.group_chat
     held = await ctx.kv.get(OUTBOX) or []
     if not held or chat is None or in_quiet_hours(ctx.clock.now(), await ctx.kv.get("quiet_hours")):
         return

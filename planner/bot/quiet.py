@@ -66,7 +66,7 @@ class GroupOutput(BaseRequestMiddleware):
 
     async def __call__(self, make_request: NextRequestMiddlewareType, bot: Bot, method: TelegramMethod[Any]) -> Any:
         name = type(method).__name__
-        group = self.ctx.settings.group_chat_id
+        group = self.ctx.group_chat
         if group is not None and name.startswith(("Send", "Copy", "Forward")) \
                 and getattr(method, "chat_id", None) == group and not GROUP_POST.get():
             log.error("%s to the groupmates' chat outside group_post: dropped", name)

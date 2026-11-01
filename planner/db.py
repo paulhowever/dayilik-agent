@@ -14,8 +14,9 @@ import aiosqlite
 CORE_SCHEMA = Path(__file__).with_name("schema.sql")
 
 class Database:
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: str, *, core: bool = True) -> None:
         self.path = path
+        self.core = core  # a person's planner base (the core schema and migrations); False: data/common.db
         self._conn: aiosqlite.Connection | None = None
         self._lock = asyncio.Lock()
         # The task that owns this database's open transaction. One variable per database: inside
@@ -38,6 +39,8 @@ class Database:
         await self._conn.execute("PRAGMA journal_mode=WAL")
         await self._conn.execute("PRAGMA foreign_keys=ON")
         await self._conn.execute("PRAGMA busy_timeout=5000")
+        if not self.core:
+            return
         await self.apply_schema(CORE_SCHEMA.read_text(encoding="utf-8"))
         from planner.migrations import CORE_MIGRATIONS, migrate
 

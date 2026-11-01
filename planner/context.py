@@ -48,6 +48,7 @@ from planner.tg import Messenger
 if TYPE_CHECKING:
     from planner.llm.base import LLM
     from planner.scheduler import Scheduler
+    from planner.services.access import Access
     from planner.tenants import Tenants
 
 log = logging.getLogger(__name__)
@@ -91,6 +92,7 @@ class AppContext:
     pending_handlers: dict[str, PendingHandler]
     scheduler: Scheduler | None
     tenants: Tenants | None  # every person's context: set on the owner's only (app.py), never on another's
+    access: Access | None  # requests, consent and exit (app.py): the owner's and every approved person's
     inflight: InFlight  # update handlers and jobs running now: the shutdown waits for them
     extras: dict[str, Any]  # per-feature shared objects (e.g. a whisper model), keyed by feature name
     # Extension points between features (registered in Feature.on_startup):
@@ -103,6 +105,7 @@ class AppContext:
     # assistant_sections: async (ctx, talk) -> str | None, added to what the «бот» chat model is told; talk is the
     # question with the dialog so far, so a section can stay out when the talk is not about it
     assistant_sections: list[Callable[[AppContext, str], Awaitable[str | None]]]
+    onboarding: list[Callable[[AppContext], Awaitable[object]]]
     setting_hooks: dict[str, list[Callable[[AppContext], Awaitable[object]]]]
 
     @property
@@ -205,11 +208,13 @@ async def build_context(
     ctx.pending_handlers = dict(CORE_PENDING)
     ctx.scheduler = None
     ctx.tenants = None
+    ctx.access = None
     ctx.inflight = inflight if inflight is not None else InFlight()  # empty is falsy (len)
     ctx.extras = dict(extras or {})
     ctx.morning_sections = []
     ctx.reminder_rules = []
     ctx.assistant_sections = []
+    ctx.onboarding = []
     ctx.setting_hooks = {}
 
     if features is None:

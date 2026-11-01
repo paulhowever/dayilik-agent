@@ -1,0 +1,129 @@
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+
+from planner.db import Database
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    user_id        INTEGER PRIMARY KEY,
+    name           TEXT NOT NULL DEFAULT '',
+    username       TEXT,
+    status         TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'blocked')),
+    blocked_until  TEXT,
+    requested_at   TEXT NOT NULL,
+    request_msg_id INTEGER,
+    decided_by     INTEGER,
+    decided_at     TEXT,
+    consent_at     TEXT,
+    revoked_at     TEXT,
+    last_seen      TEXT,
+    warned_at      TEXT
+);
+"""
+
+
+@dataclass
+class User:
+    user_id: int
+    name: str
+    username: str | None
+    status: str
+    blocked_until: str | None
+    requested_at: str
+    request_msg_id: int | None
+    decided_by: int | None
+    decided_at: str | None
+    consent_at: str | None
+    revoked_at: str | None
+    last_seen: str | None
+    warned_at: str | None
+
+    @property
+    def active(self) -> bool:
+        """He uses the bot: let in and agreed."""
+        return self.status == "approved" and self.consent_at is not None
+
+    def blocked_at(self, now: datetime) -> bool:
+        """Blocked and not allowed to ask again yet."""
+        if self.status != "blocked":
+            return False
+        return self.blocked_until is None or datetime.fromisoformat(self.blocked_until) > now
+
+
+class UsersRepo:
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    async def setup(self) -> None:
+        await self.db.apply_schema(SCHEMA)
+
+    async def get(self, user_id: int) -> User | None:
+        row = await self.db.fetchone("SELECT * FROM users WHERE user_id = ?", (user_id,))
+        return User(**dict(row)) if row is not None else None
+
+    async def all(self) -> list[User]:
+        return [User(**dict(r)) for r in await self.db.fetchall("SELECT * FROM users ORDER BY requested_at")]
+
+    async def request(self, user_id: int, name: str, username: str | None, at: datetime) -> User:
+        """A new request (or a new one after a rejection ran out): pending, any earlier decision forgotten."""
+        await self.db.execute(
+            "INSERT INTO users (user_id, name, username, status, requested_at) VALUES (?, ?, ?, 'pending', ?) "
+            "ON CONFLICT(user_id) DO UPDATE SET name = excluded.name, username = excluded.username, "
+            "status = 'pending', blocked_until = NULL, requested_at = excluded.requested_at, request_msg_id = NULL, "
+            "decided_by = NULL, decided_at = NULL, consent_at = NULL, revoked_at = NULL, last_seen = NULL, "
+            "warned_at = NULL",
+            (user_id, name, username, at.isoformat()))
+        return await self._must(user_id)
+
+    async def set_card(self, user_id: int, msg_id: int) -> None:
+        await self.db.execute("UPDATE users SET request_msg_id = ? WHERE user_id = ?", (msg_id, user_id))
+
+    async def decide(self, user_id: int, status: str, by: int | None, at: datetime, *,
+                     until: datetime | None = None) -> User:
+        await self.db.execute(
+            "UPDATE users SET status = ?, blocked_until = ?, decided_by = ?, decided_at = ? WHERE user_id = ?",
+            (status, until.isoformat() if until else None, by, at.isoformat(), user_id))
+        return await self._must(user_id)
+
+    async def consent(self, user_id: int, at: datetime) -> User:
+        await self.db.execute("UPDATE users SET consent_at = ?, last_seen = ? WHERE user_id = ?",
+                              (at.isoformat(), at.isoformat(), user_id))
+        return await self._must(user_id)
+
+    async def revoke(self, user_id: int, by: int | None, at: datetime) -> User:
+        """Blocked for good; his folder stays 30 days (revoked_at), «Разблокировать» brings him back."""
+        await self.db.execute(
+            "UPDATE users SET status = 'blocked', blocked_until = NULL, decided_by = ?, decided_at = ?, "
+            "revoked_at = ? WHERE user_id = ?", (by, at.isoformat(), at.isoformat(), user_id))
+        return await self._must(user_id)
+
+    async def restore(self, user_id: int) -> User:
+        """Back as he was before the revocation: approved, his consent kept."""
+        await self.db.execute(
+            "UPDATE users SET status = 'approved', blocked_until = NULL, revoked_at = NULL, warned_at = NULL "
+            "WHERE user_id = ?", (user_id,))
+        return await self._must(user_id)
+
+    async def purged(self, user_id: int) -> User:
+        """His folder is gone: nothing left to restore."""
+        await self.db.execute("UPDATE users SET revoked_at = NULL, consent_at = NULL WHERE user_id = ?", (user_id,))
+        return await self._must(user_id)
+
+    async def seen(self, user_id: int, at: datetime) -> None:
+        await self.db.execute("UPDATE users SET last_seen = ?, warned_at = NULL WHERE user_id = ?",
+                              (at.isoformat(), user_id))
+
+    async def warned(self, user_id: int, at: datetime) -> None:
+        await self.db.execute("UPDATE users SET warned_at = ? WHERE user_id = ?", (at.isoformat(), user_id))
+
+    async def delete(self, user_id: int) -> None:
+        await self.db.execute("DELETE FROM users WHERE user_id = ?", (user_id,))
+
+    async def _must(self, user_id: int) -> User:
+        user = await self.get(user_id)
+        if user is None:
+            raise LookupError(f"no users row for {user_id}")
+        return user

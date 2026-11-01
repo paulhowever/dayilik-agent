@@ -58,6 +58,8 @@ async def shutdown(ctx: AppContext, *, close_session: Awaitable[None] | None = N
     await ctx.inflight.wait()
     if ctx.tenants is not None:  # the other people's contexts: their features and bases
         await ctx.tenants.close()
+    if ctx.access is not None:  # data/common.db
+        await ctx.access.repo.db.close()
     for feature in ctx.features:
         try:
             await feature.on_shutdown(ctx)

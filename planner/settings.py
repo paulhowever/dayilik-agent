@@ -92,6 +92,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "undated_time": "sun 17:00",
     # Closed days, weeks and months as markdown in data/vault_out, pulled by the owner's Mac into his vault
     "vault_out": False,
+    # People who use the planner, the owner included: «Пустить» needs a free place
+    "max_users": 5,
 }
 
 
@@ -311,6 +313,7 @@ _RULES: dict[str, Callable[[Any], Any]] = {
     "history_topics": _history_topics_value,
     "history_daily_tokens": _int_in(0, 1_000_000, "нужно число токенов от 0 до 1000000"),
     "vault_daily_tokens": _int_in(0, 1_000_000, "нужно число токенов от 0 до 1000000"),
+    "max_users": _int_in(1, 20, "нужно число людей от 1 до 20"),
     "bot_topic": _bot_topic_value,
     "classes": _classes_value,
     "myitmo_hide": _myitmo_hide_value,

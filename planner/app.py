@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
 
 from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
@@ -14,11 +15,13 @@ from planner import liveness
 from planner.bot.dispatcher import build_dispatcher, install_session_middlewares
 from planner.clock import Clock
 from planner.config import Settings
-from planner.context import build_context
+from planner.context import AppContext, build_context, build_tenant
+from planner.db import Database
 from planner.lifecycle import shutdown
 from planner.scheduler import CORE_JOBS, Scheduler
+from planner.services.access import COMMON_DB, Access
 from planner.storage import prepare_owner
-from planner.tenants import Tenants
+from planner.tenants import Tenants, tenant_features
 from planner.tg import BotMessenger
 
 log = logging.getLogger("planner")
@@ -52,7 +55,7 @@ async def main() -> None:
 
     install_session_middlewares(bot, ctx)
     liveness.install(bot, settings.data_dir)  # the heartbeat follows real Bot API successes, 409 leaves a marker
-    ctx.tenants = Tenants(ctx)
+    ctx.tenants = Tenants(ctx)  # the approved people's contexts join it (start_access)
     dp = build_dispatcher(ctx, ctx.tenants)
 
     scheduler = Scheduler(ctx)
@@ -61,6 +64,8 @@ async def main() -> None:
     for feature in ctx.features:
         jobs += feature.jobs()
     await scheduler.start(jobs)
+    if not settings.setup_mode and settings.owner_id is not None:
+        await start_access(ctx, bot)
     try:  # the owner's pinned plan may predate the bot: read it once at start (edits arrive live)
         from planner.services.pinned import sync_pinned
 
@@ -76,6 +81,29 @@ async def main() -> None:
                                allowed_updates=["message", "edited_message", "callback_query"])
     finally:
         await shutdown(ctx, close_session=bot.session.close())
+
+
+async def start_access(ctx: AppContext, bot: Bot) -> None:
+    settings = ctx.settings
+    common = Database(str(Path(settings.data_dir) / COMMON_DB), core=False)
+    await common.connect()
+
+    async def open_tenant(user_id: int) -> AppContext:
+        return await build_tenant(ctx, user_id, tg=BotMessenger(bot, user_id), features=tenant_features(ctx.features))
+
+    async def member(user_id: int) -> bool | None:
+        if settings.group_chat_id is None:
+            return None
+        found = await bot.get_chat_member(settings.group_chat_id, user_id)
+        return found.status not in ("left", "kicked")
+
+    ctx.access = Access(ctx, common, open_tenant=open_tenant, member=member)
+    try:
+        await ctx.access.load()
+    except Exception:  # the owner's planner runs on: nobody else is let in until the next start
+        log.exception("loading the access table failed")
+    active = len(ctx.tenants.contexts()) - 1 if ctx.tenants is not None else 0
+    log.info("access: %d rows, %d people active", len(ctx.access.users), active)
 
 
 def run() -> None:

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiogram import F, Router
 from aiogram.filters import Command, CommandObject
-from aiogram.types import Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from planner.features.base import Feature
 from planner.features.group import pairs, relay
@@ -74,8 +74,23 @@ async def hide_text(ctx: AppContext, args: str) -> str:
             "/unhide англ — вернуть</i>")
 
 
+async def hide_buttons(ctx: AppContext) -> InlineKeyboardMarkup | None:
+    source = layer(ctx)
+    subjects = await source.subjects() if source else []
+    words = list(await ctx.kv.get("study_hide") or [])
+    rows = [[InlineKeyboardButton(text=f"скрыть {s[:40]}", callback_data=f"st:h:{n}")]
+            for n, s in enumerate(subjects) if not any(w in s.lower() for w in words)]
+    return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+
+
+async def onboarding(ctx: AppContext) -> None:
+    if layer(ctx) is None:
+        return
+    await ctx.tg.send(await hide_text(ctx, ""), chat_id=ctx.owner.dm_chat, kb=await hide_buttons(ctx))
+
+
 async def unhide_text(ctx: AppContext, args: str) -> str:
-    gone = set(_words(args))
+    gone = set(_words(args)) | {args.strip().lower()}  # a word, or a whole subject a button hid
     await ctx.kv.set("study_hide", [w for w in await ctx.kv.get("study_hide") or [] if w not in gone])
     return await hide_text(ctx, "")
 
@@ -93,6 +108,7 @@ class StudyFeature(Feature):
     def router(self) -> Router:
         router = Router(name="study")
         router.message.filter(F.chat.type == "private", _not_main)
+        router.callback_query.filter(_not_main)
 
         @router.message(Command("pairs", "пары"))
         async def _pairs(message: Message, command: CommandObject, ctx: AppContext) -> None:
@@ -124,11 +140,26 @@ class StudyFeature(Feature):
         async def _unhide(message: Message, command: CommandObject, ctx: AppContext) -> None:
             await message.reply(await unhide_text(ctx, command.args or ""))
 
+        @router.callback_query(F.data.startswith("st:h:"))
+        async def _hide_button(cb: CallbackQuery, ctx: AppContext) -> None:
+            source = layer(ctx)
+            index = (cb.data or "").rsplit(":", 1)[-1]
+            subjects = await source.subjects() if source else []
+            if index.isdigit() and int(index) < len(subjects):
+                words = list(await ctx.kv.get("study_hide") or [])
+                subject = subjects[int(index)].lower()
+                if subject not in words:
+                    await ctx.kv.set("study_hide", [*words, subject])
+            await cb.answer()
+            if isinstance(cb.message, Message):
+                await cb.message.edit_text(await hide_text(ctx, ""), reply_markup=await hide_buttons(ctx))
+
         return router
 
     async def on_startup(self, ctx: AppContext) -> None:
         if not ctx.is_main:
             ctx.morning_sections.append(morning_section)
+            ctx.onboarding.append(onboarding)
 
 
 feature = StudyFeature()

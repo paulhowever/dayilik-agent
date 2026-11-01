@@ -35,10 +35,12 @@ CORE_HELP = [
     "/q <вопрос> — вопрос по истории («когда я последний раз сдавал лабу по стате?»), ответ в «бот»",
     "/status — вызовы и токены модели за сегодня и неделю, когда пришёл ваулт",
     "/mute <топик> [часы] и /unmute <топик> — тишина для проактивных сообщений",
+    "/users — кто ещё в планере: заявки, отозвать, разблокировать",
 ]
+PERSON_HELP = ["…", "…"]
 
 
-MAIN_ONLY = ("topic", "topics", "settings", "memory", "q", "status", "mute", "unmute",
+MAIN_ONLY = ("topic", "topics", "settings", "memory", "q", "status", "mute", "unmute", "users",
              "week", "month", "review", "routines")
 NOT_YOURS = "…"
 
@@ -97,6 +99,8 @@ async def help_(message: Message, ctx: AppContext) -> None:
         lines += feature.help()
     if ctx.is_main:
         lines += await calendar_help(ctx)
+    else:
+        lines += PERSON_HELP
     await message.reply("\n".join(escape(line) for line in lines))
 
 

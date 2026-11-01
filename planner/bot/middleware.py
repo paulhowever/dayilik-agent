@@ -4,8 +4,6 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from datetime import datetime
-from datetime import time as dtime
 from typing import TYPE_CHECKING, Any
 
 from aiogram import BaseMiddleware
@@ -19,9 +17,6 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 THROTTLE = 600.0
-GUEST_DAILY = 20
-GUEST_SHARE = 0.7
-GUEST_LIMIT_TEXT = "…"
 
 
 def is_allowed(
@@ -63,6 +58,8 @@ class AccessMiddleware(BaseMiddleware):
         person = self._person(user, chat)
         if person is not None:
             data["ctx"] = person  # every handler below works on his base, his chat and his features only
+            if person.access is not None and person.owner.id is not None:
+                await person.access.seen(person.owner.id)
             return await handler(event, data)
         if is_allowed(
             self.settings,
@@ -73,10 +70,9 @@ class AccessMiddleware(BaseMiddleware):
             group_open=self.group_open,
         ):
             return await handler(event, data)
-        if message is not None and chat is not None and chat.type == "private" and user is not None \
+        if chat is not None and chat.type == "private" and user is not None and chat.id == user.id \
                 and not self.settings.setup_mode:
-            if getattr(event, "edited_message", None) is None:
-                await self._outsider(message, user.id, data.get("ctx"))
+            await self._outsider(event, message, user, data.get("ctx"))
             return None
         log.debug("update dropped by access control")
         return None
@@ -88,36 +84,34 @@ class AccessMiddleware(BaseMiddleware):
             return None
         return self.tenants.get(user.id)
 
-    async def _outsider(self, message: Any, user_id: int, ctx: Any) -> None:
-        from planner.services import assistant
-
+    async def _outsider(self, event: Any, message: Any, user: Any, ctx: Any) -> None:
+        """A private update from someone who is neither the owner nor an active person."""
+        access = getattr(ctx, "access", None)
+        callback = getattr(event, "callback_query", None)
+        if callback is not None:
+            try:
+                await callback.answer()
+            except Exception:  # noqa: BLE001 - an expired query
+                log.debug("callback answer failed")
+            if access is not None:
+                held = callback.message.message_id if callback.message is not None else None
+                await access.outsider_button(user.id, callback.data, held)
+            return
+        if message is None or getattr(event, "edited_message", None) is not None:
+            return
+        if access is not None:
+            await access.outsider(user, message.text)
+            return
         if ctx is None:
             return
-        text = (message.text or "").strip()
-        if user_id in self.settings.guest_ids:
-            if text and not text.startswith("/"):
-                if not await self._guest_may_ask(ctx, message.chat.id):
-                    await ctx.tg.send(GUEST_LIMIT_TEXT, chat_id=message.chat.id, reply_to=message.message_id)
-                    return
-                await assistant.reply(ctx, text, chat_id=message.chat.id, thread_id=None,
-                                      reply_to=message.message_id, guest=True)
-            elif text.startswith("/"):
-                await ctx.tg.send("…", chat_id=message.chat.id)
-            return
+        from planner.services import assistant
+
         now = time.monotonic()
-        if now - self._refused.get(user_id, -THROTTLE) < THROTTLE:
+        if now - self._refused.get(user.id, -THROTTLE) < THROTTLE:
             return
-        self._refused[user_id] = now
+        self._refused[user.id] = now
         log.info("refused a private message from a stranger")
         await ctx.tg.send(assistant.refusal(), chat_id=message.chat.id)
-
-    async def _guest_may_ask(self, ctx: Any, chat_id: int) -> bool:
-        if await ctx.llm.paid_calls_today() >= GUEST_SHARE * self.settings.paid_daily_limit:
-            log.info("guest refused: %d%% of the paid limit is used", int(GUEST_SHARE * 100))
-            return False
-        midnight = datetime.combine(ctx.clock.today(), dtime(), tzinfo=ctx.clock.tz)
-        return await ctx.turns.asked_since(chat_id, midnight) < GUEST_DAILY
-
 
 
 class InFlightMiddleware(BaseMiddleware):

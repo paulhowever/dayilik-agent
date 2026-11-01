@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from aiogram import Dispatcher
 
-from planner.bot import handlers_cards, handlers_core, handlers_messages
+from planner.bot import handlers_access, handlers_cards, handlers_core, handlers_messages
 from planner.bot.errors import build_error_handler
 from planner.bot.middleware import AccessMiddleware, InFlightMiddleware
 from planner.bot.quiet import GroupOutput, QuietTopics
@@ -49,6 +49,7 @@ def build_dispatcher(ctx: AppContext, tenants: Tenants | None = None) -> Dispatc
     for gate in gates:  # chats of a feature's own (the groupmates' chat) before any owner command
         dp.include_router(gate)
     dp.include_router(handlers_core.build_router())  # commands first, so features never swallow them
+    dp.include_router(handlers_access.build_router())  # /users and the request cards; a person's /export, /forget
     for feature in ctx.features:
         router = feature.router()
         if router is not None:

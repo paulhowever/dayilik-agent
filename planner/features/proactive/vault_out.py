@@ -25,6 +25,7 @@ CLOSES_AT = timedelta(hours=4)  # a day is closed at 04:00 the next morning: the
 HIDDEN = NO_LLM_ROLES | IGNORED_ROLES | NON_PLAN_TOPICS
 NOTE_TOPICS = ("it", "work", "me")
 NOTE_CHARS = 300
+TITLE_CHARS = 120  # a plan line, not a pasted letter: a long item (a whole cover letter) is cut
 MONTHS_OF = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
              "ноября", "декабря")
 WEEKDAYS = ("понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье")
@@ -35,7 +36,7 @@ def _shown(item: Item | None) -> bool:
 
 
 def _line(item: Item) -> str:
-    title = " ".join(item.title.split())
+    title = clip(item.title, TITLE_CHARS, squash=True)
     return f"{title} ({item.topic})" if item.topic else title
 
 
@@ -68,7 +69,7 @@ async def _events_on(ctx: AppContext, start: datetime, end: datetime) -> dict[st
 
 
 def _event_line(ctx: AppContext, item: Item) -> str:
-    title = " ".join(item.title.split())
+    title = clip(item.title, TITLE_CHARS, squash=True)
     if item.all_day or item.start_at is None:
         return f"- {title}"
     return f"- {ctx.clock.local(item.start_at):%H:%M} {title}"

@@ -22,13 +22,16 @@ GUEST_LIMIT_TEXT = "…"
 
 
 def is_allowed(
-    settings: Settings, *, user_id: int | None, chat_id: int | None, chat_type: str | None, text: str | None
+    settings: Settings, *, user_id: int | None, chat_id: int | None, chat_type: str | None, text: str | None,
+    group_open: bool = False,
 ) -> bool:
     is_whoami = bool(text) and text.strip().split("@")[0].split(" ")[0] == "/whoami"  # type: ignore[union-attr]
     if settings.setup_mode:
         return is_whoami  # first run: only /whoami so the owner can learn the ids
     if settings.group_chat_id is not None and chat_id == settings.group_chat_id:
-        return True
+        # everyone in the groupmates' chat, but only while the group's gate router is mounted to answer there:
+        # without it (the feature failed to start) the core handlers would serve the owner's plan to them
+        return group_open
     if user_id != settings.owner_id:
         return False
     if settings.planner_chat_id is None or is_whoami:
@@ -38,8 +41,9 @@ def is_allowed(
 
 
 class AccessMiddleware(BaseMiddleware):
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, *, group_open: bool = False) -> None:
         self.settings = settings
+        self.group_open = group_open  # the group feature's gate router takes the groupmates' chat
         self._refused: dict[int, float] = {}
 
     async def __call__(
@@ -58,6 +62,7 @@ class AccessMiddleware(BaseMiddleware):
             chat_id=chat.id if chat else None,
             chat_type=chat.type if chat else None,
             text=text,
+            group_open=self.group_open,
         ):
             return await handler(event, data)
         if message is not None and chat is not None and chat.type == "private" and user is not None \

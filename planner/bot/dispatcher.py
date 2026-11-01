@@ -24,11 +24,10 @@ def build_dispatcher(ctx: AppContext) -> Dispatcher:
     dp = Dispatcher()
     dp["ctx"] = ctx
     dp.update.outer_middleware(InFlightMiddleware())
-    dp.update.outer_middleware(AccessMiddleware(ctx.settings))
-    for feature in ctx.features:  # chats of a feature's own (the groupmates' chat) before any owner command
-        gate = feature.gate_router()
-        if gate is not None:
-            dp.include_router(gate)
+    gates = [g for g in (f.gate_router() for f in ctx.features) if g is not None]
+    dp.update.outer_middleware(AccessMiddleware(ctx.settings, group_open=bool(gates)))
+    for gate in gates:  # chats of a feature's own (the groupmates' chat) before any owner command
+        dp.include_router(gate)
     dp.include_router(handlers_core.build_router())  # commands first, so features never swallow them
     for feature in ctx.features:
         router = feature.router()

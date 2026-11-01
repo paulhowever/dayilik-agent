@@ -13,19 +13,22 @@ import aiosqlite
 
 CORE_SCHEMA = Path(__file__).with_name("schema.sql")
 
-_tx_owner: contextvars.ContextVar[asyncio.Task | None] = contextvars.ContextVar("planner_db_tx_owner", default=None)
-
-
-def _owns_tx() -> bool:
-    owner = _tx_owner.get()
-    return owner is not None and owner is asyncio.current_task()
-
-
 class Database:
     def __init__(self, path: str) -> None:
         self.path = path
         self._conn: aiosqlite.Connection | None = None
         self._lock = asyncio.Lock()
+        # The task that owns this database's open transaction. One variable per database: inside
+        # A.transaction(), B.transaction() must still BEGIN and take B's lock. Tasks spawned inside a
+        # transaction inherit the variable, but they are different tasks, so they wait for the lock
+        # instead of writing into someone else's tx.
+        self._tx_owner: contextvars.ContextVar[asyncio.Task | None] = contextvars.ContextVar(
+            f"planner_db_tx_owner_{id(self)}", default=None
+        )
+
+    def _owns_tx(self) -> bool:
+        owner = self._tx_owner.get()
+        return owner is not None and owner is asyncio.current_task()
 
     async def connect(self) -> None:
         if self.path != ":memory:":
@@ -58,7 +61,7 @@ class Database:
 
     @asynccontextmanager
     async def _guard(self) -> AsyncIterator[None]:
-        if _owns_tx():
+        if self._owns_tx():
             yield
             return
         async with self._lock:
@@ -67,11 +70,11 @@ class Database:
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[None]:
         """Atomic block. Nested calls join the outer transaction."""
-        if _owns_tx():
+        if self._owns_tx():
             yield
             return
         async with self._lock:
-            token = _tx_owner.set(asyncio.current_task())
+            token = self._tx_owner.set(asyncio.current_task())
             try:
                 await self.conn.execute("BEGIN IMMEDIATE")
                 try:
@@ -82,7 +85,7 @@ class Database:
                 else:
                     await self.conn.execute("COMMIT")
             finally:
-                _tx_owner.reset(token)
+                self._tx_owner.reset(token)
 
     async def execute(self, sql: str, params: Sequence[Any] = ()) -> int:
         """Run a write statement; returns lastrowid."""

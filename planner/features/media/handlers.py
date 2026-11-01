@@ -35,7 +35,7 @@ def build_router(feature: MediaFeature) -> Router:
         incoming = replace(to_incoming(message, topic=topic, tz=ctx.clock.tz, kind=MESSAGE_KINDS[file.kind]),
                            file_name=file.name)
         if message.media_group_id:  # an album: its parts are handled together once they have all arrived
-            feature.albums.add((message.chat.id, message.media_group_id), (incoming, file),
+            feature.albums(ctx).add((message.chat.id, message.media_group_id), (incoming, file),
                                lambda parts: feature.handle_album(ctx, parts))
             return
         await feature.handle(ctx, incoming, file)

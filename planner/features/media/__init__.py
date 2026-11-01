@@ -4,9 +4,9 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from planner.features.base import Feature
+from planner.features.base import Feature, ctx_state
 from planner.features.media import longform, sheets, vision
-from planner.features.media.albums import AlbumBuffer
+from planner.features.media.albums import ALBUM_WAIT, AlbumBuffer
 from planner.features.media.files import TOO_BIG, FileRef, caption_fallback, reply
 from planner.features.media.transcribe import Transcriber, shutdown_executor
 from planner.features.media.voice import handle_voice
@@ -29,9 +29,15 @@ class MediaFeature(Feature):
     name = "media"
     priority = 20
 
-    def __init__(self, transcriber: Transcriber | None = None) -> None:
+    def __init__(self, transcriber: Transcriber | None = None, album_wait: float = ALBUM_WAIT) -> None:
+        """transcriber: injected in tests; by default faster-whisper is loaded on the first voice message (and kept
+        in ctx.extras). album_wait: how long the parts of an album are collected."""
         self.transcriber = transcriber
-        self.albums = AlbumBuffer()
+        self.album_wait = album_wait
+
+    def albums(self, ctx: AppContext) -> AlbumBuffer:
+        """This context's album parts being collected."""
+        return ctx_state(ctx, "media.albums", lambda: AlbumBuffer(self.album_wait))
 
     def router(self) -> Router:
         from planner.features.media.handlers import build_router
@@ -48,7 +54,7 @@ class MediaFeature(Feature):
         await ctx.db.apply_schema(sheets.SCHEMA)
 
     async def on_shutdown(self, ctx: AppContext) -> None:
-        self.albums.cancel()
+        self.albums(ctx).cancel()
         await longform.cancel_jobs(ctx)
         shutdown_executor(ctx)
 

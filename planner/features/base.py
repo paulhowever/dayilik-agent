@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from aiogram import Router
 
@@ -16,6 +16,17 @@ if TYPE_CHECKING:
     from planner.services.bus import EveningDone, ItemEvent, LinesClosed
 
 JobFunc = Callable[["AppContext"], Awaitable[None]]
+T = TypeVar("T")
+
+
+def ctx_state(ctx: Any, key: str, make: Callable[[], T]) -> T:
+    """A feature's per-context state (clients with tokens, locks, debounce tasks), cached in ctx.extras[key].
+
+    A feature object is one per process (features/__init__.py loads `module.feature`), so state kept in `self`
+    would be shared by every context built in the process; keep it here instead (like rhythm.store)."""
+    if key not in ctx.extras:
+        ctx.extras[key] = make()
+    return ctx.extras[key]
 
 
 @dataclass

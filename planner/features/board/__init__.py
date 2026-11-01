@@ -7,7 +7,7 @@ from aiogram import Router
 from aiogram.filters import Command
 from aiogram.types import Message
 
-from planner.features.base import Feature, JobSpec
+from planner.features.base import Feature, JobSpec, ctx_state
 from planner.features.board import service
 from planner.settings import SettingSpec, parse_flag
 
@@ -21,7 +21,11 @@ class BoardFeature(Feature):
 
     def __init__(self, delay: float | None = service.DEBOUNCE) -> None:
         """delay: the debounce after an item change in seconds; None = only on flush (tests)."""
-        self.board = service.Board(delay)
+        self.delay = delay
+
+    def board(self, ctx: AppContext) -> service.Board:
+        """This context's board: its dirty flag, debounce task and lock (never shared between contexts)."""
+        return ctx_state(ctx, "board", lambda: service.Board(self.delay))
 
     def settings(self) -> list[SettingSpec]:
         return [SettingSpec("plan_board", True, parse_flag,
@@ -41,24 +45,24 @@ class BoardFeature(Feature):
             if not await ctx.kv.get("plan_board"):
                 await message.reply("🗂 Сообщения плана выключены: /settings plan_board on")
                 return
-            await self.board.refresh(ctx, force=True)
+            await self.board(ctx).refresh(ctx, force=True)
             await message.reply("🗂 Обновил сообщения плана в summary и itmo")
 
         return router
 
     async def on_shutdown(self, ctx: AppContext) -> None:
-        self.board.cancel()
+        self.board(ctx).cancel()
 
     async def on_item_event(self, ctx: AppContext, event: ItemEvent) -> None:
         if service.affects(event):
-            self.board.touch(ctx)
+            self.board(ctx).touch(ctx)
 
     async def refresh_job(self, ctx: AppContext) -> None:
-        await self.board.refresh(ctx)
+        await self.board(ctx).refresh(ctx)
 
     async def flush(self, ctx: AppContext) -> None:
         """Run a pending refresh now (tests; the bot relies on the debounce task)."""
-        await self.board.flush(ctx)
+        await self.board(ctx).flush(ctx)
 
 
 feature = BoardFeature()

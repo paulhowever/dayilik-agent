@@ -18,6 +18,14 @@ log = logging.getLogger(__name__)
 DataClass = Literal["text", "aggregate"]
 
 
+ANSWER_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"text": {"type": "string"}},
+    "required": ["text"],
+    "additionalProperties": False,
+}
+
+
 class LLMError(Exception):
     pass
 

@@ -10,10 +10,11 @@ from html import escape
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from planner.llm.base import BudgetExceeded, LLMError, PoolExhausted, ProviderUnavailable
+from planner.llm.base import ANSWER_SCHEMA, BudgetExceeded, LLMError, PoolExhausted, ProviderUnavailable
 from planner.services import capture, chat_actions, history
 from planner.models import IncomingMessage, Item, ItemStatus, ItemType
 from planner.text.dates import WEEKDAY_UPPER, fmt_day
+from planner.text.html import to_html
 from planner.topics import NO_LLM_ROLES
 
 if TYPE_CHECKING:
@@ -21,12 +22,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-ANSWER_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {"text": {"type": "string"}},
-    "required": ["text"],
-    "additionalProperties": False,
-}
 # The owner's chat may also propose an action (applied only after «Да») or name a history tool (services/history)
 _TOOL_FIELDS = ("tool", "tool_query", "tool_topic", "tool_from", "tool_to")
 OWNER_SCHEMA: dict[str, Any] = {
@@ -115,32 +110,6 @@ GUEST_ROLE = """…
 …
 …"""
 
-_ALLOWED_TAGS = ("b", "i", "u", "s", "code", "blockquote")
-_TAGS = "|".join(_ALLOWED_TAGS)
-_ESCAPED_TAG_RE = re.compile(rf"&lt;(/?)({_TAGS})&gt;")
-_TAG_RE = re.compile(rf"<(/?)({_TAGS})>")
-_MD_BOLD_RE = re.compile(r"\*\*(.+?)\*\*|__(.+?)__")
-_MD_CODE_RE = re.compile(r"`([^`\n]+)`")
-_MD_HEADING_RE = re.compile(r"(?m)^#{1,6}\s*(.+?)\s*#*$")
-_MD_BULLET_RE = re.compile(r"(?m)^(\s*)[-*]\s+")
-
-
-def to_html(text: str) -> str:
-    text = _MD_HEADING_RE.sub(r"<b>\1</b>", text)
-    text = _MD_BOLD_RE.sub(lambda m: f"<b>{m.group(1) or m.group(2)}</b>", text)
-    text = _MD_CODE_RE.sub(r"<code>\1</code>", text)
-    text = _MD_BULLET_RE.sub(r"\1• ", text)
-    html = _ESCAPED_TAG_RE.sub(lambda m: f"<{m.group(1)}{m.group(2)}>", escape(text, quote=False))
-    stack: list[str] = []
-    for closing, tag in _TAG_RE.findall(html):
-        if not closing:
-            stack.append(tag)
-        elif not stack or stack.pop() != tag:
-            stack.append("broken")
-            break
-    if stack:
-        return escape(_TAG_RE.sub("", text), quote=False)
-    return html
 
 REFUSALS = (
     "…",

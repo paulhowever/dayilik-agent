@@ -20,10 +20,11 @@ from datetime import date, datetime, timedelta
 from html import escape
 from typing import TYPE_CHECKING, Any
 
-from planner.llm.base import LLMError
+from planner.llm.base import ANSWER_SCHEMA, LLMError
 from planner.models import STAGE_LABELS, Item, ItemStatus, Stage
 from planner.repo.vault import Page
 from planner.text.dates import WEEKDAY_UPPER, fmt_day
+from planner.text.html import to_html
 from planner.text.links import message_link
 from planner.text.ru import clip
 from planner.topics import NO_LLM_ROLES, topic_role
@@ -43,12 +44,6 @@ GIST_CHARS = 400
 DEFAULT_DAYS = {"count": 30, "timeline": 7}
 _ENDINGS_RE = re.compile(r"(ами|ями|ого|его|ому|ему|ыми|ими|ах|ях|ов|ев|ей|ой|ий|ый|ая|яя|ое|ее|ую|юю|ам|ям|"
                          r"ом|ем|у|ю|а|я|ы|и|е|о|ь)$")
-ANSWER_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {"text": {"type": "string"}},
-    "required": ["text"],
-    "additionalProperties": False,
-}
 SYSTEM = """Ты отвечаешь владельцу личного бота-планера на вопрос о его прошлом: что и когда он делал, писал, \
 сдавал. Ниже — строки, которые бот нашёл в его плане и сообщениях (дата · топик · текст). Отвечай по-русски, \
 коротко, 1–3 предложения, только по этим строкам: даты и числа бери из них, ничего не придумывай; если строки \
@@ -65,25 +60,25 @@ def vault_part(titles: list[str]) -> str:
     """The vault tool's lines of the prompt: only the page titles, never their texts; nothing without pages."""
     if not titles:
         return ""
-    return f"""…
-
-{"; ".join(titles)}."""
+    return f"""\n- vault — о его проектах, решениях, учёбе и инструментах из его заметок в Obsidian, чего нет в плане \
+(«как у меня устроен Weather Log», «что я решил про GigaChat»); tool_query — название темы или 1–4 слова, \
+tool_topic, tool_from и tool_to — "". Темы заметок: {"; ".join(titles)}."""
 
 
 def prompt_part(topics: list[str], vault_titles: list[str] | None = None) -> str:
     vault = vault_part(vault_titles or [])
-    return f"""…
-
-
-
-
-
-
-
-{vault}…
-
-{", ".join(topics)}…
-"""
+    return f"""Вопросы по истории (поля tool, tool_query, tool_topic, tool_from, tool_to; в остальных случаях \
+tool = "none", остальные — ""): если он спрашивает о прошлом — когда последний раз, сколько раз, что было, где \
+писал про что-то, что сейчас с чем-то открытым, — и ответа нет в плане выше, выбери инструмент, а бот найдёт \
+строки и ответит по ним:
+- last — когда последний раз («когда сдавал лабу по стате», «когда был в зале»);
+- count — сколько раз за период («сколько тренировок в октябре»);
+- timeline — что было в интервале («что я делал на прошлой неделе», «что было 14 октября»);
+- search — где он писал про что-то («где я писал про отпуск»);
+- status — что открыто по теме сейчас («какие лабы по стате не сданы»).{vault}
+tool_query — 1–4 основы слов со звёздочкой, сокращения как он пишет, синонимы через OR: «лаб* стат*», \
+«отпуск* OR мор*»; tool_topic — один из: {", ".join(topics)}, или ""; tool_from и tool_to — даты ГГГГ-ММ-ДД \
+или "". В text тогда одной фразой скажи, что ищешь. Действие и инструмент вместе не выбирай."""
 
 
 @dataclass(frozen=True)
@@ -265,8 +260,6 @@ def understood(q: Query) -> str:
 
 async def answer(ctx: AppContext, question: str, q: Query) -> str:
     """The reply (HTML) to a history question the assistant turned into a tool call."""
-    from planner.services.assistant import to_html
-
     if q.tool == "vault":
         return await vault_answer(ctx, question, q)
     topics = await history_topics(ctx)
@@ -308,8 +301,6 @@ def vault_plain(pages: list[Page], note: str = "") -> str:
 
 async def vault_answer(ctx: AppContext, question: str, q: Query) -> str:
     """The reply (HTML) to a question about the owner's projects and decisions, from his Obsidian pages."""
-    from planner.services.assistant import to_html
-
     pages = await ctx.vault.find(q.words, question=question)
     log.info("vault: %d pages", len(pages))
     if not pages:

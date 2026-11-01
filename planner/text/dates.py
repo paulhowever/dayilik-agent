@@ -190,7 +190,11 @@ def parse_date_input(text: str, today: date) -> date | None:
 
 
 _YEAR_RE = re.compile(r"\b20\d{2}\b|\b\d{1,2}\.\d{1,2}\.\d{2,4}\b")
-_TEXT_NUM_DATE_RE = re.compile(r"(?<![\d.:])(\d{1,2})[./](\d{1,2})(?:[./]\d{2,4})?(?![\d:])")
+# «3.5 years», «2.5 года», «1.5 часа», «2.5x»: a decimal with a unit is an amount, not 3 May.
+_AMOUNT_UNIT = (r"(?!\s*(?:years?|yrs?|months?|hours?|hrs?|times|лет|год[аы]?|месяц\w*|мес|час\w*|ч|мин\w*|"
+                r"раз[а]?|недел\w*|тыс\w*|млн|млрд|k|m|kg|кг|км|km|gb|гб)(?![\w])|\s*[x×%])")
+_TEXT_NUM_DATE_RE = re.compile(r"(?<![\d.:])(\d{1,2})[./](\d{1,2})(?:[./]\d{2,4})?(?![\d:])" + _AMOUNT_UNIT,
+                               re.IGNORECASE)
 _TEXT_WORD_DATE_RE = re.compile(
     r"(?<!\d)\d{1,2}\s+(?:январ\w*|янв|феврал\w*|фев|март\w*|мар|апрел\w*|апр|ма[йя]|июн\w*|июл\w*|август\w*|авг|"
     r"сентябр\w*|сент?|октябр\w*|окт|ноябр\w*|нояб?|декабр\w*|дек)(?![а-яё])",

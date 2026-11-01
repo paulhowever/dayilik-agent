@@ -131,9 +131,27 @@ _WHEN_RE = re.compile(
 )
 
 
+_DAY_WORD_RE = re.compile(
+    r"(?<![а-яё])(?:сегодня|завтра|послезавтра|пн|вт|ср|чт|пт|сб|вс|понедельник\w*|вторник\w*|сред[аеуы]|"
+    r"четверг\w*|пятниц\w*|суббот\w*|воскресень\w*)(?![а-яё])", re.IGNORECASE)
+
+
+def names_day(text: str) -> bool:
+    return has_explicit_date(text) or bool(_DAY_WORD_RE.search(text))
+
+
 def mentions_when(text: str) -> bool:
     """A date, a time or a day word: worth a model call even in a notes topic."""
     return has_explicit_date(text) or bool(_WHEN_RE.search(text))
+
+
+def _names_time(text: str, t: time) -> bool:
+    text = normalize_times(text)
+    hours = {str(t.hour), f"{t.hour:02d}"}
+    if any(f"{h}{sep}{t.minute:02d}" in text for h in hours for sep in ":."):
+        return True
+    return t.minute == 0 and re.search(
+        rf"(?<![\w.:])(?:(?:в|к|с|до)\s+0?{t.hour}(?![\d.:])|0?{t.hour}\s*ч(?![а-яё]))", text, re.I) is not None
 
 
 @dataclass
@@ -314,14 +332,22 @@ class Parser:
 
     def to_drafts(self, data: dict[str, Any], msg: IncomingMessage, targets: list[Segment]) -> list[Draft]:
         by_idx = {s.idx: s for s in targets}
-        msg_day = self.clock.local(msg.when).date()
+        sent = self.clock.local(msg.when)
+        msg_day = sent.date()
         drafts: list[Draft] = []
+        seen: set[tuple[Any, ...]] = set()  # the same item twice from one segment: the model repeating itself
+        noted: set[int] = set()  # notes-topic segments already kept as one note
         raws = data.get("items")
         for raw in raws if isinstance(raws, list) else []:
             if not isinstance(raw, dict) or not isinstance(raw.get("segment"), int):
                 continue  # malformed output: the line falls back to a plain card
             seg = by_idx.get(raw["segment"])
             if seg is None or seg.heading:  # «сделать:», «эта неделя»: context for the lines below, never an item
+                continue
+            notes = msg.topic in NOTE_ROLES and seg.day is None
+            if notes and not mentions_when(seg.text):
+                # A pasted letter or an idea names no day: one note as written, whatever the model made of it.
+                drafts += self._one_note(msg, seg, noted)
                 continue
             item = self._base_item(msg, seg)
             try:
@@ -340,6 +366,11 @@ class Parser:
                 else:
                     day = roll_forward_if_past(day, msg_day, seg.text)
             start_t = _parse_time(raw.get("start_time"))
+            if (start_t is not None and start_t == sent.time().replace(second=0, microsecond=0)
+                    and not _names_time(seg.text, start_t)):
+                start_t = None
+            if notes and day == msg_day and start_t is None and not names_day(seg.text):
+                day = None
             end_t = _parse_time(raw.get("end_time"))
             end_day = _parse_date(raw.get("end_date"))
             if day is not None:
@@ -366,5 +397,17 @@ class Parser:
                 item.title = strip_trailing_time(item.title)
             self.apply_repeat(msg, seg, item, start_t, end_t)
             self._training_defaults(msg, item)
-            drafts.append(Draft(seg, item, confidence))
+            if notes and item.start_at is None:
+                drafts += self._one_note(msg, seg, noted)  # undated in it/work/me: the text itself, once
+                continue
+            key = (seg.idx, item.title.casefold(), item.type, item.start_at, item.end_at)
+            if key not in seen:
+                seen.add(key)
+                drafts.append(Draft(seg, item, confidence))
         return drafts
+
+    def _one_note(self, msg: IncomingMessage, seg: Segment, noted: set[int]) -> list[Draft]:
+        if seg.idx in noted:
+            return []
+        noted.add(seg.idx)
+        return self.note_drafts(msg, [seg])

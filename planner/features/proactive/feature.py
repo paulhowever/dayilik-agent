@@ -50,6 +50,12 @@ async def monthly_job(ctx: AppContext) -> None:
     await run_monthly(ctx)  # does something only on the 1st
 
 
+async def vault_out_job(ctx: AppContext) -> None:
+    from planner.features.proactive.vault_out import export
+
+    await export(ctx)
+
+
 CATCH_UP = timedelta(minutes=30)
 
 
@@ -94,6 +100,7 @@ class ProactiveFeature(Feature):
             documented("ask_mood", "вопрос «оценка дня» вечером"),
             documented("evening_check", "вечер — проверка твоего плана (false: полный разбор с переносами)"),
             documented("deadline_offsets", "за сколько дней до срока напоминать, например 7,3,1,0"),
+            documented("vault_out", "итоги дней, недель и месяцев в ваулт Obsidian (raw/planner)"),
         ]
 
     def router(self) -> Router:
@@ -112,6 +119,7 @@ class ProactiveFeature(Feature):
             JobSpec("proactive.weekly", weekly_job, schedule_setting="weekly_time"),
             JobSpec("proactive.monthly", monthly_job, schedule_setting="monthly_time",
                     after_start=catch_up("monthly", "monthly_time", monthly_job, first_of_month=True)),
+            JobSpec("proactive.vault_out", vault_out_job, interval_seconds=3600, after_start=vault_out_job),
         ]
 
     def help(self) -> list[str]:

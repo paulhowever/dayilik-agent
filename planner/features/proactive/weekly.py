@@ -67,7 +67,8 @@ class WeekStats:
 async def week_stats(ctx: AppContext, today: date) -> WeekStats:
     """Plan events since Monday (distinct items per kind) and active items still planned this week."""
     monday = today - timedelta(days=today.weekday())
-    events = await ctx.plan_events.since(day_start(ctx, monday))
+    end = day_start(ctx, today + timedelta(days=1)).isoformat()  # a past week (vault_out) ends on its Sunday
+    events = [e for e in await ctx.plan_events.since(day_start(ctx, monday)) if e["ts"] < end]
     by_kind: dict[str, dict[int, None]] = {}
     for e in events:
         if e["item_id"] is not None:

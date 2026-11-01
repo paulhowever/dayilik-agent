@@ -90,6 +90,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "vault_daily_tokens": 60000,
     "asks_capture": True,
     "undated_time": "sun 17:00",
+    # Closed days, weeks and months as markdown in data/vault_out, pulled by the owner's Mac into his vault
+    "vault_out": False,
 }
 
 
@@ -105,7 +107,8 @@ _NOT_EDITABLE = {
     "memory_facts": [],  # /memory and «запомни: …»
 }
 _FLAGS = {"inbox", "auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask",
-          "evening_check", "sport", "sport_ucl", "rhythm", "busy_calendar", "asks_capture"}
+          "evening_check", "sport", "sport_ucl", "rhythm", "busy_calendar", "asks_capture",
+          "vault_out"}
 _RU_WEEKDAYS: dict[str, str] = dict(zip(WEEKDAY_SHORT, WEEKDAY_KEYS, strict=True))
 
 

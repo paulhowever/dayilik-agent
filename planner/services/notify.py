@@ -133,7 +133,7 @@ class Notifier:
         sent = 0
         for row in rows:
             if row["kind"] not in ESSENTIAL and await self.sent_today() >= await self._limit():
-                break
+                continue  # stays queued; a morning or evening behind it still goes (the limit never cuts them)
             try:
                 kb = InlineKeyboardMarkup.model_validate_json(row["kb"]) if row["kb"] else None
                 msg_id, reason = await self._deliver(

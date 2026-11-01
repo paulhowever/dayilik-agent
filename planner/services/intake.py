@@ -163,7 +163,8 @@ class Intake:
                 # Without the LLM a changed line keeps its items as they are (only the link moves).
                 drafts = [] if fallback else drafts_by_seg.get(new_seg.idx, [])
                 new_items += await self._apply_change(g, msg, old_seg, new_seg, drafts, silent,
-                                                      fallback_day=today if fallback else None, retract=retract)
+                                                      fallback_day=today if fallback else None, retract=retract,
+                                                      keep_twins=keep_twins, adopted=adopted)
             for seg in diff.added:
                 for d in drafts_by_seg.get(seg.idx, []):
                     item, created = await self._create_or_adopt(g, d.item, silent, "create", keep_twins=keep_twins)
@@ -322,8 +323,14 @@ class Intake:
 
     async def _apply_change(
         self, g: Group, msg: IncomingMessage, old: Segment, new: Segment, drafts: list[Draft], silent: bool = False,
-        fallback_day: str | None = None, retract: bool = False,
+        fallback_day: str | None = None, retract: bool = False, keep_twins: bool = False,
+        adopted: list[Item] | None = None,
     ) -> list[Item]:
+        """Update the same items in place; extra drafts become new items, missing ones are closed.
+        keep_twins: an extra draft matching an open item leaves it in its own message (added to `adopted`).
+
+        A draft without a date keeps the item's date: a typo fix must not wipe a date set with a button.
+        """
         existing = [i for i in await self.ctx.items.by_line(msg.chat_id, msg.msg_id, old.hash)
                     if i.status != ItemStatus.DROPPED]
         created: list[Item] = []
@@ -366,9 +373,11 @@ class Intake:
                     updated.meta.pop("routine", None)
                 await g.save(item, updated, "edit")
             else:
-                item, made = await self._create_or_adopt(g, draft.item, silent, "create")
+                item, made = await self._create_or_adopt(g, draft.item, silent, "create", keep_twins=keep_twins)
                 if made:
                     created.append(item)
+                elif adopted is not None:
+                    adopted.append(item)
         for item in existing[len(drafts):]:
             await self._close(g, item, retract=retract)
         return created

@@ -68,7 +68,7 @@ async def run(path: Path, names: list[str] | None) -> int:
     base = build_llm(settings, UsageRepo(db), FixedClock(datetime.now()))
     available = [n for n in base.paid_order if names is None or n in names]
     if not available:
-        print("…")
+        print("Нет настроенных провайдеров: заполни GIGACHAT_AUTH_KEY в .env")
         return 1
 
     totals: dict[str, tuple[int, int]] = {}
@@ -111,7 +111,7 @@ async def run(path: Path, names: list[str] | None) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("samples", type=Path)
-    parser.add_argument("--providers", help="comma-separated: gigachat,anthropic (default: all configured)")
+    parser.add_argument("--providers", help="comma-separated (default: all configured; only gigachat exists)")
     args = parser.parse_args()
     names = [n.strip() for n in args.providers.split(",")] if args.providers else None
     sys.exit(asyncio.run(run(args.samples, names)))

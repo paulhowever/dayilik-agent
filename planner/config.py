@@ -56,12 +56,7 @@ class Settings(BaseSettings):
     db_path: str = "data/planner.db"
     data_dir: str = "data"
 
-    paid_provider: str = "gigachat"
     paid_daily_limit: int = 300
-
-    anthropic_api_key: str | None = None
-    parse_model: str = "claude-haiku-5-5"
-    review_model: str = "claude-sonnet-5-5"
 
     # Sber GigaChat (free Freemium tier for individuals, works from Russia; key from developers.sber.ru)
     gigachat_auth_key: str | None = None
@@ -71,17 +66,6 @@ class Settings(BaseSettings):
     gigachat_fallback_models: str = "GigaChat-2-Max,GigaChat-2-Pro"  # used when a model's token pool runs dry
     gigachat_base_url: str = "https://api.giga.chat/v1"
     gigachat_ca_bundle: str | None = None  # default: bundled Russian Trusted Root CA
-
-    free_chain: str = "groq,openrouter,gemini,paid"
-    groq_api_key: str | None = None
-    groq_model: str = "openai/gpt-oss-120b"
-    openrouter_api_key: str | None = None
-    openrouter_model: str = "openai/gpt-oss-20b:free"
-    gemini_api_key: str | None = None
-    gemini_model: str = "gemini-2.5-flash"
-    cloudflare_account_id: str | None = None
-    cloudflare_api_token: str | None = None
-    cloudflare_model: str = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 
     # iCloud CalDAV
     caldav_url: str = "https://caldav.icloud.com"

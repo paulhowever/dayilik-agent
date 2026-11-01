@@ -5,7 +5,6 @@ import json
 import logging
 import re
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from planner.clock import Clock
@@ -78,9 +77,6 @@ def parse_json_object(text: str, schema: dict[str, Any], error_cls: type[LLMErro
     return data
 
 
-PAID_ALIASES = {"paid", "anthropic", "gigachat"}
-
-
 class Provider(Protocol):
     name: str
     paid: bool
@@ -106,21 +102,17 @@ class LLM:
         self,
         *,
         providers: dict[str, Provider],
-        chain: list[str],
         usage: UsageRepo,
         clock: Clock,
         paid_daily_limit: int,
         task_models: dict[str, str] | None = None,
-        audit_path: Path | None = None,
         paid_order: list[str] | None = None,
     ) -> None:
         self.providers = providers
-        self.chain = chain
         self.usage = usage
         self.clock = clock
         self.paid_daily_limit = paid_daily_limit
         self.task_models = task_models or {}  # explicit per-task overrides; providers map tasks to models too
-        self.audit_path = audit_path
         # Paid providers in preference order: the first is primary, the rest are fallbacks.
         self.paid_order = [n for n in (paid_order or []) if n in providers] or [
             n for n, p in providers.items() if p.paid
@@ -169,26 +161,7 @@ class LLM:
 
         assert_aggregate_only(content)
         req.content = json.dumps(content, ensure_ascii=False, sort_keys=True)
-        failed: list[str] = []
-        for name in self.chain:
-            provider = self.providers.get(name)
-            if (provider is not None and provider.paid) or (provider is None and name in PAID_ALIASES):
-                if not self.paid_order:
-                    continue
-                return await self._paid(req)
-            if provider is None:
-                continue
-            self._audit(name, task, content)
-            try:
-                result = await provider.complete(req)
-            except ProviderUnavailable as exc:
-                log.warning("free provider %s failed for %s: %s", name, task, type(exc).__name__)
-                failed.append(name)
-                continue
-            await self.usage.incr(self.clock.today(), name)
-            await self._count_tokens(name, req)
-            return result
-        raise ProviderUnavailable(f"all providers failed: {failed}")
+        return await self._paid(req)
 
     async def _paid(self, req: LLMRequest) -> dict[str, Any]:
         """Primary paid provider, then the fallbacks when it is unavailable (429, 5xx, network)."""
@@ -219,11 +192,3 @@ class LLM:
         await self.usage.add_tokens(self.clock.today(), model, int(used.get("prompt") or 0),
                                     int(used.get("completion") or 0), task=req.task,
                                     precached=int(used.get("precached") or 0))
-
-    def _audit(self, provider: str, task: str, payload: Any) -> None:
-        if self.audit_path is None:
-            return
-        self.audit_path.parent.mkdir(parents=True, exist_ok=True)
-        record = {"ts": self.clock.now().isoformat(), "provider": provider, "task": task, "payload": payload}
-        with self.audit_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(record, ensure_ascii=False) + "\n")

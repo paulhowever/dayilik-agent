@@ -92,40 +92,10 @@ async def _check_gigachat(s: Settings) -> Result:
     return Result(OK, "GigaChat", f"ключ принят, модель {s.gigachat_model} доступна")
 
 
-async def _check_anthropic(s: Settings) -> Result:
-    import anthropic
-
-    client = anthropic.AsyncAnthropic(api_key=s.anthropic_api_key, timeout=20.0)
-    try:
-        await client.models.retrieve(s.parse_model)
-    except anthropic.AuthenticationError:
-        return Result(FAIL, "Claude", "…")
-    except anthropic.APIConnectionError:
-        return Result(FAIL, "Claude", "…")
-    except anthropic.APIStatusError as exc:
-        return Result(WARN, "Claude", f"…{exc.status_code}…{s.parse_model}")
-    finally:
-        await client.close()
-    return Result(OK, "Claude", f"ключ принят, модель {s.parse_model} доступна")
-
-
 async def check_llm(s: Settings) -> list[Result]:
-    out: list[Result] = []
     if s.gigachat_auth_key:
-        out.append(await _check_gigachat(s))
-    if s.anthropic_api_key:
-        out.append(await _check_anthropic(s))
-    if not out:
-        out.append(Result(FAIL, "LLM", "…"
-                                       "без разбора"))
-    elif s.paid_provider not in {"gigachat" if s.gigachat_auth_key else "", "anthropic" if s.anthropic_api_key else ""}:
-        out.append(Result(WARN, "LLM", f"PAID_PROVIDER={s.paid_provider}…"))
-    free = [n for n, key in (("groq", s.groq_api_key), ("openrouter", s.openrouter_api_key),
-                             ("gemini", s.gemini_api_key)) if key]
-    out.append(Result(OK if free else WARN, "LLM",
-                      f"…{', '.join(free)}" if free
-                      else "…"))
-    return out
+        return [await _check_gigachat(s)]
+    return [Result(FAIL, "LLM", "…")]
 
 
 # --- iCloud ------------------------------------------------------------------------------------

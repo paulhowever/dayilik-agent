@@ -84,6 +84,9 @@ async def help_(message: Message, ctx: AppContext) -> None:
 
 
 async def bind_topic(message: Message, command: CommandObject, ctx: AppContext) -> None:
+    if message.chat.id != ctx.chat_id:  # elsewhere there is no thread: it would rebind the planner's General
+        await message.reply("/topic работает в топике группы-планера: напиши его там.")
+        return
     name = (command.args or "").strip()
     if not name:
         await message.reply("Напиши роль: /topic itmo")

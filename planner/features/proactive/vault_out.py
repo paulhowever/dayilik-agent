@@ -169,7 +169,7 @@ async def export(ctx: AppContext) -> list[str]:
     """Write the closed periods of the last RECHECK_DAYS whose text changed. Returns the written paths."""
     if not await ctx.kv.get("vault_out"):
         return []
-    root = Path(ctx.settings.data_dir) / "vault_out"
+    root = ctx.path("vault_out")
     now = ctx.clock.now()
     stamp = f"{now:%Y-%m-%dT%H:%M}"
     last = (now - CLOSES_AT).date() - timedelta(days=1)  # the last closed day

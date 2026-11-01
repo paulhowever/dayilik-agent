@@ -7,7 +7,6 @@ import random
 import re
 from datetime import datetime, timedelta
 from html import escape
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from planner.llm.base import ANSWER_SCHEMA, BudgetExceeded, LLMError, PoolExhausted, ProviderUnavailable
@@ -125,7 +124,7 @@ def refusal() -> str:
 
 
 def about_text(ctx: AppContext) -> str:
-    path = Path(ctx.settings.data_dir) / "about.md"
+    path = ctx.path("about.md")
     try:
         return path.read_text(encoding="utf-8").strip()
     except OSError:

@@ -9,7 +9,6 @@ import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
@@ -136,7 +135,7 @@ def queue(ctx: AppContext) -> asyncio.Semaphore:
 
 def cache_dir(ctx: AppContext) -> str:
     """The model cache on the data volume (/app/data/hf in Docker): survives rebuilds, not downloaded again."""
-    return str(Path(ctx.settings.data_dir) / "hf")
+    return str(ctx.shared_path("hf"))
 
 
 async def get_transcriber(ctx: AppContext, override: Transcriber | None = None) -> Transcriber:

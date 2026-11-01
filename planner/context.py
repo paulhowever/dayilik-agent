@@ -102,6 +102,12 @@ class AppContext:
     def owner(self) -> Owner:
         return self.settings.owner
 
+    def path(self, name: str) -> Path:
+        return Path(self.settings.data_dir) / name
+
+    def shared_path(self, name: str) -> Path:
+        return Path(self.settings.data_dir) / name
+
     async def bot_thread(self) -> int | None:
         """The «бот» chat topic, the setting bot_topic (a refused stored value falls back to bot)."""
         return await self.topics.bot_thread(await self.kv.get("bot_topic"))
@@ -143,7 +149,7 @@ async def build_context(
     ctx.plan_events = PlanEventsRepo(db, ctx.clock)
     ctx.turns = TurnsRepo(db, ctx.clock)
     ctx.search = SqliteTextSearch(db)
-    ctx.vault = VaultIndex(db, Path(settings.data_dir) / "vault", ctx.clock.tz)
+    ctx.vault = VaultIndex(db, ctx.path("vault"), ctx.clock.tz)
 
     if llm is None:
         from planner.llm import build_llm

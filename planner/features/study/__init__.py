@@ -136,11 +136,12 @@ class StudyFeature(Feature):
                                                      work=lambda: work(ctx)))
 
         @router.message(Command("dd", "дд"))
-        async def _dd(message: Message, ctx: AppContext) -> None:
+        async def _dd(message: Message, command: CommandObject, ctx: AppContext) -> None:
             if layer(ctx) is None:
                 await message.reply(NO_LAYER)
                 return
-            await message.reply(await pairs.dd_text(ctx, work=lambda: work(ctx)))
+            await message.reply(await pairs.dd_text(ctx, command.args or "", work=lambda: work(ctx),
+                                                    lessons=lambda d: lessons(ctx, d)))
 
         @router.message(Command("hide"))
         async def _hide(message: Message, command: CommandObject, ctx: AppContext) -> None:

@@ -8,7 +8,7 @@ else gives a hint, never today's answer.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Literal
 
@@ -44,6 +44,12 @@ class Query:
     subject: str | None  # the name of the subject it matched, as the snapshot has it
     kind: Kind | None  # classes or work, None when it is neither or both
     rest: str  # the words it did not understand (filler words never are)
+    words: frozenset[str] = field(default=frozenset(), compare=False)  # the stems that named the subject
+
+    @property
+    def name(self) -> str | None:
+        """The subject as people say it: «статистика», not «статистика (практика)»."""
+        return " ".join(_CLASS_TYPE_RE.sub(" ", self.subject).split()) if self.subject else None
 
     @property
     def day(self) -> date | None:
@@ -135,8 +141,16 @@ def _days(tokens: list[str], used: list[bool], today: date) -> tuple[date, date]
     return None
 
 
-def _subject_keys(subjects: Iterable[str]) -> list[tuple[str, frozenset[str]]]:
-    return [(s, title_key(_CLASS_TYPE_RE.sub(" ", s))) for s in subjects]
+def subject_key(text: str, glossary: Mapping[str, str]) -> frozenset[str]:
+    """The stems of a class or a work name, its abbreviations read out too: «дз вычгем» has «вычи» and «геом»;
+    «(лекция)» is no part of a name."""
+    text = _CLASS_TYPE_RE.sub(" ", text)
+    return title_key(text) | title_key(" ".join(_expand(w, glossary) for w in _tokens(text)))
+
+
+def matches(query: Query, title: str, glossary: Mapping[str, str] | None = None) -> bool:
+    """The item is about the query's subject (always, for a query without one)."""
+    return not query.words or query.words <= subject_key(title, {**SEED, **(glossary or {})})
 
 
 def _expand(token: str, glossary: Mapping[str, str]) -> str:
@@ -163,7 +177,7 @@ def parse_study_query(text: str, today: date, subjects: Iterable[str],
         elif _WORK_RE.fullmatch(token):
             kinds.add("work")
             used[i] = True
-    keys = _subject_keys(subjects)
+    keys = [(s, subject_key(s, words)) for s in subjects]
     asked: frozenset[str] = frozenset()
     first: str | None = None
     for i, token in enumerate(tokens):
@@ -178,4 +192,4 @@ def parse_study_query(text: str, today: date, subjects: Iterable[str],
     subject = next((s for s, k in keys if asked and asked <= k), first)
     rest = " ".join(t for t, u in zip(tokens, used, strict=True) if not u and t not in FILLER)
     kind = next(iter(kinds)) if len(kinds) == 1 else None
-    return Query(days, subject, kind, rest)
+    return Query(days, subject, kind, rest, asked if subject else frozenset())

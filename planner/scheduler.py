@@ -37,6 +37,16 @@ async def _calendar_busy_job(ctx: AppContext) -> None:
 
 
 async def _heartbeat_job(ctx: AppContext) -> None:
+    """A file touched every minute while Telegram answers: deploy/watchdog.sh tells the owner when it goes stale.
+
+    A live scheduler alone proves nothing: the file is written only after a recent successful Bot API call
+    (planner/liveness.py), so a dead polling loop, a revoked token or a lost route to Telegram stop it too.
+    """
+    from planner import liveness
+
+    if liveness.TELEGRAM is not None and not liveness.TELEGRAM.fresh():
+        log.warning("heartbeat skipped: no successful Telegram call for %d s", liveness.FRESH_SECONDS)
+        return
     path = Path(ctx.settings.data_dir) / "heartbeat"
     try:
         path.write_text(ctx.clock.now().isoformat(), encoding="utf-8")

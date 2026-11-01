@@ -10,6 +10,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.types import LinkPreviewOptions
 
+from planner import liveness
 from planner.bot.dispatcher import build_dispatcher, install_session_middlewares
 from planner.config import Settings
 from planner.context import build_context
@@ -40,6 +41,7 @@ async def main() -> None:
     ctx = await build_context(settings, tg=BotMessenger(bot, settings.planner_chat_id))
 
     install_session_middlewares(bot, ctx)
+    liveness.install(bot, settings.data_dir)  # the heartbeat follows real Bot API successes, 409 leaves a marker
     dp = build_dispatcher(ctx)
 
     scheduler = Scheduler(ctx)

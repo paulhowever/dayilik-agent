@@ -89,6 +89,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # The vault tool (the owner's Obsidian pages from his Mac): daily tokens of its second, answering model call
     "vault_daily_tokens": 60000,
     "asks_capture": True,
+    "undated_review": False,
     "undated_time": "sun 17:00",
     # Closed days, weeks and months as markdown in data/vault_out, pulled by the owner's Mac into his vault
     "vault_out": False,
@@ -110,7 +111,7 @@ _NOT_EDITABLE = {
 }
 _FLAGS = {"inbox", "auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask",
           "evening_check", "sport", "sport_ucl", "rhythm", "busy_calendar", "asks_capture",
-          "vault_out"}
+          "vault_out", "undated_review"}
 _RU_WEEKDAYS: dict[str, str] = dict(zip(WEEKDAY_SHORT, WEEKDAY_KEYS, strict=True))
 
 

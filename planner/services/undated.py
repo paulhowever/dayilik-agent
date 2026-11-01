@@ -56,7 +56,7 @@ def render(ctx: AppContext, items: list[Item], decisions: dict[int, str | None]
 
 
 async def review_job(ctx: AppContext) -> int | None:
-    if not await ctx.kv.get("asks_capture"):
+    if not await ctx.kv.get("undated_review") or not await ctx.kv.get("asks_capture"):
         return None
     items = await pick(ctx)
     if not items:

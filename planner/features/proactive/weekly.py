@@ -14,7 +14,7 @@ from planner.llm.base import LLMError
 from planner.models import Item, ItemStatus, ItemType, stage_label
 from planner.services.agenda import trainings_done
 from planner.services.dedupe import unique
-from planner.text.dates import WEEKDAY_KEYS, WEEKDAY_UPPER, plan_week_monday
+from planner.text.dates import WEEKDAY_UPPER, plan_week_monday
 from planner.text.segment import normalize, segment_message
 from planner.topics import NO_LLM_ROLES, NON_PLAN_TOPICS
 
@@ -24,7 +24,6 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 GYM = "gym"
-STUDY = "itmo"
 LIST_LIMIT = 25
 MAX_COMMENT = 800
 
@@ -204,11 +203,6 @@ async def build_draft(ctx: AppContext, monday: date) -> WeekDraft:
         (trainings if item.topic == GYM else lines)[wd].append(item)
     trainings = [unique(ctx, day_items, one_day=True) for day_items in trainings]
     lines = [unique(ctx, day_items, one_day=True) for day_items in lines]
-    lab_day = await ctx.kv.get("lab_day")
-    if isinstance(lab_day, str) and lab_day.strip().lower() in WEEKDAY_KEYS:
-        undated = await ctx.items.query(statuses=[ItemStatus.ACTIVE], types=[ItemType.TASK], topic=STUDY,
-                                        undated=True)
-        lines[WEEKDAY_KEYS.index(lab_day.strip().lower())].extend(undated)
 
     text: list[str] = []
     keyed: dict[tuple[int, str], list[list[int]]] = {}

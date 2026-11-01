@@ -3,9 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from datetime import timedelta
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from planner.text.links import sheet_id
@@ -22,8 +20,6 @@ PENDING_INPUTS = timedelta(days=14)
 PROACTIVE_LOG = timedelta(days=90)
 HANDLED_REPLIES = timedelta(days=90)  # judged by the date of the message itself
 CAPTURES = timedelta(days=90)  # receipts of «бот» news: «Не то» and replies to one this old no longer matter
-AUDIT_FILE = "free_llm_requests.jsonl"
-AUDIT_KEY = "state:audit_rotated"
 
 
 async def housekeeping(ctx: AppContext) -> dict[str, int]:
@@ -53,7 +49,6 @@ async def housekeeping(ctx: AppContext) -> dict[str, int]:
             for sid in ids:
                 if sid not in watched:
                     await run("sheet_watch", "sheet_watch WHERE sheet_id = ?", (sid,))
-    await _rotate_audit(ctx)
     if removed:
         log.info("housekeeping removed: %s", json.dumps(removed))
     return removed
@@ -62,16 +57,3 @@ async def housekeeping(ctx: AppContext) -> dict[str, int]:
 def _sheet_id(url: object) -> str | None:
     return sheet_id(str(url))
 
-
-async def _rotate_audit(ctx: AppContext) -> None:
-    month = ctx.clock.today().strftime("%Y-%m")
-    if await ctx.kv.get(AUDIT_KEY) == month:
-        return
-    path = Path(ctx.settings.data_dir) / AUDIT_FILE
-    try:
-        if path.exists():
-            os.replace(path, path.with_suffix(".prev.jsonl"))
-    except OSError as exc:
-        log.warning("audit log not rotated: %s", type(exc).__name__)
-        return
-    await ctx.kv.set(AUDIT_KEY, month)

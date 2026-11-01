@@ -19,7 +19,7 @@ from planner.text.glossary import parse_glossary
 from planner.models import ItemStatus
 from planner.text.dates import fmt_when
 from planner.text.ru import with_count
-from planner.topics import topic_role
+from planner.topics import NO_LLM_ROLES, topic_role
 
 log = logging.getLogger(__name__)
 
@@ -151,6 +151,9 @@ async def what(message: Message, ctx: AppContext) -> None:
 
 
 async def glossary(message: Message, ctx: AppContext) -> None:
+    if await resolve_topic(ctx, message) in NO_LLM_ROLES:  # the docs topic is closed to the bot, even on a command
+        await message.reply("этот топик бот не читает")
+        return
     source = message.reply_to_message
     if source is not None and (source.text or source.caption) and source.forum_topic_created is None:
         entries = parse_glossary(source.text or source.caption or "")

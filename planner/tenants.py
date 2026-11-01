@@ -64,7 +64,7 @@ class Tenants:
     async def tokens_today(self) -> int:
         today = self.main.clock.today()
         total = 0
-        for ctx in self._people.values():
+        for ctx in list(self._people.values()):  # a person may join or leave while one count awaits
             total += sum(p + c for p, c in (await ctx.usage.tokens_between(today, today)).values())
         return total
 

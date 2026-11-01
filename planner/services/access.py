@@ -297,6 +297,10 @@ class Access:
         return None, NO_PLACE if action == "full" else ""
 
     async def revoke(self, uid: int, *, wipe: bool) -> str:
+        async with self._lock(uid):  # a double tap, or his «Согласен» at the same moment
+            return await self._revoke(uid, wipe=wipe)
+
+    async def _revoke(self, uid: int, *, wipe: bool) -> str:
         user = self.users.get(uid)
         if user is None or user.status != "approved":
             return "его уже нет в планере"
@@ -316,6 +320,10 @@ class Access:
         return f"отозвал: данные удалятся через {KEEP_DAYS} дней"
 
     async def unblock(self, uid: int) -> str:
+        async with self._lock(uid):
+            return await self._unblock(uid)
+
+    async def _unblock(self, uid: int) -> str:
         user = self.users.get(uid)
         if user is None or user.status != "blocked":
             return "он не заблокирован"
@@ -337,7 +345,7 @@ class Access:
         month = today.replace(day=1)
         lines = [f"…{await self.places_left()} из {await self.main.kv.get('max_users')} (с тобой)"]
         rows: list[list[tuple[str, str]]] = []
-        for user in self.users.values():
+        for user in list(self.users.values()):  # a stranger's /start may add a row while one line awaits
             since = _iso(user.consent_at or user.decided_at or user.requested_at)
             day = f"с {since:%d.%m}" if since else ""
             label = user.name[:12] or str(user.user_id)
@@ -363,6 +371,10 @@ class Access:
 
     async def forget(self, uid: int) -> None:
         """/forget confirmed: his context, folder and row go now; he may ask again."""
+        async with self._lock(uid):
+            await self._forget(uid)
+
+    async def _forget(self, uid: int) -> None:
         await self.tenants.remove(uid)
         await self._wipe(uid)
         await self.repo.delete(uid)

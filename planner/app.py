@@ -12,10 +12,12 @@ from aiogram.types import LinkPreviewOptions
 
 from planner import liveness
 from planner.bot.dispatcher import build_dispatcher, install_session_middlewares
+from planner.clock import Clock
 from planner.config import Settings
 from planner.context import build_context
 from planner.lifecycle import shutdown
 from planner.scheduler import CORE_JOBS, Scheduler
+from planner.storage import prepare_owner
 from planner.tg import BotMessenger
 
 log = logging.getLogger("planner")
@@ -38,7 +40,14 @@ async def main() -> None:
         settings.bot_token,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML, link_preview=LinkPreviewOptions(is_disabled=True)),
     )
-    ctx = await build_context(settings, tg=BotMessenger(bot, settings.planner_chat_id))
+    # Before any base is opened: the owner's data moves from data/ to data/users/<OWNER_ID>/ once (backup first).
+    layout, problem = prepare_owner(settings, now=Clock(settings.tz).now())
+    ctx = await build_context(settings, tg=BotMessenger(bot, settings.planner_chat_id), layout=layout)
+    if problem:
+        try:
+            await ctx.tg.send(problem, thread_id=await ctx.bot_thread())
+        except Exception:  # noqa: BLE001 - the line is a bonus, the start goes on
+            log.warning("could not report the storage problem")
 
     install_session_middlewares(bot, ctx)
     liveness.install(bot, settings.data_dir)  # the heartbeat follows real Bot API successes, 409 leaves a marker

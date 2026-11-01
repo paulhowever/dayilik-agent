@@ -132,6 +132,7 @@ def refusal() -> str:
 
 
 def about_text(ctx: AppContext) -> str:
+    """The owner's profile, written once by hand (about.md in his folder); empty if there is none yet."""
     path = ctx.path("about.md")
     try:
         return path.read_text(encoding="utf-8").strip()

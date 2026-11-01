@@ -86,6 +86,8 @@ class Notifier:
         redirected there on the HTTP layer anyway (QuietTopics)."""
         if topic == "feed":
             return await self.topics.feed_thread(await self.kv.get("bot_topic"))
+        if topic == "bot":  # the «бот» chat: the setting bot_topic, like ctx.bot_thread()
+            return await self.topics.bot_thread(await self.kv.get("bot_topic"))
         return await self.topics.thread_for(topic)
 
     async def _limit(self) -> int:

@@ -153,9 +153,6 @@ class MutesRepo:
             return False
         return row[0] is None or datetime.fromisoformat(row[0]) > now
 
-    async def all(self) -> dict[str, str | None]:
-        return {r[0]: r[1] for r in await self.db.fetchall("SELECT topic, until FROM mutes")}
-
 
 class PlanEventsRepo:
     """Plan-vs-fact facts for the Rhythm module."""

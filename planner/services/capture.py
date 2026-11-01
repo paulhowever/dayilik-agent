@@ -133,15 +133,17 @@ def _when(ctx: AppContext, item: Item) -> str | None:
     return day if item.all_day else f"{day} {local:%H:%M}"
 
 
-def line(ctx: AppContext, item: Item) -> str:
+def line(ctx: AppContext, item: Item, *, topic: bool = True) -> str:
     title = escape(clip(item.title, TITLE_CHARS, squash=True))
-    topic = escape(item.topic or DEFAULT_ROLE)
-    if item.type == ItemType.NOTE:
-        return f"📝 в {topic}: «{title}»"
-    if item.meta.get("fallback"):
-        return f"📌 как есть: «{title}» · {topic}"
+    role = escape(item.topic or DEFAULT_ROLE)
     when = _when(ctx, item)
-    return "📌 " + " · ".join([title, *([when] if when else []), topic])
+    if not topic:
+        return " · ".join([title, *([when] if when else [])])
+    if item.type == ItemType.NOTE:
+        return f"📝 в {role}: «{title}»"
+    if item.meta.get("fallback"):
+        return f"📌 как есть: «{title}» · {role}"
+    return "📌 " + " · ".join([title, *([when] if when else []), role])
 
 
 def receipt_text(ctx: AppContext, created: list[Item], kept: list[Item], head: str | None = None) -> str:
@@ -289,9 +291,62 @@ async def _undo(ctx: AppContext, row: Any) -> bool:
         for item in owned:
             assert item.id is not None
             await ctx.actions.undo(group_id=row["group_id"], item_id=item.id)
+    for item in owned:
+        assert item.id is not None
+        after = await ctx.items.get(item.id)
+        if after is not None and after.is_open:
+            await ctx.actions.undo(item_id=item.id)
     await ctx.db.execute("UPDATE captures SET state = 'undone' WHERE id = ?", (row["id"],))
     await ctx.db.execute("UPDATE messages SET topic = ? WHERE chat_id = ? AND msg_id = ?",
                          (row["src_topic"], row["chat_id"], row["src_msg_id"]))
+    return True
+
+
+# --- an edit of a recorded message --------------------------------------------------------------------------
+
+
+async def on_edit(ctx: AppContext, msg: IncomingMessage) -> bool:
+    """An edit of a chat message whose news is in the plan: the lines are asked anew (a note topic keeps the new
+    text, no model) and run as an edit of that message, so a changed line updates its item and a deed edited out
+    is dropped; the receipt shows the result in place. False: nothing of this message is recorded (offered,
+    undone by «Не то», or never news) — such edits are ignored, as before. Not news any more: nothing changes."""
+    row = await ctx.db.fetchone("SELECT * FROM captures WHERE chat_id = ? AND src_msg_id = ? AND state = 'recorded'"
+                                " ORDER BY id DESC LIMIT 1", (msg.chat_id, msg.msg_id))
+    if row is None or not await enabled(ctx):
+        return False
+    if " ".join(msg.text.split()) == " ".join(str(row["text"]).split()):
+        return True
+    topic = row["topic"]
+    if topic in NOTE_ROLES:
+        lines = msg.text
+    else:
+        from planner.services import assistant
+
+        own = frozenset(i.id for i in await ctx.items.by_source(msg.chat_id, msg.msg_id) if i.id is not None)
+        wanted = await assistant.capture_again(ctx, msg, own)
+        if wanted is None or not wanted.lines:
+            log.info("edited message %s is not news any more: the plan is left as it is", msg.msg_id)
+            return True
+        lines = wanted.lines
+    async with _lock(ctx):
+        row = await _row(ctx, row["id"])  # «Не то» may have been pressed during the model call
+        if row["state"] != "recorded":
+            return True
+        rec = await ctx.intake.recapture(replace(msg, topic=topic, text=lines, struck=[], reply_to_msg_id=None))
+        owned = [i for i in await ctx.items.by_source(msg.chat_id, msg.msg_id) if i.is_open]
+        kept_ids = dict.fromkeys([*json.loads(row["kept_ids"] or "[]"), *(i.id for i in rec.kept if i.id is not None)])
+        kept = [k for k in [await ctx.items.get(int(i)) for i in kept_ids] if k is not None and k.is_open]
+        await ctx.db.execute("UPDATE captures SET text = ?, lines = ?, item_ids = ?, kept_ids = ?, state = ?"
+                             " WHERE id = ?",
+                             (msg.text, lines, json.dumps([i.id for i in owned]), json.dumps(list(kept_ids)),
+                              "recorded" if owned else "undone", row["id"]))
+        if row["bot_msg_id"] is None:
+            return True
+        if not owned:
+            await _edit(ctx, row["bot_msg_id"], receipt_text(ctx, [], kept) if kept else UNDONE, chat_id=msg.chat_id)
+        else:
+            await _edit(ctx, row["bot_msg_id"], receipt_text(ctx, owned, kept), kb=_kb(row["id"], "undo"),
+                        chat_id=msg.chat_id)
     return True
 
 

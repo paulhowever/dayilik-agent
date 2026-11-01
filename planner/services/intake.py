@@ -85,6 +85,12 @@ class Intake:
         await self.show_cards(msg, created, fallback=fallback, tracked=created + kept)
         return Recorded(created, kept, g.id if g.changes else None, fallback)
 
+    async def recapture(self, msg: IncomingMessage) -> Recorded:
+        """An edit of a chat message recorded by capture(): its new lines against the old ones. A changed line
+        updates its item; a line gone was taken back, not done (in a pinned message a deleted line is done)."""
+        async with self._lock(msg):
+            return await self._sync(msg, new_message=False, keep_twins=True, retract=True)
+
     async def handle_edit(self, msg: IncomingMessage) -> None:
         async with self._lock(msg):
             if await self.ctx.messages.get(msg.chat_id, msg.msg_id) is None:
@@ -100,7 +106,8 @@ class Intake:
     async def _edit(self, msg: IncomingMessage) -> None:
         await self._sync(msg, new_message=False)
 
-    async def _sync(self, msg: IncomingMessage, *, new_message: bool, keep_twins: bool = False) -> Recorded:
+    async def _sync(self, msg: IncomingMessage, *, new_message: bool, keep_twins: bool = False,
+                    retract: bool = False) -> Recorded:
         if msg.topic in IGNORED_ROLES:
             return Recorded()
         msg, consumed = await self._store_and_consume(msg)
@@ -136,7 +143,11 @@ class Intake:
         occurrences: list[Item] = []
         # Items and the segment snapshot are saved together: a crash never leaves lines without cards.
         async with self.ctx.actions.group("create" if new_message else "edit", actor="bot") as g:
-            for seg in diff.removed + [o for o, _ in diff.closed]:
+            for seg in diff.removed if retract else []:
+                for item in await self.ctx.items.by_line(msg.chat_id, msg.msg_id, seg.hash):
+                    if item.is_open:
+                        await g.save(item, item.copy(status=ItemStatus.DROPPED), "edit_remove")
+            for seg in ([] if retract else diff.removed) + [o for o, _ in diff.closed]:
                 for item in await self.ctx.items.by_line(msg.chat_id, msg.msg_id, seg.hash):
                     outcome = await self._close(g, item, struck=seg.hash in struck, was_struck=seg.struck,
                                                 rewrite=rewrite)

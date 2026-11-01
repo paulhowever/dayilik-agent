@@ -87,12 +87,14 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "history_topics": ["summary", "itmo", "gym", "work", "it"],
     "history_daily_tokens": 40000,
     "asks_capture": True,
+    "undated_time": "sun 17:00",
 }
 
 
 _SCHEDULE_KEYS = {
     "morning_time", "deadlines_time", "evening_time", "weekly_time", "monthly_time", "mail_time",
     "rhythm_question_time", "weekly_rhythm_time", "me_review_time", "classes_question_time", "sport_time",
+    "undated_time",
 }
 # Kept by the bot itself (message ids, offers it made) or by their own commands: /settings neither shows nor
 # changes them.

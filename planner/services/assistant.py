@@ -189,17 +189,17 @@ async def facts(ctx: AppContext) -> str:
     return "\n".join(lines)
 
 
-async def plan_text(ctx: AppContext, *, sport: bool = True) -> str:
+async def plan_text(ctx: AppContext, *, sport: bool = True, exclude: frozenset[int] = frozenset()) -> str:
     from planner.services.agenda import active_between
     from planner.services.dedupe import unique
 
     today = ctx.clock.today()
     dated = [(d, i) for d, i in await active_between(ctx, today - timedelta(days=7), today + timedelta(days=PLAN_DAYS))
              if i.topic not in NO_LLM_ROLES and (d >= today or i.type == ItemType.DEADLINE)
-             and (sport or i.topic != "sport")]
+             and (sport or i.topic != "sport") and i.id not in exclude]
     items = unique(ctx, [i for _, i in dated])
     undated = [i for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE], undated=True)
-               if i.topic not in NO_LLM_ROLES and i.type != ItemType.NOTE]
+               if i.topic not in NO_LLM_ROLES and i.type != ItemType.NOTE and i.id not in exclude]
     by_day: dict[Any, list[str]] = {}
     for d, i in dated:
         if i in items:
@@ -272,13 +272,13 @@ async def _remember(ctx: AppContext, chat_id: int, thread_id: int | None, role: 
 
 
 async def build_content(ctx: AppContext, question: str, turns: list[tuple[str, str]], *, guest: bool,
-                        quoted: str | None = None) -> str:
+                        quoted: str | None = None, exclude: frozenset[int] = frozenset()) -> str:
     now = ctx.clock.now()
     lines = [f"Сегодня {WEEKDAY_UPPER[now.weekday()].lower()}, {now:%d.%m.%Y}, сейчас {now:%H:%M} "
              "по Москве. Дни недели бери только отсюда и из дат в плане, сам не вычисляй."]
     if not guest:
         talk = " ".join([question, quoted or "", *(text for role, text in turns if role == "user")])
-        lines += ["", await plan_text(ctx, sport=bool(SPORT_RE.search(talk)))]
+        lines += ["", await plan_text(ctx, sport=bool(SPORT_RE.search(talk)), exclude=exclude)]
         extras = [await notes_text(ctx, full=bool(NOTES_RE.search(talk)))]
         for section in ctx.assistant_sections:  # features add what they know (markets: quotes and headlines)
             try:
@@ -298,32 +298,49 @@ async def build_content(ctx: AppContext, question: str, turns: list[tuple[str, s
 Asked = tuple[str, chat_actions.Proposed | None, capture.Wanted | None]
 
 
-async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None, guest: bool,
-               quoted: str | None, ask_history: bool = False, capture_on: bool = False) -> Asked:
-    capture_on = capture_on and not guest
-    turns = await _history(ctx, chat_id, thread_id)
+async def _complete(ctx: AppContext, question: str, turns: list[tuple[str, str]], *, guest: bool,
+                    quoted: str | None, capture_on: bool, exclude: frozenset[int] = frozenset()
+                    ) -> dict[str, Any] | str:
     system = await system_prompt(ctx, guest=guest, capture_on=capture_on)
     schema = ANSWER_SCHEMA if guest else CAPTURE_SCHEMA if capture_on else OWNER_SCHEMA
-    asked = f"{question} {HISTORY_HINT}" if ask_history and not guest else question
-    content = await build_content(ctx, asked, turns, guest=guest, quoted=quoted)
-    data: dict[str, Any] = {}
+    content = await build_content(ctx, question, turns, guest=guest, quoted=quoted, exclude=exclude)
     for attempt in (1, 2):  # the model now and then answers with broken JSON: one more try costs little
         try:
             got = await ctx.llm.complete("assistant", schema, "text", system=system, content=content,
                                          max_tokens=MAX_TOKENS)
-            data = got if isinstance(got, dict) else {}
-            break
+            return got if isinstance(got, dict) else {}
         except BudgetExceeded:
-            return "на сегодня лимит запросов к модели всё, завтра продолжим", None, None
+            return "на сегодня лимит запросов к модели всё, завтра продолжим"
         except PoolExhausted:
-            return "у GigaChat кончились токены во всех пулах, отвечу после пополнения (расход — /status)", None, None
+            return "у GigaChat кончились токены во всех пулах, отвечу после пополнения (расход — /status)"
         except LLMError as exc:
             log.warning("assistant failed (attempt %d): %s: %s", attempt, type(exc).__name__, exc)
             down = isinstance(exc, ProviderUnavailable)
             if attempt == 2 or not (down or _BROKEN_OUTPUT_RE.search(str(exc))):
-                return "модель сейчас не отвечает, попробуй чуть позже", None, None
+                return "модель сейчас не отвечает, попробуй чуть позже"
             if down:
                 await asyncio.sleep(RETRY_PAUSE)
+    return {}
+
+
+async def capture_again(ctx: AppContext, msg: IncomingMessage, exclude: frozenset[int]) -> capture.Wanted | None:
+    turns = await _history(ctx, msg.chat_id, msg.thread_id)
+    data = await _complete(ctx, msg.text, turns, guest=False, quoted=None, capture_on=True, exclude=exclude)
+    if isinstance(data, str) or chat_actions.normalize(str(data.get("action") or ""),
+                                                       str(data.get("action_arg") or "")) is not None:
+        return None
+    wanted = capture.from_answer(data)
+    return wanted if wanted is not None and wanted.mode == "yes" else None
+
+
+async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None, guest: bool,
+               quoted: str | None, ask_history: bool = False, capture_on: bool = False) -> Asked:
+    capture_on = capture_on and not guest
+    turns = await _history(ctx, chat_id, thread_id)
+    asked = f"{question} {HISTORY_HINT}" if ask_history and not guest else question
+    data = await _complete(ctx, asked, turns, guest=guest, quoted=quoted, capture_on=capture_on)
+    if isinstance(data, str):
+        return data, None, None
     text = str(data.get("text") or "").strip()
     proposed = None if guest else chat_actions.normalize(str(data.get("action") or ""),
                                                          str(data.get("action_arg") or ""))
@@ -370,9 +387,18 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
         elif not caught:
             text, proposed = (f"Не нашёл пар под «{escape(proposed.arg)}». Напиши слова из названия пары, как в "
                               "плане, например «чт python лаба», или /myitmo hide …"), None
+    closing: str | None = None
+    if proposed is not None and proposed.kind == "done":
+        found = await chat_actions.items_matched(ctx, proposed.arg)
+        if not found:
+            text, proposed = (f"Не нашёл в плане «{escape(proposed.arg)}». Напиши, как дело названо в плане, или "
+                              "закрой его вечером кнопкой «Сделано»."), None
+        else:
+            proposed = chat_actions.Proposed("done", str(found[0].id))
+            closing = chat_actions.done_question(found[0], capture.line(ctx, found[0], topic=False))
     if proposed is not None:  # nothing changes until he presses «Да»; the model's own words could say «done»
         kb = await chat_actions.propose(ctx, proposed)
-        text = f"<b>Сделать?</b> {chat_actions.describe(proposed)}"
+        text = closing or f"<b>Сделать?</b> {chat_actions.describe(proposed)}"
         if caught:  # exactly which classes go, so a wrong guess (a lecture instead of a lab) is seen before «Да»
             more = f"\n…и ещё {len(caught) - 3}" if len(caught) > 3 else ""
             text += "\nПопадут:\n" + "\n".join(f"• {escape(c)}" for c in caught[:3]) + more

@@ -9,7 +9,7 @@ from aiogram.types import CallbackQuery, Message
 
 from planner.bot.convert import resolve_topic, to_incoming
 from planner.context import AppContext
-from planner.services import capture, chat_actions, reminders
+from planner.services import capture, chat_actions, reminders, undated
 from planner.services.chat import chat_text
 from planner.services.dispatch import dispatch_edit, dispatch_text
 from planner.topics import CHAT_ROLES
@@ -32,7 +32,8 @@ async def on_text(message: Message, ctx: AppContext) -> None:
 
 async def on_edit(message: Message, ctx: AppContext) -> None:
     topic = await resolve_topic(ctx, message)
-    if topic in CHAT_ROLES:
+    if topic in CHAT_ROLES:  # only an edit of news already in the plan means something there
+        await capture.on_edit(ctx, to_incoming(message, topic=topic, tz=ctx.clock.tz))
         return
     await dispatch_edit(ctx, to_incoming(message, topic=topic, tz=ctx.clock.tz))
 
@@ -92,6 +93,11 @@ async def on_capture_button(query: CallbackQuery, ctx: AppContext) -> None:
                         html=message.html_text)
 
 
+async def on_undated_button(query: CallbackQuery, ctx: AppContext) -> None:
+    message = query.message if isinstance(query.message, Message) else None
+    await query.answer(await undated.press(ctx, query.data or "", chat_id=message.chat.id if message else None))
+
+
 def build_router() -> Router:
     """Plain text, edits and the reminder/assistant buttons; last in the dispatcher.
     A fresh router per call: an aiogram router can be attached to one dispatcher only."""
@@ -102,4 +108,5 @@ def build_router() -> Router:
     router.callback_query.register(on_reminder_button, F.data.startswith("rm:"))
     router.callback_query.register(on_chat_action, F.data.startswith("ia:"))
     router.callback_query.register(on_capture_button, F.data.startswith("cap:"))
+    router.callback_query.register(on_undated_button, F.data.startswith("ud:"))
     return router

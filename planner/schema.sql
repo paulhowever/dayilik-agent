@@ -235,3 +235,9 @@ CREATE TABLE IF NOT EXISTS captures (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS captures_bot_msg ON captures (chat_id, bot_msg_id);
+CREATE TABLE IF NOT EXISTS undated_reviews (
+    item_id INTEGER PRIMARY KEY,
+    reviewed_at TEXT NOT NULL,
+    msg_id INTEGER,
+    decision TEXT
+);

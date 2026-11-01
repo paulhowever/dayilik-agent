@@ -101,7 +101,7 @@ def study_line(ctx: AppContext, item: Item, *, link: bool = True) -> str:
     if item.subject and item.subject.lower() not in title.lower():
         title = f"{item.subject}: {title}"
     label = linked(title, work_url(item) if link else None)
-    said = study_when(ctx, item)
+    said = study_when(ctx.clock, item)
     return f"{label} · {said}" if said else label
 
 

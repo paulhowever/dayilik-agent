@@ -11,18 +11,18 @@ from planner.models import ItemType
 from planner.text.dates import WEEKDAY_SHORT, fmt_day
 
 if TYPE_CHECKING:
-    from planner.context import AppContext
+    from planner.clock import Clock
     from planner.models import Item
 
 
-def when(ctx: AppContext, item: Item) -> str:
+def when(clock: Clock, item: Item) -> str:
     """«до сб, 24 окт» for a deadline, «сб, 24 окт, 15:00» for a timed one, '' without a date."""
     if item.start_at is None:
         return ""
-    day = fmt_day(ctx.clock.local(item.start_at), ctx.clock.today())
+    day = fmt_day(clock.local(item.start_at), clock.today())
     if item.type == ItemType.DEADLINE:
         return f"до {day}"
-    return day if item.all_day else f"{day}, {ctx.clock.local(item.start_at):%H:%M}"
+    return day if item.all_day else f"{day}, {clock.local(item.start_at):%H:%M}"
 
 
 def work_url(item: Item) -> str | None:

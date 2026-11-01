@@ -10,11 +10,11 @@ from datetime import timedelta
 from html import escape, unescape
 from typing import TYPE_CHECKING, Any
 
-from planner.features.group.relay import when as study_when
 from planner.models import Item, ItemStatus, ItemType
 from planner.services.agenda import DAY_TYPES, hhmm, local_day
 from planner.text.dates import fmt_day
-from planner.text.links import message_link, work_url
+from planner.text.links import message_link
+from planner.text.study import when as study_when, work_url
 from planner.text.ru import plural
 from planner.topics import IGNORED_ROLES, NON_PLAN_TOPICS, plan_post
 

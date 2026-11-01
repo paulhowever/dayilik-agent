@@ -269,13 +269,14 @@ class GigaChatProvider:
         except LLMError:
             log.info("gigachat: could not delete an uploaded file")
 
-    async def _user_messages(self, content: Any) -> tuple[list[dict[str, Any]], list[str]]:
+    async def _user_messages(self, content: Any, uploaded: list[str]) -> list[dict[str, Any]]:
+        """The user messages; each uploaded file id goes into `uploaded` at once, so the caller deletes them all
+        even when a later upload fails."""
         if isinstance(content, str):
-            return [{"role": "user", "content": content}], []
+            return [{"role": "user", "content": content}]
         if isinstance(content, dict):
-            return [{"role": "user", "content": json.dumps(content, ensure_ascii=False)}], []
+            return [{"role": "user", "content": json.dumps(content, ensure_ascii=False)}]
         texts: list[str] = []
-        uploaded: list[str] = []
         for block in content:
             if block.get("type") == "text":
                 texts.append(block["text"])
@@ -287,7 +288,7 @@ class GigaChatProvider:
         n = len(uploaded)
         firsts = [{"role": "user", "content": f"Файл {k} из {n}", "attachments": [fid]}
                   for k, fid in enumerate(uploaded[:-1], 1)]
-        return [*firsts, message], uploaded
+        return [*firsts, message]
 
     # --- completion ---
 
@@ -302,15 +303,16 @@ class GigaChatProvider:
 
     async def _complete(self, req: LLMRequest) -> dict[str, Any]:
         schema, nullable = adapt_schema(req.schema)
-        users, uploaded = await self._user_messages(req.content)
-        body = {
-            "messages": [{"role": "system", "content": req.system}, *users],
-            "response_format": {"type": "json_schema", "schema": schema, "strict": True},
-            "max_tokens": min(req.max_tokens, 8000),
-            "temperature": 0.1,
-        }
+        uploaded: list[str] = []
         headers = {"X-Session-ID": req.session} if req.session and self.sessions else {}
         try:
+            users = await self._user_messages(req.content, uploaded)
+            body = {
+                "messages": [{"role": "system", "content": req.system}, *users],
+                "response_format": {"type": "json_schema", "schema": schema, "strict": True},
+                "max_tokens": min(req.max_tokens, 8000),
+                "temperature": 0.1,
+            }
             for model in self._models(req):
                 try:
                     try:

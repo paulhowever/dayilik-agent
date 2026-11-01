@@ -59,7 +59,10 @@ class AccessMiddleware(BaseMiddleware):
         if person is not None:
             data["ctx"] = person  # every handler below works on his base, his chat and his features only
             if person.access is not None and person.owner.id is not None:
-                await person.access.seen(person.owner.id)
+                try:
+                    await person.access.seen(person.owner.id)
+                except Exception:  # bookkeeping for the 90-day cleanup: never worth his message
+                    log.exception("last_seen not written")
             return await handler(event, data)
         if is_allowed(
             self.settings,

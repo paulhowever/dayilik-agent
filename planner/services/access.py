@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 import shutil
@@ -104,6 +105,10 @@ class Access:
         self.users: dict[int, User] = {}
         self._told: dict[int, float] = {}
         self._seen: dict[int, date] = {}
+        self._locks: dict[int, asyncio.Lock] = {}  # one decision per person at a time (a double tap)
+
+    def _lock(self, uid: int) -> asyncio.Lock:
+        return self._locks.setdefault(uid, asyncio.Lock())
 
     # --- state ---
 
@@ -126,7 +131,10 @@ class Access:
         for uid in sorted(self.main.settings.guest_ids):
             if uid != self.owner_id and uid not in self.users:  # the old guests: the owner decides with buttons
                 self.users[uid] = await self.repo.request(uid, "", None, self.now())
-                await self._card(self.users[uid], note="был в ALLOWED_USERS")
+                try:
+                    await self._card(self.users[uid], note="был в ALLOWED_USERS")
+                except Exception:  # the row is there, /users shows it; the active people must still start
+                    log.exception("the card of an old guest was not sent")
         for user in list(self.users.values()):
             if user.active and user.revoked_at is None:
                 await self._start_or_report(user.user_id)
@@ -204,6 +212,10 @@ class Access:
 
     async def outsider_button(self, uid: int, data: str | None, msg_id: int | None) -> None:
         """His own button before he is active: «Согласен» starts his planner."""
+        async with self._lock(uid):
+            await self._consent(uid, data, msg_id)
+
+    async def _consent(self, uid: int, data: str | None, msg_id: int | None) -> None:
         user = self.users.get(uid)
         if data != "acc:yes" or user is None or user.status != "approved" or user.consent_at is not None:
             return
@@ -258,6 +270,10 @@ class Access:
 
     async def decide(self, uid: int, action: str) -> tuple[str | None, str]:
         """«Пустить» / «Отклонить» / «🚫 Навсегда» under a request: (a line for the card or None, the answer)."""
+        async with self._lock(uid):
+            return await self._decide(uid, action)
+
+    async def _decide(self, uid: int, action: str) -> tuple[str | None, str]:
         user = self.users.get(uid)
         if user is None or user.status != "pending":
             return None, "заявки уже нет"
@@ -284,11 +300,14 @@ class Access:
         user = self.users.get(uid)
         if user is None or user.status != "approved":
             return "его уже нет в планере"
+        if user.consent_at is None:  # let in but never agreed: no data, nothing to keep for 30 days
+            self.users[uid] = await self.repo.decide(uid, "blocked", self.owner_id, self.now())
+            return "отозвал: он ещё не начинал"
         await self.tenants.remove(uid)
         self.users[uid] = await self.repo.revoke(uid, self.owner_id, self.now())
         log.info("access revoked for %s (wipe=%s)", log_tag(uid), wipe)
         if wipe:
-            self._wipe(uid)
+            await self._wipe(uid)
             self.users[uid] = await self.repo.purged(uid)
             await self._tell(uid, WIPED)
             return "отозвал и стёр"
@@ -345,14 +364,14 @@ class Access:
     async def forget(self, uid: int) -> None:
         """/forget confirmed: his context, folder and row go now; he may ask again."""
         await self.tenants.remove(uid)
-        self._wipe(uid)
+        await self._wipe(uid)
         await self.repo.delete(uid)
         self.users.pop(uid, None)
         log.info("%s forgot himself", log_tag(uid))
         await self._tell(uid, FORGOTTEN)
 
     async def export(self, uid: int) -> bytes:
-        return export_bytes(self._folder(uid))
+        return await asyncio.to_thread(export_bytes, self._folder(uid))  # a copy and a zip: off the event loop
 
     async def _send_export(self, uid: int) -> None:
         try:
@@ -378,7 +397,7 @@ class Access:
             revoked = _iso(user.revoked_at)
             if revoked is not None:
                 if now - revoked >= timedelta(days=KEEP_DAYS):
-                    self._wipe(uid)
+                    await self._wipe(uid)
                     self.users[uid] = await self.repo.purged(uid)
                     log.info("revoked %s: folder removed", log_tag(uid))
                 continue
@@ -393,7 +412,7 @@ class Access:
             elif warned is not None and now - seen >= timedelta(days=INACTIVE_DAYS) \
                     and now - warned >= timedelta(days=WARN_BEFORE):
                 await self.tenants.remove(uid)
-                self._wipe(uid)
+                await self._wipe(uid)
                 await self.repo.delete(uid)
                 self.users.pop(uid, None)
                 await self._tell(uid, INACTIVE_GONE)
@@ -408,13 +427,13 @@ class Access:
     def _folder(self, uid: int) -> Path:
         return user_dir(self.main.settings.data_dir, uid)
 
-    def _wipe(self, uid: int) -> None:
+    async def _wipe(self, uid: int) -> None:
         if uid == self.owner_id:  # never the owner's: his data is only ever moved, by hand
             raise ValueError("refusing to delete the owner's folder")
         folder = self._folder(uid)
         if folder.parent.name != USERS or folder.name != str(uid):
             raise ValueError(f"unexpected folder {folder}")
-        shutil.rmtree(folder, ignore_errors=True)
+        await asyncio.to_thread(shutil.rmtree, folder, ignore_errors=True)
 
     async def _start_or_report(self, uid: int) -> AppContext | None:
         """His context, jobs and registry entry; a failure is one line to the owner (he stays approved)."""

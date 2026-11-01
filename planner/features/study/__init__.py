@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import date, timedelta
 from html import escape
 from typing import TYPE_CHECKING, Any
@@ -37,7 +38,12 @@ def layer(ctx: AppContext) -> StudyLayer | None:
 
 
 async def hidden(ctx: AppContext, item: Item) -> bool:
-    return any(w in item.title.lower() for w in await ctx.kv.get("study_hide") or [])
+    title = " ".join(item.title.split()).lower()
+    return any(w in title for w in await ctx.kv.get("study_hide") or [])
+
+
+def subject_key(subject: str) -> str:
+    return hashlib.sha256(subject.encode()).hexdigest()[:10]
 
 
 async def lessons(ctx: AppContext, day: date) -> list[Item]:
@@ -75,11 +81,12 @@ async def hide_text(ctx: AppContext, args: str) -> str:
 
 
 async def hide_buttons(ctx: AppContext) -> InlineKeyboardMarkup | None:
+    """«скрыть <предмет>» for each subject still shown (st:h:<subject_key>)."""
     source = layer(ctx)
     subjects = await source.subjects() if source else []
     words = list(await ctx.kv.get("study_hide") or [])
-    rows = [[InlineKeyboardButton(text=f"скрыть {s[:40]}", callback_data=f"st:h:{n}")]
-            for n, s in enumerate(subjects) if not any(w in s.lower() for w in words)]
+    rows = [[InlineKeyboardButton(text=f"скрыть {s[:40]}", callback_data=f"st:h:{subject_key(s)}")]
+            for s in subjects if not any(w in s.lower() for w in words)]
     return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
 
 
@@ -143,13 +150,12 @@ class StudyFeature(Feature):
         @router.callback_query(F.data.startswith("st:h:"))
         async def _hide_button(cb: CallbackQuery, ctx: AppContext) -> None:
             source = layer(ctx)
-            index = (cb.data or "").rsplit(":", 1)[-1]
+            key = (cb.data or "").rsplit(":", 1)[-1]
             subjects = await source.subjects() if source else []
-            if index.isdigit() and int(index) < len(subjects):
-                words = list(await ctx.kv.get("study_hide") or [])
-                subject = subjects[int(index)].lower()
-                if subject not in words:
-                    await ctx.kv.set("study_hide", [*words, subject])
+            subject = next((s.lower() for s in subjects if subject_key(s) == key), None)
+            words = list(await ctx.kv.get("study_hide") or [])
+            if subject is not None and subject not in words:
+                await ctx.kv.set("study_hide", [*words, subject])
             await cb.answer()
             if isinstance(cb.message, Message):
                 await cb.message.edit_text(await hide_text(ctx, ""), reply_markup=await hide_buttons(ctx))

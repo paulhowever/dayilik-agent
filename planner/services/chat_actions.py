@@ -123,15 +123,20 @@ async def propose(ctx: AppContext, p: Proposed) -> InlineKeyboardMarkup:
 
 
 async def resolve(ctx: AppContext, action_id: int, accept: bool) -> str:
-    row = await ctx.db.fetchone("SELECT kind, arg, state FROM chat_actions WHERE id = ?", (action_id,))
-    if row is None or row["state"] != "pending":
-        return "<i>уже решено</i>"
+    # Read and decide in one transaction: of two quick taps only the first finds it pending and applies it.
+    async with ctx.db.transaction():
+        row = await ctx.db.fetchone("SELECT kind, arg, state FROM chat_actions WHERE id = ?", (action_id,))
+        if row is None or row["state"] != "pending":
+            return "<i>уже решено</i>"
+        await ctx.db.execute("UPDATE chat_actions SET state = ? WHERE id = ?",
+                             ("done" if accept else "cancelled", action_id))
     if not accept:
-        await ctx.db.execute("UPDATE chat_actions SET state = 'cancelled' WHERE id = ?", (action_id,))
         return "<i>ок, ничего не меняю</i>"
-    result = await _apply(ctx, Proposed(row["kind"], row["arg"]))
-    await ctx.db.execute("UPDATE chat_actions SET state = 'done' WHERE id = ?", (action_id,))
-    return result
+    try:
+        return await _apply(ctx, Proposed(row["kind"], row["arg"]))
+    except Exception:  # not applied: the button works again
+        await ctx.db.execute("UPDATE chat_actions SET state = 'pending' WHERE id = ?", (action_id,))
+        raise
 
 
 async def _apply(ctx: AppContext, p: Proposed) -> str:

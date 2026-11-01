@@ -40,6 +40,7 @@ ALIASES = {
 # The owner's plan topics: the bot never posts there, whatever the setting quiet_topics says, except its one live
 # plan message in each (features/board), sent inside plan_post(role) and edited in place since.
 HARD_QUIET = frozenset({"summary", "itmo"})
+ALWAYS_QUIET = HARD_QUIET | {"docs"}
 PLAN_POST: ContextVar[str | None] = ContextVar("plan_post", default=None)
 
 

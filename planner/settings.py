@@ -19,7 +19,7 @@ from typing import Any
 
 from planner.text.dates import WEEKDAY_KEYS, WEEKDAY_SHORT
 from planner.text.schedule import parse_schedule
-from planner.topics import HARD_QUIET, KNOWN_ROLES, topic_role
+from planner.topics import ALWAYS_QUIET, HARD_QUIET, IGNORED_ROLES, KNOWN_ROLES, topic_role
 
 log = logging.getLogger(__name__)
 
@@ -221,7 +221,7 @@ def _check(key: str, value: Any) -> Any:
         unknown = [r for r in roles if r not in KNOWN_ROLES]
         if unknown:
             raise ValueError(f"неизвестные топики: {', '.join(unknown)}")
-        return list(dict.fromkeys([*sorted(HARD_QUIET), *roles]))
+        return list(dict.fromkeys([*sorted(HARD_QUIET), "docs", *roles]))
     if key == "history_topics":
         roles = list(dict.fromkeys(topic_role(str(v)) for v in _items(value)))
         unknown = [r for r in roles if r not in KNOWN_ROLES]
@@ -240,7 +240,7 @@ def _check(key: str, value: Any) -> Any:
         return tokens
     if key == "bot_topic":
         role = topic_role(str(value or ""))
-        if role not in KNOWN_ROLES or role in HARD_QUIET:
+        if role not in KNOWN_ROLES or role in ALWAYS_QUIET or role in IGNORED_ROLES:
             raise ValueError("…")
         return role
     if key == "classes":

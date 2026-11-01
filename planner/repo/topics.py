@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from planner.db import Database
-from planner.topics import KNOWN_ROLES, thread_from_key, thread_key, topic_role
+from planner.topics import ALWAYS_QUIET, IGNORED_ROLES, KNOWN_ROLES, thread_from_key, thread_key, topic_role
 
 
 @dataclass
@@ -59,6 +59,8 @@ class TopicsRepo:
     async def feed_thread(self, bot_role: str = "bot") -> int | None:
         if await self.known("feed"):
             return await self.thread_for("feed")
+        if bot_role in ALWAYS_QUIET or bot_role in IGNORED_ROLES:
+            bot_role = "bot"
         return await self.thread_for(bot_role)
 
     async def known(self, role: str) -> bool:

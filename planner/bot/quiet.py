@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 from aiogram.client.session.middlewares.base import BaseRequestMiddleware, NextRequestMiddlewareType
 
 from planner.repo.misc import DEFAULT_SETTINGS
-from planner.topics import HARD_QUIET, PLAN_POST
+from planner.topics import ALWAYS_QUIET, PLAN_POST
 
 if TYPE_CHECKING:
     from aiogram import Bot
@@ -30,7 +30,7 @@ class QuietTopics(BaseRequestMiddleware):
         else:  # a broken value must never open summary/itmo: fall back to the default list
             log.warning("quiet_topics is not a list of roles (%s): using the default", type(raw).__name__)
             quiet = set(DEFAULT_SETTINGS["quiet_topics"])
-        quiet |= HARD_QUIET
+        quiet |= ALWAYS_QUIET
         role = await self.ctx.topics.role_for(thread_id)
         if role not in quiet:
             return False, thread_id

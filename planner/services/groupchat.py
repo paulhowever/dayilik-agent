@@ -22,13 +22,18 @@ async def _sent(ctx: AppContext) -> dict[str, Any]:
     return state if state.get("day") == today else {"day": today, "n": 0}
 
 
-async def _send(ctx: AppContext, chat: int, text: str) -> int | None:
+async def can_post(ctx: AppContext) -> bool:
+    """Within group_daily today (the quiet hours are the caller's)."""
+    return (await _sent(ctx))["n"] < int(await ctx.kv.get("group_daily") or 0)
+
+
+async def _send(ctx: AppContext, chat: int, text: str, reply_to: int | None = None) -> int | None:
     state = await _sent(ctx)
     if state["n"] >= int(await ctx.kv.get("group_daily") or 0):
         log.info("group: daily limit, not posted: %.40s", text)
         return None
-    with group_post():
-        msg_id = await ctx.tg.send(text, chat_id=chat)  # raises when Telegram refuses (e.g. the bot left the chat)
+    with group_post():  # raises when Telegram refuses (e.g. the bot left the chat)
+        msg_id = await ctx.tg.send(text, chat_id=chat, reply_to=reply_to)
     state["n"] += 1
     await ctx.kv.set(SENT, state)
     return msg_id
@@ -52,6 +57,17 @@ async def post_id(ctx: AppContext, text: str, *, defer: bool = True) -> int | No
         return await _send(ctx, chat, text)
     except Exception:
         log.exception("group: post failed")
+        return None
+
+
+async def reply(ctx: AppContext, text: str, reply_to: int) -> int | None:
+    chat = ctx.group_chat
+    if chat is None or in_quiet_hours(ctx.clock.now(), await ctx.kv.get("quiet_hours")):
+        return None
+    try:
+        return await _send(ctx, chat, text, reply_to)
+    except Exception:
+        log.exception("group: reply failed")
         return None
 
 

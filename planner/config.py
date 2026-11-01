@@ -3,11 +3,40 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Owner:
+    """The one person the bot works for and his two chats, read in one place (a multi-user mode would make this
+    per update instead of per process)."""
+
+    id: int | None  # OWNER_ID; his private chat with the bot has the same id
+    chat_id: int | None  # PLANNER_CHAT_ID: the forum group with his plan topics
+
+    @property
+    def dm_chat(self) -> int | None:
+        """His private chat with the bot (where requested pings go)."""
+        return self.id
+
+    def is_owner(self, user_id: int | None) -> bool:
+        return self.id is not None and user_id == self.id
+
+    def in_planner(self, chat_id: int | None) -> bool:
+        return self.chat_id is not None and chat_id == self.chat_id
+
+    @property
+    def chats(self) -> tuple[int, ...]:
+        """His chats with the bot that are set: the private chat and the planner group."""
+        return tuple(sorted({c for c in (self.id, self.chat_id) if c is not None}))
+
+    def owns_chat(self, chat_id: int | None) -> bool:
+        return chat_id is not None and chat_id in self.chats
 
 
 class Settings(BaseSettings):
@@ -85,6 +114,10 @@ class Settings(BaseSettings):
                         self.group_chat_id)
             self.group_chat_id = None
         return self
+
+    @property
+    def owner(self) -> Owner:
+        return Owner(self.owner_id, self.planner_chat_id)
 
     @property
     def calendar_configured(self) -> bool:

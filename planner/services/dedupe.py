@@ -70,8 +70,7 @@ def _other_message(ctx: AppContext, a: Item, b: Item) -> bool:
         return False
     if a.source_chat_id == b.source_chat_id:
         return a.source_msg_id != b.source_msg_id
-    own = {ctx.chat_id, ctx.settings.owner_id}
-    return a.source_chat_id in own and b.source_chat_id in own
+    return ctx.owner.owns_chat(a.source_chat_id) and ctx.owner.owns_chat(b.source_chat_id)
 
 
 async def _routine_twin(ctx: AppContext, item: Item) -> Item | None:

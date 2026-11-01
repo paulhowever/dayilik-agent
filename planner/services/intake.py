@@ -249,8 +249,7 @@ class Intake:
         if reason == "budget":
             await self.ctx.tg.send(BUDGET_NOTICE, thread_id=await self.ctx.topics.thread_for("summary"))
         else:
-            bot_topic = await self.ctx.kv.get("bot_topic") or "bot"
-            await self.ctx.tg.send(POOLS_NOTICE, thread_id=await self.ctx.topics.thread_for(bot_topic))
+            await self.ctx.tg.send(POOLS_NOTICE, thread_id=await self.ctx.bot_thread())
 
     async def _silent(self) -> bool:
         return not await self.ctx.kv.get("confirm_cards")

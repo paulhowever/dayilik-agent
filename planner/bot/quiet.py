@@ -34,17 +34,17 @@ class QuietTopics(BaseRequestMiddleware):
         role = await self.ctx.topics.role_for(thread_id)
         if role not in quiet:
             return False, thread_id
-        return True, await self.ctx.topics.feed_thread(await self.ctx.kv.get("bot_topic") or "bot")
+        return True, await self.ctx.feed_thread()
 
     async def __call__(self, make_request: NextRequestMiddlewareType, bot: Bot, method: TelegramMethod[Any]) -> Any:
         name = type(method).__name__
         if name.startswith(("Send", "Copy", "Forward")) and hasattr(method, "message_thread_id"):
             chat_id = getattr(method, "chat_id", None)
             allowed = PLAN_POST.get()
-            if chat_id == self.ctx.chat_id and allowed is not None and name == "SendMessage" \
+            if self.ctx.owner.in_planner(chat_id) and allowed is not None and name == "SendMessage" \
                     and await self.ctx.topics.role_for(getattr(method, "message_thread_id", None)) == allowed:
                 log.debug("the plan message of %s goes to its topic", allowed)
-            elif chat_id == self.ctx.chat_id:
+            elif self.ctx.owner.in_planner(chat_id):
                 redirect, thread = await self.target(method.message_thread_id)
                 if redirect:
                     method.message_thread_id = thread

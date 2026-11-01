@@ -83,7 +83,7 @@ class Notifier:
         """topic «feed»: the bot's feed, or its chat topic while no feed is bound. A plan topic (summary) is
         redirected there on the HTTP layer anyway (QuietTopics)."""
         if topic == "feed":
-            return await self.topics.feed_thread(await self.kv.get("bot_topic") or "bot")
+            return await self.topics.feed_thread(await self.kv.get("bot_topic"))
         return await self.topics.thread_for(topic)
 
     async def _limit(self) -> int:

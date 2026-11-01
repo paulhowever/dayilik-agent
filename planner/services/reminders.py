@@ -127,8 +127,8 @@ async def send_due(ctx: AppContext) -> int:
         except (TelegramBadRequest, TelegramForbiddenError) as exc:  # the topic is gone: once into «бот», then never
             log.warning("reminder %s rejected: %s", row["id"], type(exc).__name__)
             await ctx.db.execute("UPDATE reminders SET sent = -1 WHERE id = ?", (row["id"],))
-            bot_thread = await ctx.topics.thread_for(await ctx.kv.get("bot_topic") or "bot")
-            if row["chat_id"] == ctx.chat_id and bot_thread not in (None, row["thread_id"]):
+            bot_thread = await ctx.bot_thread()
+            if ctx.owner.in_planner(row["chat_id"]) and bot_thread not in (None, row["thread_id"]):
                 try:
                     await ctx.tg.send(f"⏰ {escape(row['text'])}", thread_id=bot_thread, chat_id=row["chat_id"])
                 except Exception as again:  # noqa: BLE001 - said once at most

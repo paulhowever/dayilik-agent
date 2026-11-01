@@ -199,13 +199,13 @@ async def _put(ctx: AppContext, state: dict[str, Any], role: str, text: str, for
 
 
 async def refresh(ctx: AppContext, *, force: bool = False) -> None:
-    if not await ctx.kv.get("plan_board") or ctx.chat_id is None:
+    if not await ctx.kv.get("plan_board") or ctx.owner.chat_id is None:
         return
     state = dict(await ctx.kv.get(STATE) or {})
     study = await study_items(ctx)
     await _put(ctx, state, "itmo", itmo_text(ctx, study), force)
     itmo = state.get("itmo")
-    link = message_link(ctx.chat_id, int(itmo["id"]), itmo["thread"]) if itmo else None
+    link = message_link(ctx.owner.chat_id, int(itmo["id"]), itmo["thread"]) if itmo else None
     await _put(ctx, state, "summary", summary_text(ctx, await plan_items(ctx), study, link), force)
 
 

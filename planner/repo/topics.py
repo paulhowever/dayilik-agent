@@ -15,6 +15,13 @@ class Topic:
     role: str
 
 
+def chat_role(bot_topic: str | None) -> str:
+    """The role of the «бот» chat topic from the setting bot_topic. A value saved before the rule refused it
+    (docs, a plan topic) falls back to bot."""
+    role = bot_topic or "bot"
+    return "bot" if role in ALWAYS_QUIET or role in IGNORED_ROLES else role
+
+
 class TopicsRepo:
     def __init__(self, db: Database) -> None:
         self.db = db
@@ -56,12 +63,16 @@ class TopicsRepo:
         row = await self.db.fetchone("SELECT thread_id FROM topics WHERE role = ? ORDER BY thread_id LIMIT 1", (role,))
         return thread_from_key(row[0]) if row else None
 
-    async def feed_thread(self, bot_role: str = "bot") -> int | None:
+    async def bot_thread(self, bot_topic: str | None = "bot") -> int | None:
+        """The «бот» chat topic (bot_topic is the setting of that name, see chat_role)."""
+        return await self.thread_for(chat_role(bot_topic))
+
+    async def feed_thread(self, bot_topic: str | None = "bot") -> int | None:
+        """Where the bot's summaries go: the feed («лента», role feed) once it is bound, else its chat topic
+        (bot_topic, the setting). The dialog itself always stays in the chat topic."""
         if await self.known("feed"):
             return await self.thread_for("feed")
-        if bot_role in ALWAYS_QUIET or bot_role in IGNORED_ROLES:
-            bot_role = "bot"
-        return await self.thread_for(bot_role)
+        return await self.bot_thread(bot_topic)
 
     async def known(self, role: str) -> bool:
         return await self.db.fetchone("SELECT 1 FROM topics WHERE role = ?", (role,)) is not None

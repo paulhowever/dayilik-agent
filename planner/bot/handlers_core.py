@@ -41,7 +41,7 @@ CORE_HELP = [
 
 async def whoami(message: Message, ctx: AppContext) -> None:
     # In setup mode anyone may call /whoami, so nothing is learned or stored then.
-    configured = not ctx.settings.setup_mode and ctx.settings.planner_chat_id is not None
+    configured = not ctx.settings.setup_mode and ctx.owner.chat_id is not None
     topic = await resolve_topic(ctx, message) if configured else None
     user = message.from_user
     lines = [
@@ -84,7 +84,7 @@ async def help_(message: Message, ctx: AppContext) -> None:
 
 
 async def bind_topic(message: Message, command: CommandObject, ctx: AppContext) -> None:
-    if message.chat.id != ctx.chat_id:  # elsewhere there is no thread: it would rebind the planner's General
+    if not ctx.owner.in_planner(message.chat.id):  # elsewhere there is no thread: it would rebind the planner's General
         await message.reply("/topic работает в топике группы-планера: напиши его там.")
         return
     name = (command.args or "").strip()
@@ -263,8 +263,8 @@ async def q_cmd(message: Message, command: CommandObject, ctx: AppContext) -> No
     if not question:
         await message.reply("Пример: /q когда я последний раз сдавал лабу по стате?")
         return
-    in_group = message.chat.id == ctx.chat_id
-    thread = await ctx.thread_for("bot") if in_group else message.message_thread_id
+    in_group = ctx.owner.in_planner(message.chat.id)
+    thread = await ctx.topics.thread_for("bot") if in_group else message.message_thread_id
     await assistant.reply(ctx, question, chat_id=message.chat.id, thread_id=thread,
                           reply_to=message.message_id if thread == message.message_thread_id else None,
                           ask_history=True)

@@ -57,7 +57,7 @@ def _content(msg: IncomingMessage, text: str, topics: dict[str, str]) -> str:
 
 
 async def is_inbox(ctx: AppContext, msg: IncomingMessage) -> bool:
-    if ctx.chat_id is not None and msg.chat_id != ctx.chat_id:
+    if ctx.owner.chat_id is not None and msg.chat_id != ctx.owner.chat_id:
         return False
     inbox = int(await ctx.kv.get("inbox_thread_id") or 0)
     if inbox == 0:

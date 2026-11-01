@@ -27,7 +27,7 @@ AUDIT_KEY = "state:audit_rotated"
 async def housekeeping(ctx: AppContext) -> dict[str, int]:
     """One transaction; returns how many rows each table lost (empty counts left out)."""
     now = ctx.clock.now()
-    owner_chats = sorted({c for c in (ctx.settings.owner_id, ctx.settings.planner_chat_id) if c is not None})
+    owner_chats = ctx.owner.chats
     marks = ",".join("?" * len(owner_chats)) or "NULL"
     watched = {sid for url in await ctx.kv.get("watch_sheets") or [] if (sid := _sheet_id(url))}
     removed: dict[str, int] = {}

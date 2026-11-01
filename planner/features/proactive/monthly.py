@@ -271,5 +271,5 @@ async def _push(ctx: AppContext, picture: bytes, text: str) -> int | None:
 
     msg_id = await ctx.notifier.send_photo("monthly", picture, text, topic="feed", mute_topic=SUMMARY)
     if msg_id is not None:
-        await send_random(ctx, thread_id=await ctx.topics.feed_thread(await ctx.kv.get("bot_topic") or "bot"))
+        await send_random(ctx, thread_id=await ctx.feed_thread())
     return msg_id

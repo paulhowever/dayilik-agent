@@ -90,7 +90,7 @@ async def day_text(ctx: AppContext, day: date) -> str | None:
     notes = await ctx.db.fetchall(  # the planner chat only: the groupmates' chat never goes to the vault
         f"SELECT topic, text FROM messages WHERE chat_id = ? AND topic IN ({marks}) AND text IS NOT NULL"
         " AND text != '' AND date >= ? AND date < ? ORDER BY date",
-        (ctx.settings.planner_chat_id, *NOTE_TOPICS, start.isoformat(), end.isoformat()))
+        (ctx.owner.chat_id, *NOTE_TOPICS, start.isoformat(), end.isoformat()))
     body = [
         *_section("Сделано", [f"- {_line(i)}" for i in done]),
         *_section("Перенесено", [f"- {r}" for r in rolled]),

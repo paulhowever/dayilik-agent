@@ -46,7 +46,7 @@ async def deliver(
         msg_id = await ctx.notifier.send(kind, text, topic=SUMMARY, kb=kb, mute_topic=SUMMARY)
         if msg_id is None:
             return None
-        return int(ctx.tg.chat_id or ctx.chat_id or 0), msg_id
+        return int(ctx.owner.chat_id or 0), msg_id
     msg_id = await ctx.tg.send(text, thread_id=target.thread_id, kb=kb, reply_to=target.reply_to,
                                chat_id=target.chat_id)
     return target.chat_id, msg_id

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 from planner.cal.client import CalDAVCalendar, CalendarPort
 from planner.cal.sync import CalendarSync
 from planner.clock import Clock
-from planner.config import Settings
+from planner.config import Owner, Settings
 from planner.db import Database
 from planner.features.base import Feature
 from planner.lifecycle import InFlight
@@ -96,11 +96,16 @@ class AppContext:
     assistant_sections: list[Callable[[AppContext, str], Awaitable[str | None]]]
 
     @property
-    def chat_id(self) -> int | None:
-        return self.settings.planner_chat_id
+    def owner(self) -> Owner:
+        return self.settings.owner
 
-    async def thread_for(self, role: str) -> int | None:
-        return await self.topics.thread_for(role)
+    async def bot_thread(self) -> int | None:
+        """The «бот» chat topic, the setting bot_topic (a refused stored value falls back to bot)."""
+        return await self.topics.bot_thread(await self.kv.get("bot_topic"))
+
+    async def feed_thread(self) -> int | None:
+        """Where summaries go: the feed once it is bound, else the «бот» chat topic."""
+        return await self.topics.feed_thread(await self.kv.get("bot_topic"))
 
 
 async def build_context(

@@ -148,7 +148,7 @@ async def ask(ctx: AppContext, *, thread_id: int | None = None, direct: bool = F
     if msg_id is not None:
         await ctx.db.execute(
             "INSERT OR REPLACE INTO schedule_asks (msg_id, chat_id, week, created_at) VALUES (?, ?, ?, ?)",
-            (msg_id, ctx.chat_id or 0, week.isoformat(), ctx.clock.now().isoformat()),
+            (msg_id, ctx.owner.chat_id or 0, week.isoformat(), ctx.clock.now().isoformat()),
         )
     return msg_id
 

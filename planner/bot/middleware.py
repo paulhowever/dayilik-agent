@@ -32,12 +32,12 @@ def is_allowed(
         # everyone in the groupmates' chat, but only while the group's gate router is mounted to answer there:
         # without it (the feature failed to start) the core handlers would serve the owner's plan to them
         return group_open
-    if user_id != settings.owner_id:
+    owner = settings.owner
+    if not owner.is_owner(user_id):
         return False
-    if settings.planner_chat_id is None or is_whoami:
+    if owner.chat_id is None or is_whoami:
         return is_whoami  # /whoami anywhere: the owner learns a new chat's id (the groupmates' chat)
-    allowed_chats = {settings.planner_chat_id}
-    return chat_id in allowed_chats or chat_type == "private"
+    return owner.in_planner(chat_id) or chat_type == "private"
 
 
 class AccessMiddleware(BaseMiddleware):

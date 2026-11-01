@@ -13,12 +13,12 @@ log = logging.getLogger(__name__)
 
 
 async def sync_pinned(ctx: AppContext) -> bool:
-    if ctx.chat_id is None or ctx.settings.owner_id is None:
+    if ctx.owner.chat_id is None or ctx.owner.id is None:
         return False
     pin = await ctx.tg.get_pinned()
     if pin is None or not pin.message.text:
         return False
-    if pin.author_id != ctx.settings.owner_id:
+    if not ctx.owner.is_owner(pin.author_id):
         return False
     msg = pin.message
     topic = await ctx.topics.role_for(msg.thread_id)

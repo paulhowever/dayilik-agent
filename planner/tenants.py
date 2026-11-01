@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-TENANT_FEATURES = ("proactive",)
+TENANT_FEATURES = ("proactive", "study")
 TENANT_FEATURE_JOBS = ("proactive.morning", "proactive.deadlines")
 TENANT_MODEL = "GigaChat-2-Max"
 DAILY_TOKENS = 40_000

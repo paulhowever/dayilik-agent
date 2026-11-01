@@ -53,6 +53,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 _DEFAULT = object()
+SHARED_EXTRAS = ("study_layer",)
 
 
 class AppContext:
@@ -148,6 +149,7 @@ async def build_context(
     layout: Layout | None = None,
     person: Owner | None = None,
     inflight: InFlight | None = None,
+    extras: dict[str, Any] | None = None,
 ) -> AppContext:
     ctx = AppContext()
     ctx.settings = settings
@@ -204,7 +206,7 @@ async def build_context(
     ctx.scheduler = None
     ctx.tenants = None
     ctx.inflight = inflight if inflight is not None else InFlight()  # empty is falsy (len)
-    ctx.extras = {}
+    ctx.extras = dict(extras or {})
     ctx.morning_sections = []
     ctx.reminder_rules = []
     ctx.assistant_sections = []
@@ -268,7 +270,8 @@ async def build_tenant(
         group = main.tenants.tokens_today if main.tenants is not None else None
         llm = tenant_llm(main, UsageRepo(db), user_id, group_today=group)
     ctx = await build_context(settings, tg=tg, llm=llm, calendar_port=None, clock=main.clock, features=features,
-                              db=db, layout=layout, person=Owner(user_id, None), inflight=main.inflight)
+                              db=db, layout=layout, person=Owner(user_id, None), inflight=main.inflight,
+                              extras={k: main.extras[k] for k in SHARED_EXTRAS if k in main.extras})
     from planner.tenants import seed_settings
 
     await seed_settings(ctx)

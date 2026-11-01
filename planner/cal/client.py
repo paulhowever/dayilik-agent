@@ -157,8 +157,11 @@ class CalDAVCalendar:
     def _delete_sync(self, uid: str, calendar: str | None = None) -> None:
         from caldav.lib.error import NotFoundError
 
+        cal = self._get_calendar(calendar, create=False)  # a delete never makes a calendar
+        if cal is None:
+            return  # the whole calendar is gone: nothing to delete
         try:
-            self._event_at(self._get_calendar(calendar), uid).delete()
+            self._event_at(cal, uid).delete()
         except NotFoundError:
             pass  # the event (or its whole calendar) is gone already
 

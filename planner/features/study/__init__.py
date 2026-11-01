@@ -15,6 +15,7 @@ from planner.features.group import pairs, relay
 from planner.features.group.layer import STUDY_LAYER, StudyLayer
 from planner.services.agenda import local_day
 from planner.settings import SettingSpec
+from planner.text.agenda_lines import lesson_line
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -60,7 +61,7 @@ async def work(ctx: AppContext) -> list[Item]:
 
 async def morning_section(ctx: AppContext, day: date, shown: frozenset[int]) -> str | None:
     """His classes of the day and the group's study work due today or tomorrow; None on a day with neither."""
-    lines = [pairs.lesson_line(ctx, i) for i in await lessons(ctx, day)]
+    lines = [lesson_line(ctx.clock, i) for i in await lessons(ctx, day)]
     lines += [relay.line(ctx, i) for i in await work(ctx)
               if i.start_at is not None and day <= local_day(ctx, i.start_at) <= day + timedelta(days=1)]
     if not lines:

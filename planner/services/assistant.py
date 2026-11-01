@@ -5,13 +5,14 @@ import asyncio
 import logging
 import random
 import re
-from datetime import datetime, timedelta
-from html import escape
+from datetime import date, datetime, timedelta
+from html import escape, unescape
 from typing import TYPE_CHECKING, Any
 
 from planner.llm.base import BudgetExceeded, LLMError, PoolExhausted, ProviderUnavailable
 from planner.services import capture, chat_actions, history
 from planner.models import IncomingMessage, Item, ItemStatus, ItemType
+from planner.text.answer import Numbered, Pick, picked, render
 from planner.text.dates import WEEKDAY_UPPER, fmt_day
 from planner.text.html import to_html
 from planner.topics import NO_LLM_ROLES
@@ -25,9 +26,10 @@ log = logging.getLogger(__name__)
 _TOOL_FIELDS = ("tool", "tool_query", "tool_topic", "tool_from", "tool_to")
 OWNER_SCHEMA: dict[str, Any] = {
     "type": "object",
-    "properties": {"text": {"type": "string"}, "action": {"type": "string"}, "action_arg": {"type": "string"},
+    "properties": {"text": {"type": "string"}, "refs": {"type": "array", "items": {"type": "integer"}},
+                   "action": {"type": "string"}, "action_arg": {"type": "string"},
                    **{f: {"type": "string"} for f in _TOOL_FIELDS}},
-    "required": ["text", "action", "action_arg", *_TOOL_FIELDS],
+    "required": ["text", "refs", "action", "action_arg", *_TOOL_FIELDS],
     "additionalProperties": False,
 }
 # asks_capture on: the same call also says whether the message is news for the plan (services/capture)
@@ -54,6 +56,8 @@ NOT_DONE = ("Этого я не делал: сам план не меняю. П�
             "…")
 NOTHING_RECORDED = "Не понял, что записать в план. Напиши дело одной строкой, например «дз вычгем до 24.11»."
 MAX_ANSWER = 3800  # Telegram allows 4096
+LIMIT = 15
+MAX_LEAD = 1500  # the text above such lines: room for LIMIT of them under MAX_ANSWER
 MAX_TOKENS = 2000  # room for a MAX_ANSWER reply in Russian
 RETRY_PAUSE = 3.0  # seconds before the second try when the provider is down
 # Only these are worth a second paid call; a refusal or a cut-off answer would come back the same.
@@ -89,6 +93,11 @@ ROLE = """Ты — ассистент внутри личного Telegram-бо�
 - у тебя нет интернета: про свежие новости и курсы, которых нет в данных ниже, честно скажи, что не знаешь;
 - не давай персональных инвестиционных рекомендаций (купить/продать конкретную бумагу), можно объяснять и \
 рассуждать в общем;
+- если ответ — перечень пунктов из плана ниже (пары, дела, дедлайны), не переписывай их: верни их номера (#N из \
+плана) в refs, бот сам покажет их с датами, временем и ссылками; text тогда — одна короткая фраза-вывод без дат и \
+названий из плана; если вопрос не про перечень (совет, рассуждение, новость), refs пустой, а text — ответ как \
+обычно. Пример: «что у меня завтра» → text «Две пары и один дедлайн.», refs [2, 3, 9]. Пример: «как думаешь, \
+успею всё до пятницы?» → text — 2–3 предложения, refs [];
 - оформление — только HTML-теги Telegram: <b>жирный</b> для заголовков и дней, <i>курсив</i> для пометок,
   <code>моноширинный</code> для кода и команд; списки — строками с «•»; 1–2 уместных эмодзи можно;
   длинный план — блоками по дням с пустой строкой между ними; без markdown (звёздочек, решёток)."""
@@ -159,7 +168,13 @@ def _when(ctx: AppContext, item: Item) -> str:
 
 def _line(ctx: AppContext, item: Item) -> str:
     kind = {ItemType.DEADLINE: " (дедлайн)", ItemType.EVENT: " (событие)"}.get(item.type, "")
-    return f"- {_when(ctx, item)}: {' '.join(item.title.split())}{kind}"
+    return f"{_when(ctx, item)}: {' '.join(item.title.split())}{kind}"
+
+
+def _pick(item: Item, day: date | None) -> Pick:
+    """A timed event is drawn in its day's block (a class), the rest as work with its date."""
+    lesson = item.type == ItemType.EVENT and item.start_at is not None and not item.all_day
+    return Pick(item, day, lesson=lesson)
 
 
 async def facts(ctx: AppContext) -> str:
@@ -173,7 +188,11 @@ async def facts(ctx: AppContext) -> str:
     return "\n".join(lines)
 
 
-async def plan_text(ctx: AppContext, *, sport: bool = True, exclude: frozenset[int] = frozenset()) -> str:
+async def plan_text(ctx: AppContext, *, sport: bool = True, exclude: frozenset[int] = frozenset(),
+                    picks: dict[int, Pick] | None = None) -> str:
+    """Active items for the next two weeks, undated tasks and overdue deadlines; docs never leave the server.
+    exclude: items left out (an edited news message's own: the model would call the news «already planned»).
+    The lines are numbered («#3 …»): the model answers a list with the numbers, `picks` gets number → item."""
     from planner.services.agenda import active_between
     from planner.services.dedupe import unique
 
@@ -191,10 +210,18 @@ async def plan_text(ctx: AppContext, *, sport: bool = True, exclude: frozenset[i
     lines = []
     for label, d in (("Сегодня", today), ("Завтра", today + timedelta(days=1))):
         lines.append(f"{label} ({fmt_day(d)}): " + ("; ".join(dict.fromkeys(by_day.get(d, []))) or "пусто"))
+    first: dict[int | None, date] = {}
+    for d, i in dated:
+        first.setdefault(i.id, d)  # a repeated item is drawn on its first day here
+    numbered = Numbered.of([(_line(ctx, i), _pick(i, first.get(i.id))) for i in items[:LIST_LIMIT]]
+                           + [(_line(ctx, i), _pick(i, None)) for i in undated[:LIST_LIMIT]])
+    shown = [f"- {line}" for line in numbered.lines]
+    if picks is not None:
+        picks.update(numbered.picks)
     lines += ["", f"План на {PLAN_DAYS} дней:"]
-    lines += [_line(ctx, i) for i in items[:LIST_LIMIT]] or ["- пусто"]
+    lines += shown[:min(len(items), LIST_LIMIT)] or ["- пусто"]
     if undated:
-        lines += ["", "Задачи без даты:"] + [_line(ctx, i) for i in undated[:LIST_LIMIT]]
+        lines += ["", "Задачи без даты:"] + shown[min(len(items), LIST_LIMIT):]
     return "\n".join(lines)
 
 
@@ -249,12 +276,13 @@ async def _remember(ctx: AppContext, chat_id: int, thread_id: int | None, role: 
 
 
 async def build_content(ctx: AppContext, question: str, turns: list[tuple[str, str]], *,
-                        quoted: str | None = None, exclude: frozenset[int] = frozenset()) -> str:
+                        quoted: str | None = None, exclude: frozenset[int] = frozenset(),
+                        picks: dict[int, Pick] | None = None) -> str:
     now = ctx.clock.now()
     lines = [f"Сегодня {WEEKDAY_UPPER[now.weekday()].lower()}, {now:%d.%m.%Y}, сейчас {now:%H:%M} "
              "по Москве. Дни недели бери только отсюда и из дат в плане, сам не вычисляй."]
     talk = " ".join([question, quoted or "", *(text for role, text in turns if role == "user")])
-    lines += ["", await plan_text(ctx, sport=bool(SPORT_RE.search(talk)), exclude=exclude)]
+    lines += ["", await plan_text(ctx, sport=bool(SPORT_RE.search(talk)), exclude=exclude, picks=picks)]
     extras = [await notes_text(ctx, full=bool(NOTES_RE.search(talk)))]
     for section in ctx.assistant_sections:  # features add what they know (markets: quotes and headlines)
         try:
@@ -275,11 +303,13 @@ Asked = tuple[str, chat_actions.Proposed | None, capture.Wanted | None]
 
 
 async def _complete(ctx: AppContext, question: str, turns: list[tuple[str, str]], *,
-                    quoted: str | None, capture_on: bool, exclude: frozenset[int] = frozenset()
-                    ) -> dict[str, Any] | str:
+                    quoted: str | None, capture_on: bool, exclude: frozenset[int] = frozenset(),
+                    picks: dict[int, Pick] | None = None) -> dict[str, Any] | str:
+    """The model's answer as a dict, or the text to say instead when it cannot answer. picks: the plan's
+    numbers → items, for the answer's refs."""
     system = await system_prompt(ctx, capture_on=capture_on)
     schema = CAPTURE_SCHEMA if capture_on else OWNER_SCHEMA
-    content = await build_content(ctx, question, turns, quoted=quoted, exclude=exclude)
+    content = await build_content(ctx, question, turns, quoted=quoted, exclude=exclude, picks=picks)
     variant = "-capture" if capture_on else ""  # each system prompt caches on its own
     session = f"dayilik-assistant{variant}-{ctx.clock.today().isoformat()}"
     for attempt in (1, 2):  # the model now and then answers with broken JSON: one more try costs little
@@ -317,10 +347,14 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
                quoted: str | None, ask_history: bool = False, capture_on: bool = False) -> Asked:
     turns = await _history(ctx, chat_id, thread_id)
     asked = f"{question} {HISTORY_HINT}" if ask_history else question
-    data = await _complete(ctx, asked, turns, quoted=quoted, capture_on=capture_on)
+    picks: dict[int, Pick] = {}
+    data = await _complete(ctx, asked, turns, quoted=quoted, capture_on=capture_on, picks=picks)
     if isinstance(data, str):
         return data, None, None
     text = str(data.get("text") or "").strip()
+    got = data.get("refs")
+    lines = Numbered((), picks)
+    refs: list[Any] = got if isinstance(got, list) and picked(got, lines) else []
     proposed = chat_actions.normalize(str(data.get("action") or ""), str(data.get("action_arg") or ""))
     tools = ctx.is_main and proposed is None
     query = history.from_answer(data, await history.history_topics(ctx)) if tools else None
@@ -332,14 +366,18 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
     wanted = capture.from_answer(data) if capture_on and proposed is None else None
     if proposed is None and CLAIM_RE.search(text):  # the receipt or nothing: never the model's word
         text = "" if wanted is not None else NOT_DONE
-    if not text and proposed is None and wanted is None:
+    if not text and not refs and proposed is None and wanted is None:
         return "хм, модель промолчала. переформулируй?", None, None
-    if len(text) > MAX_ANSWER:
-        text = text[:MAX_ANSWER].rsplit(" ", 1)[0] + "…"
+    cut = MAX_LEAD if refs else MAX_ANSWER
+    if len(text) > cut:
+        text = text[:cut].rsplit(" ", 1)[0] + "…"
+    html = to_html(text)
+    if refs:  # a list from the plan: its lines drawn by code, as /day and /dd draw them
+        html = render(html, refs, lines, ctx.clock, limit=LIMIT, html=True) or html
     await _remember(ctx, chat_id, thread_id, "user", question)
-    if text or wanted is None:
-        await _remember(ctx, chat_id, thread_id, "assistant", text)
-    return to_html(text), proposed, wanted
+    if html or wanted is None:
+        await _remember(ctx, chat_id, thread_id, "assistant", unescape(re.sub(r"<[^>]+>", "", html)) if refs else text)
+    return html, proposed, wanted
 
 
 async def answer(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None,

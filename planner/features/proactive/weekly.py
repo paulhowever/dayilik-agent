@@ -14,6 +14,7 @@ from planner.llm.base import LLMError
 from planner.models import Item, ItemStatus, ItemType, stage_label
 from planner.services.agenda import trainings_done
 from planner.services.dedupe import unique
+from planner.text.answer import tidy
 from planner.text.dates import WEEKDAY_UPPER, plan_week_monday
 from planner.text.segment import normalize, segment_message
 from planner.topics import NO_LLM_ROLES, NON_PLAN_TOPICS
@@ -230,7 +231,7 @@ async def build_draft(ctx: AppContext, monday: date) -> WeekDraft:
 def summary_text(stats: WeekStats, comment: str | None, draft: WeekDraft) -> str:
     parts = [stats_text(stats)]
     if comment:
-        parts.append(escape(comment))
+        parts.append(escape(tidy(comment)))
     if draft.empty:
         parts.append(f"На {week_range(draft.monday)} пока ничего не запланировано.")
     else:  # the owner's pinned plan is the truth: the draft is only what the bot knows

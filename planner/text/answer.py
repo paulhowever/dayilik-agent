@@ -9,7 +9,7 @@ from html import escape
 from typing import TYPE_CHECKING, Any
 
 from planner.models import ItemType
-from planner.text.agenda_lines import dated_lines, lesson_line, title
+from planner.text.agenda_lines import dated_lines, due_line, lesson_line, title
 from planner.text.dates import fmt_day
 from planner.text.study import when, work_url
 
@@ -101,6 +101,17 @@ class Numbered:
             picks[n] = Pick(item, due, lesson=False)
         return cls(tuple(lines), picks)
 
+    @classmethod
+    def of(cls, rows: Iterable[tuple[str, Pick]]) -> Numbered:
+        """Lines a caller wrote itself, «#N » put in front (the owner's plan in «бот»)."""
+        lines: list[str] = []
+        picks: dict[int, Pick] = {}
+        for line, pick in rows:
+            n = len(lines) + 1
+            lines.append(f"#{n} {line}")
+            picks[n] = pick
+        return cls(tuple(lines), picks)
+
     def text(self) -> str:
         return "\n".join(self.lines) or "нет ни пар, ни дел"
 
@@ -116,7 +127,8 @@ def _shown(item: Item, key: str) -> bool:
     return bool(value) and (key != "link" or value.startswith(("https://", "http://")))
 
 
-def render(lead: str, refs: Iterable[Any], numbered: Numbered, clock: Clock, *, limit: int, more: str) -> str | None:
+def picked(refs: Iterable[Any], numbered: Numbered) -> list[Pick]:
+    """The lines the model named, once each, in its order; numbers that are no line are dropped."""
     chosen: list[Pick] = []
     for ref in refs:
         if isinstance(ref, str) and ref.strip().lstrip("#").isdigit():  # «"5"», «"#5"»: a model quoting its numbers
@@ -124,21 +136,35 @@ def render(lead: str, refs: Iterable[Any], numbered: Numbered, clock: Clock, *, 
         pick = numbered.picks.get(ref) if isinstance(ref, int) and not isinstance(ref, bool) else None
         if pick is not None and pick not in chosen:
             chosen.append(pick)
+    return chosen
+
+
+def render(lead: str, refs: Iterable[Any], numbered: Numbered, clock: Clock, *, limit: int, more: str = "",
+           html: bool = False) -> str | None:
+    """The answer as Telegram HTML: the model's lead (escaped and tidied; html: already Telegram HTML), then the
+    lines it picked drawn as /day and /dd draw them — classes in day blocks (with the work due on such a day), the
+    other dated work in a date column, undated work last. Unknown numbers are dropped; past `limit` picks
+    «… и ещё N — /dd». None when there is neither a lead nor a pick."""
+    chosen = picked(refs, numbered)
     extra = max(0, len(chosen) - limit)
     chosen = chosen[:limit]
-    lead = "\n".join(" ".join(line.split()) for line in lead.splitlines() if line.strip())
-    blocks = [escape(tidy(lead), quote=False)] if lead else []
+    if not html:
+        lead = escape(tidy("\n".join(" ".join(line.split()) for line in lead.splitlines() if line.strip())),
+                      quote=False)
+    blocks = [lead.strip()] if lead.strip() else []
     today = clock.today()
     labels = {today: "Сегодня", today + timedelta(days=1): "Завтра"}
     days: dict[date, list[Item]] = {}
     for pick in chosen:
         if pick.lesson and pick.day is not None:
             days.setdefault(pick.day, []).append(pick.item)
+    dated = sorted(((p.day, p.item) for p in chosen if not p.lesson and p.day is not None), key=lambda r: r[0])
     for day, items in sorted(days.items()):
         items.sort(key=lambda i: _span(clock, i))  # «10:00–11:30» sorts as the time does
         head = f"<b>{labels[day]}</b> · {fmt_day(day, today)}" if day in labels else f"<b>{fmt_day(day, today)}</b>"
-        blocks.append(f"🗓 {head}\n" + "\n".join(lesson_line(clock, i) for i in items))
-    dated = sorted(((p.day, p.item) for p in chosen if not p.lesson and p.day is not None), key=lambda r: r[0])
+        lines = [lesson_line(clock, i) for i in items] + [due_line(clock, i) for d, i in dated if d == day]
+        blocks.append(f"🗓 {head}\n" + "\n".join(lines))
+    dated = [(d, i) for d, i in dated if d not in days]
     if dated:
         blocks.append("\n".join(dated_lines(clock, dated)))
     undated = [title(p.item) for p in chosen if not p.lesson and p.day is None]
@@ -146,4 +172,4 @@ def render(lead: str, refs: Iterable[Any], numbered: Numbered, clock: Clock, *, 
         blocks.append("<b>Без даты</b>\n" + "\n".join(undated))
     if not blocks:
         return None
-    return "\n\n".join(blocks) + (f"\n… и ещё {extra} — {more}" if extra else "")
+    return "\n\n".join(blocks) + (f"\n… и ещё {extra}" + (f" — {more}" if more else "") if extra else "")

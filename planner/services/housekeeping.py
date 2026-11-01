@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-GUEST_TURNS = timedelta(days=1)
+GUEST_TURNS = timedelta(days=1)  # turns of chats that are not this context's (the old guests' chats)
 OWNER_TURNS = timedelta(days=7)  # only the last 3 hours are read (services/assistant.py), a week is a margin
 SENT_REMINDERS = timedelta(days=30)
 PENDING_INPUTS = timedelta(days=14)

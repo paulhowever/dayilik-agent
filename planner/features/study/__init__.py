@@ -34,7 +34,9 @@ async def _not_main(_event: object, ctx: AppContext) -> bool:
 
 def layer(ctx: AppContext) -> StudyLayer | None:
     found = ctx.extras.get(STUDY_LAYER)
-    return found if isinstance(found, StudyLayer) and not ctx.is_main else None
+    if not isinstance(found, StudyLayer) or ctx.is_main or not found.ready(ctx.clock.today()):
+        return None
+    return found
 
 
 async def hidden(ctx: AppContext, item: Item) -> bool:

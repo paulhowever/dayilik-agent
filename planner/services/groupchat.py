@@ -5,6 +5,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from planner.services.notify import in_quiet_hours
+from planner.topics import group_post
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -26,7 +27,8 @@ async def _send(ctx: AppContext, chat: int, text: str) -> int | None:
     if state["n"] >= int(await ctx.kv.get("group_daily") or 0):
         log.info("group: daily limit, not posted: %.40s", text)
         return None
-    msg_id = await ctx.tg.send(text, chat_id=chat)  # raises when Telegram refuses (e.g. the bot left the chat)
+    with group_post():
+        msg_id = await ctx.tg.send(text, chat_id=chat)  # raises when Telegram refuses (e.g. the bot left the chat)
     state["n"] += 1
     await ctx.kv.set(SENT, state)
     return msg_id

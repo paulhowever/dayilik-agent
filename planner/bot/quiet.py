@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 from aiogram.client.session.middlewares.base import BaseRequestMiddleware, NextRequestMiddlewareType
 
 from planner.settings import DEFAULT_SETTINGS
-from planner.topics import ALWAYS_QUIET, PLAN_POST
+from planner.topics import ALWAYS_QUIET, GROUP_POST, PLAN_POST
 
 if TYPE_CHECKING:
     from aiogram import Bot
@@ -51,4 +51,24 @@ class QuietTopics(BaseRequestMiddleware):
                     if hasattr(method, "reply_parameters"):
                         method.reply_parameters = None  # replies can't cross topics
                     log.debug("%s redirected from a quiet topic", name)
+        return await make_request(bot, method)
+
+
+class GroupPostRefused(RuntimeError):
+    """A send to the groupmates' chat from outside the study layer: it never reached Telegram."""
+
+
+class GroupOutput(BaseRequestMiddleware):
+    """Only the study layer posts to the groupmates' chat: sends there outside topics.group_post() are dropped."""
+
+    def __init__(self, ctx: AppContext) -> None:
+        self.ctx = ctx
+
+    async def __call__(self, make_request: NextRequestMiddlewareType, bot: Bot, method: TelegramMethod[Any]) -> Any:
+        name = type(method).__name__
+        group = self.ctx.settings.group_chat_id
+        if group is not None and name.startswith(("Send", "Copy", "Forward")) \
+                and getattr(method, "chat_id", None) == group and not GROUP_POST.get():
+            log.error("%s to the groupmates' chat outside group_post: dropped", name)
+            raise GroupPostRefused(f"{name} to the groupmates' chat outside group_post")
         return await make_request(bot, method)

@@ -8,7 +8,7 @@ from aiogram import Dispatcher
 
 from planner.bot import handlers_cards, handlers_core, handlers_messages
 from planner.bot.middleware import AccessMiddleware, InFlightMiddleware
-from planner.bot.quiet import QuietTopics
+from planner.bot.quiet import GroupOutput, QuietTopics
 
 if TYPE_CHECKING:
     from aiogram import Bot
@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 def install_session_middlewares(bot: Bot, ctx: AppContext) -> None:
     bot.session.middleware(QuietTopics(ctx))  # never post into summary/itmo
+    bot.session.middleware(GroupOutput(ctx))  # the groupmates' chat: the study layer's own sends only
 
 
 def build_dispatcher(ctx: AppContext) -> Dispatcher:

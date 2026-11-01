@@ -52,6 +52,21 @@ def plan_post(role: str) -> Iterator[None]:
         yield
     finally:
         PLAN_POST.reset(token)
+
+
+# The groupmates' chat (GROUP_CHAT_ID) gets only the study layer: a send there goes out only inside group_post(),
+# which the group feature (its gate handlers, the relay) and services/groupchat set; any other is dropped (bot/quiet).
+GROUP_POST: ContextVar[bool] = ContextVar("group_post", default=False)
+
+
+@contextmanager
+def group_post() -> Iterator[None]:
+    """Inside: sends to the groupmates' chat go out (the study layer's own paths only)."""
+    token = GROUP_POST.set(True)
+    try:
+        yield
+    finally:
+        GROUP_POST.reset(token)
 # Topics a plan item may live in: a line the model files elsewhere (docs, reminds, a chat) would be hidden from the
 # board, the assistant and the summaries, so the parser and the capture only ever pick one of these.
 PLAN_ROLES = ("summary", "itmo", "gym", "work", "it", "fam", "me")

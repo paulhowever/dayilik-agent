@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -42,16 +43,27 @@ def _section(title: str, rows: list[str]) -> list[str]:
     return [f"## {title}", *rows, ""] if rows else []
 
 
-async def _events_on(ctx: AppContext, start: datetime, end: datetime) -> dict[str, list[Item]]:
-    rows = await ctx.db.fetchall("SELECT kind, item_id FROM plan_events WHERE ts >= ? AND ts < ? ORDER BY ts",
-                                 (start.isoformat(), end.isoformat()))
-    found: dict[str, dict[int, Item]] = {}
+async def _events_on(ctx: AppContext, start: datetime, end: datetime) -> dict[str, list[tuple[Item, date | None]]]:
+    """(item, the date it was moved to) per plan-event kind in [start, end), each item once (its last event),
+    the hidden topics left out. The date comes from the event (planned_for + days), not from the item now."""
+    rows = await ctx.db.fetchall(
+        "SELECT kind, item_id, planned_for, meta FROM plan_events WHERE ts >= ? AND ts < ? ORDER BY ts",
+        (start.isoformat(), end.isoformat()))
+    found: dict[str, dict[int, tuple[Item, date | None]]] = {}
     for r in rows:
         if r["item_id"] is None:
             continue
         item = await ctx.items.get(int(r["item_id"]))
-        if item is not None and _shown(item):
-            found.setdefault(str(r["kind"]), {})[item.id or 0] = item
+        if item is None or not _shown(item):
+            continue
+        moved = None
+        try:
+            days = int(json.loads(r["meta"] or "{}").get("days") or 0)
+            if r["planned_for"] and days:
+                moved = date.fromisoformat(r["planned_for"]) + timedelta(days=days)
+        except (ValueError, TypeError, AttributeError):
+            pass
+        found.setdefault(str(r["kind"]), {})[item.id or 0] = (item, moved)
     return {k: list(v.values()) for k, v in found.items()}
 
 
@@ -66,10 +78,9 @@ async def day_text(ctx: AppContext, day: date) -> str | None:
     """The day's markdown body, or None when nothing happened in it."""
     start, end = day_start(ctx, day), day_start(ctx, day + timedelta(days=1))
     by_kind = await _events_on(ctx, start, end)
-    done = [i for i in by_kind.get("day_closed", []) if i.status == ItemStatus.DONE]
-    rolled = [f"{_line(i)} → {ctx.clock.local(i.start_at):%d.%m}" if i.start_at else _line(i)
-              for i in by_kind.get("rolled_over", [])]
-    dropped = [i for i in by_kind.get("dropped", []) if i.status == ItemStatus.DROPPED]
+    done = [i for i, _ in by_kind.get("day_closed", []) if i.status == ItemStatus.DONE]
+    rolled = [f"{_line(i)} → {moved:%d.%m}" if moved else _line(i) for i, moved in by_kind.get("rolled_over", [])]
+    dropped = [i for i, _ in by_kind.get("dropped", []) if i.status == ItemStatus.DROPPED]
     events = unique(ctx, [i for _, i in await active_between(ctx, day, day + timedelta(days=1),
                                                              types=(ItemType.EVENT,)) if _shown(i)], one_day=True)
     trainings = await trainings_done(ctx, day, day + timedelta(days=1))
@@ -98,8 +109,10 @@ async def week_text(ctx: AppContext, monday: date) -> str | None:
     stats = await week_stats(ctx, sunday)
     if stats.empty and stats.mood is None:
         return None
+    done, rolled = [i for i in stats.done if _shown(i)], [i for i in stats.rolled if _shown(i)]
+    dropped = [i for i in stats.dropped if _shown(i)]  # counted like the lists: hidden topics are not even a number
     lines = [f"# Неделя {monday:%d.%m} – {sunday:%d.%m.%Y}", "",
-             f"Сделано: {len(stats.done)} · перенесено: {len(stats.rolled)} · снято: {len(stats.dropped)}"]
+             f"Сделано: {len(done)} · перенесено: {len(rolled)} · снято: {len(dropped)}"]
     if stats.trainings:
         lines.append(f"Тренировок: {stats.trainings}")
     if stats.classes:
@@ -111,8 +124,8 @@ async def week_text(ctx: AppContext, monday: date) -> str | None:
     if stats.mood is not None:
         lines.append(f"Средняя оценка дня: {fmt_decimal(str(stats.mood))}")
     lines.append("")
-    lines += _section("Сделано", [f"- {_line(i)}" for i in stats.done if _shown(i)])
-    lines += _section("Перенесено", [f"- {_line(i)}" for i in stats.rolled if _shown(i)])
+    lines += _section("Сделано", [f"- {_line(i)}" for i in done])
+    lines += _section("Перенесено", [f"- {_line(i)}" for i in rolled])
     return "\n".join(lines)
 
 

@@ -177,117 +177,161 @@ def _sport_teams_value(value: Any) -> list[dict[str, Any]]:
     return teams
 
 
+def _schedule_value(value: Any) -> str:
+    try:
+        parse_schedule(str(value))
+    except ValueError as exc:
+        raise ValueError("формат: 08:30, sun 18:00 или mon,thu 09:00") from exc
+    return str(value).strip().lower()
+
+
+def _quiet_hours_value(value: Any) -> str:
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})", str(value).strip())
+    if not m or int(m[1]) > 23 or int(m[3]) > 23 or int(m[2]) > 59 or int(m[4]) > 59:
+        raise ValueError("формат: 23:30-08:00")
+    return str(value).strip()
+
+
+def _int_in(low: int, high: int, reason: str) -> Callable[[Any], int]:
+    """An integer low..high; reason is the whole complaint (the same for a non-number and one out of range)."""
+    def rule(value: Any) -> int:
+        try:
+            n = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(reason) from exc
+        if not low <= n <= high:
+            raise ValueError(reason)
+        return n
+    return rule
+
+
+def _market_list(normalize: Callable[[str], str]) -> Callable[[Any], list[str]]:
+    def rule(value: Any) -> list[str]:
+        items = value if isinstance(value, list) else str(value).replace(" ", "").split(",")
+        return [normalize(v) for v in (str(v).strip() for v in items) if v]
+    return rule
+
+
+def _alert_pct_value(value: Any) -> float:
+    try:
+        pct = float(str(value).replace(",", "."))
+    except ValueError as exc:
+        raise ValueError("нужен процент, например 5") from exc
+    if not 0.5 <= pct <= 50:
+        raise ValueError("процент от 0,5 до 50")
+    return pct
+
+
+def _quiet_topics_value(value: Any) -> list[str]:
+    roles = [topic_role(str(v)) for v in _items(value)]
+    unknown = [r for r in roles if r not in KNOWN_ROLES]
+    if unknown:
+        raise ValueError(f"неизвестные топики: {', '.join(unknown)}")
+    return list(dict.fromkeys([*sorted(HARD_QUIET), "docs", *roles]))
+
+
+def _history_topics_value(value: Any) -> list[str]:
+    roles = list(dict.fromkeys(topic_role(str(v)) for v in _items(value)))
+    unknown = [r for r in roles if r not in KNOWN_ROLES]
+    if unknown:
+        raise ValueError(f"неизвестные топики: {', '.join(unknown)}")
+    if "docs" in roles:
+        raise ValueError("docs боту недоступен")
+    return roles
+
+
+def _bot_topic_value(value: Any) -> str:
+    role = topic_role(str(value or ""))
+    if role not in KNOWN_ROLES or role in ALWAYS_QUIET or role in IGNORED_ROLES:
+        raise ValueError("…")
+    return role
+
+
+def _myitmo_hide_value(value: Any) -> list[str]:
+    rules = value if isinstance(value, list) else [r for r in str(value or "").split(";") if r.strip()]
+    return [" ".join(str(r).lower().split()) for r in rules if str(r).strip()]
+
+
+def _ping_stickers_value(value: Any) -> str:
+    name = str(value or "").strip().removeprefix("https://t.me/addstickers/")
+    if name.lower() in ("", "off", "no", "нет", "выкл"):
+        return ""
+    if not re.fullmatch(r"[A-Za-z0-9_]{1,64}", name):
+        raise ValueError("имя пака, например hotcherry, или off")
+    return name
+
+
+def _day_or_none(value: Any) -> str | None:
+    return None if value in (None, "", "null", "none") else _weekday(value)
+
+
+def _gym_days_value(value: Any) -> list[str]:
+    items = value if isinstance(value, list) else str(value).replace(" ", "").split(",")
+    return [_weekday(v) for v in items if str(v)]
+
+
+def _deadline_offsets_value(value: Any) -> list[int]:
+    items = value if isinstance(value, list) else str(value).replace(" ", "").split(",")
+    try:
+        offsets = sorted({int(v) for v in items if str(v)}, reverse=True)
+    except ValueError as exc:
+        raise ValueError("список дней, например 7,3,1,0") from exc
+    if any(not 0 <= v <= 60 for v in offsets):
+        raise ValueError("дни от 0 до 60")
+    return offsets
+
+
+def _iso_date_value(value: Any) -> str:
+    try:
+        return date.fromisoformat(str(value)).isoformat()
+    except ValueError as exc:
+        raise ValueError("дата в формате 2026-12-31") from exc
+
+
+def _inbox_thread_value(value: Any) -> int:
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("…") from exc
+
+
+# The rule of each core key (the registry's parse): normalized value or ValueError with a Russian reason.
+_RULES: dict[str, Callable[[Any], Any]] = {
+    **dict.fromkeys(_SCHEDULE_KEYS, _schedule_value),
+    **dict.fromkeys(_FLAGS, parse_flag),
+    "quiet_hours": _quiet_hours_value,
+    "push_limit": _int_in(0, 50, "нужно число от 0 до 50"),
+    "market_crypto": _market_list(str.lower),
+    "market_currencies": _market_list(str.upper),
+    "market_shares": _market_list(str.upper),
+    "market_alert_pct": _alert_pct_value,
+    "market_alert_crypto_pct": _alert_pct_value,
+    "training_time": _hhmm_value,
+    "quiet_topics": _quiet_topics_value,
+    "history_topics": _history_topics_value,
+    "history_daily_tokens": _int_in(0, 1_000_000, "нужно число токенов от 0 до 1000000"),
+    "vault_daily_tokens": _int_in(0, 1_000_000, "нужно число токенов от 0 до 1000000"),
+    "bot_topic": _bot_topic_value,
+    "classes": _classes_value,
+    "myitmo_hide": _myitmo_hide_value,
+    "ping_stickers": _ping_stickers_value,
+    "itmo_day": _day_or_none,
+    "lab_day": _day_or_none,
+    "gym_days": _gym_days_value,
+    "deadline_offsets": _deadline_offsets_value,
+    "gym_goal_date": _iso_date_value,
+    "sport_days": _int_in(1, 30, "нужно число дней от 1 до 30"),
+    "sport_teams": _sport_teams_value,
+    "inbox_thread_id": _inbox_thread_value,
+}
+
+
 def _check(key: str, value: Any) -> Any:
     """The rule of one core key (the registry's parse): normalized value or ValueError with a Russian reason."""
-    if key in _SCHEDULE_KEYS:
-        try:
-            parse_schedule(str(value))
-        except ValueError as exc:
-            raise ValueError("формат: 08:30, sun 18:00 или mon,thu 09:00") from exc
-        return str(value).strip().lower()
-    if key == "quiet_hours":
-        m = re.fullmatch(r"(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})", str(value).strip())
-        if not m or int(m[1]) > 23 or int(m[3]) > 23 or int(m[2]) > 59 or int(m[4]) > 59:
-            raise ValueError("формат: 23:30-08:00")
-        return str(value).strip()
-    if key == "push_limit":
-        try:
-            limit = int(value)
-        except (TypeError, ValueError) as exc:
-            raise ValueError("нужно число от 0 до 50") from exc
-        if not 0 <= limit <= 50:
-            raise ValueError("нужно число от 0 до 50")
-        return limit
-    if key in {"market_crypto", "market_currencies", "market_shares"}:
-        items = value if isinstance(value, list) else str(value).replace(" ", "").split(",")
-        cleaned = [str(v).strip() for v in items if str(v).strip()]
-        return [v.lower() for v in cleaned] if key == "market_crypto" else [v.upper() for v in cleaned]
-    if key in {"market_alert_pct", "market_alert_crypto_pct"}:
-        try:
-            pct = float(str(value).replace(",", "."))
-        except ValueError as exc:
-            raise ValueError("нужен процент, например 5") from exc
-        if not 0.5 <= pct <= 50:
-            raise ValueError("процент от 0,5 до 50")
-        return pct
-    if key in _FLAGS:
-        return parse_flag(value)
-    if key == "training_time":
-        return _hhmm_value(value)
-    if key == "quiet_topics":
-        roles = [topic_role(str(v)) for v in _items(value)]
-        unknown = [r for r in roles if r not in KNOWN_ROLES]
-        if unknown:
-            raise ValueError(f"неизвестные топики: {', '.join(unknown)}")
-        return list(dict.fromkeys([*sorted(HARD_QUIET), "docs", *roles]))
-    if key == "history_topics":
-        roles = list(dict.fromkeys(topic_role(str(v)) for v in _items(value)))
-        unknown = [r for r in roles if r not in KNOWN_ROLES]
-        if unknown:
-            raise ValueError(f"неизвестные топики: {', '.join(unknown)}")
-        if "docs" in roles:
-            raise ValueError("docs боту недоступен")
-        return roles
-    if key in ("history_daily_tokens", "vault_daily_tokens"):
-        try:
-            tokens = int(value)
-        except (TypeError, ValueError) as exc:
-            raise ValueError("нужно число токенов от 0 до 1000000") from exc
-        if not 0 <= tokens <= 1_000_000:
-            raise ValueError("нужно число токенов от 0 до 1000000")
-        return tokens
-    if key == "bot_topic":
-        role = topic_role(str(value or ""))
-        if role not in KNOWN_ROLES or role in ALWAYS_QUIET or role in IGNORED_ROLES:
-            raise ValueError("…")
-        return role
-    if key == "classes":
-        return _classes_value(value)
-    if key == "myitmo_hide":
-        rules = value if isinstance(value, list) else [r for r in str(value or "").split(";") if r.strip()]
-        return [" ".join(str(r).lower().split()) for r in rules if str(r).strip()]
-    if key == "ping_stickers":
-        name = str(value or "").strip().removeprefix("https://t.me/addstickers/")
-        if name.lower() in ("", "off", "no", "нет", "выкл"):
-            return ""
-        if not re.fullmatch(r"[A-Za-z0-9_]{1,64}", name):
-            raise ValueError("имя пака, например hotcherry, или off")
-        return name
-    if key in {"itmo_day", "lab_day"}:
-        return None if value in (None, "", "null", "none") else _weekday(value)
-    if key == "gym_days":
-        items = value if isinstance(value, list) else str(value).replace(" ", "").split(",")
-        return [_weekday(v) for v in items if str(v)]
-    if key == "deadline_offsets":
-        items = value if isinstance(value, list) else str(value).replace(" ", "").split(",")
-        try:
-            offsets = sorted({int(v) for v in items if str(v)}, reverse=True)
-        except ValueError as exc:
-            raise ValueError("список дней, например 7,3,1,0") from exc
-        if any(not 0 <= v <= 60 for v in offsets):
-            raise ValueError("дни от 0 до 60")
-        return offsets
-    if key == "gym_goal_date":
-        try:
-            return date.fromisoformat(str(value)).isoformat()
-        except ValueError as exc:
-            raise ValueError("дата в формате 2026-12-31") from exc
-    if key == "sport_days":
-        try:
-            days = int(value)
-        except (TypeError, ValueError) as exc:
-            raise ValueError("нужно число дней от 1 до 30") from exc
-        if not 1 <= days <= 30:
-            raise ValueError("нужно число дней от 1 до 30")
-        return days
-    if key == "sport_teams":
-        return _sport_teams_value(value)
-    if key == "inbox_thread_id":
-        try:
-            return max(0, int(value))
-        except (TypeError, ValueError) as exc:
-            raise ValueError("…") from exc
-    raise ValueError("для этой настройки нет проверки — менять её через /settings нельзя")
+    rule = _RULES.get(key)
+    if rule is None:
+        raise ValueError("для этой настройки нет проверки — менять её через /settings нельзя")
+    return rule(value)
 
 
 REGISTRY: dict[str, SettingSpec] = {}

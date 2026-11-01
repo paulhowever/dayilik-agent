@@ -20,6 +20,16 @@ TENANT_MODEL = "GigaChat-2-Max"
 DAILY_TOKENS = 40_000
 MONTHLY_TOKENS = 1_000_000
 GROUP_DAILY_TOKENS = 120_000
+TENANT_SETTINGS: dict[str, object] = {"classes": [], "lab_day": None}
+SEEDED = "state:tenant_seeded"
+
+
+async def seed_settings(ctx: AppContext) -> None:
+    if await ctx.kv.get(SEEDED):
+        return
+    for key, value in TENANT_SETTINGS.items():
+        await ctx.kv.set(key, value)
+    await ctx.kv.set(SEEDED, True)
 
 
 def tenant_features(features: list[Feature]) -> list[Feature]:

@@ -169,7 +169,7 @@ def _line(ctx: AppContext, item: Item) -> str:
 
 async def facts(ctx: AppContext) -> str:
     kv = await ctx.kv.all()
-    lines = [f"- тренировки обычно в {kv.get('training_time')}"]
+    lines = [f"- тренировки обычно в {kv.get('training_time')}"] if ctx.is_main else []
     if kv.get("lab_day"):
         lines.append(f"- лабы делает по дню: {kv['lab_day']}")
     for c in kv.get("classes") or []:
@@ -295,7 +295,9 @@ async def _complete(ctx: AppContext, question: str, turns: list[tuple[str, str]]
             got = await ctx.llm.complete("assistant", schema, "text", system=system, content=content,
                                          max_tokens=MAX_TOKENS, session=session)
             return got if isinstance(got, dict) else {}
-        except BudgetExceeded:
+        except BudgetExceeded as exc:
+            if "month" in str(exc):  # another person's monthly ceiling (planner/tenants.py)
+                return "…"
             return "на сегодня лимит запросов к модели всё, завтра продолжим"
         except PoolExhausted:
             return "у GigaChat кончились токены во всех пулах, отвечу после пополнения (расход — /status)"

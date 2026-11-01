@@ -86,6 +86,7 @@ class AppContext:
     parser: Parser
     intake: Intake
     features: list[Feature]
+    failed_features: list[str]  # the features that did not start in this context
     pending_handlers: dict[str, PendingHandler]
     scheduler: Scheduler | None
     tenants: Tenants | None  # every person's context: set on the owner's only (app.py), never on another's
@@ -217,6 +218,7 @@ async def build_context(
 
     await ctx.glossary.seed(SEED)
     failed: list[str] = []
+    ctx.failed_features = failed
     for feature in sorted(features, key=lambda f: f.priority):  # routers and pre_intake run in this order
         register(*feature.settings())
         await migrate(db, feature.name, feature.migrations())  # a broken migration stops the start: data first
@@ -236,7 +238,7 @@ async def build_context(
                 await f.on_event(ctx, event)
 
         ctx.bus.subscribe(forward)
-    if failed and ctx.is_main:
+    if failed and ctx.is_main:  # someone else's context: never a line in his chat (build_tenant tells the owner)
         try:
             await tg.send(f"⚠️ не запустилось: {', '.join(failed)} — работаю без этого, подробности в логах",
                           thread_id=await ctx.bot_thread())
@@ -265,5 +267,15 @@ async def build_tenant(
 
         group = main.tenants.tokens_today if main.tenants is not None else None
         llm = tenant_llm(main, UsageRepo(db), user_id, group_today=group)
-    return await build_context(settings, tg=tg, llm=llm, calendar_port=None, clock=main.clock, features=features,
-                               db=db, layout=layout, person=Owner(user_id, None), inflight=main.inflight)
+    ctx = await build_context(settings, tg=tg, llm=llm, calendar_port=None, clock=main.clock, features=features,
+                              db=db, layout=layout, person=Owner(user_id, None), inflight=main.inflight)
+    from planner.tenants import seed_settings
+
+    await seed_settings(ctx)
+    if ctx.failed_features:
+        try:
+            await main.tg.send(f"⚠️ у {user_id} не запустилось: {', '.join(ctx.failed_features)} — подробности в логах",
+                               thread_id=await main.bot_thread())
+        except Exception:  # noqa: BLE001 - the report is a bonus
+            log.warning("could not report a tenant's failed features")
+    return ctx

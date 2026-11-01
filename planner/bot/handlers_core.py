@@ -38,7 +38,8 @@ CORE_HELP = [
 ]
 
 
-MAIN_ONLY = ("topic", "topics", "settings", "memory", "q", "status", "mute", "unmute")
+MAIN_ONLY = ("topic", "topics", "settings", "memory", "q", "status", "mute", "unmute",
+             "week", "month", "review", "routines")
 NOT_YOURS = "…"
 
 

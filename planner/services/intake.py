@@ -143,14 +143,10 @@ class Intake:
         occurrences: list[Item] = []
         # Items and the segment snapshot are saved together: a crash never leaves lines without cards.
         async with self.ctx.actions.group("create" if new_message else "edit", actor="bot") as g:
-            for seg in diff.removed if retract else []:
-                for item in await self.ctx.items.by_line(msg.chat_id, msg.msg_id, seg.hash):
-                    if item.is_open:
-                        await g.save(item, item.copy(status=ItemStatus.DROPPED), "edit_remove")
-            for seg in ([] if retract else diff.removed) + [o for o, _ in diff.closed]:
+            for seg in diff.removed + [o for o, _ in diff.closed]:
                 for item in await self.ctx.items.by_line(msg.chat_id, msg.msg_id, seg.hash):
                     outcome = await self._close(g, item, struck=seg.hash in struck, was_struck=seg.struck,
-                                                rewrite=rewrite)
+                                                rewrite=rewrite, retract=retract)
                     if outcome == "done":
                         closed.append((item, seg.hash in struck))
                     elif outcome == "occurrence":
@@ -167,7 +163,7 @@ class Intake:
                 # Without the LLM a changed line keeps its items as they are (only the link moves).
                 drafts = [] if fallback else drafts_by_seg.get(new_seg.idx, [])
                 new_items += await self._apply_change(g, msg, old_seg, new_seg, drafts, silent,
-                                                      fallback_day=today if fallback else None)
+                                                      fallback_day=today if fallback else None, retract=retract)
             for seg in diff.added:
                 for d in drafts_by_seg.get(seg.idx, []):
                     item, created = await self._create_or_adopt(g, d.item, silent, "create", keep_twins=keep_twins)
@@ -294,8 +290,8 @@ class Intake:
         return await g.save(twin, moved, "edit"), False
 
     async def _close(self, g: Group, item: Item, *, struck: bool = False, was_struck: bool = False,
-                     rewrite: bool = False) -> str | None:
-        if item.status == ItemStatus.PROPOSED:
+                     rewrite: bool = False, retract: bool = False) -> str | None:
+        if item.status == ItemStatus.PROPOSED or (retract and not struck and item.status == ItemStatus.ACTIVE):
             await g.save(item, item.copy(status=ItemStatus.DROPPED), "edit_remove")
             return None
         if item.status != ItemStatus.ACTIVE:
@@ -326,7 +322,7 @@ class Intake:
 
     async def _apply_change(
         self, g: Group, msg: IncomingMessage, old: Segment, new: Segment, drafts: list[Draft], silent: bool = False,
-        fallback_day: str | None = None,
+        fallback_day: str | None = None, retract: bool = False,
     ) -> list[Item]:
         existing = [i for i in await self.ctx.items.by_line(msg.chat_id, msg.msg_id, old.hash)
                     if i.status != ItemStatus.DROPPED]
@@ -374,5 +370,5 @@ class Intake:
                 if made:
                     created.append(item)
         for item in existing[len(drafts):]:
-            await self._close(g, item)
+            await self._close(g, item, retract=retract)
         return created

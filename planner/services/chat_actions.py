@@ -250,13 +250,13 @@ def done_question(item: Item, line: str) -> str:
 
 
 async def _close(ctx: AppContext, item_id: int) -> str:
-    from planner.services.bus import EveningDone
+    from planner.services.bus import LinesClosed
 
     item = await ctx.items.get(item_id)
     if item is None or item.status != ItemStatus.ACTIVE:
         return "<i>уже закрыто</i>"
     saved = await ctx.actions.done(item_id, expected_stage=item.stage or "")
     if saved.status == ItemStatus.DONE:
-        await ctx.bus.publish(EveningDone(saved))
+        await ctx.bus.publish(LinesClosed(saved.topic, [(saved, True)]))
         return "✅ <i>закрыл</i>"
     return f"✅ <i>стадия: {STAGE_LABELS[Stage(saved.stage)]}</i>" if saved.stage else "✅"

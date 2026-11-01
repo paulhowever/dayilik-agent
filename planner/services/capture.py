@@ -40,7 +40,8 @@ MANY_HINT = ("…"
              "тогда напиши дела по одному.")
 UNDONE = "↩️ убрал"
 NOTHING = "<i>записать нечего</i>"  # the press is answered before the work: the outcome goes in the message
-KEPT_TOAST = "Уже в закрепе — не трогаю"  # «Не то» on items a pinned line took over (or already closed)
+KEPT_TOAST = "Уже в закрепе — не трогаю"
+EDIT_LOCKS = 100  # «Не то» on items a pinned line took over (or already closed)
 
 
 def prompt_part() -> str:
@@ -291,11 +292,11 @@ async def _undo(ctx: AppContext, row: Any) -> bool:
         for item in owned:
             assert item.id is not None
             await ctx.actions.undo(group_id=row["group_id"], item_id=item.id)
-    for item in owned:
+    for item in owned:  # created by a later edit of the message: not in the group, taken back by hand
         assert item.id is not None
         after = await ctx.items.get(item.id)
         if after is not None and after.is_open:
-            await ctx.actions.undo(item_id=item.id)
+            await ctx.actions.drop(item.id)
     await ctx.db.execute("UPDATE captures SET state = 'undone' WHERE id = ?", (row["id"],))
     await ctx.db.execute("UPDATE messages SET topic = ? WHERE chat_id = ? AND msg_id = ?",
                          (row["src_topic"], row["chat_id"], row["src_msg_id"]))
@@ -314,6 +315,22 @@ async def on_edit(ctx: AppContext, msg: IncomingMessage) -> bool:
                                 " ORDER BY id DESC LIMIT 1", (msg.chat_id, msg.msg_id))
     if row is None or not await enabled(ctx):
         return False
+    async with _edit_lock(ctx, msg):  # quick edits one after another: an older text's slow answer never lands last
+        return await _reparse(ctx, msg, row["id"])
+
+
+def _edit_lock(ctx: AppContext, msg: IncomingMessage) -> asyncio.Lock:
+    locks: dict[tuple[int, int], asyncio.Lock] = ctx.extras.setdefault("capture_edit_locks", {})
+    if len(locks) > EDIT_LOCKS:
+        for key in [k for k, v in locks.items() if not v.locked()]:
+            del locks[key]
+    return locks.setdefault((msg.chat_id, msg.msg_id), asyncio.Lock())
+
+
+async def _reparse(ctx: AppContext, msg: IncomingMessage, capture_id: int) -> bool:
+    row = await _row(ctx, capture_id)
+    if row["state"] != "recorded":
+        return True
     if " ".join(msg.text.split()) == " ".join(str(row["text"]).split()):
         return True
     topic = row["topic"]
@@ -340,6 +357,9 @@ async def on_edit(ctx: AppContext, msg: IncomingMessage) -> bool:
                              " WHERE id = ?",
                              (msg.text, lines, json.dumps([i.id for i in owned]), json.dumps(list(kept_ids)),
                               "recorded" if owned else "undone", row["id"]))
+        if not owned:  # nothing left under it: the chat again, as after «Не то»
+            await ctx.db.execute("UPDATE messages SET topic = ? WHERE chat_id = ? AND msg_id = ?",
+                                 (row["src_topic"], msg.chat_id, msg.msg_id))
         if row["bot_msg_id"] is None:
             return True
         if not owned:

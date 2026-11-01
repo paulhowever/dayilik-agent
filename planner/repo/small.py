@@ -64,10 +64,13 @@ class UsageRepo:
             (day.isoformat(), model, task, prompt, completion, precached),
         )
 
-    async def task_tokens(self, day: date, *tasks: str) -> int:
+    async def task_tokens(self, day: date, *tasks: str, fresh: bool = False) -> int:
+        """Tokens (prompt + completion) the given tasks spent that day, over every model. fresh: without the part
+        of the prompt GigaChat took from its context cache (the groupmates' chat: one snapshot, many questions)."""
         marks = ", ".join("?" for _ in tasks)
+        prompt = "prompt - precached" if fresh else "prompt"
         value = await self.db.fetchval(
-            f"SELECT SUM(prompt + completion) FROM llm_tokens WHERE day = ? AND task IN ({marks})",
+            f"SELECT SUM({prompt} + completion) FROM llm_tokens WHERE day = ? AND task IN ({marks})",
             (day.isoformat(), *tasks),
         )
         return int(value or 0)

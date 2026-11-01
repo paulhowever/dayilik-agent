@@ -3,6 +3,21 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from html import escape
+from typing import TYPE_CHECKING, Any
+
+from planner.models import ItemType
+from planner.text.agenda_lines import dated_lines, lesson_line, title
+from planner.text.dates import fmt_day
+from planner.text.study import when, work_url
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from planner.clock import Clock
+    from planner.models import Item
 
 # A date or a time in the model's words: «2 нояб», «12.11», «18:50», «пн», «в среду», «завтра».
 _WHEN_RE = re.compile(
@@ -46,3 +61,89 @@ def tidy(text: str) -> str:
         parts[-1] = parts[-1].rstrip(".").removeprefix("и ")
         out += [f"{indent}• {p}" for p in parts]
     return "\n".join(out)
+
+
+
+@dataclass(frozen=True)
+class Pick:
+    item: Item
+    day: date | None  # the class's day or the work's date; None for undated work
+    lesson: bool  # a class (drawn as /day does) or work (drawn as /dd does)
+
+
+@dataclass(frozen=True)
+class Numbered:
+    """The study items as numbered lines for a prompt («#3 пн, 2 нояб · 10:00–11:30 · статистика · пара»), and the
+    number of each line → its item, so the model answers with numbers and the code draws them."""
+
+    lines: tuple[str, ...]
+    picks: dict[int, Pick] = field(default_factory=dict)
+
+    @classmethod
+    def build(cls, clock: Clock, classes: dict[date, list[Item]], work: list[Item]) -> Numbered:
+        today = clock.today()
+        lines: list[str] = []
+        picks: dict[int, Pick] = {}
+        for day in sorted(classes):
+            for item in classes[day]:
+                n = len(lines) + 1
+                parts = [fmt_day(day, today), _span(clock, item), " ".join(item.title.split()), "пара"]
+                parts += [str(item.meta[k]) for k in ("place", "link") if _shown(item, k)]
+                lines.append(f"#{n} " + " · ".join(parts))
+                picks[n] = Pick(item, day, lesson=True)
+        for item in work:
+            n = len(lines) + 1
+            due = clock.local(item.start_at).date() if item.start_at is not None else None
+            kind = "дедлайн" if item.type == ItemType.DEADLINE else "дело"
+            parts = [when(clock, item) or "без даты", " ".join(item.title.split()), kind]
+            url = work_url(item)
+            lines.append(f"#{n} " + " · ".join([*parts, *([url] if url else [])]))
+            picks[n] = Pick(item, due, lesson=False)
+        return cls(tuple(lines), picks)
+
+    def text(self) -> str:
+        return "\n".join(self.lines) or "нет ни пар, ни дел"
+
+
+def _span(clock: Clock, item: Item) -> str:
+    assert item.start_at is not None
+    start = clock.local(item.start_at)
+    return f"{start:%H:%M}–{clock.local(item.end_at):%H:%M}" if item.end_at else f"{start:%H:%M}"
+
+
+def _shown(item: Item, key: str) -> bool:
+    value = str(item.meta.get(key) or "")
+    return bool(value) and (key != "link" or value.startswith(("https://", "http://")))
+
+
+def render(lead: str, refs: Iterable[Any], numbered: Numbered, clock: Clock, *, limit: int, more: str) -> str | None:
+    chosen: list[Pick] = []
+    for ref in refs:
+        if isinstance(ref, str) and ref.strip().lstrip("#").isdigit():  # «"5"», «"#5"»: a model quoting its numbers
+            ref = int(ref.strip().lstrip("#"))
+        pick = numbered.picks.get(ref) if isinstance(ref, int) and not isinstance(ref, bool) else None
+        if pick is not None and pick not in chosen:
+            chosen.append(pick)
+    extra = max(0, len(chosen) - limit)
+    chosen = chosen[:limit]
+    lead = "\n".join(" ".join(line.split()) for line in lead.splitlines() if line.strip())
+    blocks = [escape(tidy(lead), quote=False)] if lead else []
+    today = clock.today()
+    labels = {today: "Сегодня", today + timedelta(days=1): "Завтра"}
+    days: dict[date, list[Item]] = {}
+    for pick in chosen:
+        if pick.lesson and pick.day is not None:
+            days.setdefault(pick.day, []).append(pick.item)
+    for day, items in sorted(days.items()):
+        items.sort(key=lambda i: _span(clock, i))  # «10:00–11:30» sorts as the time does
+        head = f"<b>{labels[day]}</b> · {fmt_day(day, today)}" if day in labels else f"<b>{fmt_day(day, today)}</b>"
+        blocks.append(f"🗓 {head}\n" + "\n".join(lesson_line(clock, i) for i in items))
+    dated = sorted(((p.day, p.item) for p in chosen if not p.lesson and p.day is not None), key=lambda r: r[0])
+    if dated:
+        blocks.append("\n".join(dated_lines(clock, dated)))
+    undated = [title(p.item) for p in chosen if not p.lesson and p.day is None]
+    if undated:
+        blocks.append("<b>Без даты</b>\n" + "\n".join(undated))
+    if not blocks:
+        return None
+    return "\n\n".join(blocks) + (f"\n… и ещё {extra} — {more}" if extra else "")

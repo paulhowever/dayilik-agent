@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from planner.features.base import Feature, JobSpec
 from planner.llm.base import LLM, TokenLimits
+from planner.storage import log_tag
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -47,7 +48,7 @@ def tenant_jobs(features: list[Feature]) -> list[JobSpec]:
 def tenant_llm(main: AppContext, usage: UsageRepo, user_id: int, *,
                group_today: Callable[[], Awaitable[int]] | None = None) -> LLM:
     return LLM(providers=main.llm.providers, usage=usage, clock=main.clock,
-               paid_daily_limit=main.settings.paid_daily_limit, only_model=TENANT_MODEL, session_tag=f"u{user_id}",
+               paid_daily_limit=main.settings.paid_daily_limit, only_model=TENANT_MODEL, session_tag=log_tag(user_id),
                limits=TokenLimits(DAILY_TOKENS, MONTHLY_TOKENS, GROUP_DAILY_TOKENS, group_today,
                                   lock=main.extras.setdefault(LIMITS_LOCK, asyncio.Lock())))
 
@@ -56,6 +57,7 @@ class Tenants:
     def __init__(self, main: AppContext) -> None:
         self.main = main
         self._people: dict[int, AppContext] = {}
+        self._removing: dict[int, tuple[AppContext, asyncio.Event]] = {}  # a second remove waits for the first
 
     def get(self, user_id: int | None) -> AppContext | None:
         """An approved person's context (never the owner's: he is `main`)."""
@@ -87,9 +89,23 @@ class Tenants:
         await ctx.scheduler.start(jobs)
 
     async def remove(self, user_id: int) -> None:
+        if user_id in self._removing:
+            ctx, gone = self._removing[user_id]
+            if asyncio.current_task() not in ctx.inflight:  # his own /forget is what the first waits for
+                await gone.wait()
+            return
         ctx = self._people.pop(user_id, None)
         if ctx is None:
             return
+        gone = asyncio.Event()
+        self._removing[user_id] = (ctx, gone)
+        try:
+            await self._unload(ctx)
+        finally:
+            del self._removing[user_id]
+            gone.set()
+
+    async def _unload(self, ctx: AppContext) -> None:
         if ctx.scheduler is not None:
             ctx.scheduler.shutdown()
         await ctx.inflight.wait()

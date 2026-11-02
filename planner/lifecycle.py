@@ -50,6 +50,9 @@ class InFlight:
                 for registry in registries:
                     registry._tasks.discard(task)
 
+    def __contains__(self, task: object) -> bool:
+        return task in self._tasks
+
     def __len__(self) -> int:
         return len(self._tasks)
 

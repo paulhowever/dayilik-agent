@@ -61,6 +61,7 @@ REVOKED = "…"
 WIPED = "…"
 RESTORED = "…"
 FORGOTTEN = "Всё удалил. Захочешь вернуться — /start."
+NOT_WIPED = "…"
 INACTIVE_WARNING = ("Ты не писал боту почти три месяца: через 7 дней удалю твои данные. Напиши что-нибудь, "
                     "чтобы остаться; /export — архив.")
 INACTIVE_GONE = "Три месяца тишины: твои данные удалены. Захочешь вернуться — /start."
@@ -318,7 +319,8 @@ class Access:
         self.users[uid] = await self.repo.revoke(uid, self.owner_id, self.now())
         log.info("access revoked for %s (wipe=%s)", log_tag(uid), wipe)
         if wipe:
-            await self._wipe(uid)
+            if not await self._wipe(uid):
+                return f"отозвал, но папку стереть не вышло: удалится через {KEEP_DAYS} дней"
             self.users[uid] = await self.repo.purged(uid)
             await self._tell(uid, WIPED)
             return "отозвал и стёр"
@@ -389,7 +391,9 @@ class Access:
 
     async def _forget(self, uid: int) -> None:
         await self.tenants.remove(uid)
-        await self._wipe(uid)
+        if not await self._wipe(uid):
+            await self._tell(uid, NOT_WIPED)
+            return
         await self.repo.delete(uid)
         self.users.pop(uid, None)
         log.info("%s forgot himself", log_tag(uid))
@@ -421,48 +425,62 @@ class Access:
 
     async def daily(self) -> None:
         now = self.now()
-        for user in list(self.users.values()):
-            uid = user.user_id
-            revoked = _iso(user.revoked_at)
-            if revoked is not None:
-                if now - revoked >= timedelta(days=KEEP_DAYS):
-                    await self._wipe(uid)
-                    self.users[uid] = await self.repo.purged(uid)
-                    log.info("revoked %s: folder removed", log_tag(uid))
-                continue
-            seen = _iso(user.last_seen)
-            if not user.active or seen is None:
-                continue
-            warned = _iso(user.warned_at)
-            if warned is None and now - seen >= timedelta(days=INACTIVE_DAYS - WARN_BEFORE):
-                await self._tell(uid, INACTIVE_WARNING)
-                await self.repo.warned(uid, now)
-                await self._refresh(uid)
-            elif warned is not None and now - seen >= timedelta(days=INACTIVE_DAYS) \
-                    and now - warned >= timedelta(days=WARN_BEFORE):
-                await self.tenants.remove(uid)
-                await self._wipe(uid)
-                await self.repo.delete(uid)
-                self.users.pop(uid, None)
-                await self._tell(uid, INACTIVE_GONE)
-                await self._owner_line(f"{escape(user.name) or uid}: 90 дней тишины, данные удалены")
+        for uid in list(self.users):
+            async with self._lock(uid):  # «Разблокировать» or his /forget in the same second: his row as it is now
+                await self._daily_one(uid, now)
         raw = await self.main.kv.get(DROPPED)
         if isinstance(raw, dict) and raw.get("day") != now.date().isoformat() and int(raw.get("n", 0)):
             await self._owner_line(f"отброшено заявок {raw['day']}: {raw['n']} (лимит {OPEN_MAX} открытых "
                                    f"и {DAILY_MAX} в день)")
             await self.main.kv.set(DROPPED, None)
 
+    async def _daily_one(self, uid: int, now: datetime) -> None:
+        user = self.users.get(uid)
+        if user is None:
+            return
+        revoked = _iso(user.revoked_at)
+        if revoked is not None:
+            if now - revoked >= timedelta(days=KEEP_DAYS) and await self._wipe(uid):  # failed: again tomorrow
+                self.users[uid] = await self.repo.purged(uid)
+                log.info("revoked %s: folder removed", log_tag(uid))
+            return
+        seen = _iso(user.last_seen)
+        if not user.active or seen is None:
+            return
+        warned = _iso(user.warned_at)
+        if warned is None and now - seen >= timedelta(days=INACTIVE_DAYS - WARN_BEFORE):
+            await self._tell(uid, INACTIVE_WARNING)
+            await self.repo.warned(uid, now)
+            await self._refresh(uid)
+        elif warned is not None and now - seen >= timedelta(days=INACTIVE_DAYS) \
+                and now - warned >= timedelta(days=WARN_BEFORE):
+            await self.tenants.remove(uid)
+            if await self._wipe(uid):  # failed: his row stays, tried again tomorrow
+                await self.repo.delete(uid)
+                self.users.pop(uid, None)
+                await self._tell(uid, INACTIVE_GONE)
+                await self._owner_line(f"{escape(user.name) or uid}: 90 дней тишины, данные удалены")
+
 
     def _folder(self, uid: int) -> Path:
         return user_dir(self.main.settings.data_dir, uid)
 
-    async def _wipe(self, uid: int) -> None:
+    async def _wipe(self, uid: int) -> bool:
+        """His folder removed; False (a log line and one to the owner) when it could not be."""
         if uid == self.owner_id:  # never the owner's: his data is only ever moved, by hand
             raise ValueError("refusing to delete the owner's folder")
         folder = self._folder(uid)
         if folder.parent.name != USERS or folder.name != str(uid):
             raise ValueError(f"unexpected folder {folder}")
-        await asyncio.to_thread(shutil.rmtree, folder, ignore_errors=True)
+        if not folder.exists():
+            return True
+        try:
+            await asyncio.to_thread(shutil.rmtree, folder)
+        except OSError as exc:
+            log.error("could not remove the folder of %s (%s)", log_tag(uid), type(exc).__name__)
+            await self._owner_line(f"не смог стереть папку {log_tag(uid)}: {type(exc).__name__}, проверь на сервере")
+            return False
+        return True
 
     async def _start_or_report(self, uid: int) -> AppContext | None:
         """His context, jobs and registry entry; a failure is one line to the owner (he stays approved)."""

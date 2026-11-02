@@ -47,7 +47,9 @@ async def main() -> None:
     )
     # Before any base is opened: the owner's data moves from data/ to data/users/<OWNER_ID>/ once (backup first).
     layout, problem = prepare_owner(settings, now=Clock(settings.tz).now())
-    ctx = await build_context(settings, tg=BotMessenger(bot, settings.planner_chat_id), layout=layout)
+    # Solo mode (no PLANNER_CHAT_ID): the owner's private chat is his only chat.
+    ctx = await build_context(settings, tg=BotMessenger(bot, settings.planner_chat_id or settings.owner_id),
+                              layout=layout)
     if problem:
         try:
             await ctx.tg.send(problem, thread_id=await ctx.bot_thread())

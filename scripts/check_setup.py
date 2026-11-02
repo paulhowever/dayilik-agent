@@ -43,14 +43,17 @@ async def check_telegram(s: Settings) -> list[Result]:
     try:
         me = await bot.get_me()
         out.append(Result(OK, "Telegram", f"бот @{me.username}"))
+        if s.owner_id is None:
+            out.append(Result(WARN, "Telegram", "OWNER_ID пуст: запусти бота, напиши ему /whoami в личку и впиши "
+                                                "…"))
+            return out
+        if s.planner_chat_id is None:
+            out.append(Result(OK, "Telegram", "соло-режим: PLANNER_CHAT_ID пуст, всё — в личке с ботом"))
+            return out
         if me.can_read_all_group_messages:
             out.append(Result(OK, "Telegram", "privacy mode выключен, бот видит сообщения группы"))
         else:
             out.append(Result(FAIL, "Telegram", "privacy mode включён: @BotFather → /setprivacy → бот → Disable"))
-        if s.owner_id is None or s.planner_chat_id is None:
-            out.append(Result(WARN, "Telegram", "…"
-                                                "…"))
-            return out
         chat = await bot.get_chat(s.planner_chat_id)
         if chat.is_forum:
             out.append(Result(OK, "Telegram", f"группа «{chat.title}» с топиками"))

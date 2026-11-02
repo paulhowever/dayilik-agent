@@ -33,8 +33,9 @@ def is_allowed(
     owner = settings.owner
     if not owner.is_owner(user_id):
         return False
-    if owner.chat_id is None or is_whoami:
-        return is_whoami  # /whoami anywhere: the owner learns a new chat's id (the groupmates' chat)
+    if is_whoami:
+        return True  # /whoami anywhere: the owner learns a new chat's id (the groupmates' chat)
+    # No planner group (an empty PLANNER_CHAT_ID): solo mode, the owner lives in his private chat, like a guest.
     return owner.in_planner(chat_id) or chat_type == "private"
 
 

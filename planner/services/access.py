@@ -320,6 +320,7 @@ class Access:
         log.info("access revoked for %s (wipe=%s)", log_tag(uid), wipe)
         if wipe:
             if not await self._wipe(uid):
+                await self._tell(uid, REVOKED)
                 return f"отозвал, но папку стереть не вышло: удалится через {KEEP_DAYS} дней"
             self.users[uid] = await self.repo.purged(uid)
             await self._tell(uid, WIPED)

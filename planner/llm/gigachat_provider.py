@@ -187,7 +187,7 @@ class GigaChatProvider:
     async def _delete_file(self, file_id: str) -> None:
         try:
             await self._call("POST", f"/files/{file_id}/delete")
-        except LLMError:
+        except Exception:  # noqa: BLE001 - a 402 (_PoolExhausted) too: never hides the answer or the other files
             log.info("gigachat: could not delete an uploaded file")
 
     async def _user_messages(self, content: Any, uploaded: list[str]) -> list[dict[str, Any]]:

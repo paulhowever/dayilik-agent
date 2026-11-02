@@ -40,14 +40,16 @@ DROPPED = "state:access_dropped"  # {"day": ISO, "n": requests turned away that 
 DAILY_TIME = "10:00"
 USERS_HEAD = "Свободных мест"  # the first words of /users: the buttons under it redraw the list, not a card
 
+# {owner}: the owner_name setting, one form of it (blank: «владелец»), so every text names him in the nominative
 REQUEST_SENT = "…"
 ALREADY = "…"
 CLOSED = "сейчас заявки не принимаются"
 ASK_START = "напиши /start, чтобы попросить доступ"
-REJECTED = "…"
+REJECTED = "{owner} пока не пустил"
 NO_PLACE = "мест нет: сначала кого-то отозвать в /users"
-BROKEN = "…"
+BROKEN = "у тебя бот пока не запустился, {owner} уже знает"
 CONSENT = (
+    "…"
     "…"
     "…"
     "…"
@@ -57,13 +59,22 @@ CONSENT = (
 AGREED = CONSENT.rsplit("\n\n", 1)[0] + "\n\n✅ согласен"
 WELCOME = ("…"
            "…")
-REVOKED = "…"
-WIPED = "…"
-RESTORED = "…"
+REVOKED = "{owner} закрыл доступ. Твои данные удалятся через 30 дней, архив — ниже."
+WIPED = "{owner} закрыл доступ, твои данные удалены."
+RESTORED = "{owner} снова открыл доступ: всё на месте."
 FORGOTTEN = "Всё удалил. Захочешь вернуться — /start."
-NOT_WIPED = "…"
+NOT_WIPED = "Удалить файлы сразу не вышло, {owner} уже знает и удалит их сам."
 INACTIVE_WARNING = ("Ты не писал боту почти три месяца: через 7 дней удалю твои данные. Напиши что-нибудь, "
                     "чтобы остаться; /export — архив.")
+OWNER_WORD = "владелец"
+
+
+def named(text: str, name: str) -> str:
+    """A text with the owner's name in it (blank: «владелец»), capitalized when it starts the text."""
+    said = text.replace("{owner}", name or OWNER_WORD)
+    return said[:1].upper() + said[1:] if text.startswith("{owner}") else said
+
+
 INACTIVE_GONE = "Три месяца тишины: твои данные удалены. Захочешь вернуться — /start."
 
 
@@ -156,10 +167,13 @@ class Access:
     async def _tell(self, uid: int, text: str, *, markup: InlineKeyboardMarkup | None = None) -> int | None:
         """A message to his private chat; he may have blocked the bot: then a log line, nothing else."""
         try:
-            return await self.main.tg.send(text, chat_id=uid, kb=markup)
+            return await self.main.tg.send(await self._named(text), chat_id=uid, kb=markup)
         except Exception as exc:  # noqa: BLE001 - e.g. Forbidden: he blocked the bot
             log.warning("could not write to %s (%s)", log_tag(uid), type(exc).__name__)
             return None
+
+    async def _named(self, text: str) -> str:
+        return named(text, str(await self.main.kv.get("owner_name") or ""))
 
     async def _owner_line(self, text: str) -> None:
         try:
@@ -230,7 +244,7 @@ class Access:
         log.info("%s agreed", log_tag(uid))
         if msg_id is not None:
             try:
-                await self.main.tg.edit(msg_id, AGREED, chat_id=uid)
+                await self.main.tg.edit(msg_id, await self._named(AGREED), chat_id=uid)
             except Exception:  # noqa: BLE001 - the old message is a bonus
                 log.debug("consent message not edited")
         ctx = await self._start_or_report(uid)

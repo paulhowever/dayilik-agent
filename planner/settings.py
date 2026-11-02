@@ -99,6 +99,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "vault_out": False,
     # People who use the planner, the owner included: «Пустить» needs a free place
     "max_users": 5,
+    # The instance owner's name in the texts other people get («Аня посмотрит заявку»); blank: «владелец»
+    "owner_name": "",
 }
 
 
@@ -300,6 +302,13 @@ def _deadline_offsets_value(value: Any) -> list[int]:
     return offsets
 
 
+def _owner_name_value(value: Any) -> str:
+    name = " ".join(str(value or "").split())
+    if len(name) > 32:
+        raise ValueError("имя до 32 символов")
+    return name
+
+
 def _iso_date_or_none(value: Any) -> str | None:
     return None if value in (None, "", "null", "none", "off") else _iso_date_value(value)
 
@@ -335,6 +344,7 @@ _RULES: dict[str, Callable[[Any], Any]] = {
     "history_daily_tokens": _int_in(0, 1_000_000, "нужно число токенов от 0 до 1000000"),
     "vault_daily_tokens": _int_in(0, 1_000_000, "нужно число токенов от 0 до 1000000"),
     "max_users": _int_in(1, 20, "нужно число людей от 1 до 20"),
+    "owner_name": _owner_name_value,
     "bot_topic": _bot_topic_value,
     "classes": _classes_value,
     "myitmo_hide": _myitmo_hide_value,

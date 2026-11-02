@@ -43,7 +43,7 @@ PERSON_HELP = ["…", "…"]
 
 MAIN_ONLY = ("topic", "topics", "settings", "memory", "q", "status", "mute", "unmute", "users",
              "week", "month", "review", "routines")
-NOT_YOURS = "…"
+NOT_YOURS = "эта команда пока только у владельца бота"
 
 
 def _command_of(line: str) -> str:

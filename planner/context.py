@@ -172,7 +172,7 @@ async def build_context(
     ctx.glossary = GlossaryRepo(db)
     ctx.kv = KVSettings(db)
     if ctx.is_main:  # before the features start: they read their settings on startup
-        from planner.packs.owner import seed_owner
+        from planner.packs import seed_owner
 
         await seed_owner(ctx)
     ctx.topics = TopicsRepo(db)

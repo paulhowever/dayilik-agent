@@ -33,12 +33,14 @@ class KVSettings:
         )
         self.seen[key] = value
 
-    async def fill(self, key: str, value: Any) -> None:
-        await self.db.execute(
+    async def fill(self, values: dict[str, Any]) -> None:
+        """Write each value only where its key has no row yet: what was set before stays."""
+        await self.db.executemany(
             "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
-            (key, json.dumps(value, ensure_ascii=False)),
+            [(key, json.dumps(value, ensure_ascii=False)) for key, value in values.items()],
         )
-        self.seen.pop(key, None)
+        for key in values:
+            self.seen.pop(key, None)
 
     async def all(self) -> dict[str, Any]:
         data = {key: default_of(key) for key in REGISTRY}

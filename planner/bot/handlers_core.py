@@ -14,7 +14,7 @@ from aiogram.types import Message
 
 from planner.bot.convert import resolve_topic, thread_of
 from planner.context import AppContext
-from planner.packs.owner import default_for
+from planner.packs import default_for
 from planner.settings import REGISTRY, default_of, editable_keys, validate_setting
 from planner.text.glossary import parse_glossary
 from planner.models import ItemStatus

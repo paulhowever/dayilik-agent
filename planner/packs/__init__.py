@@ -1,12 +1,15 @@
 
 from __future__ import annotations
 
+import copy
+import importlib
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from planner.config import Settings
+    from planner.context import AppContext
     from planner.features.base import Feature, JobSpec
 
 log = logging.getLogger(__name__)
@@ -38,6 +41,7 @@ PACKS: tuple[Pack, ...] = (
     Pack(OWNER, "Личное владельца", ("rhythm", "mail", "links"), personal=True),
 )
 GUEST_PACKS = tuple(p.name for p in PACKS if not p.personal)
+_warned: set[str] = set()  # unknown PACKS names, told once per process
 
 
 def instance_packs(settings: Settings) -> tuple[Pack, ...]:
@@ -45,8 +49,9 @@ def instance_packs(settings: Settings) -> tuple[Pack, ...]:
     wanted = {n.strip().lower() for n in settings.packs.split(",") if n.strip()}
     if not wanted:
         return PACKS
-    for name in sorted(wanted - {p.name for p in PACKS}):
+    for name in sorted(wanted - {p.name for p in PACKS} - _warned):
         log.warning("PACKS: no pack %r, skipped", name)
+        _warned.add(name)
     return tuple(p for p in PACKS if p.name == CORE or p.name in wanted)
 
 
@@ -75,3 +80,33 @@ def guest_jobs(features: list[Feature]) -> list[JobSpec]:
 
     allowed = _of_guest_packs("guest_jobs")
     return tenant_core_jobs() + [j for f in features for j in f.jobs() if j.id in allowed]
+
+
+
+def owner_seed() -> dict[str, Any]:
+    try:
+        module = importlib.import_module("planner.packs.owner")
+    except ModuleNotFoundError as exc:
+        if exc.name != "planner.packs.owner":
+            raise
+        return {}
+    return module.OWNER_SEED
+
+
+def _seeded(ctx: AppContext) -> dict[str, Any]:
+    """The seed of this context: the owner's values for the instance owner with his pack, nothing for anyone else."""
+    return owner_seed() if ctx.is_main and has_pack(ctx.settings, OWNER) else {}
+
+
+async def seed_owner(ctx: AppContext) -> None:
+    seed = _seeded(ctx)
+    if seed:
+        await ctx.kv.fill(seed)
+
+
+def default_for(ctx: AppContext, key: str) -> Any:
+    """What «по умолчанию» means in this context: his own value for him, the neutral one for anyone else."""
+    from planner.settings import default_of
+
+    seed = _seeded(ctx)
+    return copy.deepcopy(seed[key]) if key in seed else default_of(key)

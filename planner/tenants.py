@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
@@ -22,6 +23,7 @@ MONTHLY_TOKENS = 1_000_000
 GROUP_DAILY_TOKENS = 120_000
 TENANT_SETTINGS: dict[str, object] = {"classes": [], "lab_day": None}
 SEEDED = "state:tenant_seeded"
+LIMITS_LOCK = "llm:tenant_limits"
 
 
 async def seed_settings(ctx: AppContext) -> None:
@@ -46,7 +48,8 @@ def tenant_llm(main: AppContext, usage: UsageRepo, user_id: int, *,
                group_today: Callable[[], Awaitable[int]] | None = None) -> LLM:
     return LLM(providers=main.llm.providers, usage=usage, clock=main.clock,
                paid_daily_limit=main.settings.paid_daily_limit, only_model=TENANT_MODEL, session_tag=f"u{user_id}",
-               limits=TokenLimits(DAILY_TOKENS, MONTHLY_TOKENS, GROUP_DAILY_TOKENS, group_today))
+               limits=TokenLimits(DAILY_TOKENS, MONTHLY_TOKENS, GROUP_DAILY_TOKENS, group_today,
+                                  lock=main.extras.setdefault(LIMITS_LOCK, asyncio.Lock())))
 
 
 class Tenants:

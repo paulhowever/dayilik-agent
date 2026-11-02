@@ -1,11 +1,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
 from planner.clock import Clock
@@ -108,6 +109,7 @@ class TokenLimits:
     monthly: int
     group_daily: int = 0
     group_today: Callable[[], Awaitable[int]] | None = None
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 class LLM:
@@ -191,8 +193,14 @@ class LLM:
         """Primary paid provider, then the fallbacks when it is unavailable (429, 5xx, network)."""
         if not self.paid_order:
             raise LLMError("paid provider is not configured")
+        if self.limits is None:
+            return await self._call(req)
+        async with self.limits.lock:
+            await self._within_limits()
+            return await self._call(req)
+
+    async def _call(self, req: LLMRequest) -> dict[str, Any]:
         failed: list[tuple[str, ProviderUnavailable]] = []
-        await self._within_limits()
         for name in self.paid_order:
             if await self.budget_exhausted():
                 raise BudgetExceeded(f"{self.paid_daily_limit} paid calls used today")

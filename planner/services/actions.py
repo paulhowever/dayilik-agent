@@ -255,6 +255,9 @@ class Actions:
                     continue
                 # Keep the live calendar link and bookkeeping so reconcile can remove or update the real event.
                 target.calendar_uid = current.calendar_uid
+                # and its line: /undo takes back the item, not the message text, which still has the new line
+                target.source_chat_id, target.source_msg_id = current.source_chat_id, current.source_msg_id
+                target.source_thread_id, target.source_line_hash = current.source_thread_id, current.source_line_hash
                 keep_sync_meta(target, current)
                 restored[entry.item_id] = await g.save(current, target, "undo")
             await self.ctx.journal.mark_undone_entries([e.id for e in entries])

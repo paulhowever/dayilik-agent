@@ -485,7 +485,7 @@ class Access:
 
     async def _start_or_report(self, uid: int) -> AppContext | None:
         """His context, jobs and registry entry; a failure is one line to the owner (he stays approved)."""
-        from planner.tenants import tenant_jobs
+        from planner.packs import guest_jobs
 
         found = self.tenants.get(uid)
         if found is not None:
@@ -495,7 +495,7 @@ class Access:
             ctx = await self.open_tenant(uid)
             ctx.access = self
             self.tenants.add(ctx)
-            await self.tenants.schedule(ctx, tenant_jobs(ctx.features))
+            await self.tenants.schedule(ctx, guest_jobs(ctx.features))
             return ctx
         except Exception:
             log.exception("could not start %s", log_tag(uid))

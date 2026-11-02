@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     allowed_users: str = ""
     # A chat with groupmates: anyone there gets the study layer only, never the owner's data.
     group_chat_id: int | None = None
+    # The instance's packs (planner/packs), comma-separated: itmo, sport, money, owner; the core always comes.
+    # Empty: every pack.
+    packs: str = ""
 
     # Storage / time
     tz: str = "Europe/Moscow"

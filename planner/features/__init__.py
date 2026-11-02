@@ -6,11 +6,13 @@ import importlib
 import logging
 
 from planner.features.base import Feature, JobSpec
+from planner.packs import FEATURE_ORDER
 
 log = logging.getLogger(__name__)
 
-FEATURE_NAMES = ("praise", "media", "proactive", "links", "mail", "rhythm", "markets", "schedule", "sport", "myitmo",
-                 "signup", "group", "homework", "board", "study")
+# Every feature, in the loader's order (planner/packs: which of them an instance has). The order of routers and
+# pre_intake is Feature.priority, not this list.
+FEATURE_NAMES = FEATURE_ORDER
 
 
 def load_features(names: tuple[str, ...] = FEATURE_NAMES) -> list[Feature]:

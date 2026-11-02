@@ -6,7 +6,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
-from planner.features.base import Feature, JobSpec
+from planner.features.base import JobSpec
 from planner.llm.base import LLM, TokenLimits
 from planner.storage import log_tag
 
@@ -16,8 +16,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-TENANT_FEATURES = ("proactive", "study")
-TENANT_FEATURE_JOBS = ("proactive.morning", "proactive.deadlines")
 TENANT_MODEL = "GigaChat-2-Max"
 DAILY_TOKENS = 40_000
 MONTHLY_TOKENS = 1_000_000
@@ -33,16 +31,6 @@ async def seed_settings(ctx: AppContext) -> None:
     for key, value in TENANT_SETTINGS.items():
         await ctx.kv.set(key, value)
     await ctx.kv.set(SEEDED, True)
-
-
-def tenant_features(features: list[Feature]) -> list[Feature]:
-    return [f for f in features if f.name in TENANT_FEATURES]
-
-
-def tenant_jobs(features: list[Feature]) -> list[JobSpec]:
-    from planner.scheduler import tenant_core_jobs
-
-    return tenant_core_jobs() + [j for f in features for j in f.jobs() if j.id in TENANT_FEATURE_JOBS]
 
 
 def tenant_llm(main: AppContext, usage: UsageRepo, user_id: int, *,

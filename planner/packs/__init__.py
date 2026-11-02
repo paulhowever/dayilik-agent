@@ -1,0 +1,77 @@
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from planner.config import Settings
+    from planner.features.base import Feature, JobSpec
+
+log = logging.getLogger(__name__)
+
+# The loader's order (planner.features.FEATURE_NAMES); the order of routers and pre_intake is Feature.priority.
+FEATURE_ORDER = ("praise", "media", "proactive", "links", "mail", "rhythm", "markets", "schedule", "sport", "myitmo",
+                 "signup", "group", "homework", "board", "study")
+
+
+@dataclass(frozen=True)
+class Pack:
+    name: str
+    title: str
+    features: tuple[str, ...]
+    guest_ready: tuple[str, ...] = ()  # features checked on another person's context (tests/test_tenants.py)
+    guest_jobs: tuple[str, ...] = ()  # the jobs of those features a guest gets
+    personal: bool = False
+
+
+CORE = "core"
+OWNER = "owner"
+PACKS: tuple[Pack, ...] = (
+    Pack(CORE, "Ядро", ("praise", "media", "proactive", "board"), guest_ready=("proactive",),
+         guest_jobs=("proactive.morning", "proactive.deadlines")),
+    Pack("itmo", "Учёба ИТМО", ("myitmo", "signup", "homework", "group", "study", "schedule"),
+         guest_ready=("study",)),
+    Pack("sport", "Спорт", ("sport",)),
+    Pack("money", "Деньги", ("markets",)),
+    Pack(OWNER, "Личное владельца", ("rhythm", "mail", "links"), personal=True),
+)
+GUEST_PACKS = tuple(p.name for p in PACKS if not p.personal)
+
+
+def instance_packs(settings: Settings) -> tuple[Pack, ...]:
+    """The packs PACKS names, the core always; nothing named: every pack."""
+    wanted = {n.strip().lower() for n in settings.packs.split(",") if n.strip()}
+    if not wanted:
+        return PACKS
+    for name in sorted(wanted - {p.name for p in PACKS}):
+        log.warning("PACKS: no pack %r, skipped", name)
+    return tuple(p for p in PACKS if p.name == CORE or p.name in wanted)
+
+
+def has_pack(settings: Settings, name: str) -> bool:
+    return any(p.name == name for p in instance_packs(settings))
+
+
+def instance_feature_names(settings: Settings) -> tuple[str, ...]:
+    """The features of the instance's packs, in the loader's order."""
+    names = {f for p in instance_packs(settings) for f in p.features}
+    return tuple(n for n in FEATURE_ORDER if n in names)
+
+
+def _of_guest_packs(attr: str) -> set[str]:
+    return {name for p in PACKS if p.name in GUEST_PACKS for name in getattr(p, attr)}
+
+
+def guest_features(features: list[Feature]) -> list[Feature]:
+    """A guest's features: the checked ones of the guest packs, an explicit list (a new feature is off for him)."""
+    ready = _of_guest_packs("guest_ready")
+    return [f for f in features if f.name in ready]
+
+
+def guest_jobs(features: list[Feature]) -> list[JobSpec]:
+    from planner.scheduler import tenant_core_jobs
+
+    allowed = _of_guest_packs("guest_jobs")
+    return tenant_core_jobs() + [j for f in features for j in f.jobs() if j.id in allowed]

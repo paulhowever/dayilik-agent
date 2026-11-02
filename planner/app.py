@@ -21,7 +21,8 @@ from planner.lifecycle import shutdown
 from planner.scheduler import CORE_JOBS, Scheduler
 from planner.services.access import COMMON_DB, Access
 from planner.storage import prepare_owner
-from planner.tenants import Tenants, tenant_features
+from planner.packs import guest_features
+from planner.tenants import Tenants
 from planner.tg import BotMessenger
 
 log = logging.getLogger("planner")
@@ -89,7 +90,7 @@ async def start_access(ctx: AppContext, bot: Bot) -> None:
     await common.connect()
 
     async def open_tenant(user_id: int) -> AppContext:
-        return await build_tenant(ctx, user_id, tg=BotMessenger(bot, user_id), features=tenant_features(ctx.features))
+        return await build_tenant(ctx, user_id, tg=BotMessenger(bot, user_id), features=guest_features(ctx.features))
 
     async def member(user_id: int) -> bool | None:
         if settings.group_chat_id is None:

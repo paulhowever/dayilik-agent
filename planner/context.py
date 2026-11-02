@@ -219,8 +219,9 @@ async def build_context(
 
     if features is None:
         from planner.features import load_features
+        from planner.packs import instance_feature_names
 
-        features = load_features()
+        features = load_features(instance_feature_names(settings))
     ctx.features = []
 
     await ctx.glossary.seed(SEED)

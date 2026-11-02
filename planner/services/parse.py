@@ -145,7 +145,27 @@ def mentions_when(text: str) -> bool:
     return has_explicit_date(text) or bool(_WHEN_RE.search(text))
 
 
+_SPOKEN_RE = re.compile(r"(?<![\d.:])(\d{1,2})(?:[:.](\d{2}))?\s*(?:ч\w*\s+)?(утра|дня|вечера|ночи)\b", re.I)
+_NOON = {"полдень": time(12), "полдня": time(12), "полночь": time(0)}
+
+
+def _spoken(m: re.Match[str]) -> time | None:
+    """«7 вечера» → 19:00, «3 дня» → 15:00, «12 ночи» → 0:00."""
+    hour, minute, part = int(m[1]), int(m[2] or 0), m[3].lower()
+    if part in ("дня", "вечера") and hour < 12:
+        hour += 12
+    elif part in ("ночи", "утра") and hour == 12:
+        hour = 0
+    return time(hour, minute) if hour < 24 and minute < 60 else None
+
+
 def _names_time(text: str, t: time) -> bool:
+    """«15:00», «15.00», «15 00», «в 15», «3 дня», «в полдень» or «сейчас» for 15:00 in the text itself."""
+    low = text.lower()
+    if re.search(r"\bсейчас\b", low) or any(word in low and t == at for word, at in _NOON.items()):
+        return True
+    if any(_spoken(m) == t for m in _SPOKEN_RE.finditer(low)):
+        return True
     text = normalize_times(text)
     hours = {str(t.hour), f"{t.hour:02d}"}
     if any(f"{h}{sep}{t.minute:02d}" in text for h in hours for sep in ":."):
@@ -257,6 +277,9 @@ class Parser:
         # A line the model silently dropped (neither an item nor skipped) still gets a plain card.
         covered = {d.segment.idx for d in drafts} | skipped
         missing = [s for s in targets if s.idx not in covered]
+        if msg.topic in NOTE_ROLES:  # a note the model skipped is still his note: never lost («бот» news into it)
+            drafts += self.note_drafts(msg, [s for s in targets if s.idx in skipped
+                                             and s.idx not in {d.segment.idx for d in drafts}])
         return ParseResult(drafts + self.fallback_drafts(msg, missing))
 
     def _base_item(self, msg: IncomingMessage, seg: Segment) -> Item:

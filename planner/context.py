@@ -171,6 +171,10 @@ async def build_context(
     ctx.messages = MessagesRepo(db)
     ctx.glossary = GlossaryRepo(db)
     ctx.kv = KVSettings(db)
+    if ctx.is_main:  # before the features start: they read their settings on startup
+        from planner.packs.owner import seed_owner
+
+        await seed_owner(ctx)
     ctx.topics = TopicsRepo(db)
     ctx.usage = UsageRepo(db)
     ctx.pending = PendingRepo(db, ctx.clock)
@@ -280,9 +284,6 @@ async def build_tenant(
         ctx = await build_context(settings, tg=tg, llm=llm, calendar_port=None, clock=main.clock, features=features,
                                   db=db, layout=layout, person=Owner(user_id, None), inflight=main.inflight.child(),
                                   extras={k: main.extras[k] for k in SHARED_EXTRAS if k in main.extras})
-        from planner.tenants import seed_settings
-
-        await seed_settings(ctx)
         if ctx.failed_features:
             try:
                 failed = ", ".join(ctx.failed_features)

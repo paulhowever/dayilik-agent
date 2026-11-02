@@ -58,7 +58,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "gym_goal_date": None,
     "training_time": "19:00",  # trainings without a time
     "deadline_offsets": [7, 3, 1, 0],
-    "lab_day": None,
+    "lab_day": None,  # the day labs are done (else the ITMO day); Rhythm may change it
     "confirm_cards": False,
     "classes_question_time": "sun 17:30",
     "classes_ask": False,
@@ -300,6 +300,10 @@ def _deadline_offsets_value(value: Any) -> list[int]:
     return offsets
 
 
+def _iso_date_or_none(value: Any) -> str | None:
+    return None if value in (None, "", "null", "none", "off") else _iso_date_value(value)
+
+
 def _iso_date_value(value: Any) -> str:
     try:
         return date.fromisoformat(str(value)).isoformat()
@@ -340,7 +344,7 @@ _RULES: dict[str, Callable[[Any], Any]] = {
     "lab_day": _day_or_none,
     "gym_days": _gym_days_value,
     "deadline_offsets": _deadline_offsets_value,
-    "gym_goal_date": _iso_date_value,
+    "gym_goal_date": _iso_date_or_none,
     "sport_days": _int_in(1, 30, "нужно число дней от 1 до 30"),
     "sport_teams": _sport_teams_value,
     "inbox_thread_id": _inbox_thread_value,

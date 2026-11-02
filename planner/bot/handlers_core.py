@@ -14,6 +14,7 @@ from aiogram.types import Message
 
 from planner.bot.convert import resolve_topic, thread_of
 from planner.context import AppContext
+from planner.packs.owner import default_for
 from planner.settings import REGISTRY, default_of, editable_keys, validate_setting
 from planner.text.glossary import parse_glossary
 from planner.models import ItemStatus
@@ -182,7 +183,7 @@ async def settings_answer(ctx: AppContext, args: str) -> str:
         if key not in editable_keys():
             return f"Нет такой настройки: {escape(key)}"
         now = json.dumps(await ctx.kv.get(key), ensure_ascii=False)
-        default = json.dumps(default_of(key), ensure_ascii=False)
+        default = json.dumps(default_for(ctx, key), ensure_ascii=False)
         doc = REGISTRY[key].doc
         if doc:
             default += f" — {doc}"

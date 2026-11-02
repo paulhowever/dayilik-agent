@@ -33,6 +33,13 @@ class KVSettings:
         )
         self.seen[key] = value
 
+    async def fill(self, key: str, value: Any) -> None:
+        await self.db.execute(
+            "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
+            (key, json.dumps(value, ensure_ascii=False)),
+        )
+        self.seen.pop(key, None)
+
     async def all(self) -> dict[str, Any]:
         data = {key: default_of(key) for key in REGISTRY}
         for row in await self.db.fetchall("SELECT key, value FROM settings"):

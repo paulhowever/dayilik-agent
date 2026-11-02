@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 from planner.models import IncomingMessage
 from planner.repo.small import PendingInput
 from planner.text.dates import fmt_day, parse_date_input, parse_time_input
-from planner.topics import UNREAD_ROLES
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -73,7 +72,7 @@ async def mark_handled(ctx: AppContext, msg: IncomingMessage) -> None:
 
 async def dispatch_edit(ctx: AppContext, msg: IncomingMessage) -> None:
     """Edits of commands and of replies to prompts or cards are not planner content: ignore them."""
-    if msg.text.lstrip().startswith("/") or msg.topic in UNREAD_ROLES:
+    if msg.text.lstrip().startswith("/") or not await ctx.intake.reads(msg):
         return
     handled = await ctx.db.fetchone(
         "SELECT 1 FROM handled_replies WHERE chat_id = ? AND msg_id = ?", (msg.chat_id, msg.msg_id)
@@ -114,7 +113,7 @@ async def dispatch_reply(ctx: AppContext, msg: IncomingMessage, *, chat: bool = 
 
 
 async def dispatch_text(ctx: AppContext, msg: IncomingMessage) -> None:
-    if msg.topic in UNREAD_ROLES:  # not even a reply to a card there: the bot does not read it, work, me...
+    if not await ctx.intake.reads(msg):  # not even a reply to a card there: the bot does not read it, work, me...
         return
     if await dispatch_reply(ctx, msg):
         return

@@ -16,7 +16,7 @@ from planner.services.parse import Draft
 from planner.text.diff import diff_segments
 from planner.text.glossary import is_glossary_message, parse_glossary
 from planner.text.segment import Segment, segment_message
-from planner.topics import IGNORED_ROLES, NO_LLM_ROLES, NOTE_ROLES, UNREAD_ROLES
+from planner.topics import IGNORED_ROLES, NO_LLM_ROLES, NOTE_ROLES, reads
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -66,15 +66,25 @@ class Intake:
 
     # --- entry points ---------------------------------------------------------
 
+    async def reads(self, msg: IncomingMessage) -> bool:
+        if reads(msg.topic):
+            return True
+        if not await self.ctx.kv.get("inbox"):
+            return False
+        if self.ctx.owner.chat_id is not None and msg.chat_id != self.ctx.owner.chat_id:
+            return False
+        inbox = int(await self.ctx.kv.get("inbox_thread_id") or 0)
+        return msg.thread_id is None if inbox == 0 else msg.thread_id == inbox
+
     async def handle_message(self, msg: IncomingMessage) -> list[Item]:
-        if msg.topic in UNREAD_ROLES:
+        if not await self.reads(msg):
             return []
         async with self._lock(msg):
             return await self._new(msg)
 
     async def capture(self, msg: IncomingMessage, *, quiet: bool = False) -> Recorded:
         async with self._lock(msg):
-            return await self._sync(msg, new_message=True, keep_twins=True, quiet=quiet)
+            return await self._sync(msg, new_message=True, keep_twins=True, quiet=quiet, chat=True)
 
     async def track_external(self, msg: IncomingMessage, drafts: list[Draft], fallback: str | None = None) -> Recorded:
         silent = await self._silent()
@@ -91,10 +101,10 @@ class Intake:
         """An edit of a chat message recorded by capture(): its new lines against the old ones. A changed line
         updates its item; a line gone was taken back, not done (in a pinned message a deleted line is done)."""
         async with self._lock(msg):
-            return await self._sync(msg, new_message=False, keep_twins=True, retract=True)
+            return await self._sync(msg, new_message=False, keep_twins=True, retract=True, chat=True)
 
     async def handle_edit(self, msg: IncomingMessage) -> None:
-        if msg.topic in UNREAD_ROLES:
+        if not await self.reads(msg):
             return
         async with self._lock(msg):
             if await self.ctx.messages.get(msg.chat_id, msg.msg_id) is None:
@@ -111,10 +121,10 @@ class Intake:
         await self._sync(msg, new_message=False)
 
     async def _sync(self, msg: IncomingMessage, *, new_message: bool, keep_twins: bool = False,
-                    retract: bool = False, quiet: bool = False) -> Recorded:
+                    retract: bool = False, quiet: bool = False, chat: bool = False) -> Recorded:
         if msg.topic in IGNORED_ROLES:
             return Recorded()
-        msg, consumed = await self._store_and_consume(msg)
+        msg, consumed = await self._store_and_consume(msg, chat=chat)
         if consumed:
             return Recorded(consumed=True)
         old = [] if new_message else await self.ctx.messages.segments(msg.chat_id, msg.msg_id)
@@ -202,11 +212,14 @@ class Intake:
                 return msg, True
         return msg, False
 
-    async def _store_and_consume(self, msg: IncomingMessage) -> tuple[IncomingMessage, bool]:
+    async def _store_and_consume(self, msg: IncomingMessage, *, chat: bool = False
+                                 ) -> tuple[IncomingMessage, bool]:
         if msg.topic in IGNORED_ROLES:
             await self._store(msg)
             return msg, True
         msg, consumed = await self.route(msg)
+        if not chat and not consumed and not reads(msg.topic):
+            return msg, True
         await self._store(msg)
         return msg, consumed or await self._core_consumed(msg)
 

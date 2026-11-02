@@ -80,9 +80,15 @@ CHAT_ROLES = frozenset({"bot", "private", "feed"})
 # it / work: ideas and improvements, vacancies; me: own ideas and wishes. The «бот» chat can develop them.
 NOTE_ROLES = {"me", "it", "work"}
 UNREAD_ROLES = frozenset({"it", "work", "me", "gym", "fam"})
+READ_ROLES = frozenset({"summary", "itmo", "rhythm"}) | CHAT_ROLES
 # Topics whose content never reaches an LLM.
 NO_LLM_ROLES = {"docs"}
 IGNORED_ROLES = {"yt", "eng", "lve", "check_list", "docs", "reminds"}
+
+
+def reads(role: str | None) -> bool:
+    """The bot reads a message in this topic (see READ_ROLES)."""
+    return role in READ_ROLES
 
 
 def topic_role(name: str) -> str:

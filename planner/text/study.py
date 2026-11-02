@@ -69,7 +69,7 @@ def class_link(title: str, links: dict[str, str]) -> str | None:
         return " ".join(text.lower().split())
 
     own = {key(k): v for k, v in links.items()}
-    return own.get(key(title)) or own.get(key(title.split(" (")[0]))
+    return own.get(key(title)) or own.get(key(title.rsplit(" (", 1)[0]))  # only the last «(вид)» is the kind
 
 
 def link_html(item: Item) -> str:

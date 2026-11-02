@@ -132,7 +132,7 @@ def describe(p: Proposed) -> str:
         return f"запомнить: «{escape(p.arg)}»"
     if p.kind == "class_link":
         url, _, key = p.arg.partition(" ")
-        return f"ссылка для «{escape(key)}»: {link_label(url)} вместо ссылки из my.itmo"
+        return f"ссылка для «{escape(key)}»: {link_label(url)} {escape(url)} вместо ссылки из my.itmo"
     if p.kind == "move":
         topic, undated, _ = _move_arg(p.arg)
         return f"перенести: {where(topic, undated)}"
@@ -216,7 +216,7 @@ async def link_rule(ctx: AppContext, p: Proposed, message: str) -> Proposed | No
     """«запомни» with a link and a class of his upcoming my.itmo lessons: the class_links rule for that class —
     «Общее языкознание (лекция)» when the kind is named too, the subject alone (every kind) when not. None: no
     link, or no class or more than one fits (then it stays a fact)."""
-    found = URL_RE.findall(message) or URL_RE.findall(p.arg)
+    found = URL_RE.findall(message)  # his own words only: a URL in the model's arg may be from anywhere
     if not found:
         return None
     url = found[0].rstrip(".,;:!?)")
@@ -229,7 +229,7 @@ async def link_rule(ctx: AppContext, p: Proposed, message: str) -> Proposed | No
     items = await ctx.items.query(statuses=[ItemStatus.ACTIVE], start_from=ctx.clock.now())
     titles = {i.title for i in items if is_myitmo(i)}
     full = {t for t in titles if named(t)}
-    subjects = {t.split(" (")[0] for t in titles if named(t.split(" (")[0])}
+    subjects = {t.rsplit(" (", 1)[0] for t in titles if named(t.rsplit(" (", 1)[0])}  # «Матан (углубл.) (лекция)»
     key = next(iter(full)) if len(full) == 1 else next(iter(subjects)) if len(subjects) == 1 and not full else None
     return Proposed("class_link", f"{url} {key}") if key else None
 

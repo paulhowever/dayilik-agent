@@ -5,7 +5,9 @@ import asyncio
 import json
 import logging
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
@@ -98,6 +100,20 @@ def redact_content(content: Any) -> Any:
             out.append(block)
         return out
     return content
+
+
+# A call made on another task's behalf (a groupmate's lines through the core parse) is counted under that task, so
+# its own ceiling (group_daily_tokens) sees it; the request keeps its own task and prompt.
+COUNTED_AS: ContextVar[str | None] = ContextVar("llm_counted_as", default=None)
+
+
+@contextmanager
+def counted_as(task: str) -> Iterator[None]:
+    token = COUNTED_AS.set(task)
+    try:
+        yield
+    finally:
+        COUNTED_AS.reset(token)
 
 
 @dataclass(frozen=True)
@@ -237,5 +253,5 @@ class LLM:
             return
         model = str(used.get("model") or req.model or provider)
         await self.usage.add_tokens(self.clock.today(), model, int(used.get("prompt") or 0),
-                                    int(used.get("completion") or 0), task=req.task,
+                                    int(used.get("completion") or 0), task=COUNTED_AS.get() or req.task,
                                     precached=int(used.get("precached") or 0))

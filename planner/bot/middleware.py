@@ -58,12 +58,8 @@ class AccessMiddleware(BaseMiddleware):
         person = self._person(user, chat)
         if person is not None:
             data["ctx"] = person  # every handler below works on his base, his chat and his features only
-            if person.access is not None and person.owner.id is not None:
-                try:
-                    await person.access.seen(person.owner.id)
-                except Exception:  # bookkeeping for the 90-day cleanup: never worth his message
-                    log.exception("last_seen not written")
-            return await handler(event, data)
+            # in his own registry too: removing him (revoke, the 90-day cleanup) waits for it before his base closes
+            return await person.inflight.run(self._his(person, handler, event, data))
         if is_allowed(
             self.settings,
             user_id=user.id if user else None,
@@ -79,6 +75,16 @@ class AccessMiddleware(BaseMiddleware):
             return None
         log.debug("update dropped by access control")
         return None
+
+    @staticmethod
+    async def _his(person: Any, handler: Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]],
+                   event: TelegramObject, data: dict[str, Any]) -> Any:
+        if person.access is not None and person.owner.id is not None:
+            try:
+                await person.access.seen(person.owner.id)
+            except Exception:  # bookkeeping for the 90-day cleanup: never worth his message
+                log.exception("last_seen not written")
+        return await handler(event, data)
 
     def _person(self, user: Any, chat: Any) -> Any:
         if self.tenants is None or self.settings.setup_mode or user is None or chat is None:

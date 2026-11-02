@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -28,15 +29,16 @@ async def can_post(ctx: AppContext) -> bool:
 
 
 async def _send(ctx: AppContext, chat: int, text: str, reply_to: int | None = None) -> int | None:
-    state = await _sent(ctx)
-    if state["n"] >= int(await ctx.kv.get("group_daily") or 0):
-        log.info("group: daily limit, not posted: %.40s", text)
-        return None
-    with group_post():  # raises when Telegram refuses (e.g. the bot left the chat)
-        msg_id = await ctx.tg.send(text, chat_id=chat, reply_to=reply_to)
-    state["n"] += 1
-    await ctx.kv.set(SENT, state)
-    return msg_id
+    async with ctx.extras.setdefault("group_send_lock", asyncio.Lock()):
+        state = await _sent(ctx)
+        if state["n"] >= int(await ctx.kv.get("group_daily") or 0):
+            log.info("group: daily limit, not posted")
+            return None
+        with group_post():  # raises when Telegram refuses (e.g. the bot left the chat)
+            msg_id = await ctx.tg.send(text, chat_id=chat, reply_to=reply_to)
+        state["n"] += 1
+        await ctx.kv.set(SENT, state)
+        return msg_id
 
 
 async def post(ctx: AppContext, text: str, *, defer: bool = True) -> bool:

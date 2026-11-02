@@ -8,7 +8,7 @@ from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import BufferedInputFile, CallbackQuery, Message
 
-from planner.services.access import kb
+from planner.services.access import USERS_HEAD, kb
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -59,7 +59,11 @@ def build_router() -> Router:
         if action in CARD_ACTIONS:
             line, answer = await access.decide(uid, action)
             if line and msg is not None:
-                await msg.edit_text(f"{msg.html_text}\n{line}", reply_markup=None)
+                if (msg.text or "").startswith(USERS_HEAD):  # pressed in /users: the list follows the decision
+                    text, markup = await access.users_view()
+                    await msg.edit_text(text, reply_markup=markup)
+                else:
+                    await msg.edit_text(f"{msg.html_text}\n{line}", reply_markup=None)
             await cb.answer(answer)
             return
         if action == "wp":  # an irreversible deletion: one more «Да»
@@ -104,6 +108,10 @@ def build_router() -> Router:
     @person.message(Command("forget"))
     async def forget(message: Message) -> None:
         await message.reply(FORGET_ASK, reply_markup=kb([("Да, удалить всё", "acc:fg"), ("Нет", "acc:fgno")]))
+
+    @person.callback_query(F.data == "acc:yes")
+    async def old_agree(cb: CallbackQuery) -> None:
+        await cb.answer()  # he agreed long ago: the old button must not spin
 
     @person.callback_query(F.data.in_({"acc:fg", "acc:fgno"}))
     async def forget_button(cb: CallbackQuery, ctx: AppContext) -> None:

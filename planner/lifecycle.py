@@ -24,18 +24,31 @@ GRACE = 20.0
 class InFlight:
     """Tasks running an update handler or a job, so the shutdown can wait for them."""
 
-    def __init__(self) -> None:
+    def __init__(self, parent: InFlight | None = None) -> None:
         self._tasks: set[asyncio.Task] = set()
+        self._parent = parent
+
+    def child(self) -> InFlight:
+        """A person's own registry: what runs in it is also the process's, so he can be removed without waiting
+        for anyone else's work."""
+        return InFlight(self)
 
     async def run(self, work: Awaitable[T]) -> T:
         task = asyncio.current_task()
+        registries = []
+        node: InFlight | None = self
+        while node is not None:
+            registries.append(node)
+            node = node._parent
         if task is not None:
-            self._tasks.add(task)
+            for registry in registries:
+                registry._tasks.add(task)
         try:
             return await work
         finally:
             if task is not None:
-                self._tasks.discard(task)
+                for registry in registries:
+                    registry._tasks.discard(task)
 
     def __len__(self) -> int:
         return len(self._tasks)

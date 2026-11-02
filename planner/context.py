@@ -265,25 +265,32 @@ async def build_tenant(
 ) -> AppContext:
     settings = main.settings
     layout = person_layout(settings, user_id)
+    opened = db is None
     if db is None:
         db = Database(layout.db)
         await db.connect()
-    if llm is None:
-        from planner.repo import UsageRepo
-        from planner.tenants import tenant_llm
+    try:
+        if llm is None:
+            from planner.repo import UsageRepo
+            from planner.tenants import tenant_llm
 
-        group = main.tenants.tokens_today if main.tenants is not None else None
-        llm = tenant_llm(main, UsageRepo(db), user_id, group_today=group)
-    ctx = await build_context(settings, tg=tg, llm=llm, calendar_port=None, clock=main.clock, features=features,
-                              db=db, layout=layout, person=Owner(user_id, None), inflight=main.inflight,
-                              extras={k: main.extras[k] for k in SHARED_EXTRAS if k in main.extras})
-    from planner.tenants import seed_settings
+            group = main.tenants.tokens_today if main.tenants is not None else None
+            llm = tenant_llm(main, UsageRepo(db), user_id, group_today=group)
+        ctx = await build_context(settings, tg=tg, llm=llm, calendar_port=None, clock=main.clock, features=features,
+                                  db=db, layout=layout, person=Owner(user_id, None), inflight=main.inflight.child(),
+                                  extras={k: main.extras[k] for k in SHARED_EXTRAS if k in main.extras})
+        from planner.tenants import seed_settings
 
-    await seed_settings(ctx)
-    if ctx.failed_features:
-        try:
-            await main.tg.send(f"⚠️ у {user_id} не запустилось: {', '.join(ctx.failed_features)} — подробности в логах",
-                               thread_id=await main.bot_thread())
-        except Exception:  # noqa: BLE001 - the report is a bonus
-            log.warning("could not report a tenant's failed features")
-    return ctx
+        await seed_settings(ctx)
+        if ctx.failed_features:
+            try:
+                failed = ", ".join(ctx.failed_features)
+                await main.tg.send(f"⚠️ у {user_id} не запустилось: {failed} — подробности в логах",
+                                   thread_id=await main.bot_thread())
+            except Exception:  # noqa: BLE001 - the report is a bonus
+                log.warning("could not report a tenant's failed features")
+        return ctx
+    except BaseException:
+        if opened:  # a retry (unblock, restart) must not leave one more connection behind
+            await db.close()
+        raise

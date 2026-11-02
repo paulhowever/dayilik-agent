@@ -38,6 +38,7 @@ INACTIVE_DAYS = 90  # no message this long: his folder goes (a warning WARN_BEFO
 WARN_BEFORE = 7
 DROPPED = "state:access_dropped"  # {"day": ISO, "n": requests turned away that day}, reported the next day
 DAILY_TIME = "10:00"
+USERS_HEAD = "Свободных мест"  # the first words of /users: the buttons under it redraw the list, not a card
 
 REQUEST_SENT = "…"
 ALREADY = "…"
@@ -106,6 +107,7 @@ class Access:
         self._told: dict[int, float] = {}
         self._seen: dict[int, date] = {}
         self._locks: dict[int, asyncio.Lock] = {}  # one decision per person at a time (a double tap)
+        self._places = asyncio.Lock()  # the places are a shared count: check and take them in one go
 
     def _lock(self, uid: int) -> asyncio.Lock:
         return self._locks.setdefault(uid, asyncio.Lock())
@@ -176,6 +178,10 @@ class Access:
         """A private message from someone who is not the owner and not an active person."""
         if getattr(user, "is_bot", False):
             return
+        async with self._lock(user.id):  # two quick /start are one request, not two cards
+            await self._outsider(user, text)
+
+    async def _outsider(self, user: Any, text: str | None) -> None:
         uid = user.id
         now = self.now()
         known = self.users.get(uid)
@@ -280,9 +286,10 @@ class Access:
         now = self.now()
         stamp = f"{now:%d.%m %H:%M}"
         if action == "ok":
-            if await self.places_left() <= 0:
-                return None, NO_PLACE
-            self.users[uid] = await self.repo.decide(uid, "approved", self.owner_id, now)
+            async with self._places:
+                if await self.places_left() <= 0:
+                    return None, NO_PLACE
+                self.users[uid] = await self.repo.decide(uid, "approved", self.owner_id, now)
             log.info("access granted to %s", log_tag(uid))
             await self._tell(uid, CONSENT, markup=kb([("Согласен", "acc:yes")]))
             return f"✅ пустил {stamp}", "пустил"
@@ -328,9 +335,10 @@ class Access:
         if user is None or user.status != "blocked":
             return "он не заблокирован"
         if user.revoked_at is not None and user.consent_at is not None and self._folder(uid).exists():
-            if await self.places_left() <= 0:
-                return NO_PLACE
-            self.users[uid] = await self.repo.restore(uid)
+            async with self._places:
+                if await self.places_left() <= 0:
+                    return NO_PLACE
+                self.users[uid] = await self.repo.restore(uid)
             if await self._start_or_report(uid) is not None:
                 await self._tell(uid, RESTORED)
             return "вернул"
@@ -343,8 +351,9 @@ class Access:
             return "Кроме тебя в планере никого. Заявки приходят сюда карточками.", None
         today = self.main.clock.today()
         month = today.replace(day=1)
-        lines = [f"…{await self.places_left()} из {await self.main.kv.get('max_users')} (с тобой)"]
+        lines = [f"{USERS_HEAD}: {await self.places_left()} из {await self.main.kv.get('max_users')} (с тобой)"]
         rows: list[list[tuple[str, str]]] = []
+        room = await self.places_left() > 0
         for user in list(self.users.values()):  # a stranger's /start may add a row while one line awaits
             since = _iso(user.consent_at or user.decided_at or user.requested_at)
             day = f"с {since:%d.%m}" if since else ""
@@ -361,6 +370,9 @@ class Access:
                              ("…и стереть", f"acc:wp:{user.user_id}")])
             elif user.status == "pending":
                 lines.append(f"• {who(user)} — ждёт решения {day}")
+                let_in = ("Пустить", f"acc:ok:{user.user_id}") if room else ("мест нет", f"acc:full:{user.user_id}")
+                rows.append([let_in, ("Отклонить", f"acc:no:{user.user_id}"),
+                             ("🚫 Навсегда", f"acc:ban:{user.user_id}")])
             else:
                 until = _iso(user.blocked_until)
                 kept = "…" if user.revoked_at else ""

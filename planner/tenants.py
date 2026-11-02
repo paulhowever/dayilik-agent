@@ -89,6 +89,7 @@ class Tenants:
             return
         if ctx.scheduler is not None:
             ctx.scheduler.shutdown()
+        await ctx.inflight.wait()
         for feature in ctx.features:
             try:
                 await feature.on_shutdown(ctx)

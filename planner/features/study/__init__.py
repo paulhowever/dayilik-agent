@@ -29,6 +29,10 @@ def _words(value: Any) -> list[str]:
     return [str(v).strip().lower() for v in raw if str(v).strip()]
 
 
+def _squeeze(text: str) -> str:
+    return " ".join(text.lower().split())
+
+
 async def _not_main(_event: object, ctx: AppContext) -> bool:
     return not ctx.is_main
 
@@ -100,8 +104,8 @@ async def onboarding(ctx: AppContext) -> None:
 
 
 async def unhide_text(ctx: AppContext, args: str) -> str:
-    gone = set(_words(args)) | {args.strip().lower()}  # a word, or a whole subject a button hid
-    await ctx.kv.set("study_hide", [w for w in await ctx.kv.get("study_hide") or [] if w not in gone])
+    gone = {_squeeze(w) for w in _words(args)} | {_squeeze(args)}  # a word, or a whole subject a button hid
+    await ctx.kv.set("study_hide", [w for w in await ctx.kv.get("study_hide") or [] if _squeeze(w) not in gone])
     return await hide_text(ctx, "")
 
 

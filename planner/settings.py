@@ -19,7 +19,7 @@ from typing import Any
 
 from planner.text.dates import WEEKDAY_KEYS, WEEKDAY_SHORT
 from planner.text.schedule import parse_classes, parse_schedule
-from planner.topics import ALWAYS_QUIET, HARD_QUIET, IGNORED_ROLES, KNOWN_ROLES, topic_role
+from planner.topics import ALWAYS_QUIET, HARD_QUIET, IGNORED_ROLES, KNOWN_ROLES, UNREAD_ROLES, topic_role
 
 log = logging.getLogger(__name__)
 
@@ -249,8 +249,9 @@ def _history_topics_value(value: Any) -> list[str]:
 
 def _bot_topic_value(value: Any) -> str:
     role = topic_role(str(value or ""))
-    if role not in KNOWN_ROLES or role in ALWAYS_QUIET or role in IGNORED_ROLES:
-        raise ValueError("…")
+    if role not in KNOWN_ROLES or role in ALWAYS_QUIET or role in IGNORED_ROLES or role in UNREAD_ROLES \
+            or role == "general":
+        raise ValueError("нужен топик бота, например bot (не summary, itmo, docs и не топик, который бот не читает)")
     return role
 
 

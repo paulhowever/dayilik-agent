@@ -5,7 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from planner.db import Database
-from planner.topics import ALWAYS_QUIET, IGNORED_ROLES, KNOWN_ROLES, thread_from_key, thread_key, topic_role
+from planner.topics import (
+    ALWAYS_QUIET, IGNORED_ROLES, KNOWN_ROLES, UNREAD_ROLES, thread_from_key, thread_key, topic_role,
+)
 
 
 @dataclass
@@ -19,7 +21,8 @@ def chat_role(bot_topic: str | None) -> str:
     """The role of the «бот» chat topic from the setting bot_topic. A value saved before the rule refused it
     (docs, a plan topic) falls back to bot."""
     role = bot_topic or "bot"
-    return "bot" if role in ALWAYS_QUIET or role in IGNORED_ROLES else role
+    refused = role in ALWAYS_QUIET or role in IGNORED_ROLES or role in UNREAD_ROLES or role == "general"
+    return "bot" if refused else role  # gym, it…, General: the bot does not read the answers there
 
 
 class TopicsRepo:

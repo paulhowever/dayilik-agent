@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from aiogram import F, Router
@@ -10,7 +11,10 @@ from aiogram.types import CallbackQuery, ForceReply, Message
 from planner.bot.convert import thread_of
 from planner.context import AppContext
 from planner.services.actions import ItemNotFound
+from planner.services.cards import card_version
 from planner.services.dispatch import DATE_HINT, TIME_HINT
+
+CARD_LOCKS = "cards:locks"  # ctx.extras: item id -> lock of its ↩️ and «Перенести»
 
 log = logging.getLogger(__name__)
 TOASTS = {
@@ -45,12 +49,16 @@ async def card_action(ctx: AppContext, action: str, item_id: int, *, chat_id: in
         expected = None if extra is None else ("" if extra == "-" else extra)
         await ctx.actions.done(item_id, expected_stage=expected)
         return "Отмечено"
-    if action == "undo":
-        restored = await ctx.actions.undo(item_id=item_id)
-        return "Откатил" if restored else "Нечего откатывать"
-    if action == "post":
-        await ctx.actions.postpone(item_id, 1)
-        return "Перенёс на завтра"
+    if action in ("undo", "post"):
+        locks = ctx.extras.setdefault(CARD_LOCKS, {})
+        async with locks.setdefault(item_id, asyncio.Lock()):  # the second of a double tap sees the first's work
+            if extra is not None and card_version(await ctx.actions.get(item_id)) != extra:
+                return "Карточка устарела"
+            if action == "undo":
+                restored = await ctx.actions.undo(item_id=item_id)
+                return "Откатил" if restored else "Нечего откатывать"
+            await ctx.actions.postpone(item_id, 1)
+            return "Перенёс на завтра"
     return "Неизвестная кнопка"
 
 

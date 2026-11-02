@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from html import escape
 from typing import TYPE_CHECKING
@@ -23,6 +24,13 @@ TYPE_LABELS = {
     ItemType.TASK: ("☑️", "задача"),
     ItemType.NOTE: ("📝", "заметка"),
 }
+
+
+def card_version(item: Item) -> str:
+    """What a card showed, in 6 characters: ↩️ and «Перенести» from a card the item has since changed under are
+    stale (a double tap undoes one step, moves one day)."""
+    shown = f"{item.status}|{item.start_at}|{item.end_at}|{item.all_day}|{item.stage}|{item.topic}|{item.title}"
+    return hashlib.sha1(shown.encode()).hexdigest()[:6]
 
 
 def _btn(text: str, data: str) -> InlineKeyboardButton:
@@ -76,14 +84,15 @@ class CardService:
             done_label = "Стадия ✓" if item.stage in (Stage.DO, Stage.DEFEND) else "Сделано"
             rows = [
                 [_btn("Время", f"c:time:{iid}"), _btn("Дата", f"c:date:{iid}"),
-                 _btn(done_label, f"c:done:{iid}:{item.stage or '-'}"), _btn("↩️", f"c:undo:{iid}")],
+                 _btn(done_label, f"c:done:{iid}:{item.stage or '-'}"),
+                 _btn("↩️", f"c:undo:{iid}:{card_version(item)}")],
             ]
         elif item.status == ItemStatus.DONE:
             lines.append("✔️ сделано")
-            rows = [[_btn("↩️ Вернуть", f"c:undo:{iid}")]]
+            rows = [[_btn("↩️ Вернуть", f"c:undo:{iid}:{card_version(item)}")]]
         else:
             lines.append("✖️ снято")
-            rows = [[_btn("↩️ Вернуть", f"c:undo:{iid}")]]
+            rows = [[_btn("↩️ Вернуть", f"c:undo:{iid}:{card_version(item)}")]]
         return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
     async def show(self, item: Item, *, chat_id: int, thread_id: int | None, reply_to: int | None) -> Card:

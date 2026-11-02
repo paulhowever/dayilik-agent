@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 Kind = Literal["pairs", "work"]
 
-_TOKEN_RE = re.compile(r"[\w.+\-@]+")
+_TOKEN_RE = re.compile(r"\d{1,2}:\d{2}|[\w.+\-@]+")  # «10:00» is one word (a time, never the 10th)
 _NUMERIC_RE = re.compile(r"\d{1,2}\.\d{1,2}(?:\.\d{2,4})?")
 _DAY_OF_MONTH_RE = re.compile(r"(\d{1,2})(-?(?:го|му|е))?")  # «4-го», «к 4-му», «на 4-е»
 _PAIRS = frozenset({"пара", "пары", "пар", "паре", "пару", "парах", "парами", "расписание", "расписания",
@@ -29,6 +29,7 @@ _PAIRS = frozenset({"пара", "пары", "пар", "паре", "пару", "�
 _WORK_RE = re.compile(r"(дедлайн|сдава|сдать|сдач|лаб|домашк|задани|курсач|курсов|контрольн|экзам|зач[её]т|отч[её]т"
                       r"|рубеж|тест)\w*|дз|кр|рк")
 _THIS = frozenset({"эта", "этой", "эту"})
+_NOT_DAYS = ("месяц", "час", "мин", "год", "лет")  # «через N …» that is no number of days
 _ON_DAY = frozenset({"на", "к"})  # «на 4», «к 4-му»: a bare number after them is a day of the month
 # Words of a question that say nothing about the day, the subject or the kind: never in rest.
 FILLER = frozenset({"а", "и", "у", "в", "во", "на", "по", "к", "с", "со", "о", "об", "какие", "какая", "какой",
@@ -126,6 +127,13 @@ def _days(tokens: list[str], used: list[bool], today: date) -> tuple[date, date]
         if token == "через" and after.startswith("недел"):  # «через неделю»: one day, as «через 3 дня»
             used[i] = used[i + 1] = True
             return today + timedelta(days=7), today + timedelta(days=7)
+        unit = tokens[i + 2] if i + 2 < len(tokens) else ""
+        if token == "через" and after.isdigit() and unit.startswith("недел"):  # «через 2 недели»
+            used[i] = used[i + 1] = used[i + 2] = True
+            day = today + timedelta(weeks=int(after))
+            return day, day
+        if token == "через" and after.isdigit() and unit.startswith(_NOT_DAYS):
+            continue  # «через 2 месяца», «через 3 часа»: no day it can show; the words go to rest
         if token.startswith("недел"):
             used[i] = True
             return today, today + timedelta(days=6)

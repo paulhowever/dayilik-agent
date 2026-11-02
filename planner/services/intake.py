@@ -146,11 +146,14 @@ class Intake:
             fallback = result.fallback
             await self._notice_fallback(fallback)
             for d in result.drafts:
+                # a groupmate's line (quiet) is written only as the model dated it: never «как есть», undated
+                if quiet and (d.item.start_at is None or d.item.meta.get("fallback")):
+                    continue
                 drafts_by_seg.setdefault(d.segment.idx, []).append(d)
 
         new_items: list[Item] = []
         adopted: list[Item] = []
-        silent = await self._silent()
+        silent = quiet or await self._silent()
         closed: list[tuple[Item, bool]] = []  # (item, struck through) moved to done by this edit
         struck = {o.hash for o, _ in diff.closed}
         rewrite = len(diff.removed) > REWRITE  # a new week's plan, not a burst of done work

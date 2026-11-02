@@ -412,8 +412,12 @@ class Access:
         if self._seen.get(uid) == today:
             return
         self._seen[uid] = today
+        before = self.users.get(uid)
         await self.repo.seen(uid, self.now())
-        await self._refresh(uid)
+        user = await self.repo.get(uid)
+        # no lock (his every update): a revoke or a decision during the awaits wrote its own row, keep that one
+        if user is not None and self.users.get(uid) is before:
+            self.users[uid] = user
 
     async def daily(self) -> None:
         now = self.now()

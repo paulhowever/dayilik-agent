@@ -17,6 +17,7 @@ from planner.services import capture
 from planner.services.actions import NEXT_STAGE
 from planner.text.dates import WEEKDAY_SHORT
 from planner.text.ru import clip
+from planner.text.study import is_myitmo, link_label
 from planner.topics import ALIASES, NO_LLM_ROLES, PLAN_ROLES
 
 if TYPE_CHECKING:
@@ -57,6 +58,7 @@ TOPIC_STEMS = {"учеб": "itmo", "итмо": "itmo", "универ": "itmo", "
                "спорт": "gym", "семья": "fam", "семью": "fam", "семье": "fam", "семейн": "fam"}  # «в семь»: a time
 TOPIC_MARKERS = ("в", "во", "на", "это", "по")
 MOVE_WORDS = 12  # a longer reply is a question for the model
+URL_RE = re.compile(r"https?://[^\s<>«»\"']+")
 
 
 def prompt_part() -> str:
@@ -128,6 +130,9 @@ def describe(p: Proposed) -> str:
         return f"не показывать пары «{escape(p.arg)}»"
     if p.kind == "remember":
         return f"запомнить: «{escape(p.arg)}»"
+    if p.kind == "class_link":
+        url, _, key = p.arg.partition(" ")
+        return f"ссылка для «{escape(key)}»: {link_label(url)} вместо ссылки из my.itmo"
     if p.kind == "move":
         topic, undated, _ = _move_arg(p.arg)
         return f"перенести: {where(topic, undated)}"
@@ -175,13 +180,15 @@ async def _apply(ctx: AppContext, p: Proposed) -> str:
         rules = [str(r) for r in await ctx.kv.get("myitmo_hide") or []]
         if p.arg not in rules:
             await ctx.kv.set("myitmo_hide", [*rules, p.arg])
-        feature = next((f for f in ctx.features if f.name == "myitmo"), None)
-        if feature is not None:
-            try:
-                await feature.sync_job(ctx)  # type: ignore[attr-defined]
-            except Exception:  # the rule is saved; the next sync applies it anyway
-                log.exception("sync after a hide rule failed")
+        await _resync(ctx)
         return f"✅ <i>скрываю пары «{escape(p.arg)}» (список: /myitmo hide)</i>"
+    if p.kind == "class_link":
+        url, _, key = p.arg.partition(" ")
+        links = dict(await ctx.kv.get("class_links") or {})
+        await ctx.kv.set("class_links", validate_setting("class_links", {**links, key: url}))
+        await _resync(ctx)
+        return (f"✅ <i>ссылка для «{escape(key)}»: {link_label(url)} — в /day, утре и перед парой "
+                "(список: /memory)</i>")
     if p.kind == "remember":
         facts = list(await ctx.kv.get("memory_facts") or [])
         facts.append({"text": p.arg, "at": ctx.clock.now().date().isoformat()})
@@ -195,28 +202,73 @@ async def _apply(ctx: AppContext, p: Proposed) -> str:
     return f"✅ <i>{escape(key)} = {escape(json.dumps(value, ensure_ascii=False))}</i>"
 
 
+async def _resync(ctx: AppContext) -> None:
+    """A my.itmo sync now, so a new rule (hidden classes, a class link) shows at once."""
+    feature = next((f for f in ctx.features if f.name == "myitmo"), None)
+    if feature is not None:
+        try:
+            await feature.sync_job(ctx)  # type: ignore[attr-defined]
+        except Exception:  # the rule is saved; the next sync applies it anyway
+            log.exception("sync after a new rule failed")
+
+
+async def link_rule(ctx: AppContext, p: Proposed, message: str) -> Proposed | None:
+    """«запомни» with a link and a class of his upcoming my.itmo lessons: the class_links rule for that class —
+    «Общее языкознание (лекция)» when the kind is named too, the subject alone (every kind) when not. None: no
+    link, or no class or more than one fits (then it stays a fact)."""
+    found = URL_RE.findall(message) or URL_RE.findall(p.arg)
+    if not found:
+        return None
+    url = found[0].rstrip(".,;:!?)")
+    said = _words(URL_RE.sub(" ", f"{message} {p.arg}"))
+
+    def named(text: str) -> bool:
+        words = _words(text)
+        return bool(words) and all(any(_same_word(w, s) for s in said) for w in words)
+
+    items = await ctx.items.query(statuses=[ItemStatus.ACTIVE], start_from=ctx.clock.now())
+    titles = {i.title for i in items if is_myitmo(i)}
+    full = {t for t in titles if named(t)}
+    subjects = {t.split(" (")[0] for t in titles if named(t.split(" (")[0])}
+    key = next(iter(full)) if len(full) == 1 else next(iter(subjects)) if len(subjects) == 1 and not full else None
+    return Proposed("class_link", f"{url} {key}") if key else None
+
+
 async def facts_text(ctx: AppContext) -> str | None:
     facts = [f for f in await ctx.kv.get("memory_facts") or [] if isinstance(f, dict) and f.get("text")]
-    if not facts:
-        return None
-    return "Он просил запомнить:\n" + "\n".join(f"- {f['text']} ({f.get('at', '')})" for f in facts)
+    links = dict(await ctx.kv.get("class_links") or {})
+    lines = [f"- {f['text']} ({f.get('at', '')})" for f in facts]
+    lines += [f"- ссылка на «{k}» — его {link_label(str(v))}, не из my.itmo (уже стоит в плане)"
+              for k, v in links.items()]
+    return "Он просил запомнить:\n" + "\n".join(lines) if lines else None
 
 
 async def memory_command(ctx: AppContext, args: str) -> str:
     """/memory — what the bot remembers about him; /memory -2 — forget fact 2; /memory clear — forget all."""
     facts = list(await ctx.kv.get("memory_facts") or [])
     arg = args.strip()
+    links = dict(await ctx.kv.get("class_links") or {})
     if arg == "clear":
         await ctx.kv.set("memory_facts", [])
-        return "Забыл всё, что ты просил запомнить."
+        return "Забыл всё, что ты просил запомнить." + ("\nСсылки на пары остались: /settings class_links off"
+                                                       if links else "")
     if arg.startswith("-") and arg[1:].isdigit() and 1 <= int(arg[1:]) <= len(facts):
         gone = facts.pop(int(arg[1:]) - 1)
         await ctx.kv.set("memory_facts", facts)
         return f"Забыл: «{escape(str(gone.get('text', '')))}»"
-    if not facts:
+    if not facts and not links:
         return "Пока ничего не запоминал. Напиши в «бот», например: «запомни: зал теперь вт и чт»."
-    lines = [f"{n}. {escape(str(f.get('text', '')))}" for n, f in enumerate(facts, 1)]
-    return "🧠 <b>Помню</b>\n" + "\n".join(lines) + "\n<i>/memory -2 — забыть пункт, /memory clear — всё</i>"
+    parts = []
+    if facts:
+        lines = [f"{n}. {escape(str(f.get('text', '')))}" for n, f in enumerate(facts, 1)]
+        parts.append("🧠 <b>Помню</b>\n" + "\n".join(lines)
+                     + "\n<i>/memory -2 — забыть пункт, /memory clear — всё</i>")
+    if links:
+        lines = [f'• {escape(k)} — <a href="{escape(str(v), quote=True)}">{link_label(str(v))}</a>'
+                 for k, v in links.items()]
+        parts.append("🔗 <b>Ссылки на пары</b> (вместо my.itmo)\n" + "\n".join(lines)
+                     + "\n<i>/settings class_links — править, /settings class_links off — убрать</i>")
+    return "\n\n".join(parts)
 
 
 async def lessons_matched(ctx: AppContext, rule: str) -> list[str]:

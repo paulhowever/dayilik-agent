@@ -76,6 +76,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "market_alert_crypto_pct": 8,
     "sport": False,
     "myitmo_hide": [],  # my.itmo lessons not to show, e.g. «чт python лаба» (all words in the title, weekday)
+    # The owner's link for a class, over the one my.itmo gives: «Общее языкознание (лекция)» (or the subject alone,
+    # for every kind) → URL; «запомни» with a link and a class proposes one
+    "class_links": {},
     "ping_stickers": "",  # a public sticker pack: after the morning brief, the monthly digest, sign-up pings
     "sport_ucl": False,
     "sport_teams": [],
@@ -256,6 +259,17 @@ def _myitmo_hide_value(value: Any) -> list[str]:
     return [" ".join(str(r).lower().split()) for r in rules if str(r).strip()]
 
 
+def _class_links_value(value: Any) -> dict[str, str]:
+    if value in ("", "off", None):
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError('нужен JSON-объект: {"Общее языкознание (лекция)": "https://…"}')
+    links = {" ".join(str(k).split()): str(v).strip() for k, v in value.items()}
+    if any(not k or not v.startswith(("https://", "http://")) for k, v in links.items()):
+        raise ValueError("у каждой пары нужна ссылка https://…")
+    return links
+
+
 def _ping_stickers_value(value: Any) -> str:
     name = str(value or "").strip().removeprefix("https://t.me/addstickers/")
     if name.lower() in ("", "off", "no", "нет", "выкл"):
@@ -319,6 +333,7 @@ _RULES: dict[str, Callable[[Any], Any]] = {
     "bot_topic": _bot_topic_value,
     "classes": _classes_value,
     "myitmo_hide": _myitmo_hide_value,
+    "class_links": _class_links_value,
     "ping_stickers": _ping_stickers_value,
     "itmo_day": _day_or_none,
     "lab_day": _day_or_none,

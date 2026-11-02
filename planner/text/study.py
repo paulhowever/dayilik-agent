@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from html import escape
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from planner.models import ItemType
 from planner.text.dates import WEEKDAY_SHORT, fmt_day
@@ -52,8 +53,29 @@ def hidden_by(item: Item, rules: list[str], tz: Any) -> str | None:
     return None
 
 
+LINK_SITES = {"zoom.us": "Zoom", "ktalk.ru": "Контур Толк"}
+
+
+def link_label(url: str) -> str:
+    """«Zoom», «Контур Толк» by the link's site, «ссылка» for any other."""
+    host = urlsplit(url).hostname or ""
+    return next((name for site, name in LINK_SITES.items() if host == site or host.endswith(f".{site}")), "ссылка")
+
+
+def class_link(title: str, links: dict[str, str]) -> str | None:
+    """The owner's link for a class (settings class_links): by its title «Общее языкознание (лекция)», else by the
+    subject alone, which covers every kind of it. Case and spaces do not matter."""
+    def key(text: str) -> str:
+        return " ".join(text.lower().split())
+
+    own = {key(k): v for k, v in links.items()}
+    return own.get(key(title)) or own.get(key(title.split(" (")[0]))
+
+
 def link_html(item: Item) -> str:
-    text = f'<a href="{escape(str(item.meta["link"]), quote=True)}…'
+    """The online class link (meta.link), named by its site, with its password."""
+    url = str(item.meta["link"])
+    text = f'<a href="{escape(url, quote=True)}">{link_label(url)}</a>'
     if item.meta.get("link_password"):
         text += f" (пароль <code>{escape(str(item.meta['link_password']))}</code>)"
     return text

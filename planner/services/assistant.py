@@ -406,6 +406,8 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
         elif not caught:
             text, proposed = (f"Не нашёл пар под «{escape(proposed.arg)}». Напиши слова из названия пары, как в "
                               "плане, например «чт python лаба», или /myitmo hide …"), None
+    if proposed is not None and proposed.kind == "remember":
+        proposed = await chat_actions.link_rule(ctx, proposed, question) or proposed
     closing: str | None = None
     if proposed is not None and proposed.kind == "done":
         found = await chat_actions.items_matched(ctx, proposed.arg)

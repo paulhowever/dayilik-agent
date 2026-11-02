@@ -370,9 +370,10 @@ class Access:
                              ("…и стереть", f"acc:wp:{user.user_id}")])
             elif user.status == "pending":
                 lines.append(f"• {who(user)} — ждёт решения {day}")
-                let_in = ("Пустить", f"acc:ok:{user.user_id}") if room else ("мест нет", f"acc:full:{user.user_id}")
+                let_in = (f"Пустить {label}", f"acc:ok:{user.user_id}") if room \
+                    else (f"мест нет ({label})", f"acc:full:{user.user_id}")
                 rows.append([let_in, ("Отклонить", f"acc:no:{user.user_id}"),
-                             ("🚫 Навсегда", f"acc:ban:{user.user_id}")])
+                             ("🚫", f"acc:ban:{user.user_id}")])
             else:
                 until = _iso(user.blocked_until)
                 kept = "…" if user.revoked_at else ""

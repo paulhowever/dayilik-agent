@@ -92,8 +92,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # The vault tool (the owner's Obsidian pages from his Mac): daily tokens of its second, answering model call
     "vault_daily_tokens": 60000,
     "asks_capture": True,
-    "undated_review": False,
-    "undated_time": "sun 17:00",
     # Closed days, weeks and months as markdown in data/vault_out, pulled by the owner's Mac into his vault
     "vault_out": False,
     # People who use the planner, the owner included: «Пустить» needs a free place
@@ -107,7 +105,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 _SCHEDULE_KEYS = {
     "morning_time", "deadlines_time", "evening_time", "weekly_time", "monthly_time", "mail_time",
     "rhythm_question_time", "weekly_rhythm_time", "me_review_time", "classes_question_time", "sport_time",
-    "undated_time",
 }
 # Kept by the bot itself (message ids, offers it made) or by their own commands: /settings neither shows nor
 # changes them.
@@ -117,7 +114,7 @@ _NOT_EDITABLE = {
 }
 _FLAGS = {"inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask",
           "evening_check", "sport", "sport_ucl", "rhythm", "busy_calendar", "asks_capture",
-          "vault_out", "undated_review", "mail_watch"}
+          "vault_out", "mail_watch"}
 _RU_WEEKDAYS: dict[str, str] = dict(zip(WEEKDAY_SHORT, WEEKDAY_KEYS, strict=True))
 
 

@@ -75,12 +75,6 @@ async def _housekeeping_job(ctx: AppContext) -> None:
     await housekeeping(ctx)
 
 
-async def _undated_job(ctx: AppContext) -> None:
-    from planner.services.undated import review_job
-
-    await review_job(ctx)
-
-
 async def _vault_job(ctx: AppContext) -> None:
     await ctx.vault.reindex()
 
@@ -98,13 +92,12 @@ CORE_JOBS = [
     JobSpec("core.heartbeat", _heartbeat_job, interval_seconds=60),
     JobSpec("core.reminders", _reminders_job, interval_seconds=60),
     JobSpec("core.housekeeping", _housekeeping_job, schedule="04:30"),
-    JobSpec("core.undated", _undated_job, schedule_setting="undated_time"),
     JobSpec("core.vault", _vault_job, interval_seconds=600, after_start=_vault_job),
     JobSpec("core.access", _access_job, schedule="10:00"),
 ]
 
 
-TENANT_CORE = ("core.outbox", "core.reminders", "core.housekeeping", "core.undated")
+TENANT_CORE = ("core.outbox", "core.reminders", "core.housekeeping")
 
 
 def tenant_core_jobs() -> list[JobSpec]:

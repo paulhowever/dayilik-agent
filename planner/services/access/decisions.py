@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import shutil
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from planner.services.access import (
@@ -20,7 +20,9 @@ from planner.services.access import (
     WIPED,
     kb,
 )
+from planner.services.notify import in_quiet_hours
 from planner.storage import USERS, log_tag
+from planner.text.schedule import hhmm
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -149,11 +151,18 @@ async def welcome(acc: Access, ctx: AppContext) -> None:
     await acc._tell(uid, WELCOME)
     await _steps(ctx, ctx.onboarding, "an onboarding step")
     morning = next((j for f in ctx.features for j in f.jobs() if j.id == "proactive.morning"), None)
-    if morning is not None:
+    if morning is not None and not quiet_till_another_day(ctx.clock.now(), await ctx.kv.get("quiet_hours")):
         try:
             await morning.func(ctx)
         except Exception:
             log.exception("the first morning failed for %s", log_tag(uid))
+
+
+def quiet_till_another_day(now: datetime, spec: str) -> bool:
+    """«Согласен» late in the evening, inside quiet hours (spec like '23:30-08:00') that end the next day: a first
+    morning queued now would go out then for a day that is over. None is queued; the next scheduled one is his
+    first. After midnight (they end the same day) it waits in the outbox and is that day's."""
+    return in_quiet_hours(now, spec) and now.timetz().replace(tzinfo=None) >= hhmm(spec.split("-")[1])
 
 
 async def resume(_acc: Access, ctx: AppContext) -> None:

@@ -83,6 +83,14 @@ async def named_text(ctx: AppContext, text: str) -> str:
     return await ctx.access.named_text(text) if ctx.access is not None else named(text, "")
 
 
+async def closed(ctx: AppContext) -> str | None:
+    """The line his study command gets instead of an answer: not his (he did not join), or no layer now; None when
+    the group's layer is his to read."""
+    if not await joined(ctx):
+        return await named_text(ctx, NOT_JOINED)
+    return NO_LAYER if layer(ctx) is None else None
+
+
 async def hidden(ctx: AppContext, item: Item) -> bool:
     words = await ctx.kv.get("study_hide") or []
     seen = " ".join(f"{item.title} {item.subject or ''}".split()).lower()  # as subjects() names it
@@ -126,7 +134,7 @@ async def hide_text(ctx: AppContext, args: str) -> str:
     if new:
         words += new
         await ctx.kv.set("study_hide", words)
-    source = layer(ctx)
+    source = await his_layer(ctx)
     subjects = await source.subjects() if source else []
     shown = ", ".join(escape(s) for s in subjects if not any(w in s.lower() for w in words)) or "—"
     hidden_now = ", ".join(escape(w) for w in words) or "ничего"
@@ -136,7 +144,7 @@ async def hide_text(ctx: AppContext, args: str) -> str:
 
 async def hide_buttons(ctx: AppContext) -> InlineKeyboardMarkup | None:
     """«скрыть <предмет>» for each subject still shown (st:h:<subject_key>)."""
-    source = layer(ctx)
+    source = await his_layer(ctx)
     subjects = await source.subjects() if source else []
     words = list(await ctx.kv.get("study_hide") or [])
     rows = [[InlineKeyboardButton(text=f"скрыть {s[:40]}", callback_data=f"st:h:{subject_key(s)}")]
@@ -250,13 +258,10 @@ class StudyFeature(Feature):
 
         async def _closed(message: Message, ctx: AppContext) -> bool:
             """Not his (he did not join) or no layer now: one line instead."""
-            if not await joined(ctx):
-                await message.reply(await named_text(ctx, NOT_JOINED))
-                return True
-            if layer(ctx) is None:
-                await message.reply(NO_LAYER)
-                return True
-            return False
+            line = await closed(ctx)
+            if line is not None:
+                await message.reply(line)
+            return line is not None
 
         @router.message(Command("pairs", "пары"))
         async def _pairs(message: Message, command: CommandObject, ctx: AppContext) -> None:
@@ -291,15 +296,21 @@ class StudyFeature(Feature):
 
         @router.message(Command("hide"))
         async def _hide(message: Message, command: CommandObject, ctx: AppContext) -> None:
-            await message.reply(await hide_text(ctx, command.args or ""))
+            if not await _closed(message, ctx):
+                await message.reply(await hide_text(ctx, command.args or ""))
 
         @router.message(Command("unhide"))
         async def _unhide(message: Message, command: CommandObject, ctx: AppContext) -> None:
-            await message.reply(await unhide_text(ctx, command.args or ""))
+            if not await _closed(message, ctx):
+                await message.reply(await unhide_text(ctx, command.args or ""))
 
         @router.callback_query(F.data.startswith("st:h:"))
         async def _hide_button(cb: CallbackQuery, ctx: AppContext) -> None:
-            source = layer(ctx)
+            line = await closed(ctx)  # a «скрыть» left from before his «Нет» or the owner's «Отключить»
+            if line is not None:
+                await cb.answer(line)
+                return
+            source = await his_layer(ctx)
             key = (cb.data or "").rsplit(":", 1)[-1]
             subjects = await source.subjects() if source else []
             subject = next((s.lower() for s in subjects if subject_key(s) == key), None)

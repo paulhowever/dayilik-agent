@@ -15,6 +15,7 @@ from planner.llm.base import BudgetExceeded, LLMError, PoolExhausted, ProviderUn
 from planner.services import capture, chat_actions, hints, history, parse, plan_input
 from planner.models import IncomingMessage, Item, ItemStatus, ItemType
 from planner.text.answer import Numbered, Pick, picked, render
+from planner.text.asked import no_deed
 from planner.text.dates import WEEKDAY_UPPER, fmt_day
 from planner.text.html import to_html
 from planner.topics import IGNORED_ROLES, NO_LLM_ROLES
@@ -531,7 +532,7 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
         if msg.reply_to_msg_id is not None and await capture.receipt_row(ctx, msg.chat_id, msg.reply_to_msg_id):
             # an answer to the receipt is no new deed: kept as is it would be a stray item, so he is told instead
             return await ctx.tg.send(REPLY_DOWN, thread_id=thread_id, reply_to=reply_to, chat_id=chat_id)
-        if not question.rstrip().endswith("?"):
+        if not no_deed(question):  # «что у меня завтра», «спасибо»: the limit line, nothing kept
             return await keep_as_is(ctx, msg, text)
     if wanted is not None and msg is not None:
         await ctx.metrics.note("assistant", "capture")

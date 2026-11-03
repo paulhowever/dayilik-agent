@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from icalendar import Alarm, Calendar, Event
 from icalendar.prop import vDuration, vRecur
@@ -63,6 +63,10 @@ def build_ics(item: Item, *, description: str, now: datetime) -> str:
         ev.add("dtend", end)
     if item.meta.get("rrule"):
         ev.add("rrule", vRecur.from_ical(item.meta["rrule"]))
+        skipped = sorted(date.fromisoformat(d) for d in item.meta.get("skip") or [])  # one occurrence cancelled
+        if skipped:
+            ev.add("exdate", skipped if is_all_day(item) else
+                   [datetime.combine(d, item.start_at.timetz()) for d in skipped])
     for trigger in _alarms(item):
         alarm = Alarm()
         alarm.add("action", "DISPLAY")

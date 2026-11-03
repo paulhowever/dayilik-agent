@@ -37,5 +37,6 @@ def build_busy_ics(item: Item, *, now: datetime) -> str:
     """The same time (and series) as the item; title «Занят», no note, no alarms, nothing from the item's meta."""
     block = Item(type=ItemType.EVENT, title=BUSY_TITLE, status=ItemStatus.ACTIVE, start_at=item.start_at,
                  end_at=item.end_at, calendar_uid=busy_uid(item), uid=item.uid,
-                 meta={"alarms": [], **({"rrule": item.meta["rrule"]} if item.meta.get("rrule") else {})})
+                 meta={"alarms": [], **({"rrule": item.meta["rrule"], "skip": item.meta.get("skip") or []}
+                                        if item.meta.get("rrule") else {})})
     return build_ics(block, description="", now=now)

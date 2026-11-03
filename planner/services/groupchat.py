@@ -23,11 +23,6 @@ async def _sent(ctx: AppContext) -> dict[str, Any]:
     return state if state.get("day") == today else {"day": today, "n": 0}
 
 
-async def can_post(ctx: AppContext) -> bool:
-    """Within group_daily today (the quiet hours are the caller's)."""
-    return (await _sent(ctx))["n"] < int(await ctx.kv.get("group_daily") or 0)
-
-
 async def _send(ctx: AppContext, chat: int, text: str, reply_to: int | None = None) -> int | None:
     async with ctx.extras.setdefault("group_send_lock", asyncio.Lock()):
         state = await _sent(ctx)
@@ -62,12 +57,15 @@ async def post_id(ctx: AppContext, text: str, *, defer: bool = True) -> int | No
         return None
 
 
-async def reply(ctx: AppContext, text: str, reply_to: int) -> int | None:
+async def reply(ctx: AppContext, text: str, reply_to: int, *, kb: Any = None) -> int | None:
+    """An answer to «@бот …» in the chat (the group feature, record): asked for, so not counted in group_daily; in
+    quiet hours it does not go (a question waits for no morning)."""
     chat = ctx.group_chat
     if chat is None or in_quiet_hours(ctx.clock.now(), await ctx.kv.get("quiet_hours")):
         return None
     try:
-        return await _send(ctx, chat, text, reply_to)
+        with group_post():
+            return await ctx.tg.send(text, chat_id=chat, reply_to=reply_to, kb=kb)
     except Exception:
         log.exception("group: reply failed")
         return None

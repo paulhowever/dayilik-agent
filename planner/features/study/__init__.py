@@ -64,6 +64,12 @@ def layer(ctx: AppContext) -> StudyLayer | None:
     return found
 
 
+def offered(ctx: AppContext) -> bool:
+    """The owner's instance has the group's layer (its group feature), ready today or not: the question and /study
+    are his then; the first minute after midnight or a failed refresh is no reason to skip them."""
+    return isinstance(ctx.extras.get(STUDY_LAYER), StudyLayer) and not ctx.is_main
+
+
 async def joined(ctx: AppContext) -> bool:
     return bool(await ctx.kv.get(JOINED))
 
@@ -164,13 +170,13 @@ async def ask(ctx: AppContext) -> None:
 
 
 async def onboarding(ctx: AppContext) -> None:
-    if layer(ctx) is None:
+    if not offered(ctx):
         return
     await ask(ctx)
 
 
 async def resume(ctx: AppContext) -> None:
-    if not isinstance(ctx.extras.get(STUDY_LAYER), StudyLayer) or await ctx.kv.has(JOINED) or await ctx.kv.get(ASKED):
+    if not offered(ctx) or await ctx.kv.has(JOINED) or await ctx.kv.get(ASKED):
         return
     uid = ctx.owner.id
     if ctx.access is not None and uid is not None and await ctx.access.in_group(uid):
@@ -236,7 +242,7 @@ class StudyFeature(Feature):
         if await joined(ctx):  # his /day is the core's, with the group's lines in it
             return ["…", self.help()[1],
                     "…"]
-        return ["…"] if layer(ctx) is not None else []
+        return ["…"] if offered(ctx) else []
 
     def router(self) -> Router:
         root = Router(name="study")
@@ -278,7 +284,7 @@ class StudyFeature(Feature):
 
         @router.message(Command("study"))
         async def _study(message: Message, ctx: AppContext) -> None:
-            if layer(ctx) is None and not await joined(ctx):
+            if not offered(ctx) and not await joined(ctx):
                 await message.reply("Учёбы группы в этом боте сейчас нет.")
                 return
             now = "…" if await joined(ctx) else "…"

@@ -51,9 +51,12 @@ NOTE_CHARS_FULL = 500
 NOTES_DAYS = 90
 CLAIM_RE = re.compile(r"…"
                       r"…"
+                      r"…"
                       r"…", re.I)
+_SENTENCE_RE = re.compile(r"[^.!?\n]+[.!?]*")
 NOT_DONE = ("Этого я не делал: сам план не меняю. Перенести пункт — ответь на его квитанцию «в itmo» или «без "
-            "…")
+            "даты», или напиши «перенеси … в itmo» и нажми «Да»; убрать записанное — «Не то» под квитанцией. "
+            "Закреп с планом правишь ты сам.")
 NOTHING_RECORDED = "Не понял, что записать в план. Напиши дело одной строкой, например «дз вычгем до 24.11»."
 MAX_ANSWER = 3800  # Telegram allows 4096
 LIMIT = 15
@@ -85,7 +88,8 @@ ROLE = """Ты — ассистент внутри личного Telegram-бо�
 - «сегодня», «завтра», «через N дн.» в скобках — единственная правда о днях: если на завтра в плане ничего нет, \
 так и скажи («завтра пусто»), не подменяй ближайшим днём с делами;
 - его заметки из топиков it, work и me — это идеи и мысли; если просит развить идею, опирайся на них;
-…
+- план ты сам не меняешь и никогда не пишешь, что сделал («добавил в план», «перенёс», «удалил», \
+«отредачил», «поправил», «обновил», «напомню»): \
 бот меняет план только по кнопке «Да» под твоим предложением (см. «Действия»); добавить дело — правка его \
 закреплённого сообщения, её делает он сам; перенести дело в другую тему или снять дату — действие move; \
 напоминание он ставит сам сообщением «напомни … в …» в этом топике; не придумывай, кто что может править: \
@@ -104,6 +108,11 @@ ROLE = """Ты — ассистент внутри личного Telegram-бо�
 
 
 
+def claims_deed(text: str) -> bool:
+    text = re.sub(r"«[^»]*»", "", text)
+    return any(CLAIM_RE.search(m.group()) for m in _SENTENCE_RE.finditer(text) if not m.group().rstrip().endswith("?"))
+
+
 def _swap(text: str, start: str, end: str, new: str) -> str:
     """text with the bullet that starts with `start` and ends with `end` replaced by `new`."""
     i = text.index(start)
@@ -118,7 +127,8 @@ ROLE_CAPTURE = _swap(_swap(
 заполни capture (см. «Запись в план»);\n"),
     "- план ты сам не меняешь", "«не умею»;\n",
     "- план ты сам не меняешь и никогда не пишешь, что сделал («добавил в план», «записал», «перенёс», «удалил», \
-…\
+«отредачил», «поправил», «обновил», «напомню»): что записано, бот скажет сам по факту; перенести дело \
+в другую тему или снять дату — действие move \
 с кнопкой «Да»; убрать записанное — кнопка «Не то» под квитанцией; напоминание он ставит сам сообщением \
 «напомни … в …» в этом топике; не придумывай, кто что может править: если не умеешь, честно скажи «не умею»;\n")
 
@@ -364,7 +374,7 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
         await _remember(ctx, chat_id, thread_id, "assistant", re.sub(r"<[^>]+>", "", html))
         return html, None, None
     wanted = capture.from_answer(data) if capture_on and proposed is None else None
-    if proposed is None and CLAIM_RE.search(text):  # the receipt or nothing: never the model's word
+    if proposed is None and claims_deed(text):  # the receipt or nothing: never the model's word
         text = "" if wanted is not None else NOT_DONE
     if not text and not refs and proposed is None and wanted is None:
         return "хм, модель промолчала. переформулируй?", None, None

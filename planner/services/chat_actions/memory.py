@@ -11,8 +11,11 @@ from typing import TYPE_CHECKING
 from planner.models import ItemStatus
 from planner.services.chat_actions.base import Prepared, Proposed
 from planner.services.chat_actions.done import _same_word, _words
+from planner.services import subjects
 from planner.settings import validate_setting
+from planner.text.glossary import COMMON
 from planner.text.study import is_myitmo, link_label
+from planner.text.subjects import GENERIC, named_in
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -24,6 +27,8 @@ NOTHING_KEPT = "Пока ничего не запоминал. Напиши в �
 # another person's private chat: no «бот» topic and no gym of the owner's
 NOTHING_KEPT_PERSON = "Пока ничего не запоминал. Напиши мне, например: «запомни: по средам я занят до 19»."
 URL_RE = re.compile(r"https?://[^\s<>«»\"']+")
+ABBREV_RE = re.compile(r"^\s*(?:запомни\W*)?(?P<short>[\wё]{2,15}(?: [\wё]{2,15})?)\s+(?:это|=|—|-)\s+"
+                       r"(?P<rest>.+?)[\s.!]*$", re.IGNORECASE)
 
 
 async def _resync(ctx: AppContext) -> None:
@@ -121,8 +126,29 @@ async def prepare_hide(ctx: AppContext, p: Proposed, question: str) -> Prepared:
     return Prepared(proposed=p, caught=caught)
 
 
+async def abbrev_rule(ctx: AppContext, message: str) -> Proposed | None:
+    m = ABBREV_RE.match(message)
+    if not m:
+        return None
+    short = " ".join(m["short"].lower().split())
+    if short in COMMON or short in GENERIC:
+        return None
+    subject = named_in(m["rest"], await subjects.names(ctx), await ctx.glossary.all())
+    return Proposed("abbrev", f"{short}\t{subject}") if subject else None
+
+
 async def prepare_remember(ctx: AppContext, p: Proposed, question: str) -> Prepared:
-    return Prepared(proposed=await link_rule(ctx, p, question) or p)
+    """A link for a class (in his own message): the rule the sync applies; an abbreviation of his subject: a row
+    of his glossary."""
+    return Prepared(proposed=await link_rule(ctx, p, question) or await abbrev_rule(ctx, question) or p)
+
+
+async def abbrev(ctx: AppContext, p: Proposed) -> str:
+    short, _, full = p.arg.partition("\t")
+    if (await ctx.glossary.all()).get(short) == full:
+        return f"<i>«{escape(short)}» и так = {escape(full)} (список: /glossary)</i>"
+    await ctx.glossary.upsert_many({short: full}, "his")
+    return f"✅ <i>сокращение «{escape(short)}» = {escape(full)} (список: /glossary)</i>"
 
 
 async def hide_lessons(ctx: AppContext, p: Proposed) -> str:

@@ -196,6 +196,9 @@ def describe(p: Proposed) -> str:
         return f"не показывать пары «{escape(p.arg)}»"
     if p.kind == "remember":
         return f"запомнить: «{escape(p.arg)}»"
+    if p.kind == "abbrev":
+        short, _, full = p.arg.partition("\t")
+        return f"сокращение «{escape(short)}» = {escape(full)}"
     if p.kind == "class_link":
         url, _, key = p.arg.partition(" ")
         return f"ссылка для «{escape(key)}»: {link_label(url)} {escape(url)} вместо ссылки из my.itmo"
@@ -269,6 +272,7 @@ APPLY: dict[str, Apply] = {
     "skip": skip.apply,
     "hide_lessons": memory.hide_lessons,
     "class_link": memory.class_link,
+    "abbrev": memory.abbrev,
     "remember": memory.remember,
     "setting": _setting,
 }
@@ -306,6 +310,7 @@ PREPARE: dict[str, Prepare] = {
     "setting": _prepare_setting,
     "same": _as_is,
     "class_link": _as_is,
+    "abbrev": _as_is,
 }
 
 

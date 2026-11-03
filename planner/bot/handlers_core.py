@@ -59,6 +59,18 @@ async def not_yours(message: Message) -> None:
     await message.reply(NOT_YOURS)
 
 
+async def his_day(message: Message, ctx: AppContext) -> None:
+    from planner.services.days import DAY, days_text
+
+    await message.reply(await days_text(ctx, DAY))
+
+
+async def his_week(message: Message, ctx: AppContext) -> None:
+    from planner.services.days import WEEK, days_text
+
+    await message.reply(await days_text(ctx, WEEK))
+
+
 async def whoami(message: Message, ctx: AppContext) -> None:
     # In setup mode anyone may call /whoami, so nothing is learned or stored then.
     configured = not ctx.settings.setup_mode and ctx.owner.chat_id is not None
@@ -335,6 +347,8 @@ def build_router() -> Router:
     """Commands first in the dispatcher, so features never swallow them.
     A fresh router per call: an aiogram router can be attached to one dispatcher only."""
     router = Router(name="core-commands")
+    router.message.register(his_day, Command("day", "день"), _not_main)
+    router.message.register(his_week, Command("week", "неделя"), _not_main)
     router.message.register(not_yours, Command(*MAIN_ONLY), _not_main)
     router.message.register(whoami, Command("whoami"))
     router.message.register(help_, Command("help", "start"))

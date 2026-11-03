@@ -94,6 +94,13 @@ async def morning_section(ctx: AppContext, day: date, shown: frozenset[int]) -> 
     return "🎓 <b>Учёба</b>\n" + "\n".join(lines)
 
 
+async def day_section(ctx: AppContext, day: date) -> list[str]:
+    """His /day and /week (services/days): the classes of that day and the group's work due on it."""
+    lines = [lesson_line(ctx.clock, i) for i in await lessons(ctx, day)]
+    return lines + [relay.line(ctx, i) for i in await work(ctx)
+                    if i.start_at is not None and local_day(ctx, i.start_at) == day]
+
+
 async def hide_text(ctx: AppContext, args: str) -> str:
     words = list(await ctx.kv.get("study_hide") or [])
     new = [w for w in _words(args) if w not in words]
@@ -178,14 +185,6 @@ class StudyFeature(Feature):
                 return
             await message.reply(await pairs.pairs_text(ctx, command.args or "", lessons=lambda d: lessons(ctx, d)))
 
-        @router.message(Command("day", "день"))
-        async def _day(message: Message, command: CommandObject, ctx: AppContext) -> None:
-            if layer(ctx) is None:
-                await message.reply(NO_LAYER)
-                return
-            await message.reply(await pairs.day_text(ctx, command.args or "", lessons=lambda d: lessons(ctx, d),
-                                                     work=lambda: work(ctx)))
-
         @router.message(Command("dd", "дд"))
         async def _dd(message: Message, command: CommandObject, ctx: AppContext) -> None:
             if await _closed(message, ctx):
@@ -234,6 +233,7 @@ class StudyFeature(Feature):
     async def on_startup(self, ctx: AppContext) -> None:
         if not ctx.is_main:
             ctx.morning_sections.append(morning_section)
+            ctx.day_sections.append(day_section)
             ctx.onboarding.append(onboarding)
 
 

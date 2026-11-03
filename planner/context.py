@@ -110,6 +110,9 @@ class AppContext:
     # assistant_sections: async (ctx, talk) -> str | None, added to what the «бот» chat model is told; talk is the
     # question with the dialog so far, so a section can stay out when the talk is not about it
     assistant_sections: list[Callable[[AppContext, str], Awaitable[str | None]]]
+    # day_sections: async (ctx, day) -> list[str], a feature's lines of that day in another person's /day and /week
+    # (services/days: the study layer's classes and work)
+    day_sections: list[Callable[[AppContext, date], Awaitable[list[str]]]]
     onboarding: list[Callable[[AppContext], Awaitable[object]]]
     setting_hooks: dict[str, list[Callable[[AppContext], Awaitable[object]]]]
 
@@ -225,6 +228,7 @@ async def build_context(
     ctx.morning_delivered = []
     ctx.reminder_rules = []
     ctx.assistant_sections = []
+    ctx.day_sections = []
     ctx.onboarding = []
     ctx.setting_hooks = {}
 

@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from planner.models import IncomingMessage, Item, ItemType
-from planner.services import plan_input
+from planner.services import hints, plan_input
 from planner.text.dates import WEEKDAY_SHORT
 from planner.text.ru import clip
 from planner.topics import ALIASES, NOTE_ROLES, PLAN_ROLES
@@ -240,6 +240,7 @@ async def send_receipt(ctx: AppContext, src: IncomingMessage, rec: Recorded, *, 
         return await ctx.tg.send(text, kb=InlineKeyboardMarkup(inline_keyboard=rows) if rows else None, **where)
     capture_id = await _insert(ctx, src, "recorded", topic, lines, rec)
     kb = receipt_kb(capture_id, "undo")
+    text += await hints.once(ctx, hints.FIRST_RECEIPT)
     msg_id = await ctx.tg.send(text, kb=InlineKeyboardMarkup(inline_keyboard=[*kb.inline_keyboard, *rows]), **where)
     await ctx.db.execute("UPDATE captures SET bot_msg_id = ? WHERE id = ?", (msg_id, capture_id))
     return msg_id

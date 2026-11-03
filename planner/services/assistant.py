@@ -12,7 +12,7 @@ from html import escape, unescape
 from typing import TYPE_CHECKING, Any
 
 from planner.llm.base import BudgetExceeded, LLMError, PoolExhausted, ProviderUnavailable
-from planner.services import capture, chat_actions, history, plan_input
+from planner.services import capture, chat_actions, hints, history, plan_input
 from planner.models import IncomingMessage, Item, ItemStatus, ItemType
 from planner.text.answer import Numbered, Pick, picked, render
 from planner.text.dates import WEEKDAY_UPPER, fmt_day
@@ -448,6 +448,8 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
         if caught:  # exactly which classes go, so a wrong guess (a lecture instead of a lab) is seen before «Да»
             more = f"\n…и ещё {len(caught) - 3}" if len(caught) > 3 else ""
             text += "\nПопадут:\n" + "\n".join(f"• {escape(c)}" for c in caught[:3]) + more
+    elif msg is not None and text:
+        text += await hints.once(ctx, hints.FIRST_ANSWER)
     return await ctx.tg.send(text, thread_id=thread_id, reply_to=reply_to, chat_id=chat_id, kb=kb)
 
 

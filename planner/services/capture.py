@@ -146,15 +146,16 @@ def _when(ctx: AppContext, item: Item) -> str | None:
 
 def line(ctx: AppContext, item: Item, *, topic: bool = True) -> str:
     title = escape(clip(item.title, TITLE_CHARS, squash=True))
-    role = escape(item.topic or DEFAULT_ROLE)
+    named = ctx.owner.chat_id is not None
+    role = escape(item.topic or DEFAULT_ROLE) if named else ""
     when = _when(ctx, item)
     if not topic:
         return " · ".join([title, *([when] if when else [])])
     if item.type == ItemType.NOTE:
-        return f"📝 в {role}: «{title}»"
+        return f"📝 в {role}: «{title}»" if role else f"📝 заметка: «{title}»"
     if item.meta.get("fallback"):
-        return f"📌 как есть: «{title}» · {role}"
-    return "📌 " + " · ".join([title, *([when] if when else []), role])
+        return f"📌 как есть: «{title}»" + (f" · {role}" if role else "")
+    return "📌 " + " · ".join([title, *([when] if when else []), *([role] if role else [])])
 
 
 def strays(kept: list[Item], topic: str) -> list[Item]:

@@ -10,7 +10,7 @@ from planner.bot import handlers_access, handlers_cards, handlers_core, handlers
 from planner.bot.errors import build_error_handler
 from planner.bot.middleware import AccessMiddleware, InFlightMiddleware
 from planner.bot.quiet import GroupOutput, QuietTopics
-from planner.bot.usage import UsageMiddleware
+from planner.bot.usage import IgnoredTopics, UsageMiddleware
 
 if TYPE_CHECKING:
     from aiogram import Bot, Router
@@ -47,6 +47,7 @@ def build_dispatcher(ctx: AppContext, tenants: Tenants | None = None) -> Dispatc
     dp.update.outer_middleware(InFlightMiddleware())
     gates = [only_where_on(g, f) for f in ctx.features if (g := f.gate_router()) is not None]
     dp.update.outer_middleware(AccessMiddleware(ctx.settings, group_open=bool(gates), tenants=tenants))
+    dp.update.outer_middleware(IgnoredTopics())  # docs and the like: no handler ever sees them
     dp.update.outer_middleware(UsageMiddleware())  # inside the access check: the person's own context is chosen
     for gate in gates:  # chats of a feature's own (the groupmates' chat) before any owner command
         dp.include_router(gate)

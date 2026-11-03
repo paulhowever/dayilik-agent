@@ -27,6 +27,25 @@ def command_name(text: str | None) -> str | None:
     return name or None
 
 
+class IgnoredTopics(BaseMiddleware):
+
+    async def __call__(
+        self,
+        handler: Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]],
+        event: TelegramObject,
+        data: dict[str, Any],
+    ) -> Any:
+        ctx = data.get("ctx")
+        message = getattr(event, "message", None) or getattr(event, "edited_message", None)
+        query = getattr(event, "callback_query", None)
+        if message is None and query is not None and isinstance(query.message, Message):
+            message = query.message
+        if (ctx is not None and isinstance(message, Message) and ctx.owner.in_planner(message.chat.id)
+                and await ctx.topics.role_for(thread_of(message)) in IGNORED_ROLES):
+            return None
+        return await handler(event, data)
+
+
 class UsageMiddleware(BaseMiddleware):
     async def __call__(
         self,

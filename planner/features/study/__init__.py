@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-NO_LAYER = "…"
+NO_LAYER = "Расписания группы сейчас нет: попробуй через пару минут."  # a reply, a paragraph, after «Подключил.»
 JOINED = "study_group"
 ASKED = "state:study_asked"
 ASK = ("…"
@@ -227,7 +227,7 @@ async def answer_group(ctx: AppContext, yes: bool) -> tuple[str, InlineKeyboardM
     if not yes:
         return OFF, None
     if layer(ctx) is None:
-        return f"…{NO_LAYER[:1].upper()}{NO_LAYER[1:]}.", None
+        return f"…{NO_LAYER}", None
     return await hide_text(ctx, ""), await hide_buttons(ctx)
 
 

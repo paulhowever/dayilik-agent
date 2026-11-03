@@ -183,9 +183,23 @@ ROLE_CAPTURE = _swap(_swap(
 с кнопкой «Да»; убрать записанное — кнопка «Не то» под квитанцией; напоминание он ставит сам сообщением \
 «напомни … в …» в этом топике; не придумывай, кто что может править: если не умеешь, честно скажи «не умею»;\n")
 
-PERSON_INTRO = """…
-…"""
+# Another person's chat (planner/tenants.py): his own plan in his private chat, no profile, summaries or quotes.
+# Not a student's planner either: he may work, or study elsewhere.
+PERSON_INTRO = """Ты — ассистент внутри Telegram-бота-планера одного человека. Бот ведёт его план из того, что он \
+пишет сюда, присылает утренний план и напоминает о дедлайнах. Ты отвечаешь на его сообщения в личном чате с ботом."""
 _OWNER_INTRO = ROLE.split("\n\n", 1)[0]
+# ...and in the rules: no profile of the owner's, no quotes, football, portfolio or gym to keep quiet about, no note
+# topics (his notes are notes by meaning), no topic to write in: his chat (after BOARD_SWAPS: no pin either)
+PERSON_SWAPS = (
+    ("тон и обращение — как в профиле владельца (если профиля нет — неформально на «ты»)",
+     "тон и обращение — неформально, на «ты»"),
+    ("котировки, футбол, портфель, работу, зал, другие дела", "другие дела"),
+    ("сообщает новость («выложили дз до 24.11»)", "сообщает новость («сдать отчёт до 24.11»)"),
+    ("его заметки из топиков it, work и me — это идеи и мысли", "его заметки — это идеи и мысли"),
+    (" в этом топике", " здесь"),
+)
+# summary is his only topic: a move takes the date off and nothing else (chat_actions)
+ONE_ROLE_SWAP = ("перенести дело в другую тему или снять дату — действие move", "снять дату — действие move")
 
 
 # plan_source board: the plan is the bot's own posts in summary and itmo, his news comes here — never «his pin»
@@ -200,13 +214,18 @@ BOARD_SWAPS = (
 )
 
 
-def role_of(ctx: AppContext, *, capture_on: bool, board: bool = False) -> str:
+def role_of(ctx: AppContext, *, capture_on: bool, board: bool = False, roles: tuple[str, ...] = ()) -> str:
+    """The rules of the chat model: the owner's as they are (board: no pin); another person's with his intro, no pin,
+    and none of the owner's topics, profile or hobbies. roles: his plan topics (ctx.plan_roles)."""
     role = ROLE_CAPTURE if capture_on else ROLE
     if ctx.is_main:
         for old, new in BOARD_SWAPS if board else ():
             role = role.replace(old, new)
         return role
-    return role.replace(_OWNER_INTRO, PERSON_INTRO, 1).replace(" в этом топике", " здесь")
+    role = role.replace(_OWNER_INTRO, PERSON_INTRO, 1)
+    for old, new in (*BOARD_SWAPS, *PERSON_SWAPS, *([ONE_ROLE_SWAP] if len(roles) <= 1 else [])):
+        role = role.replace(old, new)
+    return role
 
 
 def about_text(ctx: AppContext) -> str:
@@ -228,9 +247,14 @@ def _when(ctx: AppContext, item: Item) -> str:
     return f"{day} ({rel})" if item.all_day else f"{day} {local:%H:%M} ({rel})"
 
 
-def _line(ctx: AppContext, item: Item) -> str:
+def _line(ctx: AppContext, item: Item, roles: tuple[str, ...] | None = None) -> str:
+    """roles: another person's plan topics (ctx.plan_roles): his line names where it lies only when he has more
+    than summary, and a topic outside them (an older line of his) as summary."""
     kind = {ItemType.DEADLINE: " (дедлайн)", ItemType.EVENT: " (событие)"}.get(item.type, "")
-    topic = f" · {item.topic}" if item.topic else ""
+    where = item.topic
+    if roles is not None:
+        where = (where if where in roles else "summary") if len(roles) > 1 else None
+    topic = f" · {where}" if where else ""
     return f"{_when(ctx, item)}: {' '.join(item.title.split())}{kind}{topic}"
 
 
@@ -276,12 +300,16 @@ async def plan_text(ctx: AppContext, *, sport: bool = True, exclude: frozenset[i
     first: dict[int | None, date] = {}
     for d, i in dated:
         first.setdefault(i.id, d)  # a repeated item is drawn on its first day here
-    numbered = Numbered.of([(_line(ctx, i), _pick(i, first.get(i.id))) for i in items[:LIST_LIMIT]]
-                           + [(_line(ctx, i), _pick(i, None)) for i in undated[:LIST_LIMIT]])
+    roles = None if ctx.is_main else await ctx.plan_roles()
+    numbered = Numbered.of([(_line(ctx, i, roles), _pick(i, first.get(i.id))) for i in items[:LIST_LIMIT]]
+                           + [(_line(ctx, i, roles), _pick(i, None)) for i in undated[:LIST_LIMIT]])
     shown = [f"- {line}" for line in numbered.lines]
     if picks is not None:
         picks.update(numbered.picks)
-    lines += ["", f"План на {PLAN_DAYS} дней (после «·» — топик, где лежит дело):"]
+    if roles is None:
+        lines += ["", f"План на {PLAN_DAYS} дней (после «·» — топик, где лежит дело):"]
+    else:
+        lines += ["", f"План на {PLAN_DAYS} дней" + (" (после «·» — тема, где лежит дело):" if len(roles) > 1 else ":")]
     lines += shown[:min(len(items), LIST_LIMIT)] or ["- пусто"]
     if undated:
         lines += ["", "Задачи без даты:"] + shown[min(len(items), LIST_LIMIT):]
@@ -329,11 +357,11 @@ async def not_done(ctx: AppContext) -> str:
 async def system_prompt(ctx: AppContext, *, capture_on: bool = False) -> str:
     # What rarely changes goes first, what changes goes last: GigaChat caches the prompt's prefix per session
     # (X-Session-ID), so a /memory fact or a hidden class must not move the role and the rules out of the cache.
-    parts = [role_of(ctx, capture_on=capture_on, board=await plan_input.board(ctx))]
+    roles = await ctx.plan_roles()
+    parts = [role_of(ctx, capture_on=capture_on, board=await plan_input.board(ctx), roles=roles)]
     about = about_text(ctx) if ctx.is_main else ""
     if about:
         parts.append("О владельце:\n" + about)
-    roles = await ctx.plan_roles()
     parts.append(chat_actions.prompt_part(roles, own=ctx.is_main))
     if ctx.is_main:
         parts.append(history.prompt_part(await history.history_topics(ctx), await ctx.vault.titles()))

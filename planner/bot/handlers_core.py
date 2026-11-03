@@ -15,11 +15,14 @@ from aiogram.types import Message
 from planner.bot.convert import resolve_topic, thread_of
 from planner.context import AppContext
 from planner.packs import default_for
+from planner.services.access import who
+from planner.services.notify import ping_owner
 from planner.settings import REGISTRY, default_of, editable_keys, validate_setting
 from planner.text.glossary import parse_glossary
 from planner.models import ItemStatus
 from planner.text.dates import fmt_when
-from planner.text.ru import with_count
+from planner.text.redact import redact
+from planner.text.ru import clip, with_count
 from planner.topics import NO_LLM_ROLES, topic_role
 
 log = logging.getLogger(__name__)
@@ -43,6 +46,7 @@ GUEST_HELP = [
     "…",
     "/undo — откатить последнее действие",
     "/what — ответом на своё сообщение: что бот из него понял",
+    "…",
     "…",
     "…",
 ]
@@ -77,6 +81,31 @@ async def his_week(message: Message, ctx: AppContext) -> None:
     from planner.services.days import WEEK, days_text
 
     await message.reply(await days_text(ctx, WEEK))
+
+
+BUG_ASK = "…"
+BUG_SENT = "…"
+BUG_FAILED = "…"
+BUG_CHARS = 500
+
+
+async def his_bug(message: Message, command: CommandObject, ctx: AppContext) -> None:
+    text = clip(redact(" ".join((command.args or "").split())), BUG_CHARS, squash=True)
+    if not text:
+        await message.reply(BUG_ASK)
+        return
+    access = ctx.access
+    row = access.users.get(ctx.owner.id) if access is not None and ctx.owner.id is not None else None
+    name = who(row) if row is not None else f"<b>{escape(message.from_user.full_name if message.from_user else '')}</b>"
+    try:
+        if access is None:
+            raise RuntimeError("a person's context without the access service")
+        await ping_owner(access.main, f"🐞 {name}: {escape(text)}", who="bug")
+    except Exception as exc:  # noqa: BLE001 - he is told the truth, the text is kept nowhere
+        log.warning("a /bug could not reach the owner (%s)", type(exc).__name__)
+        await message.reply(BUG_FAILED)
+        return
+    await message.reply(BUG_SENT)
 
 
 async def whoami(message: Message, ctx: AppContext) -> None:
@@ -375,6 +404,7 @@ def build_router() -> Router:
     router = Router(name="core-commands")
     router.message.register(his_day, Command("day", "день"), _not_main)
     router.message.register(his_week, Command("week", "неделя"), _not_main)
+    router.message.register(his_bug, Command("bug"), _not_main)
     router.message.register(guest_settings_cmd, Command("settings"), _not_main)
     router.message.register(not_yours, Command(*MAIN_ONLY), _not_main)
     router.message.register(whoami, Command("whoami"))

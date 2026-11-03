@@ -10,7 +10,7 @@ from planner.llm.base import LLMError
 from planner.models import Item, ItemStatus
 from planner.services.parse import SUBJECTS_STATE
 from planner.text.study import is_myitmo
-from planner.text.subjects import clean, named_in
+from planner.text.subjects import clean, named_in, same_word
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -74,7 +74,9 @@ async def listing(ctx: AppContext) -> str:
     lines = ["<b>Предметы семестра</b>"]
     for name, short in (await shorts(ctx)).items():
         line = f"<b>{escape(short)}</b> — {escape(name)}" if short != name else f"<b>{escape(name)}</b>"
-        if more := [k for k, full in glossary.items() if full.lower() == name.lower() and k != short]:
+        his = [k for k, full in glossary.items() if full.lower() == name.lower() and k != short]
+        # «рядам» is kept for reading «по рядам», a form of «ряды», not an abbreviation of his
+        if more := [k for k in his if not any(o != k and len(o) < len(k) and same_word(o, k) for o in his)]:
             line += f" (ещё: {escape(', '.join(more))})"
         if kept.get(name):
             line += " · " + escape(", ".join(kept[name][:LISTED_WORDS]))

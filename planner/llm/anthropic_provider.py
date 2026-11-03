@@ -1,0 +1,88 @@
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import anthropic
+
+from planner.llm.base import LLMError, LLMRefused, LLMRequest, parse_json_object
+from planner.llm.gigachat_provider import MAX_ATTACHMENTS
+
+
+def _content(content: Any) -> Any:
+    """A str as is, a dict as JSON text, blocks (already in the API's shape) with the files capped."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, dict):
+        return json.dumps(content, ensure_ascii=False)
+    out: list[dict[str, Any]] = []
+    files = 0
+    for block in content:
+        if block.get("type") in ("image", "document"):
+            files += 1
+            if files > MAX_ATTACHMENTS:
+                continue
+        out.append(block)
+    return out
+
+
+class AnthropicProvider:
+    name = "anthropic"
+    paid = True
+
+    def __init__(
+        self,
+        model: str,
+        client: anthropic.AsyncAnthropic | None = None,
+        *,
+        api_key: str | None = None,
+        task_models: dict[str, str] | None = None,
+    ) -> None:
+        self.model = model
+        self.task_models = task_models or {}
+        self.api_key = api_key
+        self._client = client
+
+    @property
+    def client(self) -> anthropic.AsyncAnthropic:
+        if self._client is None:
+            self._client = anthropic.AsyncAnthropic(api_key=self.api_key, timeout=60.0, max_retries=2)
+        return self._client
+
+    async def aclose(self) -> None:
+        if self._client is not None:
+            await self._client.close()
+
+    def _model(self, req: LLMRequest) -> str:
+        for asked in (req.model, self.task_models.get(req.task)):
+            if asked and asked.startswith("claude-"):
+                return asked
+        return self.model
+
+    async def complete(self, req: LLMRequest) -> dict[str, Any]:
+        output_config: dict[str, Any] = {"format": {"type": "json_schema", "schema": req.schema}}
+        if req.effort:
+            output_config["effort"] = req.effort
+        response = await self._create(req, output_config)
+        usage = response.usage
+        read = usage.cache_read_input_tokens or 0
+        # counted before the answer is judged: a truncated or refused one spent its tokens too
+        req.usage = {"model": response.model, "completion": usage.output_tokens, "precached": read,
+                     "prompt": usage.input_tokens + (usage.cache_creation_input_tokens or 0) + read}
+        if response.stop_reason == "refusal":
+            raise LLMRefused(req.task)
+        if response.stop_reason == "max_tokens":
+            raise LLMError(f"{req.task}: output truncated")
+        text = next((b.text for b in response.content if b.type == "text"), "")
+        return parse_json_object(text, req.schema, LLMError, f"{req.task}: anthropic")
+
+    async def _create(self, req: LLMRequest, output_config: dict[str, Any]) -> Any:
+        return await self.client.messages.create(
+            model=self._model(req),
+            max_tokens=req.max_tokens,
+            # the stable system prompt first: repeated calls of a task read it from the cache
+            system=[{"type": "text", "text": req.system, "cache_control": {"type": "ephemeral"}}],
+            messages=[{"role": "user", "content": _content(req.content)}],
+            output_config=output_config,  # type: ignore[arg-type]  # a plain dict: the SDK types it as a TypedDict
+        )

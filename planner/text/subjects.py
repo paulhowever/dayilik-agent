@@ -15,6 +15,8 @@ GENERIC = frozenset({"дз", "домашка", "домашнее", "задани
                      "контрольная", "экзамен", "зачет", "курсовая", "проект", "отчет", "сдать", "дедлайн", "тест",
                      "data", "learning", "model", "models", "system", "systems", "analysis", "method", "theory",
                      "rate", "state", "space", "quality", "form", "group", "plot", "unit", "root", "review"})
+# Russian endings of three letters («процессами», «общего»); a longer rest is another word, not a form
+ENDINGS = frozenset({"ами", "ями", "ого", "его", "ому", "ему", "ыми", "ими", "ией", "иям", "иях", "ием"})
 MAX_WORDS = 30  # a subject's list
 WORD_CHARS = 30
 
@@ -28,7 +30,8 @@ def same_word(a: str, b: str) -> bool:
         return True
     if min(len(a), len(b)) < 4:
         return False
-    return len(os.path.commonprefix([a, b])) >= max(3, min(len(a), len(b)) - 2)
+    stem = len(os.path.commonprefix([a, b]))
+    return stem >= 3 and all(len(w) - stem <= 2 or w[stem:] in ENDINGS for w in (a, b))
 
 
 def clean(words: Sequence[object]) -> list[str]:

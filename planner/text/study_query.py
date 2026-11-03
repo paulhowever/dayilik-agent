@@ -160,12 +160,6 @@ def matches(query: Query, title: str, glossary: Mapping[str, str] | None = None)
     return not query.words or query.words <= subject_key(title, glossary or {})
 
 
-def subject_words(glossary: Mapping[str, str], subjects: Iterable[str]) -> dict[str, str]:
-    keys = [subject_key(s, {}) for s in subjects]
-    return {short: full for short, full in glossary.items()
-            if (key := title_key(full)) and any(key <= k for k in keys)}
-
-
 def _expand(token: str, glossary: Mapping[str, str]) -> str:
     """«вычгему» → «вычислительная геометрия»: the glossary's word, a short ending off."""
     for word in (token, token[:-1], token[:-2]):

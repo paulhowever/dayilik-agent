@@ -27,7 +27,7 @@ def pressed_on(query: CallbackQuery, ctx: AppContext) -> tuple[int, int | None]:
     """(chat_id, msg_id) of the pressed message; a message too old to read (InaccessibleMessage) still has both."""
     message = query.message
     if message is None:
-        return int(ctx.owner.chat_id or 0), None
+        return ctx.chat_id, None
     return message.chat.id, message.message_id
 
 

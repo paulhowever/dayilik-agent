@@ -125,6 +125,16 @@ class AppContext:
         return self.person == self.settings.owner
 
     @property
+    def chat_id(self) -> int:
+        """The chat this context's messages go to and are saved under: the planner group of the owner, else the
+        person's private chat (a guest, the solo owner). A message's buttons and rows are keyed by it: never
+        `owner.chat_id or 0`, which saves them under a chat the press does not look in."""
+        chat_id = self.tg.chat_id
+        if chat_id is None:  # BotMessenger refuses to send without a chat: only a hand-made messenger gets here
+            raise RuntimeError("the messenger has no chat")
+        return chat_id
+
+    @property
     def group_chat(self) -> int | None:
         """The groupmates' chat (GROUP_CHAT_ID, the group feature), only in the owner's context: read it here, not from
         settings."""

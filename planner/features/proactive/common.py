@@ -52,7 +52,7 @@ async def deliver_why(
         msg_id, reason = await ctx.notifier.send_why(kind, text, topic=SUMMARY, kb=kb, mute_topic=SUMMARY)
         if msg_id is None:
             return None, reason
-        return (int(ctx.owner.chat_id or 0), msg_id), None
+        return (ctx.chat_id, msg_id), None
     msg_id = await ctx.tg.send(text, thread_id=target.thread_id, kb=kb, reply_to=target.reply_to,
                                chat_id=target.chat_id)
     return (target.chat_id, msg_id), None

@@ -4,8 +4,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import replace
+from datetime import datetime, timedelta
 from html import escape
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from planner.text.glossary import is_glossary_message
 from planner.text.ru import clip
@@ -17,9 +18,11 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-STATE = "state:plan_input"
+STATE = "state:plan_input"  # "chat:msg" of his message -> {"q": the quote's id, "at": when}: an edit follows it
 KEPT = "state:plan_input_kept"  # "chat:msg" of his messages that stay even when recorded (an unseen one's edit)
-KEEP = 200
+KEEP_DAYS = 14  # an edit of a message up to two weeks old still finds its quote, however many came since
+MAX_LINKS = 5000  # a bound on the kv value only, far above two weeks of his messages
+MAX_KEPT_RECEIPTS = 100
 QUOTE_CHARS = 3500
 FAILED = "🤔"
 
@@ -49,16 +52,32 @@ def _links_lock(ctx: AppContext) -> asyncio.Lock:
     return ctx.extras.setdefault("plan_input_lock", asyncio.Lock())  # two messages at once: neither link is lost
 
 
+def _quote(value: Any) -> int:
+    """A link's quote id: {"q": id, "at": …}, or a bare id of the old shape."""
+    return int(value["q"]) if isinstance(value, dict) else int(value)
+
+
+def _fresh(ctx: AppContext, value: Any) -> bool:
+    if not isinstance(value, dict) or not value.get("at"):
+        return True  # the old shape: rewritten with today's date, it ages from now
+    return ctx.clock.now() - datetime.fromisoformat(str(value["at"])) < timedelta(days=KEEP_DAYS)
+
+
 async def link(ctx: AppContext, chat_id: int, msg_id: int, quote_id: int, *, keep: bool = False) -> None:
+    """keep: his message stays even once its news is recorded. Links older than KEEP_DAYS go."""
     key = _key(chat_id, msg_id)
+    now = ctx.clock.now().isoformat()
     async with _links_lock(ctx):
-        links = dict(await ctx.kv.get(STATE) or {})
-        links.pop(key, None)
-        links[key] = quote_id
-        await ctx.kv.set(STATE, dict(list(links.items())[-KEEP:]))
+        old = dict(await ctx.kv.get(STATE) or {})
+        old.pop(key, None)
+        links = {k: v if isinstance(v, dict) else {"q": int(v), "at": now}
+                 for k, v in old.items() if _fresh(ctx, v)}
+        links[key] = {"q": quote_id, "at": now}
+        await ctx.kv.set(STATE, dict(list(links.items())[-MAX_LINKS:]))
+        kept = [k for k in await ctx.kv.get(KEPT) or [] if k != key and k in links]
         if keep:
-            kept = [k for k in await ctx.kv.get(KEPT) or [] if k != key]
-            await ctx.kv.set(KEPT, [*kept, key][-KEEP:])
+            kept.append(key)
+        await ctx.kv.set(KEPT, kept)
 
 
 async def source_of(ctx: AppContext, chat_id: int, quote_id: int) -> int | None:
@@ -66,14 +85,14 @@ async def source_of(ctx: AppContext, chat_id: int, quote_id: int) -> int | None:
     kept = set(await ctx.kv.get(KEPT) or [])
     for key, found in (await ctx.kv.get(STATE) or {}).items():
         chat, _, msg_id = key.partition(":")
-        if int(found) == quote_id and chat == str(chat_id) and key not in kept:
+        if _quote(found) == quote_id and chat == str(chat_id) and key not in kept:
             return int(msg_id)
     return None
 
 
 async def quote_of(ctx: AppContext, chat_id: int, msg_id: int) -> int | None:
     found = (await ctx.kv.get(STATE) or {}).get(_key(chat_id, msg_id))
-    return int(found) if found is not None else None
+    return _quote(found) if found is not None else None
 
 
 async def _as_chat(ctx: AppContext, msg: IncomingMessage, quote_id: int) -> IncomingMessage:
@@ -81,8 +100,29 @@ async def _as_chat(ctx: AppContext, msg: IncomingMessage, quote_id: int) -> Inco
     return replace(msg, msg_id=quote_id, thread_id=await ctx.bot_thread(), topic="bot", reply_to_msg_id=None)
 
 
+def _kept_receipts(ctx: AppContext) -> set[tuple[int, int]]:
+    return ctx.extras.setdefault("plan_input_kept_receipts", set())
+
+
+def kept_receipt(ctx: AppContext, chat_id: int, src_msg_id: int) -> None:
+    """A receipt of only «☑️ уже в плане» went out under src (services/capture: no captures row for it): when src
+    is a quote, what it says is in the plan all the same and his message goes."""
+    seen = _kept_receipts(ctx)
+    if len(seen) > MAX_KEPT_RECEIPTS:
+        seen.clear()  # read right after the chat path: an old mark is never wanted
+    seen.add((chat_id, src_msg_id))
+
+
 async def _recorded(ctx: AppContext, chat_id: int, quote_id: int) -> bool:
-    return any(i.is_open for i in await ctx.items.by_source(chat_id, quote_id))
+    if any(i.is_open for i in await ctx.items.by_source(chat_id, quote_id)):
+        return True
+    if (chat_id, quote_id) in _kept_receipts(ctx):
+        _kept_receipts(ctx).discard((chat_id, quote_id))
+        return True
+    row = await ctx.db.fetchone(
+        "SELECT 1 FROM captures WHERE chat_id = ? AND src_msg_id = ? AND state = 'recorded' AND "
+        "(item_ids != '[]' OR kept_ids != '[]')", (chat_id, quote_id))
+    return row is not None
 
 
 async def _delete(ctx: AppContext, chat_id: int, msg_id: int) -> None:

@@ -223,6 +223,8 @@ async def send_receipt(ctx: AppContext, src: IncomingMessage, rec: Recorded, *, 
                              else {"thread_id": src.thread_id, "reply_to": src.msg_id, "chat_id": src.chat_id})
     rows = [[b] for b in extra or []]
     if not rec.created:
+        if to is None:
+            plan_input.kept_receipt(ctx, src.chat_id, src.msg_id)
         return await ctx.tg.send(text, kb=InlineKeyboardMarkup(inline_keyboard=rows) if rows else None, **where)
     capture_id = await _insert(ctx, src, "recorded", topic, lines, rec)
     kb = _kb(capture_id, "undo")
@@ -261,6 +263,9 @@ async def _owned(ctx: AppContext, row: Any) -> list[Item]:
 
 
 def _refusal(row: Any, action: str, msg_id: int | None) -> str | None:
+    """The toast for a press that cannot act on this capture (gone, an unknown action, under another message than
+    its own — a button of a base since forgotten, whose ids start again; none saved yet is no refusal —, already
+    decided), else None. The one rule for the quick look (blocked) and for press() itself under the lock."""
     if row is None or action not in ("add", "undo"):
         return "Устарело"
     if msg_id is not None and row["bot_msg_id"] is not None and row["bot_msg_id"] != msg_id:
@@ -304,7 +309,7 @@ async def press(ctx: AppContext, capture_id: int, action: str, *, chat_id: int, 
             text = receipt_text(ctx, rec.created, rec.kept)
             kb = _kb(capture_id, "undo") if rec.created and not await ctx.kv.get("confirm_cards") else None
             await _edit(ctx, msg_id, f"{html}\n\n{text}", kb=kb, chat_id=chat_id)
-            if rec.created:  # his message in summary or itmo quoted in «бот» (plan_input) goes now
+            if rec.created or rec.kept:  # his message in summary or itmo quoted in «бот» (plan_input) goes now
                 await plan_input.on_recorded(ctx, row["chat_id"], row["src_msg_id"])
             return "Записал" if rec.created else "Уже в плане"
         if not await _undo(ctx, row):

@@ -124,8 +124,9 @@ async def prepare_remember(ctx: AppContext, p: Proposed, question: str) -> Prepa
 
 async def hide_lessons(ctx: AppContext, p: Proposed) -> str:
     rules = [str(r) for r in await ctx.kv.get("myitmo_hide") or []]
-    if p.arg not in rules:
-        await ctx.kv.set("myitmo_hide", [*rules, p.arg])
+    if p.arg in rules:
+        return f"<i>пары «{escape(p.arg)}» и так не показываю (список: /myitmo hide)</i>"
+    await ctx.kv.set("myitmo_hide", [*rules, p.arg])
     await _resync(ctx)
     return f"✅ <i>скрываю пары «{escape(p.arg)}» (список: /myitmo hide)</i>"
 
@@ -133,6 +134,8 @@ async def hide_lessons(ctx: AppContext, p: Proposed) -> str:
 async def class_link(ctx: AppContext, p: Proposed) -> str:
     url, _, key = p.arg.partition(" ")
     links = dict(await ctx.kv.get("class_links") or {})
+    if links.get(key) == url:
+        return f"<i>у «{escape(key)}» и так эта ссылка (список: /memory)</i>"
     await ctx.kv.set("class_links", validate_setting("class_links", {**links, key: url}))
     await _resync(ctx)
     return (f"✅ <i>ссылка для «{escape(key)}»: {link_label(url)} — в /day, утре и перед парой "
@@ -141,6 +144,8 @@ async def class_link(ctx: AppContext, p: Proposed) -> str:
 
 async def remember(ctx: AppContext, p: Proposed) -> str:
     facts = list(await ctx.kv.get("memory_facts") or [])
+    if any(str(f.get("text", "")).casefold() == p.arg.casefold() for f in facts if isinstance(f, dict)):
+        return "<i>это и так помню (список: /memory)</i>"
     facts.append({"text": p.arg, "at": ctx.clock.now().date().isoformat()})
     await ctx.kv.set("memory_facts", facts[-MAX_FACTS:])
     return "✅ <i>запомнил (список: /memory)</i>"

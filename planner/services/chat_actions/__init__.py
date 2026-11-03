@@ -198,6 +198,8 @@ async def resolve(ctx: AppContext, action_id: int, accept: bool) -> str:
 async def _setting(ctx: AppContext, p: Proposed) -> str:
     key, _, raw = p.arg.partition(" ")
     value = validate_setting(key, _setting_value(raw))  # checked again: the list or the rules may have changed
+    if await ctx.kv.get(key) == value:
+        return f"<i>и так {escape(key)} = {escape(json.dumps(value, ensure_ascii=False))}</i>"
     await ctx.kv.set(key, value)
     if ctx.scheduler is not None:
         await ctx.scheduler.reschedule()

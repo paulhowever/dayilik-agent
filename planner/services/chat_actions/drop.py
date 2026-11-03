@@ -119,6 +119,11 @@ async def apply_same(ctx: AppContext, p: Proposed) -> str:
     if (old is None or new is None or old.status != ItemStatus.ACTIVE or new.status != ItemStatus.ACTIVE
             or (day := _day(ctx, new)) is None):  # either one closed or gone meanwhile: nothing to merge
         return "<i>уже закрыто</i>"
-    await move(ctx, old_id, None, False, day)
+    title = escape(clip(old.title, 40, squash=True))
+    there = _day(ctx, old) == day  # moved meanwhile: only the second one goes
+    if not there:
+        await move(ctx, old_id, None, False, day)
     await ctx.actions.drop(new_id)
-    return f"✅ <i>перенёс «{escape(clip(old.title, 40, squash=True))}» на {fmt_day(day)}, второй пункт убрал</i>"
+    if there:
+        return f"✅ <i>«{title}» и так на {fmt_day(day)}; второй пункт убрал</i>"
+    return f"✅ <i>перенёс «{title}» на {fmt_day(day)}, второй пункт убрал</i>"

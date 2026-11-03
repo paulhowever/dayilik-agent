@@ -293,5 +293,7 @@ async def apply(ctx: AppContext, p: Proposed) -> str:
     item = await ctx.items.get(int(item_id))
     if item is None or item.status != ItemStatus.ACTIVE:
         return "<i>уже закрыто</i>"
+    if not moves(item, topic, undated, day, _local_day(ctx, item)):  # «Да» twice, or it moved meanwhile
+        return f"<i>и так {escape(where(topic, undated, day))}: ничего не менял</i>"
     await move(ctx, int(item_id), topic, undated, day)
     return f"✅ <i>перенёс: {escape(where(topic, undated, day))}</i>"

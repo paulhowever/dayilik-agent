@@ -12,7 +12,7 @@ from html import escape, unescape
 from typing import TYPE_CHECKING, Any
 
 from planner.llm.base import BudgetExceeded, LLMError, PoolExhausted, ProviderUnavailable
-from planner.services import capture, chat_actions, history
+from planner.services import capture, chat_actions, history, plan_input
 from planner.models import IncomingMessage, Item, ItemStatus, ItemType
 from planner.text.answer import Numbered, Pick, picked, render
 from planner.text.dates import WEEKDAY_UPPER, fmt_day
@@ -273,13 +273,13 @@ async def notes_text(ctx: AppContext, *, full: bool = False) -> str | None:
 
 
 async def not_done(ctx: AppContext) -> str:
-    return NOT_DONE_BOARD if await ctx.kv.get("plan_source") == "board" else NOT_DONE
+    return NOT_DONE_BOARD if await plan_input.board(ctx) else NOT_DONE
 
 
 async def system_prompt(ctx: AppContext, *, capture_on: bool = False) -> str:
     # What rarely changes goes first, what changes goes last: GigaChat caches the prompt's prefix per session
     # (X-Session-ID), so a /memory fact or a hidden class must not move the role and the rules out of the cache.
-    parts = [role_of(ctx, capture_on=capture_on, board=await ctx.kv.get("plan_source") == "board")]
+    parts = [role_of(ctx, capture_on=capture_on, board=await plan_input.board(ctx))]
     about = about_text(ctx) if ctx.is_main else ""
     if about:
         parts.append("О владельце:\n" + about)

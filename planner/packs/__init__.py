@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib
+import json
 import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -15,6 +17,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 # The loader's order (planner.features.FEATURE_NAMES); the order of routers and pre_intake is Feature.priority.
+GLOSSARY_STAMP = "state:owner_glossary"  # which OWNER_GLOSSARY his seeded rows are from
 FEATURE_ORDER = ("praise", "media", "proactive", "links", "mail", "rhythm", "markets", "schedule", "sport", "myitmo",
                  "signup", "group", "homework", "board", "study")
 
@@ -116,7 +119,12 @@ async def seed_owner(ctx: AppContext) -> None:
     if seed:
         await ctx.kv.fill(seed)
     if _is_owner_pack(ctx):  # his abbreviations are his base's only: a guest's glossary starts empty
-        await ctx.glossary.seed(owner_glossary())
+        glossary = owner_glossary()
+        stamp = hashlib.sha256(json.dumps(glossary, sort_keys=True).encode()).hexdigest()[:12]
+        changed = await ctx.kv.get(GLOSSARY_STAMP) != stamp  # his pack's abbreviations changed since the last start
+        await ctx.glossary.seed(glossary, refresh=changed)
+        if changed:
+            await ctx.kv.set(GLOSSARY_STAMP, stamp)
 
 
 def default_for(ctx: AppContext, key: str) -> Any:

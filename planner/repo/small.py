@@ -28,9 +28,13 @@ class GlossaryRepo:
             [(k.lower(), v, source) for k, v in entries.items()],
         )
 
-    async def seed(self, entries: dict[str, str]) -> None:
+    async def seed(self, entries: dict[str, str], *, refresh: bool = False) -> None:
+        """A row where the short has none; refresh: a seeded row (source = 'seed') takes the new value too, a row he
+        wrote or pinned himself stays."""
+        conflict = " ON CONFLICT (short) DO UPDATE SET full = excluded.full WHERE glossary.source = 'seed'" if refresh \
+            else " ON CONFLICT (short) DO NOTHING"
         await self.db.executemany(
-            "INSERT OR IGNORE INTO glossary (short, full, source) VALUES (?, ?, 'seed')",
+            "INSERT INTO glossary (short, full, source) VALUES (?, ?, 'seed')" + conflict,
             [(k.lower(), v) for k, v in entries.items()],
         )
 

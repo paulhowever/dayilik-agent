@@ -177,16 +177,16 @@ async def record(ctx: AppContext, src: IncomingMessage, topic: str, lines: str, 
                                        quiet=quiet)
     if rec.created:
         await ctx.metrics.note("capture", "recorded")
-        await _subjects_from_text(ctx, rec, src.text)
+        await _subjects_from_text(ctx, rec, src.text, src.forward_from)
     return rec
 
 
-async def _subjects_from_text(ctx: AppContext, rec: Recorded, text: str) -> None:
+async def _subjects_from_text(ctx: AppContext, rec: Recorded, text: str, origin: str | None = None) -> None:
     his = await subjects.names(ctx)
     if not his:
         return
-    known, glossary = await subjects.words(ctx), await ctx.glossary.all()
-    subject = named_in(text, his, glossary, known)
+    glossary = await ctx.glossary.all()
+    subject = (await subjects.guess(ctx, text, origin=origin)).subject
     study = subjects.STUDY_ROLE in await ctx.plan_roles()
     for i, item in enumerate(rec.created):
         if item.id is None or item.subject in his:

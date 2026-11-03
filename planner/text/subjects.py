@@ -8,6 +8,7 @@ import os
 import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from typing import NamedTuple
 
 _WORD_RE = re.compile(r"[\wё]+")
 # Kinds of work, not subjects: every subject has a «дз» and a «лаба»; the model's list must not tell by them
@@ -19,6 +20,11 @@ GENERIC = frozenset({"дз", "домашка", "домашнее", "задани
 ENDINGS = frozenset({"ами", "ями", "ого", "его", "ому", "ему", "ыми", "ими", "ией", "иям", "иях", "ием"})
 MAX_WORDS = 30  # a subject's list
 WORD_CHARS = 30
+LATIN = dict(zip("абвгдеёжзийклмнопрстуфхцчшщъыьэюя", ["a", "b", "v", "g", "d", "e", "e", "zh", "z", "i", "y", "k", "l",
+                                                      "m", "n", "o", "p", "r", "s", "t", "u", "f", "h", "ts", "ch",
+                                                      "sh", "shch", "", "y", "", "e", "yu", "ya"], strict=True))
+SURNAME = 4  # letters a surname needs to be looked for: «Ли» would be in every other word
+CANDIDATES = 3  # subjects a question offers
 
 
 def words_of(text: str) -> list[str]:
@@ -82,6 +88,56 @@ def canonical(subject: str, subjects: Sequence[str], words: Mapping[str, Sequenc
     low = " ".join(subject.lower().split())
     exact = [s for s in subjects if s.lower() == low]
     return exact[0] if exact else named_in(subject, subjects, {}, words)
+
+
+def _key(latin: str) -> str:
+    """One spelling of a name in Latin: kh/h, yo/e, ye/e, iu/yu, ia/ya, j/y."""
+    for a, b in (("kh", "h"), ("yo", "e"), ("ye", "e"), ("jo", "e"), ("iu", "yu"), ("ia", "ya"), ("j", "y")):
+        latin = latin.replace(a, b)
+    return latin
+
+
+def translit(text: str) -> str:
+    return "".join(LATIN.get(c, c) for c in text.lower())
+
+
+def _surname_in(surname: str, said: Sequence[str]) -> bool:
+    latin = _key(translit(surname))
+    return any(w.startswith(surname) and len(w) - len(surname) <= 3
+               or _key(w).startswith(latin) and len(_key(w)) - len(latin) <= 2 for w in said)
+
+
+def by_teacher(text: str, teachers: Mapping[str, Sequence[str]]) -> list[str]:
+    """The subjects of the teachers the text names by surname (my.itmo writes «Фамилия Имя Отчество»), sorted."""
+    said = words_of(text)
+    found = {s for name, taught in teachers.items()
+             if len(surname := (words_of(name) or [""])[0]) >= SURNAME and _surname_in(surname, said) for s in taught}
+    return sorted(found, key=str.lower)
+
+
+class Guess(NamedTuple):
+    subject: str | None  # his subject, when the code can tell
+    candidates: list[str]  # else the ones to offer, most likely first (at most CANDIDATES)
+
+
+def sender_key(origin: str) -> str:
+    return " ".join(origin.lower().replace("ё", "е").split())
+
+
+def resolve(text: str, subjects: Sequence[str], glossary: Mapping[str, str], words: Mapping[str, Sequence[str]],
+            *, teachers: Mapping[str, Sequence[str]], senders: Mapping[str, str], origin: str | None,
+            day: Sequence[str]) -> Guess:
+    if named := named_in(text, subjects, glossary):
+        return Guess(named, [])
+    taught = [s for s in by_teacher(f"{origin or ''} {text}", teachers) if s in subjects]
+    if len(taught) == 1:
+        return Guess(taught[0], [])
+    if origin and (known := senders.get(sender_key(origin))) in subjects:
+        return Guess(known, [])
+    if named := named_in(text, subjects, glossary, words):
+        return Guess(named, [])
+    offered = list(dict.fromkeys(s for s in [*taught, *day] if s in subjects))
+    return Guess(None, offered[:CANDIDATES])
 
 
 def prompt_part(words: Mapping[str, Sequence[str]]) -> str:

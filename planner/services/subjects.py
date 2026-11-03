@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta
 from html import escape
 from typing import TYPE_CHECKING, Any
 
@@ -10,7 +11,7 @@ from planner.llm.base import LLMError
 from planner.models import Item, ItemStatus
 from planner.services.parse import SUBJECTS_STATE
 from planner.text.study import is_myitmo
-from planner.text.subjects import clean, named_in, same_word
+from planner.text.subjects import Guess, clean, named_in, resolve, same_word, sender_key
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -22,6 +23,7 @@ STUDY_ROLE = "itmo"  # an item of one of his subjects is study
 OPEN = (ItemStatus.ACTIVE, ItemStatus.PROPOSED)
 NULLS = ("", "null", "none")  # what the model wrote for no subject
 LISTED_WORDS = 8
+SENDERS = "state:subject_senders"  # {the origin of a forward: his subject}: what he answered the question with
 TASK = "subject_words"
 SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -145,6 +147,35 @@ async def refresh(ctx: AppContext) -> None:
             log.warning("subject words for %d subjects failed: %s", len(new), type(exc).__name__)
     if fresh != known:
         await ctx.kv.set(STATE, fresh)
+
+
+async def teachers(ctx: AppContext) -> dict[str, list[str]]:
+    """The teachers of his my.itmo classes and their subjects (meta.teacher, as the sync writes it)."""
+    out: dict[str, set[str]] = {}
+    for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE]):
+        if is_myitmo(i) and (name := " ".join(str(i.meta.get("teacher") or "").split())):
+            out.setdefault(name, set()).add(name_of(i.title))
+    return {name: sorted(taught, key=str.lower) for name, taught in out.items()}
+
+
+async def remember_sender(ctx: AppContext, origin: str, subject: str) -> None:
+    """The one a forward came from is about this subject (his answer to «какой предмет?»)."""
+    known = dict(await ctx.kv.get(SENDERS) or {})
+    if known.get(sender_key(origin)) != subject:
+        await ctx.kv.set(SENDERS, {**known, sender_key(origin): subject})
+
+
+async def on_day(ctx: AppContext, day: date) -> list[str]:
+    start = datetime.combine(day, time(0), tzinfo=ctx.clock.tz)
+    items = await ctx.items.query(statuses=[ItemStatus.ACTIVE], start_from=start, start_before=start + timedelta(1))
+    return sorted({name_of(i.title) for i in items if is_myitmo(i)}, key=str.lower)
+
+
+async def guess(ctx: AppContext, text: str, *, origin: str | None = None, day: date | None = None) -> Guess:
+    """The subject the text is about, by code (text/subjects.resolve), or the ones to ask about."""
+    return resolve(text, await names(ctx), await ctx.glossary.all(), await words(ctx), teachers=await teachers(ctx),
+                   senders=dict(await ctx.kv.get(SENDERS) or {}), origin=origin,
+                   day=await on_day(ctx, day) if day else [])
 
 
 async def named(ctx: AppContext, text: str) -> str | None:

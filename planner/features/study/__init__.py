@@ -16,6 +16,7 @@ from planner.features.group import pairs, relay
 from planner.features.group.layer import STUDY_LAYER, StudyLayer
 from planner.services.access import named, who
 from planner.services.agenda import local_day
+from planner.services.subjects import STUDY_ROLE
 from planner.settings import SettingSpec, parse_flag
 from planner.storage import log_tag
 from planner.text.agenda_lines import lesson_line
@@ -65,6 +66,11 @@ def layer(ctx: AppContext) -> StudyLayer | None:
 
 async def joined(ctx: AppContext) -> bool:
     return bool(await ctx.kv.get(JOINED))
+
+
+async def capture_roles(ctx: AppContext) -> list[str]:
+    """His news may go to itmo once he joined the group's layer (ctx.plan_roles): the study topic is the group's."""
+    return [STUDY_ROLE] if await joined(ctx) else []
 
 
 async def his_layer(ctx: AppContext) -> StudyLayer | None:
@@ -311,6 +317,7 @@ class StudyFeature(Feature):
             ctx.day_sections.append(day_section)
             ctx.onboarding.append(onboarding)
             ctx.resume.append(resume)
+            ctx.capture_roles.append(capture_roles)
 
 
 feature = StudyFeature()

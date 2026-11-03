@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -123,6 +123,14 @@ SYSTEM_PROMPT = """Ты разбираешь сообщения из лично�
 («вычгем» под «по экзам:») — тоже заголовок, а не пункт. Из одного сегмента делай несколько \
 пунктов, только если в нём явно несколько дел с разными сроками."""
 
+ROLES_SAID = "одна из ролей " + ", ".join(PLAN_ROLES)  # topic_guess in SYSTEM_PROMPT: the owner's forum topics
+
+
+def system_prompt(roles: tuple[str, ...] = PLAN_ROLES) -> str:
+    """SYSTEM_PROMPT with this person's plan topics for topic_guess (the owner's: the constant as it is)."""
+    return SYSTEM_PROMPT.replace(ROLES_SAID, "одна из ролей " + ", ".join(roles), 1)
+
+
 SUBJECTS_STATE = "state:subjects"  # his subjects and their words (services/subjects writes it after a my.itmo sync)
 _HHMM_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
 
@@ -175,11 +183,13 @@ def _parse_time(value: Any) -> time | None:
 
 
 class Parser:
-    def __init__(self, *, llm: LLM, glossary: GlossaryRepo, clock: Clock, kv: KVSettings | None = None) -> None:
+    def __init__(self, *, llm: LLM, glossary: GlossaryRepo, clock: Clock, kv: KVSettings | None = None,
+                 roles: Callable[[], Awaitable[tuple[str, ...]]] | None = None) -> None:
         self.llm = llm
         self.glossary = glossary
         self.clock = clock
         self.kv = kv
+        self.roles = roles
 
     @property
     def training_time(self) -> time:
@@ -235,25 +245,26 @@ class Parser:
             await self.kv.get("training_time")  # refreshes kv.seen
             got = await self.kv.get(SUBJECTS_STATE)
             known = {str(k): [str(w) for w in v] for k, v in got.items()} if isinstance(got, dict) else {}
+        roles = await self.roles() if self.roles is not None else PLAN_ROLES
         down = MODEL_DOWN.get()
         if down is not None:  # the provider was just heard to be out: the same failing call is not made again
-            return ParseResult(self.fallback_drafts(msg, targets), fallback=down)
+            return ParseResult(self.fallback_drafts(msg, targets, roles=roles), fallback=down)
         try:
             data = await self.llm.complete(
                 "parse", PARSE_SCHEMA, "text",
-                system=SYSTEM_PROMPT,
+                system=system_prompt(roles),
                 content=self.build_content(msg, segments, targets, glossary, known),
                 effort="low",
             )
         except BudgetExceeded:
-            return ParseResult(self.fallback_drafts(msg, targets), fallback="budget")
+            return ParseResult(self.fallback_drafts(msg, targets, roles=roles), fallback="budget")
         except PoolExhausted:
-            return ParseResult(self.fallback_drafts(msg, targets), fallback="pools")
+            return ParseResult(self.fallback_drafts(msg, targets, roles=roles), fallback="pools")
         except LLMError as exc:
             log.warning("parse failed: %s", type(exc).__name__)
-            return ParseResult(self.fallback_drafts(msg, targets), fallback="error")
+            return ParseResult(self.fallback_drafts(msg, targets, roles=roles), fallback="error")
         # A malformed output shape is handled in to_drafts; our own bugs are not caught here.
-        drafts = self.to_drafts(data, msg, targets)
+        drafts = self.to_drafts(data, msg, targets, roles=roles)
         if known:
             self._his_subjects(drafts, known, glossary)
         raw_skipped = data.get("skipped")
@@ -264,7 +275,7 @@ class Parser:
         if msg.topic in NOTE_ROLES:  # a note the model skipped is still his note: never lost («бот» news into it)
             drafts += self.note_drafts(msg, [s for s in targets if s.idx in skipped
                                              and s.idx not in {d.segment.idx for d in drafts}])
-        drafts += self.fallback_drafts(msg, missing)
+        drafts += self.fallback_drafts(msg, missing, roles=roles)
         for idx, url in links.items():
             for d in drafts:
                 if d.segment.idx == idx:
@@ -340,7 +351,8 @@ class Parser:
         item.meta.update(rrule=rep.rrule(first), routine=True)
         item.title = strip_repeat(item.title)[:200]
 
-    def fallback_drafts(self, msg: IncomingMessage, targets: list[Segment]) -> list[Draft]:
+    def fallback_drafts(self, msg: IncomingMessage, targets: list[Segment], *,
+                        roles: tuple[str, ...] = PLAN_ROLES) -> list[Draft]:
         """Without the LLM every segment becomes a plain task card the user can date with buttons."""
         drafts = []
         for seg in targets:
@@ -354,21 +366,23 @@ class Parser:
             item.meta["confidence"] = 0.0
             item.meta["fallback"] = self.clock.today().isoformat()  # parsed again on a later edit, once a day
             self.apply_repeat(msg, seg, item)
-            self._training_defaults(msg, item)
+            self._training_defaults(msg, item, roles)
             drafts.append(Draft(seg, item, 0.0))
         return drafts
 
-    def _training_defaults(self, msg: IncomingMessage, item: Item) -> None:
+    def _training_defaults(self, msg: IncomingMessage, item: Item, roles: tuple[str, ...] = PLAN_ROLES) -> None:
         if not is_training(item.title) or item.start_at is None or not item.all_day:
             return
         item.start_at = datetime.combine(item.start_at.date(), self.training_time, tzinfo=self.clock.tz)
         item.end_at = item.start_at + timedelta(minutes=90)
         item.all_day = False
         item.type = ItemType.EVENT
-        if msg.topic in (None, "general", "summary"):
+        if msg.topic in (None, "general", "summary") and "gym" in roles:
             item.topic = "gym"
 
-    def to_drafts(self, data: dict[str, Any], msg: IncomingMessage, targets: list[Segment]) -> list[Draft]:
+    def to_drafts(self, data: dict[str, Any], msg: IncomingMessage, targets: list[Segment], *,
+                  roles: tuple[str, ...] = PLAN_ROLES) -> list[Draft]:
+        """The model's items as drafts; roles: the topics his lines may go to (ctx.plan_roles)."""
         by_idx = {s.idx: s for s in targets}
         sent = self.clock.local(msg.when)
         msg_day = sent.date()
@@ -426,7 +440,7 @@ class Parser:
                         item.end_at = end
 
             guess = str(raw.get("topic_guess") or "").strip().lower()
-            if guess in PLAN_ROLES and msg.topic in (None, "general", "summary"):  # never docs, reminds or a chat
+            if guess in roles and msg.topic in (None, "general", "summary"):  # never docs, reminds or a chat
                 item.topic = guess
             subject = str(raw.get("subject") or "").strip()
             item.subject = subject[:100] if subject.lower() not in ("", "null", "none") else None
@@ -440,7 +454,7 @@ class Parser:
             if start_t is not None and item.start_at is not None:
                 item.title = strip_trailing_time(item.title)
             self.apply_repeat(msg, seg, item, start_t, end_t)
-            self._training_defaults(msg, item)
+            self._training_defaults(msg, item, roles)
             if notes and item.start_at is None:
                 drafts += self._one_note(msg, seg, noted)  # undated in it/work/me: the text itself, once
                 continue

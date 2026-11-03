@@ -72,7 +72,14 @@ SETTINGS_ALLOWED = {
 }
 
 
-def prompt_part() -> str:
+PERSON_SETTINGS = ("morning_time", "quiet_hours")
+
+
+def prompt_part(roles: tuple[str, ...] = PLAN_ROLES, *, own: bool = True) -> str:
+    """The actions the chat model may name. own: the owner's chat, his text as it was; another person's (own False)
+    has no my.itmo to hide classes of, only his own settings, and only his roles (ctx.plan_roles) to move an item to."""
+    if not own:
+        return _person_part(roles)
     keys = "; ".join(f"{k} — {v}" for k, v in SETTINGS_ALLOWED.items())
     return f"""…
 
@@ -91,6 +98,32 @@ def prompt_part() -> str:
 
 
 
+
+
+
+
+
+"""
+
+
+def _person_part(roles: tuple[str, ...]) -> str:
+    keys = "; ".join(f"{k} — {SETTINGS_ALLOWED[k]}" for k in PERSON_SETTINGS)
+    others = [r for r in roles if r != "summary"]
+    if others:
+        move = f"""…
+{others[0]}…
+{others[0]}…{", ".join(roles)}…
+"""
+    else:
+        move = """…
+…"""
+    return f"""…
+
+
+{keys}…
+
+
+{move}…
 
 
 

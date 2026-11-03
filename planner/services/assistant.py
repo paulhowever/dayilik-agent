@@ -315,11 +315,12 @@ async def system_prompt(ctx: AppContext, *, capture_on: bool = False) -> str:
     about = about_text(ctx) if ctx.is_main else ""
     if about:
         parts.append("О владельце:\n" + about)
-    parts.append(chat_actions.prompt_part())
+    roles = await ctx.plan_roles()
+    parts.append(chat_actions.prompt_part(roles, own=ctx.is_main))
     if ctx.is_main:
         parts.append(history.prompt_part(await history.history_topics(ctx), await ctx.vault.titles()))
     if capture_on:
-        parts.append(capture.prompt_part())
+        parts.append(capture.prompt_part(roles))
     parts.append("Постоянное расписание:\n" + await facts(ctx))
     remembered = await chat_actions.facts_text(ctx)
     if remembered:
@@ -414,7 +415,7 @@ async def capture_again(ctx: AppContext, msg: IncomingMessage, exclude: frozense
     if isinstance(data, str) or chat_actions.normalize(str(data.get("action") or ""),
                                                        str(data.get("action_arg") or "")) is not None:
         return None
-    wanted = capture.from_answer(data)
+    wanted = capture.from_answer(data, await ctx.plan_roles())
     return wanted if wanted is not None and wanted.mode == "yes" else None
 
 
@@ -438,7 +439,7 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
         await _remember(ctx, chat_id, thread_id, "user", question)
         await _remember(ctx, chat_id, thread_id, "assistant", re.sub(r"<[^>]+>", "", html))
         return html, None, None
-    wanted = capture.from_answer(data) if capture_on and proposed is None else None
+    wanted = capture.from_answer(data, await ctx.plan_roles()) if capture_on and proposed is None else None
     if wanted is not None and (moved := await chat_actions.moved_news(ctx, question, wanted.lines)) is not None:
         proposed, wanted = moved, None
     if proposed is None and claims_deed(text):  # the receipt or nothing: never the model's word

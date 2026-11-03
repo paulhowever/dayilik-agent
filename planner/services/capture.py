@@ -55,17 +55,47 @@ UNDONE = "↩️ убрал"
 NOTHING = "<i>записать нечего</i>"  # the press is answered before the work: the outcome goes in the message
 KEPT_TOAST = "Уже в закрепе — не трогаю"
 KEPT_TOAST_BOARD = "Уже в плане из другого сообщения — не трогаю"  # plan_source board: no pin to speak of
+# Another person's topics in his capture rules: plain words, none of the owner's (vacancies, the gym, hackathons)
+PERSON_MEANING = {"itmo": "учёба группы: пары, дз, лабы и сроки по предметам", "gym": "спорт и тренировки",
+                  "work": "работа", "it": "проекты", "fam": "семья", "me": "личное"}
 
 
-def prompt_part() -> str:
-    roles = ", ".join(ROLES)
+def prompt_part(roles: tuple[str, ...] = ROLES) -> str:
+    """The capture rules for the chat model. roles: where his news may go — the owner's forum topics by default (his
+    text as it was); another person's (ctx.plan_roles: summary and what his features add) get neutral words."""
+    if roles != ROLES:
+        return _person_part(roles)
+    said = ", ".join(ROLES)
     return f"""…
 
 
 
 
-{roles}…
+{said}…
 
+
+
+
+
+
+
+"""
+
+
+def _person_part(roles: tuple[str, ...]) -> str:
+    """Another person's capture rules: his own topics in plain words, examples that are nobody's in particular; with
+    summary alone there is no topic to choose."""
+    if len(roles) == 1:
+        where = f'всегда "{roles[0]}"'
+    else:
+        meant = ", ".join(f"{r} — {PERSON_MEANING.get(r, r)}" for r in roles if r != DEFAULT_ROLE)
+        where = f"куда записать, одно из: {', '.join(roles)} ({meant}, {DEFAULT_ROLE} — всё остальное)"
+    return f"""…
+
+
+
+
+{where}…
 
 
 
@@ -84,17 +114,18 @@ class Wanted:
     lines: str
 
 
-def from_answer(data: dict[str, Any]) -> Wanted | None:
+def from_answer(data: dict[str, Any], roles: tuple[str, ...] = ROLES) -> Wanted | None:
     mode = str(data.get("capture") or "").strip().lower()
     if mode not in MODES:
         return None
     topic = str(data.get("capture_topic") or "").strip().lower()
     topic = ALIASES.get(topic, topic)
+    topic = topic if topic in roles else DEFAULT_ROLE
     lines = "\n".join(" ".join(line.split()) for line in str(data.get("capture_lines") or "").splitlines()
                       if line.strip())[:LINES_CHARS]
     if not lines and topic not in NOTE_ROLES:
         return None
-    return Wanted(mode, topic if topic in ROLES else DEFAULT_ROLE, lines)
+    return Wanted(mode, topic, lines)
 
 
 def _caption_role(word: str, *, tagged: bool) -> str | None:

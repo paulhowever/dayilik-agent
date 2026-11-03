@@ -45,6 +45,7 @@ from planner.services.notify import Notifier
 from planner.services.parse import Parser
 from planner.text.glossary import COMMON
 from planner.tg import Messenger
+from planner.topics import NOTE_ROLES, PLAN_ROLES
 
 if TYPE_CHECKING:
     from planner.llm.base import LLM
@@ -116,6 +117,9 @@ class AppContext:
     onboarding: list[Callable[[AppContext], Awaitable[object]]]
     resume: list[Callable[[AppContext], Awaitable[object]]]
     setting_hooks: dict[str, list[Callable[[AppContext], Awaitable[object]]]]
+    # capture_roles: async (ctx) -> list[str], the plan topics a feature adds to another person's summary (study:
+    # itmo once he joined the group's layer); see plan_roles. The owner's forum has its own (topics.PLAN_ROLES).
+    capture_roles: list[Callable[[AppContext], Awaitable[list[str]]]]
 
     @property
     def owner(self) -> Owner:
@@ -157,6 +161,17 @@ class AppContext:
     async def feed_thread(self) -> int | None:
         """Where summaries go: the feed once it is bound, else the «бот» chat topic."""
         return await self.topics.feed_thread(await self.kv.get("bot_topic"))
+
+    async def plan_roles(self) -> tuple[str, ...]:
+        if self.is_main:
+            return PLAN_ROLES
+        added: set[str] = set()
+        for hook in self.capture_roles:
+            try:
+                added.update(await hook(self))
+            except Exception:
+                log.exception("capture roles %s failed", getattr(hook, "__name__", hook))
+        return tuple(r for r in PLAN_ROLES if r == "summary" or (r in added and r not in NOTE_ROLES))
 
 
 async def build_context(
@@ -226,7 +241,8 @@ async def build_context(
     ctx.notifier = Notifier(tg=tg, kv=ctx.kv, mutes=ctx.mutes, topics=ctx.topics, db=db, clock=ctx.clock)
     ctx.cards = CardService(ctx)
     ctx.actions = Actions(ctx)
-    ctx.parser = Parser(llm=llm, glossary=ctx.glossary, clock=ctx.clock, kv=ctx.kv)
+    ctx.parser = Parser(llm=llm, glossary=ctx.glossary, clock=ctx.clock, kv=ctx.kv,
+                        roles=None if ctx.is_main else ctx.plan_roles)
     await ctx.kv.get("training_time")  # the parser reads it synchronously (kv.seen)
     ctx.intake = Intake(ctx)
     ctx.pending_handlers = dict(CORE_PENDING)
@@ -243,6 +259,7 @@ async def build_context(
     ctx.onboarding = []
     ctx.resume = []
     ctx.setting_hooks = {}
+    ctx.capture_roles = []
 
     if features is None:
         from planner.features import load_features

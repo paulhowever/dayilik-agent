@@ -59,7 +59,7 @@ def plan_markdown(base: Path, tz: ZoneInfo) -> str:
                 at = datetime.fromisoformat(start_at).astimezone(tz)
                 when = f"{at:%d.%m.%Y}" if all_day else f"{at:%d.%m.%Y %H:%M}"
             lines.append(f"- {when + ' ' if when else ''}{' '.join(str(title).split())}"
-                         + (f" · {topic}" if topic else ""))
+                         + (f" · {topic}" if topic and topic != "summary" else ""))  # his plan itself: no label
         if lines:
             out += [f"## {head}", "", *lines, ""]
     return "\n".join(out)

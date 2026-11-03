@@ -289,10 +289,17 @@ async def notes_text(ctx: AppContext, *, full: bool = False) -> str | None:
     limit, chars = (NOTES_LIMIT_FULL, NOTE_CHARS_FULL) if full else (NOTES_LIMIT, NOTE_CHARS)
     since = (ctx.clock.now() - timedelta(days=NOTES_DAYS)).isoformat()
     marks = ", ".join("?" for _ in NOTE_ROLES_SHOWN)
-    rows = await ctx.db.fetchall(
-        f"SELECT topic, date, text FROM messages WHERE topic IN ({marks}) AND text IS NOT NULL AND text != ''"
-        " AND date >= ? ORDER BY date DESC LIMIT ?", (*NOTE_ROLES_SHOWN, since, limit),
-    )
+    if ctx.is_main:
+        rows = await ctx.db.fetchall(
+            f"SELECT topic, date, text FROM messages WHERE topic IN ({marks}) AND text IS NOT NULL AND text != ''"
+            " AND date >= ? ORDER BY date DESC LIMIT ?", (*NOTE_ROLES_SHOWN, since, limit),
+        )
+    else:  # another person's notes are notes by their meaning (parse), in no topic of his: the items themselves
+        rows = await ctx.db.fetchall(
+            "SELECT NULL AS topic, created_at AS date, title AS text FROM items WHERE type = 'note'"
+            " AND status IN ('proposed', 'active') AND created_at >= ? ORDER BY created_at DESC, id DESC LIMIT ?",
+            (since, limit),
+        )
     if not rows:
         return None
     lines = []
@@ -300,7 +307,8 @@ async def notes_text(ctx: AppContext, *, full: bool = False) -> str | None:
         body = " ".join(str(text).split())
         if len(body) > chars:
             body = body[:chars].rsplit(" ", 1)[0] + "…"
-        lines.append(f"- [{topic}, {ctx.clock.local(datetime.fromisoformat(when)):%d.%m}] {body}")
+        day = f"{ctx.clock.local(datetime.fromisoformat(when)):%d.%m}"
+        lines.append(f"- [{topic}, {day}] {body}" if topic is not None else f"- [{day}] {body}")
     return "Его последние заметки:\n" + "\n".join(lines)
 
 

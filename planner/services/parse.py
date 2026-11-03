@@ -189,6 +189,8 @@ class Parser:
         self.glossary = glossary
         self.clock = clock
         self.kv = kv
+        # Another person's plan topics (ctx.plan_roles): the model's guess and a training's gym only among them, and
+        # an undated note is kept as one (his chat has no note topics). None: the owner's forum (PLAN_ROLES).
         self.roles = roles
 
     @property
@@ -459,7 +461,7 @@ class Parser:
                 drafts += self._one_note(msg, seg, noted)  # undated in it/work/me: the text itself, once
                 continue
             if msg.topic not in NOTE_ROLES:
-                self._named_type(seg, item)
+                self._named_type(seg, item, notes=self.roles is not None)
             key = (seg.idx, item.title.casefold(), item.start_at, item.end_at)
             if key not in seen:
                 seen.add(key)
@@ -467,8 +469,9 @@ class Parser:
         return self._drop_pieces(drafts)
 
     @staticmethod
-    def _named_type(seg: Segment, item: Item) -> None:
-        if _ASK_TASK_RE.search(seg.text) or item.type == ItemType.NOTE:
+    def _named_type(seg: Segment, item: Item, *, notes: bool = False) -> None:
+        kept = notes and item.type == ItemType.NOTE and item.start_at is None
+        if _ASK_TASK_RE.search(seg.text) or (item.type == ItemType.NOTE and not kept):  # a plan topic holds deeds
             item.type = ItemType.TASK
         elif _DD_RE.search(seg.text) and item.start_at is not None and item.type in (ItemType.TASK, ItemType.EVENT):
             item.type = ItemType.DEADLINE

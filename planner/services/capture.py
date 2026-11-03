@@ -275,6 +275,14 @@ async def owned_items(ctx: AppContext, row: Any) -> list[Item]:
             and (i.source_chat_id, i.source_msg_id) == (row["chat_id"], row["src_msg_id"])]
 
 
+async def last_recorded(ctx: AppContext, *, since: datetime) -> list[Item]:
+    """The one item of the newest receipt since `since` still recorded under it, or nothing (none, several)."""
+    row = await ctx.db.fetchone("SELECT * FROM captures WHERE state = 'recorded' AND created_at >= ?"
+                                " ORDER BY id DESC LIMIT 1", (since.isoformat(),))
+    owned = await owned_items(ctx, row) if row is not None else []
+    return owned if len(owned) == 1 else []
+
+
 def _refusal(row: Any, action: str, msg_id: int | None) -> str | None:
     """The toast for a press that cannot act on this capture (gone, an unknown action, under another message than
     its own — a button of a base since forgotten, whose ids start again; none saved yet is no refusal —, already

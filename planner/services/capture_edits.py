@@ -10,9 +10,10 @@ import asyncio
 import json
 import logging
 from dataclasses import replace
+from html import escape
 from typing import TYPE_CHECKING, Any
 
-from planner.services import assistant, chat_actions
+from planner.services import assistant, chat_actions, subjects
 from planner.services.capture import (
     MANY_HINT, UNDONE, capture_row, edit_receipt, enabled, kept_toast, lock, owned_items, receipt_kb, receipt_text,
     undo_capture,
@@ -27,6 +28,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+SUBJECT_WORDS = 20
 EDIT_LOCKS = 100  # «Не то» on items a pinned line took over (or already closed)
 
 
@@ -116,7 +118,9 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
     undo = text in UNDO_WORDS
     dated = parse_date_input(text, ctx.clock.today()) is not None or parse_time_input(text) is not None
     moved = None if undo or dated else chat_actions.move_asked(text)
-    if not (undo or moved or dated):
+    short = len(text.split()) <= SUBJECT_WORDS
+    subject = None if undo or dated or moved or not short else await subjects.named(ctx, text)
+    if not (undo or moved or dated or subject):
         return False
     await mark_handled(ctx, msg)
     where = {"thread_id": msg.thread_id, "reply_to": msg.msg_id, "chat_id": msg.chat_id}
@@ -140,7 +144,15 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
             return True
         item = owned[0]
         assert item.id is not None
-        if moved is not None:
+        if moved is not None and not chat_actions.moves(item, *moved):
+            await ctx.tg.send(f"Уже {chat_actions.where(*moved)}: ничего не менял.", **where)
+            return True
+        if subject is not None:
+            if item.topic != subjects.STUDY_ROLE:
+                await chat_actions.move(ctx, item.id, subjects.STUDY_ROLE, False)
+            await ctx.actions.update(item.id, subject=subject)
+            await ctx.tg.send(f"📚 предмет: {escape(subject)}", **where)
+        elif moved is not None:
             await chat_actions.move(ctx, item.id, *moved)
         else:
             await reply_to_card(ctx, item.id, msg)

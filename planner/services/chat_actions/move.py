@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from datetime import timedelta
 from html import escape
 from typing import TYPE_CHECKING
 
@@ -23,6 +24,8 @@ TOPIC_STEMS = {"учеб": "itmo", "итмо": "itmo", "универ": "itmo", "
                "спорт": "gym", "семья": "fam", "семью": "fam", "семье": "fam", "семейн": "fam"}  # «в семь»: a time
 TOPIC_MARKERS = ("в", "во", "на", "это", "по")
 MOVE_WORDS = 12  # a longer reply is a question for the model
+THIS_RE = re.compile(r"\b(?:это|эт[уо]т|эту|его|её|ее|туда|сюда)\b", re.I)  # the deed just recorded
+THIS_WINDOW = timedelta(hours=3)  # as the chat's history: an older receipt is not «это»
 
 
 def _role(word: str) -> str | None:
@@ -67,9 +70,11 @@ async def move(ctx: AppContext, item_id: int, topic: str | None, undated: bool) 
     return saved
 
 
-async def move_question(ctx: AppContext, p: Proposed) -> tuple[str, Proposed | None]:
+async def move_question(ctx: AppContext, p: Proposed, question: str = "") -> tuple[str, Proposed | None]:
     topic, undated, words = _move_arg(p.arg)
     found = await items_matched(ctx, words)
+    if not found and THIS_RE.search(question):
+        found = await capture.last_recorded(ctx, since=ctx.clock.now() - THIS_WINDOW)
     if not found:
         return (f"Не нашёл в плане «{escape(words)}». Напиши, как дело названо в плане, или ответь на его "
                 "…"), None
@@ -90,7 +95,7 @@ async def move_button(ctx: AppContext, item: Item, topic: str) -> InlineKeyboard
 
 
 async def prepare(ctx: AppContext, p: Proposed, question: str) -> Prepared:
-    asked, proposed = await move_question(ctx, p)
+    asked, proposed = await move_question(ctx, p, question)
     return Prepared(asked) if proposed is None else Prepared(proposed=proposed, closing=asked)
 
 

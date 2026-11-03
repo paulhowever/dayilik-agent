@@ -99,6 +99,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "vault_out": False,
     # People who use the planner, the owner included: «Пустить» needs a free place
     "max_users": 5,
+    "plan_source": "board",
     # The instance owner's name in the texts other people get («Аня посмотрит заявку»); blank: «владелец»
     "owner_name": "",
 }
@@ -320,6 +321,16 @@ def _iso_date_value(value: Any) -> str:
         raise ValueError("дата в формате 2026-12-31") from exc
 
 
+PLAN_SOURCES = ("board", "pin")
+
+
+def _plan_source_value(value: Any) -> str:
+    source = str(value or "").strip().lower()
+    if source not in PLAN_SOURCES:
+        raise ValueError("board (план — сообщения бота) или pin (план — твои закрепы)")
+    return source
+
+
 def _inbox_thread_value(value: Any) -> int:
     try:
         return max(0, int(value))
@@ -358,6 +369,7 @@ _RULES: dict[str, Callable[[Any], Any]] = {
     "sport_days": _int_in(1, 30, "нужно число дней от 1 до 30"),
     "sport_teams": _sport_teams_value,
     "inbox_thread_id": _inbox_thread_value,
+    "plan_source": _plan_source_value,
 }
 
 

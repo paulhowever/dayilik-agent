@@ -84,6 +84,10 @@ async def dispatch_edit(ctx: AppContext, msg: IncomingMessage) -> None:
             return
         if await ctx.cards_repo.by_message(msg.chat_id, msg.reply_to_msg_id) is not None:
             return
+    from planner.services import plan_input
+
+    if await plan_input.takes(ctx, msg) and await plan_input.on_edit(ctx, msg):
+        return
     await ctx.intake.handle_edit(msg)
 
 
@@ -116,5 +120,10 @@ async def dispatch_text(ctx: AppContext, msg: IncomingMessage) -> None:
     if not await ctx.intake.reads(msg):  # not even a reply to a card there: the bot does not read it, work, me...
         return
     if await dispatch_reply(ctx, msg):
+        return
+    from planner.services import plan_input
+
+    if await plan_input.takes(ctx, msg):
+        await plan_input.on_new(ctx, msg)
         return
     await ctx.intake.handle_message(msg)

@@ -5,6 +5,9 @@ import asyncio
 import logging
 import random
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date, datetime, timedelta
 from html import escape, unescape
 from typing import TYPE_CHECKING, Any
@@ -21,6 +24,20 @@ if TYPE_CHECKING:
     from planner.context import AppContext
 
 log = logging.getLogger(__name__)
+
+# A message of his in summary or itmo answered as in «бот» (services/plan_input): the topic it was written in
+WRITTEN_IN: ContextVar[str | None] = ContextVar("written_in", default=None)
+
+
+@contextmanager
+def written_in(topic: str | None) -> Iterator[None]:
+    """Inside: the model is told the message was written in this plan topic (its news belongs there by default)."""
+    token = WRITTEN_IN.set(topic)
+    try:
+        yield
+    finally:
+        WRITTEN_IN.reset(token)
+
 
 # The owner's chat may also propose an action (applied only after «Да») or name a history tool (services/history)
 _TOOL_FIELDS = ("tool", "tool_query", "tool_topic", "tool_from", "tool_to")
@@ -305,6 +322,10 @@ async def build_content(ctx: AppContext, question: str, turns: list[tuple[str, s
         lines += [f"{'Собеседник' if role == 'user' else 'Ты'}: {text}" for role, text in turns]
     if quoted:
         lines += ["", f"Он отвечает на сообщение: «{quoted}»"]
+    topic = WRITTEN_IN.get()
+    if topic:
+        lines += ["", f"Это сообщение он написал не в «бот», а в топике {topic}, где висит план: если тема дела из "
+                      f"текста не следует, capture_topic = {topic}."]
     lines += ["", f"Новое сообщение: {question}"]
     return "\n".join(lines)
 

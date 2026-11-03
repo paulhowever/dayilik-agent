@@ -18,6 +18,8 @@ if TYPE_CHECKING:
 EMPTY = "пусто"
 DAY = 2  # /day: today and tomorrow
 WEEK = 7  # /week: seven days from today
+MAX_CHARS = 3900  # one Telegram message is 4096 characters; a busy week is cut at whole lines below that
+MORE = "…и ещё дела — не влезли в одно сообщение"
 
 
 def _line(ctx: AppContext, item: Item) -> str:
@@ -47,4 +49,18 @@ async def days_text(ctx: AppContext, count: int) -> str:
             continue
         head = f"<b>{labels[day]}</b> · {fmt_day(day, today)}" if day in labels else f"<b>{fmt_day(day, today)}</b>"
         blocks.append(f"🗓 {head}\n" + "\n".join(lines or [EMPTY]))
-    return "\n\n".join(blocks) or f"🗓 <b>Неделя</b>: {EMPTY}"
+    return _fit(blocks) or f"🗓 <b>Неделя</b>: {EMPTY}"
+
+
+def _fit(blocks: list[str]) -> str:
+    """The day blocks while they fit one message, cut at a whole line, then MORE."""
+    text = "\n\n".join(blocks)
+    if len(text) <= MAX_CHARS:
+        return text
+    kept, size = [], len(MORE) + 1
+    for line in text.split("\n"):
+        if size + len(line) + 1 > MAX_CHARS:
+            break
+        kept.append(line)
+        size += len(line) + 1
+    return "\n".join([*kept, MORE])

@@ -108,6 +108,11 @@ def subject_key(subject: str) -> str:
     return hashlib.sha256(subject.encode()).hexdigest()[:10]
 
 
+async def glossary(ctx: AppContext) -> dict[str, str]:
+    source = await his_layer(ctx)
+    return {**(await source.glossary() if source else {}), **await ctx.glossary.all()}
+
+
 async def lessons(ctx: AppContext, day: date) -> list[Item]:
     source = await his_layer(ctx)
     return [i for i in await source.lessons(day) if not await hidden(ctx, i)] if source else []
@@ -274,14 +279,15 @@ class StudyFeature(Feature):
         async def _pairs(message: Message, command: CommandObject, ctx: AppContext) -> None:
             if await _closed(message, ctx):
                 return
-            await message.reply(await pairs.pairs_text(ctx, command.args or "", lessons=lambda d: lessons(ctx, d)))
+            await message.reply(await pairs.pairs_text(ctx, command.args or "", lessons=lambda d: lessons(ctx, d),
+                                                       glossary=await glossary(ctx)))
 
         @router.message(Command("dd", "дд"))
         async def _dd(message: Message, command: CommandObject, ctx: AppContext) -> None:
             if await _closed(message, ctx):
                 return
             await message.reply(await pairs.dd_text(ctx, command.args or "", work=lambda: work(ctx),
-                                                    lessons=lambda d: lessons(ctx, d)))
+                                                    lessons=lambda d: lessons(ctx, d), glossary=await glossary(ctx)))
 
         @router.message(Command("study"))
         async def _study(message: Message, ctx: AppContext) -> None:

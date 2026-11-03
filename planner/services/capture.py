@@ -223,10 +223,12 @@ def strays(kept: list[Item], topic: str) -> list[Item]:
 
 def receipt_text(ctx: AppContext, created: list[Item], kept: list[Item], head: str | None = None,
                  topic: str | None = None) -> str:
+    """topic: the one the news asked for; a matched item in another one is offered to move (its button: the
+    caller's). Another person's stray lies in a topic that is none of his (an older version filed it): «в плане»."""
     rows = [line(ctx, i) for i in created]
     away = {i.id for i in strays(kept, topic)} if topic else set()
-    rows += [f"☑️ уже есть в {escape(i.topic or '')}: «{escape(clip(i.title, TITLE_CHARS, squash=True))}» — "
-             f"…{escape(topic or '')}?" if i.id in away
+    rows += [f"☑️ уже есть в {escape(i.topic or '') if ctx.is_main else 'плане'}: "
+             f"«{escape(clip(i.title, TITLE_CHARS, squash=True))}» — перенести в {escape(topic or '')}?" if i.id in away
              else f"☑️ уже в плане: «{escape(clip(i.title, TITLE_CHARS, squash=True))}»" for i in kept]
     shown = rows[:RECEIPT_LINES]
     if len(rows) > RECEIPT_LINES:

@@ -27,6 +27,9 @@ TOPIC_MARKERS = ("в", "во", "на", "это", "по")
 MOVE_WORDS = 12  # a longer reply is a question for the model
 THIS_RE = re.compile(r"\b(?:это|эт[уо]т|эту|его|её|ее|туда|сюда)\b", re.I)  # the deed just recorded
 THIS_WINDOW = timedelta(hours=3)  # as the chat's history: an older receipt is not «это»
+# Another person asks to move a deed to a topic his chat does not have (ctx.plan_roles): what he has instead
+NO_TOPIC = "Тем у тебя нет: все дела в одном плане. Снять дату — ответь «без даты»."
+NO_SUCH_TOPIC = "…"
 
 
 def _role(word: str) -> str | None:
@@ -180,17 +183,17 @@ def _local_day(ctx: AppContext, item: Item) -> date | None:
     return ctx.clock.local(item.start_at).date() if item.start_at else None
 
 
-async def _ask_when(ctx: AppContext, item: Item, topic: str | None) -> str:
+async def _ask_when(ctx: AppContext, item: Item, topic: str | None, roles: tuple[str, ...]) -> str:
     """«На какое число перенести …?»; the next message that is only a day answers it (date_answer)."""
     await ctx.kv.set(ASK_KEY, {"id": item.id, "topic": topic, "at": ctx.clock.now().isoformat()})
-    return (f"<b>На какое число</b> перенести {capture.line(ctx, item, topic=False)} · {escape(item.topic or '')}? "
+    return (f"<b>На какое число</b> перенести {capture.line(ctx, item, topic=False)}{_lies(ctx, item, roles)}? "
             "Напиши день: «на 27.10», «на пт».")
 
 
-def _proposal(ctx: AppContext, item: Item, topic: str | None, undated: bool, day: date | None
-              ) -> tuple[str, Proposed]:
+def _proposal(ctx: AppContext, item: Item, topic: str | None, undated: bool, day: date | None,
+              roles: tuple[str, ...]) -> tuple[str, Proposed]:
     title = capture.line(ctx, item, topic=False)
-    question = f"<b>Перенести?</b> {title} · {escape(item.topic or '')} → {escape(where(topic, undated, day))}"
+    question = f"<b>Перенести?</b> {title}{_lies(ctx, item, roles)} → {escape(where(topic, undated, day))}"
     return question, Proposed("move", f"{topic or '-'} {int(undated)} {day.isoformat() if day else NO_DAY} {item.id}")
 
 
@@ -200,24 +203,31 @@ async def move_question(ctx: AppContext, p: Proposed, question: str = "") -> tup
     day = parse_day(word, today) if word not in (NO_DAY, WHEN) else None
     if word == NO_DAY and not undated and (said := target_day(question, today)) is not None:
         day = said[0]
+    roles = await ctx.plan_roles()
+    if topic is not None and topic not in roles:  # another person's chat: a topic he does not have is no move
+        if not undated and day is None and word != WHEN:
+            return await no_topic(ctx), None
+        topic = None  # the date off or the day he said still holds
     found = await items_matched(ctx, words)
     if not found and THIS_RE.search(question):
         found = await capture.last_recorded(ctx, since=ctx.clock.now() - THIS_WINDOW)
     if not found:
+        others = [r for r in roles if r != capture.DEFAULT_ROLE]
+        reply = (f"«в {others[0]}» / " if others else "") + "«без даты»"  # the owner's: «в itmo» / «без даты»
         return (f"Не нашёл в плане «{escape(words)}». Напиши, как дело названо в плане, или ответь на его "
-                "…"), None
+                f"квитанцию {reply}."), None
     if day is not None or word == WHEN:  # of equally good matches the dated one, not its undated twin
         wanted = _words(words)
         found = sorted(found, key=lambda i: (-_score(wanted, i.title), i.start_at is None))
     item = found[0]
     if word == WHEN:
-        return await _ask_when(ctx, item, topic), None
+        return await _ask_when(ctx, item, topic, roles), None
     if not moves(item, topic, undated, day, _local_day(ctx, item)):
         low = question.lower().replace("ё", "е")
         if day is None and not undated and (DATE_TALK_RE.search(low) or day_spans(low, today)):
-            return await _ask_when(ctx, item, topic), None  # about a day it can't read: never «Уже так»
-        return f"Уже так: {capture.line(ctx, item, topic=False)} · {escape(item.topic or '')}", None
-    return _proposal(ctx, item, topic, undated, day)
+            return await _ask_when(ctx, item, topic, roles), None  # about a day it can't read: never «Уже так»
+        return f"Уже так: {capture.line(ctx, item, topic=False)}{_lies(ctx, item, roles)}", None
+    return _proposal(ctx, item, topic, undated, day, roles)
 
 
 async def date_answer(ctx: AppContext, text: str) -> tuple[str, Proposed | None] | None:
@@ -237,9 +247,10 @@ async def date_answer(ctx: AppContext, text: str) -> tuple[str, Proposed | None]
     if item is None or item.status != ItemStatus.ACTIVE:
         return None
     topic, day = asked.get("topic"), spans[0][0]
+    roles = await ctx.plan_roles()
     if not moves(item, topic, False, day, _local_day(ctx, item)):
-        return f"Уже так: {capture.line(ctx, item, topic=False)} · {escape(item.topic or '')}", None
-    return _proposal(ctx, item, topic, False, day)
+        return f"Уже так: {capture.line(ctx, item, topic=False)}{_lies(ctx, item, roles)}", None
+    return _proposal(ctx, item, topic, False, day, roles)
 
 
 async def end_ask(ctx: AppContext) -> None:
@@ -267,6 +278,21 @@ async def moved_news(ctx: AppContext, question: str, lines: str) -> Proposed | N
         return None
     word = low[said[1]:said[2]].replace(" ", "_") if said else WHEN
     return Proposed("move", f"- 0 {word} {words[:120]}")
+
+def _lies(ctx: AppContext, item: Item, roles: tuple[str, ...]) -> str:
+    """« · itmo» after a title: the topic the item lies in. Another person's is said only among his own roles, and
+    only when he has more than summary (his chat has no topics to speak of)."""
+    if ctx.is_main:
+        return f" · {escape(item.topic or '')}"
+    return f" · {escape(item.topic)}" if len(roles) > 1 and item.topic in roles else ""
+
+
+async def no_topic(ctx: AppContext) -> str:
+    """A move to a topic another person does not have: what he has instead (summary alone: no topics at all)."""
+    roles = await ctx.plan_roles()
+    if len(roles) <= 1:
+        return NO_TOPIC
+    return NO_SUCH_TOPIC.format(roles=", ".join(roles))
 
 
 async def move_button(ctx: AppContext, item: Item, topic: str) -> InlineKeyboardButton:

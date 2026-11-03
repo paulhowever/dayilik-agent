@@ -120,12 +120,20 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
     undo = text in UNDO_WORDS
     dated = parse_date_input(text, ctx.clock.today()) is not None or parse_time_input(text) is not None
     moved = None if undo or dated else chat_actions.move_asked(text)
+    # another person's chat: a topic he does not have (ctx.plan_roles) moves nothing, «без даты» with it still works
+    stray = moved is not None and moved[0] is not None and moved[0] not in await ctx.plan_roles()
+    if stray and moved is not None:
+        moved = (None, True) if moved[1] else None
     short = len(text.split()) <= SUBJECT_WORDS
-    subject = None if undo or dated or moved or not short else await subjects.named(ctx, text)
+    subject = None if undo or dated or moved or stray or not short else await subjects.named(ctx, text)
+    where = {"thread_id": msg.thread_id, "reply_to": msg.msg_id, "chat_id": msg.chat_id}
+    if stray and not moved:  # «в работу» from him: what he has instead, by code (no model, nothing changes)
+        await mark_handled(ctx, msg)
+        await ctx.tg.send(await chat_actions.no_topic(ctx), **where)
+        return True
     if not (undo or moved or dated or subject):
         return False
     await mark_handled(ctx, msg)
-    where = {"thread_id": msg.thread_id, "reply_to": msg.msg_id, "chat_id": msg.chat_id}
     async with lock(ctx):  # read again: «Не то» may have been pressed meanwhile
         row = await receipt_row(ctx, msg.chat_id, msg.reply_to_msg_id)
         if row is None:

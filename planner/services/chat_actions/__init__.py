@@ -34,6 +34,7 @@ from planner.services.chat_actions.move import (
     move_question,
     moved_news,
     moves,
+    no_topic,
     where,
 )
 from planner.services.chat_actions.skip import ARROW_RE, _day_word, routines_matched, skip_question
@@ -49,7 +50,7 @@ __all__ = [
     "ARROW_RE", "DONE_SCORE", "KINDS", "MAX_FACTS", "MOVE_WORDS", "SETTINGS_ALLOWED", "UNDATED_RE", "URL_RE",
     "WEEKDAY_SYNONYMS", "WORD_SYNONYMS", "Prepared", "Proposed", "date_answer", "describe", "done_question", "end_ask",
     "facts_text", "items_matched", "lessons_matched", "link_rule", "memory_command", "move", "move_asked",
-    "move_button", "move_question", "moved_news", "moves", "normalize", "prepare", "prompt_part", "propose",
+    "move_button", "move_question", "moved_news", "moves", "no_topic", "normalize", "prepare", "prompt_part", "propose",
     "resolve", "routines_matched", "skip_question", "where",
 ]
 

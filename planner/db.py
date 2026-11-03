@@ -82,11 +82,13 @@ class Database:
                 await self.conn.execute("BEGIN IMMEDIATE")
                 try:
                     yield
-                except BaseException:
-                    await self.conn.execute("ROLLBACK")
-                    raise
-                else:
+                    # In the try: a COMMIT that fails (a deferred foreign key, a full disk) rolls back too, or the
+                    # connection stays inside a transaction and every later BEGIN fails.
                     await self.conn.execute("COMMIT")
+                except BaseException:
+                    if self.conn.in_transaction:  # already gone: a failing ROLLBACK must not hide the real error
+                        await self.conn.execute("ROLLBACK")
+                    raise
             finally:
                 self._tx_owner.reset(token)
 

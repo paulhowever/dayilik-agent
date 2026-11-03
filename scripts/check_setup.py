@@ -98,18 +98,25 @@ async def _check_gigachat(s: Settings) -> Result:
 async def _check_anthropic(s: Settings) -> Result:
     import anthropic
 
-    client = anthropic.AsyncAnthropic(api_key=s.anthropic_api_key, timeout=20.0)
+    where = s.anthropic_base_url or "api.anthropic.com"
+    client = anthropic.AsyncAnthropic(api_key=s.anthropic_api_key, base_url=s.anthropic_base_url, timeout=30.0)
+    schema = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"],
+              "additionalProperties": False}
     try:
-        await client.models.retrieve(s.anthropic_model)
-    except anthropic.AuthenticationError:
-        return Result(FAIL, "Claude", "…")
+        await client.messages.create(
+            model=s.anthropic_model, max_tokens=32, messages=[{"role": "user", "content": "ok: true"}],
+            output_config={"format": {"type": "json_schema", "schema": schema}, "effort": "low"},  # type: ignore[arg-type]
+        )
+    except (anthropic.AuthenticationError, anthropic.PermissionDeniedError):
+        return Result(FAIL, "Claude", f"ключ не принят ({where})")
     except anthropic.APIConnectionError:
-        return Result(FAIL, "Claude", "…")
+        return Result(FAIL, "Claude", f"{where} недоступен с этой машины")
     except anthropic.APIStatusError as exc:
-        return Result(WARN, "Claude", f"…{exc.status_code}…{s.anthropic_model}")
+        return Result(FAIL, "Claude", f"{where} ответил {exc.status_code} на пробный запрос к {s.anthropic_model} "
+                                      "(модель, structured output или баланс)")
     finally:
         await client.close()
-    return Result(OK, "Claude", f"ключ принят, модель {s.anthropic_model} доступна")
+    return Result(OK, "Claude", f"пробный запрос с structured output к {s.anthropic_model} прошёл ({where})")
 
 
 async def check_llm(s: Settings) -> list[Result]:

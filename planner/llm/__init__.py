@@ -37,7 +37,8 @@ def build_llm(settings: Settings, usage: UsageRepo, clock: Clock) -> LLM:
     if settings.anthropic_api_key:
         from planner.llm.anthropic_provider import AnthropicProvider  # the SDK is ~35 MB RSS: import only if used
 
-        paid["anthropic"] = AnthropicProvider(settings.anthropic_model, api_key=settings.anthropic_api_key)
+        paid["anthropic"] = AnthropicProvider(
+            settings.anthropic_model, api_key=settings.anthropic_api_key, base_url=settings.anthropic_base_url)
     if not paid:
         log.warning("no LLM key (ANTHROPIC_API_KEY, GIGACHAT_AUTH_KEY): messages become plain cards without parsing")
     order = [name.strip() for name in settings.llm_order.split(",") if name.strip()]

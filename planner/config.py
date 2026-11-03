@@ -64,7 +64,8 @@ class Settings(BaseSettings):
 
     # Anthropic Claude (api key from platform.claude.com; a card of a supported country, prepaid credits)
     anthropic_api_key: str | None = None
-    anthropic_model: str = "claude-haiku-5-5"
+    anthropic_model: str = "claude-haiku-5-5"  # behind a gateway the id carries a prefix: see ANTHROPIC_BASE_URL
+    anthropic_base_url: str | None = None  # e.g. https://ai-gateway.vercel.sh (no /v1); empty: api.anthropic.com
 
     # Sber GigaChat (free Freemium tier for individuals, works from Russia; key from developers.sber.ru)
     gigachat_auth_key: str | None = None

@@ -1,3 +1,8 @@
+"""Claude through the official SDK: structured JSON output, the system prompt cached, tokens counted.
+
+Another person's LLM (planner/tenants.py) asks for a GigaChat model name; this provider only honours names with
+"claude" in them (claude-*, or anthropic/claude-* behind a gateway).
+"""
 
 from __future__ import annotations
 
@@ -47,17 +52,20 @@ class AnthropicProvider:
         client: anthropic.AsyncAnthropic | None = None,
         *,
         api_key: str | None = None,
+        base_url: str | None = None,
         task_models: dict[str, str] | None = None,
     ) -> None:
         self.model = model
         self.task_models = task_models or {}
         self.api_key = api_key
+        self.base_url = base_url  # a gateway (Vercel AI Gateway) instead of api.anthropic.com
         self._client = client
 
     @property
     def client(self) -> anthropic.AsyncAnthropic:
         if self._client is None:
-            self._client = anthropic.AsyncAnthropic(api_key=self.api_key, timeout=60.0, max_retries=2)
+            self._client = anthropic.AsyncAnthropic(
+                api_key=self.api_key, base_url=self.base_url, timeout=60.0, max_retries=2)
         return self._client
 
     async def aclose(self) -> None:
@@ -66,7 +74,7 @@ class AnthropicProvider:
 
     def _model(self, req: LLMRequest) -> str:
         for asked in (req.model, self.task_models.get(req.task)):
-            if asked and asked.startswith("claude-"):
+            if asked and "claude" in asked.lower():  # also a gateway name: anthropic/claude-haiku-5-5
                 return asked
         return self.model
 

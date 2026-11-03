@@ -118,10 +118,12 @@ async def his_bug(message: Message, command: CommandObject, ctx: AppContext) -> 
     now = ctx.clock.now()
     process = access.main if access is not None else ctx
     sent: dict[int | None, list[datetime]] = process.extras.setdefault("bug_sent", {})
-    recent = [t for t in sent.get(ctx.owner.id, []) if now - t < BUG_WINDOW]
-    if len(recent) >= BUG_CAP:
+    mine = sent.setdefault(ctx.owner.id, [])
+    mine[:] = [t for t in mine if now - t < BUG_WINDOW]
+    if len(mine) >= BUG_CAP:
         await message.reply(BUG_ENOUGH)
         return
+    mine.append(now)
     row = access.users.get(ctx.owner.id) if access is not None and ctx.owner.id is not None else None
     name = who(row) if row is not None else f"<b>{escape(message.from_user.full_name if message.from_user else '')}</b>"
     try:
@@ -130,9 +132,9 @@ async def his_bug(message: Message, command: CommandObject, ctx: AppContext) -> 
         await ping_owner(access.main, f"🐞 {name}: {escape(text)}", who="bug")
     except Exception as exc:  # noqa: BLE001 - he is told the truth, the text is kept nowhere
         log.warning("a /bug could not reach the owner (%s)", type(exc).__name__)
+        mine.remove(now)
         await message.reply(BUG_FAILED)
         return
-    sent[ctx.owner.id] = [*recent, now]
     await message.reply(BUG_SENT)
 
 

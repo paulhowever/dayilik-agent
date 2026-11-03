@@ -18,6 +18,12 @@ _COMPARATIVE_RE = re.compile(r"\w{2,}(?:ее|ей|ше|же)")  # «как мо�
 WHEN_I = frozenset({"буду", "приду", "приеду", "доеду", "выйду", "зайду", "заеду", "поеду", "пойду", "закончу",
                     "получу", "сдам", "сделаю", "увижу", "освобожусь", "вернусь", "проснусь", "доберусь"})
 _REFLEXIVE_I_RE = re.compile(r"\w{3,}[ую]сь")  # «освобожусь», «соберусь»
+_BREAK_RE = re.compile(r"[.!…]\s+\w|\n\s*\S")  # «Когда экзамен. Ещё …», a list on the next lines; not «18.10»
+_INFINITIVE_RE = re.compile(r"\w{2,}(?:ть|ти|чь)(?:ся|сь)?")
+_NOT_INFINITIVE_RE = re.compile(r"есть|опять|\w*(?:пять|шесть|девять|десять|дцать)|часть|путь|пути|ночь|дочь|мать|"
+                                r"помощь|сеть|сети")
+MODALS = frozenset({"надо", "нужно", "можно", "нельзя", "стоит", "осталось", "успеть", "лучше", "мне", "нам", "я",
+                    "мы"})  # «что мне надо сдать»: the infinitive of the question itself
 CHATTER = frozenset({
     "привет", "приветик", "приветствую", "здравствуй", "здравствуйте", "здрасте", "здрасьте", "хай", "hi", "hello",
     "hey", "добрый", "доброе", "доброго", "день", "дня", "утро", "утра", "вечер", "вечера", "ночи", "спокойной",
@@ -39,6 +45,8 @@ def is_question(text: str) -> bool:
     text = text.strip()
     if text.endswith("?"):
         return True
+    if _BREAK_RE.search(text):
+        return False
     low = text.lower().replace("ё", "е")
     words = _words(text)
     while len(words) > 1 and words[0][0] in LEADS:  # «а что завтра», «слушай, что у меня завтра»
@@ -58,7 +66,14 @@ def is_question(text: str) -> bool:
         mine = after[1:] if nxt in ("я", "мы") else after
         if mine and (mine[0] in WHEN_I or _REFLEXIVE_I_RE.fullmatch(mine[0]) or mine[:2] == ["будет", "время"]):
             return False
+    if any(_second_clause(after[n], after[n - 1]) for n in range(1, len(after))):
+        return False
     return not _CLAUSE_RE.search(low, words[0].end())
+
+
+def _second_clause(word: str, before: str) -> bool:
+    return (bool(_INFINITIVE_RE.fullmatch(word)) and not _NOT_INFINITIVE_RE.fullmatch(word)
+            and before not in MODALS)
 
 
 def is_chatter(text: str) -> bool:

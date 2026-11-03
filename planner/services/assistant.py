@@ -488,7 +488,10 @@ async def _record(ctx: AppContext, msg: IncomingMessage, wanted: capture.Wanted,
     rec = await capture.record(ctx, msg, wanted.topic, wanted.lines)
     answer_id = await ctx.tg.send(html, **where) if html else None
     moves = [await chat_actions.move_button(ctx, i, wanted.topic) for i in capture.strays(rec.kept, wanted.topic)]
-    receipt_id = await capture.send_receipt(ctx, msg, rec, topic=wanted.topic, lines=wanted.lines, extra=moves)
+    same = [await chat_actions.drop.same_button(ctx, new, old)
+            for new, old in await chat_actions.drop.same_items(ctx, rec.created)]
+    receipt_id = await capture.send_receipt(ctx, msg, rec, topic=wanted.topic, lines=wanted.lines,
+                                            extra=[*moves, *same])
     if receipt_id is not None:
         receipt = capture.receipt_text(ctx, rec.created, rec.kept, topic=wanted.topic if moves else None)
         await _remember(ctx, msg.chat_id, msg.thread_id, "assistant", re.sub(r"<[^>]+>", "", receipt))

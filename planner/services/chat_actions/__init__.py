@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from planner.services.chat_actions import done, memory, skip
+from planner.services.chat_actions import done, drop, memory, skip
 from planner.services.chat_actions import move as moving
 from planner.services.chat_actions.base import WEEKDAY_SYNONYMS, WORD_SYNONYMS, Prepared, Proposed
 from planner.services.chat_actions.done import _WORD_RE, DONE_SCORE, _words, done_question, items_matched
@@ -53,7 +53,7 @@ __all__ = [
     "resolve", "routines_matched", "skip_question", "where",
 ]
 
-KINDS = ("hide_lessons", "remember", "setting", "done", "move", "skip")
+KINDS = ("hide_lessons", "remember", "setting", "done", "move", "drop", "skip")
 SETTINGS_ALLOWED = {
     "ping_stickers": "пак стикеров к пингам записи (имя пака или off)",
     "praise": "похвала за вычеркнутые пункты (true/false)",
@@ -94,6 +94,8 @@ def prompt_part() -> str:
 
 
 
+
+
 """
 
 
@@ -116,6 +118,8 @@ def normalize(kind: str, arg: str) -> Proposed | None:
     if kind == "remember":
         return Proposed(kind, arg[:300]) if arg else None
     if kind == "done":  # the words of a title; reply() swaps them for the id of the item they match
+        return Proposed(kind, arg[:120]) if _words(arg) else None
+    if kind == "drop":  # the words of a title; reply() swaps them for the id of the item they match
         return Proposed(kind, arg[:120]) if _words(arg) else None
     if kind == "move":  # «тема на день без даты» before the colon, the words of a title after it; reply() finds it
         head, sep, words = arg.partition(":")
@@ -154,6 +158,8 @@ def describe(p: Proposed) -> str:
     if p.kind == "move":
         topic, undated, day, _ = _move_arg(p.arg)
         return f"перенести: {where(topic, undated, date.fromisoformat(day) if day != moving.NO_DAY else None)}"
+    if p.kind == "drop":
+        return "убрать из плана"
     if p.kind == "skip":
         _, day, new = p.arg.split(" ")
         old_day = fmt_day(date.fromisoformat(day))
@@ -205,6 +211,8 @@ Prepare = Callable[["AppContext", Proposed, str], Awaitable[Prepared]]
 APPLY: dict[str, Apply] = {
     "done": done.apply,
     "move": moving.apply,
+    "drop": drop.apply,
+    "same": drop.apply_same,
     "skip": skip.apply,
     "hide_lessons": memory.hide_lessons,
     "class_link": memory.class_link,
@@ -225,7 +233,9 @@ PREPARE: dict[str, Prepare] = {
     "done": done.prepare,
     "skip": skip.prepare,
     "move": moving.prepare,
+    "drop": drop.prepare,  # after move: «убери клк» comes from it as a drop
     "setting": _as_is,
+    "same": _as_is,
     "class_link": _as_is,
 }
 

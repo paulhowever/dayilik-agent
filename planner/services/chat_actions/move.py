@@ -278,6 +278,11 @@ async def move_button(ctx: AppContext, item: Item, topic: str) -> InlineKeyboard
 
 
 async def prepare(ctx: AppContext, p: Proposed, question: str) -> Prepared:
+    from planner.services.chat_actions.drop import removes
+
+    topic, undated, _, words = _move_arg(p.arg)
+    if undated and topic is None and removes(question):
+        return Prepared(proposed=Proposed("drop", words))
     asked, proposed = await move_question(ctx, p, question)
     return Prepared(asked) if proposed is None else Prepared(proposed=proposed, closing=asked)
 

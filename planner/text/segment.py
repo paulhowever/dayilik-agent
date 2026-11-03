@@ -79,8 +79,9 @@ def is_plain_heading(line: str) -> bool:
         return False
     if line.endswith(":"):
         return True
-    if unicodedata.category(line[0]) == "So" and _label_like(line):
-        return True
+    words = line.split()
+    if unicodedata.category(line[0]) == "So" and len(words) == 2 and words[1][:1].isupper():
+        return True  # «🎓 Учёба»: an emoji over a section; «💊 купить таблетки» is a deed
     words = _LABEL_WORD_RE.findall(line.lower())
     if words and all(w in _LABEL_WORDS for w in words) and not re.search(r"[a-z]", line, re.IGNORECASE):
         return True

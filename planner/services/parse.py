@@ -187,26 +187,26 @@ def link_line(text: str) -> str | None:
 
 # A remark to the bot left in a plan topic: «ответь», «скажи, что завтра?», «ты не поправил…». Plan lines are
 # his deeds in his own words; he talks to the bot in «бот», so these never become cards.
-_TO_BOT_FIRST = {"ответь", "скажи", "…", "объясни", "…"}
+_TO_BOT_FIRST = {"ответь", "скажи", "объясни"}
+_REMARK_LINES = 2  # a remark is a line or two; a plan with «сказать Ане, что ты придёшь» is still a plan
 _YOU = {"ты", "тебя", "тебе", "тобой", "твой", "твоя", "твое", "твои", "твоего", "твоей"}
 # The bot's own rendering of an item («лаба 2 · чт, 12 нояб», «дз · до пн, 26 окт»): pasted back, it is a quote.
 _BOT_LINE_RE = re.compile(r"\s·\s(?:до\s)?(?:" + "|".join(WEEKDAY_SHORT) + r"),\s\d{1,2}\s(?:"
                           + "|".join(MONTH_SHORT) + r")\b")
 
 
-def is_remark(text: str) -> bool:
-    words = _words(text)
-    if not words:
-        return False
-    if words[0] in _TO_BOT_FIRST or _YOU.intersection(words):
+def is_remark(lines: list[str]) -> bool:
+    text = "\n".join(lines)
+    if len(_BOT_LINE_RE.findall(text)) >= 2:
         return True
-    return len(_BOT_LINE_RE.findall(text)) >= 2
+    words = _words(text)
+    return bool(words) and len(lines) <= _REMARK_LINES and (words[0] in _TO_BOT_FIRST or bool(_YOU.intersection(words)))
 
 
 # «закинь таску», «поставь задачу на сегодня»: he asks for a task; the request itself is no deed.
-_ASK_TASK_RE = re.compile(r"…"
+_ASK_TASK_RE = re.compile(r"(?<![а-яё])(?:закинь|поставь|добавь|запиши|создай)\s+(?:мне\s+)?"
                           r"(?:таск\w*|задач\w*)(?![а-яё])", re.I)
-_ASK_WORDS = {"закинь", "поставь", "добавь", "запиши", "создай", "…", "мне", "таску", "таск", "таски",
+_ASK_WORDS = {"закинь", "поставь", "добавь", "запиши", "создай", "мне", "таску", "таск", "таски",
               "задачу", "задачи", "задачку", "на", "в", "сегодня", "завтра", "план"}
 _DROPPABLE = {*_WHEN_ONLY, *_ASK_WORDS, "дд", "дедлайн", "срок"}
 _DD_RE = re.compile(r"(?<![а-яё])(?:дд|дедлайн\w*)(?![а-яё])", re.I)
@@ -333,7 +333,7 @@ class Parser:
         glossary = await self.glossary.all()
         links: dict[int, str] = {}  # segment idx -> the link line right under it
         if msg.topic not in NOTE_ROLES:
-            if is_remark("\n".join(s.text for s in segments)):
+            if is_remark([s.text for s in segments]):
                 return ParseResult([])  # said to the bot, not written into the plan
             targets, links = self._deeds(segments, targets)
             if not targets:
@@ -378,7 +378,7 @@ class Parser:
         by_idx = {s.idx: s for s in segments}
         kept, links = [], {}
         for seg in targets:
-            if bare_when(seg.text):
+            if seg.day is None and bare_when(seg.text):
                 continue
             url = link_line(seg.text)
             above = by_idx.get(seg.idx - 1)
@@ -532,7 +532,7 @@ class Parser:
             if notes and item.start_at is None:
                 drafts += self._one_note(msg, seg, noted)  # undated in it/work/me: the text itself, once
                 continue
-            if not notes:
+            if msg.topic not in NOTE_ROLES:
                 self._named_type(seg, item)
             key = (seg.idx, item.title.casefold(), item.start_at, item.end_at)
             if key not in seen:
@@ -552,7 +552,16 @@ class Parser:
         per_seg: dict[int, int] = {}
         for d in drafts:
             per_seg[d.segment.idx] = per_seg.get(d.segment.idx, 0) + 1
-        kept = [d for d in drafts if not _not_a_deed(d.item.title, d.segment.text, per_seg[d.segment.idx] > 1)]
+        kept: list[Draft] = []
+        for d in drafts:
+            if not _not_a_deed(d.item.title, d.segment.text, per_seg[d.segment.idx] > 1):
+                kept.append(d)
+                continue
+            main = next((k for k in kept if k.segment.idx == d.segment.idx), None)
+            if main is not None and not _ASK_TASK_RE.search(d.item.title) and _words(d.item.title):
+                add = d.item.title.strip().lstrip("+ ")
+                if add.lower() not in main.item.title.lower():
+                    main.item.title = f"{main.item.title} + {add}"[:200]
         # every piece of a line can't go: the line keeps its first card then
         lost = {d.segment.idx for d in drafts} - {d.segment.idx for d in kept}
         return kept + [next(d for d in drafts if d.segment.idx == i) for i in sorted(lost)]

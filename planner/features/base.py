@@ -71,6 +71,10 @@ class Feature:
         """Lines for /help, e.g. '/mute <топик> — тишина в топике'."""
         return []
 
+    async def guest_help(self, ctx: AppContext) -> list[str]:
+        """Lines for another person's /help (the owner's commands are left out after this); by default help()."""
+        return self.help()
+
     def settings(self) -> list[SettingSpec]:
         """This feature's runtime settings (planner/settings.py); registered before on_startup."""
         return []

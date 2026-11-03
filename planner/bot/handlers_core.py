@@ -38,6 +38,13 @@ CORE_HELP = [
     "/mute <топик> [часы] и /unmute <топик> — тишина для проактивных сообщений",
     "/users — кто ещё в планере: заявки, отозвать, разблокировать",
 ]
+GUEST_HELP = [
+    "…",
+    "…",
+    "/undo — откатить последнее действие",
+    "/what — ответом на своё сообщение: что бот из него понял",
+    "…",
+]
 PERSON_HELP = ["…", "…"]
 
 
@@ -108,14 +115,15 @@ async def calendar_help(ctx: AppContext) -> list[str]:
 
 
 async def help_(message: Message, ctx: AppContext) -> None:
-    lines = list(CORE_HELP)
-    for feature in ctx.features:
-        lines += feature.help()
-    if not ctx.is_main:
-        lines = [line for line in lines if _command_of(line) not in MAIN_ONLY]
     if ctx.is_main:
+        lines = list(CORE_HELP)
+        for feature in ctx.features:
+            lines += feature.help()
         lines += await calendar_help(ctx)
     else:
+        lines = list(GUEST_HELP)
+        for feature in ctx.features:
+            lines += [line for line in await feature.guest_help(ctx) if _command_of(line) not in MAIN_ONLY]
         lines += PERSON_HELP
     await message.reply("\n".join(escape(line) for line in lines))
 

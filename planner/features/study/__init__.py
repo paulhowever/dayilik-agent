@@ -164,6 +164,11 @@ class StudyFeature(Feature):
                 "/hide <слово> и /unhide <слово> — скрыть или вернуть пары со словом (английский, физра)",
                 "…"]
 
+    async def guest_help(self, ctx: AppContext) -> list[str]:
+        if await joined(ctx):
+            return self.help()
+        return ["…"] if layer(ctx) is not None else []
+
     def router(self) -> Router:
         router = Router(name="study")
         router.message.filter(F.chat.type == "private", _not_main)

@@ -102,6 +102,7 @@ async def consent(acc: Access, uid: int, data: str | None, msg_id: int | None) -
     if ctx is None:
         await acc._tell(uid, BROKEN)
         return
+    await acc._owner_line(f"✅ {who(acc.users[uid])} согласился и начал")
     await acc._welcome(ctx)
 
 

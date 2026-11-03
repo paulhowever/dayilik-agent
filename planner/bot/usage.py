@@ -27,6 +27,14 @@ def command_name(text: str | None) -> str | None:
     return name or None
 
 
+SILENT_ROLES = frozenset(IGNORED_ROLES) | UNREAD_ROLES  # topics no handler ever hears from
+
+
+def _topic_service(message: Message) -> bool:
+    """A topic created or renamed: the one update from such a topic still let through, so the name is learned."""
+    return message.forum_topic_created is not None or message.forum_topic_edited is not None
+
+
 class IgnoredTopics(BaseMiddleware):
 
     async def __call__(
@@ -41,7 +49,7 @@ class IgnoredTopics(BaseMiddleware):
         if message is None and query is not None and isinstance(query.message, Message):
             message = query.message
         if (ctx is not None and isinstance(message, Message) and ctx.owner.in_planner(message.chat.id)
-                and await ctx.topics.role_for(thread_of(message)) in IGNORED_ROLES):
+                and not _topic_service(message) and await ctx.topics.role_for(thread_of(message)) in SILENT_ROLES):
             return None
         return await handler(event, data)
 
@@ -58,29 +66,22 @@ class UsageMiddleware(BaseMiddleware):
             message = getattr(event, "message", None)
             query = getattr(event, "callback_query", None)
             if message is not None and (name := command_name(message.text)) is not None:
-                if await self._counts(ctx, message, name):
+                if self._counts(ctx, message, name):
                     await ctx.metrics.note("command", name)
-            elif query is not None and query.data and await self._button_counts(ctx, query.message):
+            elif query is not None and query.data and self._button_counts(ctx, query.message):
                 await ctx.metrics.note("button", query.data.split(":")[0])
         return await handler(event, data)
 
     @staticmethod
-    async def _button_counts(ctx: Any, message: Any) -> bool:
-        if message is None:
-            return True
-        if ctx.group_chat is not None and message.chat.id == ctx.group_chat:
-            return False
-        if ctx.owner.chat_id is not None and message.chat.id == ctx.owner.chat_id:
-            thread = thread_of(message) if isinstance(message, Message) else None
-            role = await ctx.topics.role_for(thread)
-            return role not in UNREAD_ROLES and role not in IGNORED_ROLES
-        return True
+    def _button_counts(ctx: Any, message: Any) -> bool:
+        """A press under a message in a place the bot reads: never in the groupmates' chat (a groupmate's press is
+        not his usage). A topic the bot ignores or does not read never gets here (IgnoredTopics)."""
+        return message is None or ctx.group_chat is None or message.chat.id != ctx.group_chat
 
     @staticmethod
-    async def _counts(ctx: Any, message: Message, name: str) -> bool:
+    def _counts(ctx: Any, message: Message, name: str) -> bool:
+        """In the groupmates' chat only the study commands (what a groupmate types there is nobody's usage but his
+        noise). A topic the bot ignores or does not read never gets here (IgnoredTopics)."""
         if ctx.group_chat is not None and message.chat.id == ctx.group_chat:
             return name in GROUP_COMMANDS
-        if ctx.owner.chat_id is not None and message.chat.id == ctx.owner.chat_id:
-            role = await ctx.topics.role_for(thread_of(message))
-            return role not in UNREAD_ROLES and role not in IGNORED_ROLES
         return True

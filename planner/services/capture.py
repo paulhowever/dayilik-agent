@@ -181,14 +181,24 @@ async def record(ctx: AppContext, src: IncomingMessage, topic: str, lines: str, 
 
 
 async def _subjects_from_text(ctx: AppContext, rec: Recorded, text: str) -> None:
-    known = await subjects.words(ctx)
-    if not known:
+    his = await subjects.names(ctx)
+    if not his:
         return
-    subject = named_in(text, list(known), await ctx.glossary.all(), known)
+    known, glossary = await subjects.words(ctx), await ctx.glossary.all()
+    subject = named_in(text, his, glossary, known)
+    study = subjects.STUDY_ROLE in await ctx.plan_roles()
     for i, item in enumerate(rec.created):
-        if subject and item.id is not None and item.topic == subjects.STUDY_ROLE and item.subject not in known:
-            rec.created[i] = await ctx.actions.update(item.id, actor="bot", group_id=rec.group_id,
-                                                      subject=subject)  # «Не то» takes it back with the rest
+        if item.id is None or item.subject in his:
+            continue
+        if item.topic == subjects.STUDY_ROLE and subject:
+            fields: dict[str, Any] = {"subject": subject}
+        elif study and item.topic == "summary" and item.type != ItemType.NOTE \
+                and (by_name := named_in(item.title, his, glossary)):
+            fields = {"subject": by_name, "topic": subjects.STUDY_ROLE}
+        else:
+            continue
+        rec.created[i] = await ctx.actions.update(item.id, actor="bot", group_id=rec.group_id,
+                                                  **fields)  # «Не то» takes it back with the rest
 
 
 # --- the receipt -----------------------------------------------------------------------------------------

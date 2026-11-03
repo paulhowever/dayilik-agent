@@ -49,6 +49,10 @@ async def semester(ctx: AppContext) -> list[str]:
     return sorted({name_of(i.title) for i in items if is_myitmo(i)}, key=str.lower)
 
 
+async def names(ctx: AppContext) -> list[str]:
+    return list(await words(ctx)) or await semester(ctx)
+
+
 async def words(ctx: AppContext) -> dict[str, list[str]]:
     got = await ctx.kv.get(STATE)
     return {str(k): [str(w) for w in v] for k, v in got.items()} if isinstance(got, dict) else {}
@@ -82,4 +86,4 @@ async def refresh(ctx: AppContext) -> None:
 
 async def named(ctx: AppContext, text: str) -> str | None:
     """The one subject of his the text names, or None."""
-    return named_in(text, await semester(ctx), await ctx.glossary.all(), await words(ctx))
+    return named_in(text, await names(ctx), await ctx.glossary.all(), await words(ctx))

@@ -23,6 +23,10 @@ async def _sent(ctx: AppContext) -> dict[str, Any]:
     return state if state.get("day") == today else {"day": today, "n": 0}
 
 
+async def quiet(ctx: AppContext) -> bool:
+    return bool(await ctx.kv.get("group_quiet")) and in_quiet_hours(ctx.clock.now(), await ctx.kv.get("quiet_hours"))
+
+
 async def can_post(ctx: AppContext) -> bool:
     """Within group_daily today (the quiet hours are the caller's)."""
     return (await _sent(ctx))["n"] < int(await ctx.kv.get("group_daily") or 0)
@@ -51,7 +55,7 @@ async def post_id(ctx: AppContext, text: str, *, defer: bool = True) -> int | No
     chat = ctx.group_chat
     if chat is None:
         return None
-    if in_quiet_hours(ctx.clock.now(), await ctx.kv.get("quiet_hours")):
+    if await quiet(ctx):
         if defer:
             await ctx.kv.set(OUTBOX, [*(await ctx.kv.get(OUTBOX) or []), text])
         return None
@@ -66,7 +70,7 @@ async def reply(ctx: AppContext, text: str, reply_to: int, *, kb: Any = None) ->
     """An answer to «@бот …» in the chat (the group feature, record): asked for, so not counted in group_daily; in
     quiet hours it does not go (a question waits for no morning)."""
     chat = ctx.group_chat
-    if chat is None or in_quiet_hours(ctx.clock.now(), await ctx.kv.get("quiet_hours")):
+    if chat is None or await quiet(ctx):
         return None
     try:
         with group_post():
@@ -80,7 +84,7 @@ async def flush(ctx: AppContext) -> None:
     """The night's news, once the quiet hours are over (within the daily limit; the rest is dropped)."""
     chat = ctx.group_chat
     held = await ctx.kv.get(OUTBOX) or []
-    if not held or chat is None or in_quiet_hours(ctx.clock.now(), await ctx.kv.get("quiet_hours")):
+    if not held or chat is None or await quiet(ctx):
         return
     for n, text in enumerate(held):
         try:

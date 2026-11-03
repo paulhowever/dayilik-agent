@@ -34,6 +34,7 @@ log = logging.getLogger(__name__)
 
 GYM = "gym"
 EMPTY = "На сегодня в плане пусто."
+MORNING_DAY = "state:morning_day"  # the day (ISO) a morning plan was for, once it went out or waits in the outbox
 
 
 def _item_line(ctx: AppContext, item: Item) -> str:
@@ -156,6 +157,8 @@ async def run_morning(ctx: AppContext, target: Target | None = None) -> int | No
         text = EMPTY
     sent, why = await deliver_why(ctx, "morning", text, target=target)
     if sent or why == "quiet_hours":
+        if target is None:  # not an answer to /today: this day has its morning, the job sends no second one
+            await ctx.kv.set(MORNING_DAY, ctx.clock.today().isoformat())
         for hook in ctx.morning_delivered:
             try:
                 await hook(ctx, ctx.clock.today())

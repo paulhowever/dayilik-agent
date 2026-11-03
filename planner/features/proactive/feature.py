@@ -13,7 +13,7 @@ from planner.features.proactive import routines, store
 from planner.features.proactive.deadlines import run_deadlines
 from planner.features.proactive.evening import run_evening
 from planner.features.proactive.handlers import build_router
-from planner.features.proactive.morning import run_morning
+from planner.features.proactive.morning import MORNING_DAY, run_morning
 from planner.features.proactive.weekly import run_weekly
 
 if TYPE_CHECKING:
@@ -25,6 +25,8 @@ log = logging.getLogger(__name__)
 
 
 async def morning_job(ctx: AppContext) -> None:
+    if await ctx.kv.get(MORNING_DAY) == ctx.clock.today().isoformat():
+        return  # this day's morning went out or waits in the outbox (a guest's first one after «Согласен»)
     if await run_morning(ctx) is not None:
         await ctx.metrics.note("brief", "morning")
 

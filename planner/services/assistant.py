@@ -80,6 +80,9 @@ NOT_DONE = ("Этого я не делал: сам план не меняю. П�
             "даты», или напиши «перенеси … в itmo» и нажми «Да»; убрать записанное — «Не то» под квитанцией. "
             "Закреп с планом правишь ты сам.")
 NOT_DONE_BOARD = NOT_DONE.removesuffix(" Закреп с планом правишь ты сам.")
+# Another person's chat: no pin, and a move by a reply only to his own roles (ctx.plan_roles), else just «без даты»
+NOT_DONE_PERSON = ("Не записал: напиши дело одной строкой, пришлю квитанцию. {how} — ответь на квитанцию {reply}, "
+                   "убрать записанное — «Не то» под ней.")
 NOTHING_RECORDED = "Не понял, что записать в план. Напиши дело одной строкой, например «дз вычгем до 24.11»."
 MAX_ANSWER = 3800  # Telegram allows 4096
 LIMIT = 15
@@ -313,6 +316,13 @@ async def notes_text(ctx: AppContext, *, full: bool = False) -> str | None:
 
 
 async def not_done(ctx: AppContext) -> str:
+    """What is said instead of a deed the model claims: with plan_source board there is no pin to edit; another
+    person has no pin at all, and only his own topics to move a deed to."""
+    if not ctx.is_main:
+        others = [r for r in await ctx.plan_roles() if r != capture.DEFAULT_ROLE]
+        if others:
+            return NOT_DONE_PERSON.format(how="Перенести пункт", reply=f"«в {others[0]}» или «без даты»")
+        return NOT_DONE_PERSON.format(how="Снять дату", reply="«без даты»")
     return NOT_DONE_BOARD if await plan_input.board(ctx) else NOT_DONE
 
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 from aiogram import F, Router
@@ -12,6 +13,7 @@ from planner.services.access import BLOCKED_HEAD, FORGET_ASK, FORGETTING, USERS_
 
 if TYPE_CHECKING:
     from planner.context import AppContext
+    from planner.services.access import Access
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +35,84 @@ def _target(data: str) -> tuple[str, int] | None:
     return parts[1], int(parts[2])
 
 
+# an owner's button: (the callback, the context, the access, the action, the uid — the page for bl/us — the message)
+type Button = Callable[[CallbackQuery, AppContext, Access, str, int, Message | None], Awaitable[None]]
+
+
+async def _relist(access: Access, msg: Message) -> None:
+    """The list follows the decision: the blocked people's first page or /users, whichever the button was under."""
+    blocked = (msg.text or "").startswith(BLOCKED_HEAD)
+    text, markup = await (access.blocked_view(0) if blocked else access.users_view())
+    await msg.edit_text(text, reply_markup=markup)
+
+
+async def _card(cb: CallbackQuery, _ctx: AppContext, access: Access, action: str, uid: int,
+                msg: Message | None) -> None:
+    """«Пустить» / «Отклонить» / «🚫» under a request card or in /users."""
+    line, answer = await access.decide(uid, action)
+    if line and msg is not None:
+        if (msg.text or "").startswith(USERS_HEAD):  # pressed in /users: the list follows the decision
+            await _relist(access, msg)
+        else:
+            await msg.edit_text(f"{msg.html_text}\n{line}", reply_markup=None)
+    await cb.answer(answer)
+
+
+async def _wipe_ask(cb: CallbackQuery, ctx: AppContext, _access: Access, _action: str, uid: int,
+                    _msg: Message | None) -> None:
+    await cb.answer()  # an irreversible deletion: one more «Да»
+    await ctx.tg.send(f"Стереть данные {uid} сразу, без 30 дней?", chat_id=cb.from_user.id,
+                      kb=kb([("Да, стереть", f"acc:wpy:{uid}"), ("Нет", f"acc:wpn:{uid}")]))
+
+
+async def _wipe_no(cb: CallbackQuery, _ctx: AppContext, _access: Access, _action: str, _uid: int,
+                   msg: Message | None) -> None:
+    if msg is not None:
+        await msg.edit_text("не стираю", reply_markup=None)
+    await cb.answer()
+
+
+async def _wipe_yes(cb: CallbackQuery, _ctx: AppContext, access: Access, _action: str, uid: int,
+                    msg: Message | None) -> None:
+    answer = await access.revoke(uid, wipe=True)
+    if msg is not None:
+        await msg.edit_text(answer, reply_markup=None)
+    await cb.answer(answer)
+
+
+async def _page(cb: CallbackQuery, _ctx: AppContext, access: Access, action: str, page: int,
+                msg: Message | None) -> None:
+    """The blocked people's pages (acc:bl:<page>) and back to /users (acc:us:0)."""
+    if msg is not None:
+        text, markup = await (access.blocked_view(page) if action == "bl" else access.users_view())
+        await msg.edit_text(text, reply_markup=markup)
+    await cb.answer()
+
+
+async def _revoke(cb: CallbackQuery, _ctx: AppContext, access: Access, _action: str, uid: int,
+                  msg: Message | None) -> None:
+    answer = await access.revoke(uid, wipe=False)
+    if msg is not None:
+        await _relist(access, msg)
+    await cb.answer(answer)
+
+
+async def _unblock(cb: CallbackQuery, _ctx: AppContext, access: Access, _action: str, uid: int,
+                   msg: Message | None) -> None:
+    answer = await access.unblock(uid)
+    if msg is not None:
+        await _relist(access, msg)
+    await cb.answer(answer)
+
+
+OWNER_BUTTONS: dict[str, Button] = {
+    **dict.fromkeys(CARD_ACTIONS, _card),
+    "wp": _wipe_ask, "wpn": _wipe_no, "wpy": _wipe_yes,
+    "bl": _page, "us": _page,
+    "rv": _revoke, "ub": _unblock,
+}
+
+
 def build_router() -> Router:
     owner = Router(name="access-owner")
     owner.message.filter(_main)
@@ -49,55 +129,12 @@ def build_router() -> Router:
         access = ctx.access
         assert access is not None
         target = _target(cb.data or "")
-        if target is None or not ctx.owner.is_owner(cb.from_user.id):
+        if target is None or not ctx.owner.is_owner(cb.from_user.id) or target[0] not in OWNER_BUTTONS:
             await cb.answer()
             return
         action, uid = target
         msg = cb.message if isinstance(cb.message, Message) else None
-        if action in CARD_ACTIONS:
-            line, answer = await access.decide(uid, action)
-            if line and msg is not None:
-                if (msg.text or "").startswith(USERS_HEAD):  # pressed in /users: the list follows the decision
-                    text, markup = await access.users_view()
-                    await msg.edit_text(text, reply_markup=markup)
-                else:
-                    await msg.edit_text(f"{msg.html_text}\n{line}", reply_markup=None)
-            await cb.answer(answer)
-            return
-        if action == "wp":  # an irreversible deletion: one more «Да»
-            await cb.answer()
-            await ctx.tg.send(f"Стереть данные {uid} сразу, без 30 дней?", chat_id=cb.from_user.id,
-                              kb=kb([("Да, стереть", f"acc:wpy:{uid}"), ("Нет", f"acc:wpn:{uid}")]))
-            return
-        if action == "wpn":
-            if msg is not None:
-                await msg.edit_text("не стираю", reply_markup=None)
-            await cb.answer()
-            return
-        if action == "wpy":
-            answer = await access.revoke(uid, wipe=True)
-            if msg is not None:
-                await msg.edit_text(answer, reply_markup=None)
-            await cb.answer(answer)
-            return
-        if action in ("bl", "us"):
-            if msg is not None:
-                text, markup = await (access.blocked_view(uid) if action == "bl" else access.users_view())
-                await msg.edit_text(text, reply_markup=markup)
-            await cb.answer()
-            return
-        if action == "rv":
-            answer = await access.revoke(uid, wipe=False)
-        elif action == "ub":
-            answer = await access.unblock(uid)
-        else:
-            await cb.answer()
-            return
-        if msg is not None:
-            blocked = (msg.text or "").startswith(BLOCKED_HEAD)
-            text, markup = await (access.blocked_view(0) if blocked else access.users_view())
-            await msg.edit_text(text, reply_markup=markup)
-        await cb.answer(answer)
+        await OWNER_BUTTONS[action](cb, ctx, access, action, uid, msg)
 
     person = Router(name="access-person")
     person.message.filter(F.chat.type == "private", _person)

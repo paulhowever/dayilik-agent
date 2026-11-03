@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 from planner.services.access import (
     DAILY_MAX,
     DROPPED,
+    EXPORT_FAILED,
     FORGET_ASK,
     FORGOTTEN,
     FORGOTTEN_REVOKED,
@@ -128,8 +129,9 @@ async def send_export(acc: Access, uid: int) -> None:
     try:
         data = await acc.export(uid)
         await acc.main.tg.send_document(data, "planner-export.zip", caption="твои данные", chat_id=uid)
-    except Exception as exc:  # noqa: BLE001 - the archive is a courtesy; the data stays 30 days
+    except Exception as exc:  # noqa: BLE001 - whatever broke, he hears one line; he blocked the bot: _tell logs that
         log.warning("export to %s failed (%s)", log_tag(uid), type(exc).__name__)
+        await acc._tell(uid, EXPORT_FAILED)
 
 
 async def seen(acc: Access, uid: int) -> None:

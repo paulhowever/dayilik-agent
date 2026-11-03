@@ -86,6 +86,28 @@ LIMIT = 15
 MAX_LEAD = 1500  # the text above such lines: room for LIMIT of them under MAX_ANSWER
 MAX_TOKENS = 2000  # room for a MAX_ANSWER reply in Russian
 RETRY_PAUSE = 3.0  # seconds before the second try when the provider is down
+# Another person's words when the model is out (no /status: it is the owner's); his deed is kept as is
+GUEST_DOWN = {"day": "На сегодня лимит модели всё", "month": "Лимит модели на этот месяц всё",
+              "pools": "Модель сейчас недоступна", "error": "Модель сейчас не отвечает"}
+KEPT_AS_IS = "{why}: записал как есть, без даты и разбора."
+
+
+class Down(str):
+    """What to say instead of an answer when the model could not give one; reason: day, month, pools or error."""
+
+    reason: str
+
+    def __new__(cls, text: str, reason: str) -> Down:
+        said = super().__new__(cls, text)
+        said.reason = reason
+        return said
+
+
+def _down(ctx: AppContext, owner_text: str, reason: str) -> Down:
+    if ctx.is_main:
+        return Down(owner_text, reason)
+    later = "…" if reason == "day" else "…"
+    return Down(f"{GUEST_DOWN[reason]}…{later}.", reason)
 # Only these are worth a second paid call; a refusal or a cut-off answer would come back the same.
 _BROKEN_OUTPUT_RE = re.compile(r"invalid JSON|not an object|output misses|unexpected .* response", re.I)
 # matches reach the model only when the talk is about them: otherwise it retells them unasked (quotes: markets)
@@ -361,15 +383,16 @@ async def _complete(ctx: AppContext, question: str, turns: list[tuple[str, str]]
             return got if isinstance(got, dict) else {}
         except BudgetExceeded as exc:
             if "month" in str(exc):  # another person's monthly ceiling (planner/tenants.py)
-                return "…"
-            return "на сегодня лимит запросов к модели всё, завтра продолжим"
+                return _down(ctx, "лимит модели на этот месяц всё, утро и напоминания приходят", "month")
+            return _down(ctx, "на сегодня лимит запросов к модели всё, завтра продолжим", "day")
         except PoolExhausted:
-            return "у GigaChat кончились токены во всех пулах, отвечу после пополнения (расход — /status)"
+            return _down(ctx, "у GigaChat кончились токены во всех пулах, отвечу после пополнения (расход — /status)",
+                         "pools")
         except LLMError as exc:
             log.warning("assistant failed (attempt %d): %s: %s", attempt, type(exc).__name__, exc)
             down = isinstance(exc, ProviderUnavailable)
             if attempt == 2 or not (down or _BROKEN_OUTPUT_RE.search(str(exc))):
-                return "модель сейчас не отвечает, попробуй чуть позже"
+                return _down(ctx, "модель сейчас не отвечает, попробуй чуть позже", "error")
             if down:
                 await asyncio.sleep(RETRY_PAUSE)
     return {}
@@ -447,6 +470,9 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
     capture_on = msg is not None and await capture.enabled(ctx)
     text, proposed, wanted = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id,
                                         quoted=quoted, ask_history=ask_history, capture_on=capture_on)
+    if isinstance(text, Down) and msg is not None and capture_on and not ctx.is_main \
+            and not question.rstrip().endswith("?"):
+        return await _keep_as_is(ctx, msg, text)
     if wanted is not None and msg is not None:
         await ctx.metrics.note("assistant", "capture")
         return await _record(ctx, msg, wanted, text)
@@ -479,6 +505,15 @@ async def date_reply(ctx: AppContext, question: str, dated: tuple[str, chat_acti
     await _remember(ctx, chat_id, thread_id, "user", question)
     await _remember(ctx, chat_id, thread_id, "assistant", _plain(text))
     return await ctx.tg.send(text, thread_id=thread_id, reply_to=reply_to, chat_id=chat_id, kb=kb)
+
+
+async def _keep_as_is(ctx: AppContext, msg: IncomingMessage, down: Down) -> int:
+    rec = await capture.record(ctx, msg, capture.DEFAULT_ROLE, msg.text)
+    head = KEPT_AS_IS.format(why=GUEST_DOWN[down.reason])
+    receipt_id = await capture.send_receipt(ctx, msg, rec, topic=capture.DEFAULT_ROLE, head=head)
+    if receipt_id is not None:
+        return receipt_id
+    return await ctx.tg.send(down, thread_id=msg.thread_id, reply_to=msg.msg_id, chat_id=msg.chat_id)
 
 
 async def _record(ctx: AppContext, msg: IncomingMessage, wanted: capture.Wanted, html: str) -> int:

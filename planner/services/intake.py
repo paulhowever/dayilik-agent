@@ -260,7 +260,7 @@ class Intake:
         return True
 
     async def _notice_fallback(self, reason: str | None) -> None:
-        if reason not in ("budget", "pools"):
+        if reason not in ("budget", "pools") or not self.ctx.is_main:
             return
         day = self.ctx.clock.today().isoformat()
         key = f"state:{reason}_notice_day"

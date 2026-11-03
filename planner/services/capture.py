@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from planner.models import IncomingMessage, Item, ItemType
+from planner.services import plan_input
 from planner.text.dates import WEEKDAY_SHORT
 from planner.text.ru import clip
 from planner.topics import ALIASES, NOTE_ROLES, PLAN_ROLES
@@ -298,6 +299,8 @@ async def press(ctx: AppContext, capture_id: int, action: str, *, chat_id: int, 
             text = receipt_text(ctx, rec.created, rec.kept)
             kb = _kb(capture_id, "undo") if rec.created and not await ctx.kv.get("confirm_cards") else None
             await _edit(ctx, msg_id, f"{html}\n\n{text}", kb=kb, chat_id=chat_id)
+            if rec.created:  # his message in summary or itmo quoted in «бот» (plan_input) goes now
+                await plan_input.on_recorded(ctx, row["chat_id"], row["src_msg_id"])
             return "Записал" if rec.created else "Уже в плане"
         if not await _undo(ctx, row):
             return await kept_toast(ctx)  # the receipt stays: its items live in the pinned plan now

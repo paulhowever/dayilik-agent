@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import replace
 from html import escape
@@ -17,6 +18,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 STATE = "state:plan_input"
+KEPT = "state:plan_input_kept"  # "chat:msg" of his messages that stay even when recorded (an unseen one's edit)
 KEEP = 200
 QUOTE_CHARS = 3500
 FAILED = "🤔"
@@ -43,11 +45,30 @@ def _key(chat_id: int, msg_id: int) -> str:
     return f"{chat_id}:{msg_id}"
 
 
-async def link(ctx: AppContext, chat_id: int, msg_id: int, quote_id: int) -> None:
-    links = dict(await ctx.kv.get(STATE) or {})
-    links.pop(_key(chat_id, msg_id), None)
-    links[_key(chat_id, msg_id)] = quote_id
-    await ctx.kv.set(STATE, dict(list(links.items())[-KEEP:]))
+def _links_lock(ctx: AppContext) -> asyncio.Lock:
+    return ctx.extras.setdefault("plan_input_lock", asyncio.Lock())  # two messages at once: neither link is lost
+
+
+async def link(ctx: AppContext, chat_id: int, msg_id: int, quote_id: int, *, keep: bool = False) -> None:
+    key = _key(chat_id, msg_id)
+    async with _links_lock(ctx):
+        links = dict(await ctx.kv.get(STATE) or {})
+        links.pop(key, None)
+        links[key] = quote_id
+        await ctx.kv.set(STATE, dict(list(links.items())[-KEEP:]))
+        if keep:
+            kept = [k for k in await ctx.kv.get(KEPT) or [] if k != key]
+            await ctx.kv.set(KEPT, [*kept, key][-KEEP:])
+
+
+async def source_of(ctx: AppContext, chat_id: int, quote_id: int) -> int | None:
+    """His message in summary or itmo that the quote stands for, when it is to be deleted once recorded."""
+    kept = set(await ctx.kv.get(KEPT) or [])
+    for key, found in (await ctx.kv.get(STATE) or {}).items():
+        chat, _, msg_id = key.partition(":")
+        if int(found) == quote_id and chat == str(chat_id) and key not in kept:
+            return int(msg_id)
+    return None
 
 
 async def quote_of(ctx: AppContext, chat_id: int, msg_id: int) -> int | None:
@@ -61,9 +82,21 @@ async def _as_chat(ctx: AppContext, msg: IncomingMessage, quote_id: int) -> Inco
 
 
 async def _recorded(ctx: AppContext, chat_id: int, quote_id: int) -> bool:
-    row = await ctx.db.fetchone("SELECT state, bot_msg_id FROM captures WHERE chat_id = ? AND src_msg_id = ?"
-                                " ORDER BY id DESC LIMIT 1", (chat_id, quote_id))
-    return row is not None and row["state"] == "recorded" and row["bot_msg_id"] is not None
+    return any(i.is_open for i in await ctx.items.by_source(chat_id, quote_id))
+
+
+async def _delete(ctx: AppContext, chat_id: int, msg_id: int) -> None:
+    try:
+        await ctx.tg.delete(msg_id, chat_id=chat_id)
+    except Exception:  # no right to delete, a network error: the receipt is out, his message just stays
+        log.warning("message %s in %s not deleted", msg_id, chat_id, exc_info=True)
+
+
+async def on_recorded(ctx: AppContext, chat_id: int, quote_id: int) -> None:
+    """A quote's news recorded later («📌 В план» under its answer): his message goes now."""
+    msg_id = await source_of(ctx, chat_id, quote_id)
+    if msg_id is not None:
+        await _delete(ctx, chat_id, msg_id)
 
 
 async def on_new(ctx: AppContext, msg: IncomingMessage, *, delete: bool = True) -> None:
@@ -73,7 +106,7 @@ async def on_new(ctx: AppContext, msg: IncomingMessage, *, delete: bool = True) 
     from planner.services.chat import chat_text
 
     quote_id = await ctx.tg.send(quote_text(msg), thread_id=await ctx.bot_thread(), chat_id=msg.chat_id)
-    await link(ctx, msg.chat_id, msg.msg_id, quote_id)
+    await link(ctx, msg.chat_id, msg.msg_id, quote_id, keep=not delete)
     try:
         with written_in(msg.topic):
             await chat_text(ctx, await _as_chat(ctx, msg, quote_id))
@@ -83,12 +116,8 @@ async def on_new(ctx: AppContext, msg: IncomingMessage, *, delete: bool = True) 
     if not await _recorded(ctx, msg.chat_id, quote_id):
         await ctx.tg.react(msg.msg_id, FAILED, chat_id=msg.chat_id)
         return
-    if not delete:
-        return
-    try:
-        await ctx.tg.delete(msg.msg_id, chat_id=msg.chat_id)
-    except Exception:  # no right to delete, a network error: the receipt is out, his message just stays
-        log.warning("message %s in %s not deleted", msg.msg_id, msg.topic, exc_info=True)
+    if delete:
+        await _delete(ctx, msg.chat_id, msg.msg_id)
 
 
 async def on_edit(ctx: AppContext, msg: IncomingMessage) -> bool:

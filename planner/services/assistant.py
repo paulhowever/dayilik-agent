@@ -474,7 +474,7 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
                                         quoted=quoted, ask_history=ask_history, capture_on=capture_on)
     if isinstance(text, Down) and msg is not None and capture_on and not ctx.is_main \
             and not question.rstrip().endswith("?"):
-        return await _keep_as_is(ctx, msg, text)
+        return await keep_as_is(ctx, msg, text)
     if wanted is not None and msg is not None:
         await ctx.metrics.note("assistant", "capture")
         return await _record(ctx, msg, wanted, text)
@@ -509,11 +509,19 @@ async def date_reply(ctx: AppContext, question: str, dated: tuple[str, chat_acti
     return await ctx.tg.send(text, thread_id=thread_id, reply_to=reply_to, chat_id=chat_id, kb=kb)
 
 
-async def _keep_as_is(ctx: AppContext, msg: IncomingMessage, down: Down) -> int:
+def down_of(ctx: AppContext, exc: LLMError) -> Down:
+    if isinstance(exc, BudgetExceeded):
+        return _down(ctx, "", "month" if "month" in str(exc) else "day")
+    if isinstance(exc, PoolExhausted):
+        return _down(ctx, "", "pools", provider_down=True)
+    return _down(ctx, "", "error", provider_down=isinstance(exc, ProviderUnavailable))
+
+
+async def keep_as_is(ctx: AppContext, msg: IncomingMessage, down: Down, *, head: str | None = None) -> int:
     # a limit is refused by the facade before any request; a provider that is out would be asked once more by the parse
     with parse.model_down("pools" if down.reason == "pools" else "error") if down.provider_down else nullcontext():
         rec = await capture.record(ctx, msg, capture.DEFAULT_ROLE, msg.text)
-    head = KEPT_AS_IS.format(why=GUEST_DOWN[down.reason])
+    head = head or KEPT_AS_IS.format(why=GUEST_DOWN[down.reason])
     receipt_id = await capture.send_receipt(ctx, msg, rec, topic=capture.DEFAULT_ROLE, head=head)
     if receipt_id is not None:
         return receipt_id

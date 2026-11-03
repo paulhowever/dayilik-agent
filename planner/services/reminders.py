@@ -17,10 +17,13 @@ from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from planner.llm.base import BudgetExceeded, LLMError
+from planner.services import assistant, capture
+from planner.text import remind
 from planner.text.dates import WEEKDAY_UPPER, fmt_day
 
 if TYPE_CHECKING:
     from planner.context import AppContext
+    from planner.models import IncomingMessage
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +48,10 @@ SYSTEM = """Ты разбираешь просьбу поставить напо
 время уже прошло — завтра; «утром» — 09:00, «днём» — 13:00, «вечером» — 19:00; «через 2 часа» — от текущего \
 времени; если время не сказано, но есть день — 10:00 этого дня; если непонятно когда — пустая строка;
 - text: что напомнить, коротко, словами человека, без «напомни» и без времени («позвонить маме»)."""
+
+
+# The receipt of a guest's «напомни …» kept as is: the time was not read (the model is out, the code found none)
+NO_TIME = "Время не разобрал — {why}; записал как есть"
 
 
 def wants_reminder(text: str) -> bool:
@@ -84,14 +91,21 @@ async def _parse(ctx: AppContext, text: str) -> tuple[bool, datetime | None, str
     return True, due, what
 
 
-async def handle(ctx: AppContext, text: str, *, chat_id: int, thread_id: int | None, reply_to: int | None) -> bool:
+async def handle(ctx: AppContext, text: str, *, chat_id: int, thread_id: int | None, reply_to: int | None,
+                 msg: IncomingMessage | None = None) -> bool:
+    """True when the message was a reminder request (answered here); False lets the chat model answer it. msg: the
+    message itself, so another person's request is not lost when the model cannot read it (_without_model)."""
     try:
         is_reminder, due, what = await _parse(ctx, text)
-    except BudgetExceeded:
+    except BudgetExceeded as exc:
+        if msg is not None and not ctx.is_main:
+            return await _without_model(ctx, text, msg, exc)
         await ctx.tg.send("на сегодня лимит запросов к модели всё, напоминание не поставил", thread_id=thread_id,
                           reply_to=reply_to, chat_id=chat_id)
         return True
     except LLMError as exc:
+        if msg is not None and not ctx.is_main:
+            return await _without_model(ctx, text, msg, exc)
         log.warning("reminder parse failed: %s", exc)
         is_reminder, due, what = True, None, ""
     if not is_reminder:
@@ -103,6 +117,23 @@ async def handle(ctx: AppContext, text: str, *, chat_id: int, thread_id: int | N
     rid = await add(ctx, what, due, chat_id=chat_id, thread_id=thread_id)
     await ctx.tg.send(f"⏰ ок, {when_text(ctx, due)} — {escape(what)}", thread_id=thread_id, reply_to=reply_to,
                       chat_id=chat_id, kb=_kb_cancel(rid))
+    return True
+
+
+async def _without_model(ctx: AppContext, text: str, msg: IncomingMessage, exc: LLMError) -> bool:
+    log.warning("reminder parse failed, read by code: %s", exc)
+    where = {"thread_id": msg.thread_id, "reply_to": msg.msg_id, "chat_id": msg.chat_id}
+    got = remind.read(text, ctx.clock.local(ctx.clock.now()))
+    if got is not None:
+        rid = await add(ctx, got.what, got.due, chat_id=msg.chat_id, thread_id=msg.thread_id)
+        await ctx.tg.send(f"⏰ ок, {when_text(ctx, got.due)} — {escape(got.what)}", kb=_kb_cancel(rid), **where)
+        return True
+    down = assistant.down_of(ctx, exc)
+    if text.rstrip().endswith("?") or not await capture.enabled(ctx):
+        await ctx.tg.send(down, **where)
+        return True
+    why = assistant.GUEST_DOWN[down.reason]
+    await assistant.keep_as_is(ctx, msg, down, head=NO_TIME.format(why=why[0].lower() + why[1:]))
     return True
 
 

@@ -37,6 +37,6 @@ async def chat_text(ctx: AppContext, msg: IncomingMessage, *, quoted: str | None
         await ctx.tg.send("\n".join(["⏰ <b>Напоминания</b>", *lines]) if lines else "напоминаний нет",
                           reply_to=msg.msg_id, **where)
         return
-    if reminders.wants_reminder(text) and await reminders.handle(ctx, text, reply_to=msg.msg_id, **where):
+    if reminders.wants_reminder(text) and await reminders.handle(ctx, text, reply_to=msg.msg_id, msg=msg, **where):
         return
     await assistant.reply(ctx, text, reply_to=msg.msg_id, quoted=quoted, msg=msg, **where)

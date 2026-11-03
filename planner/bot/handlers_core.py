@@ -111,7 +111,8 @@ async def his_bug(message: Message, command: CommandObject, ctx: AppContext) -> 
 async def whoami(message: Message, ctx: AppContext) -> None:
     # In setup mode anyone may call /whoami, so nothing is learned or stored then.
     configured = not ctx.settings.setup_mode and ctx.owner.chat_id is not None
-    topic = await resolve_topic(ctx, message) if configured else None
+    # another person's private chat has no topic roles: «роль топика: private» would mean nothing to him
+    topic = await resolve_topic(ctx, message) if configured and ctx.is_main else None
     user = message.from_user
     lines = [
         f"chat_id: <code>{message.chat.id}</code>",
@@ -209,6 +210,14 @@ async def what(message: Message, ctx: AppContext) -> None:
     await message.reply("\n".join(lines) + "\n\nНе так — поправь своё сообщение, бот перечитает строки. /undo — откат.")
 
 
+GLOSSARY_NONE = "В этом сообщении нет строк вида «вычгем = вычислительная геометрия»."
+GLOSSARY_SAVED = "Словарь обновлён: {n} шт. Правки этого сообщения тоже подхвачу."
+# Another person: no subject of the owner's, and an edit of his message in his private chat is no glossary edit
+# (it is read only when it is news already in his plan: services/capture_edits)
+GLOSSARY_NONE_PERSON = "В этом сообщении нет строк вида «др = день рождения»."
+GLOSSARY_SAVED_PERSON = "Словарь обновлён: {n} шт. Поменять — пришли новый список и ответь на него /glossary."
+
+
 async def glossary(message: Message, ctx: AppContext) -> None:
     if await resolve_topic(ctx, message) in NO_LLM_ROLES:  # the docs topic is closed to the bot, even on a command
         await message.reply("этот топик бот не читает")
@@ -217,11 +226,12 @@ async def glossary(message: Message, ctx: AppContext) -> None:
     if source is not None and (source.text or source.caption) and source.forum_topic_created is None:
         entries = parse_glossary(source.text or source.caption or "")
         if not entries:
-            await message.reply("В этом сообщении нет строк вида «вычгем = вычислительная геометрия».")
+            await message.reply(GLOSSARY_NONE if ctx.is_main else GLOSSARY_NONE_PERSON)
             return
         await ctx.glossary.upsert_many(entries, source="pinned")
         await ctx.kv.set("glossary_msg_id", source.message_id)
-        await message.reply(f"…{len(entries)}…")
+        saved = GLOSSARY_SAVED if ctx.is_main else GLOSSARY_SAVED_PERSON
+        await message.reply(saved.format(n=len(entries)))
         return
     entries = await ctx.glossary.all()
     await message.reply("\n".join(f"{escape(k)} = {escape(v)}" for k, v in entries.items()) or "Словарь пуст.")

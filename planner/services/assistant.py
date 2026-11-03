@@ -85,6 +85,7 @@ NOT_DONE_BOARD = NOT_DONE.removesuffix(" Закреп с планом прави
 NOT_DONE_PERSON = ("Не записал: напиши дело одной строкой, пришлю квитанцию. {how} — ответь на квитанцию {reply}, "
                    "убрать записанное — «Не то» под ней.")
 NOTHING_RECORDED = "Не понял, что записать в план. Напиши дело одной строкой, например «дз вычгем до 24.11»."
+NOTHING_RECORDED_PERSON = "Не понял, что записать в план. Напиши дело одной строкой, например «сдать отчёт до 24.11»."
 MAX_ANSWER = 3800  # Telegram allows 4096
 LIMIT = 15
 MAX_LEAD = 1500  # the text above such lines: room for LIMIT of them under MAX_ANSWER
@@ -616,5 +617,5 @@ async def _record(ctx: AppContext, msg: IncomingMessage, wanted: capture.Wanted,
         receipt = capture.receipt_text(ctx, rec.created, rec.kept, topic=wanted.topic if moves else None)
         await _remember(ctx, msg.chat_id, msg.thread_id, "assistant", re.sub(r"<[^>]+>", "", receipt))
     if receipt_id is None and answer_id is None and not rec.created and not rec.consumed:
-        return await ctx.tg.send(NOTHING_RECORDED, **where)
+        return await ctx.tg.send(NOTHING_RECORDED if ctx.is_main else NOTHING_RECORDED_PERSON, **where)
     return receipt_id or answer_id or msg.msg_id

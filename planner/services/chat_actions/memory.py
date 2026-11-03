@@ -20,6 +20,9 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 MAX_FACTS = 30
+NOTHING_KEPT = "Пока ничего не запоминал. Напиши в «бот», например: «запомни: зал теперь вт и чт»."
+# another person's private chat: no «бот» topic and no gym of the owner's
+NOTHING_KEPT_PERSON = "Пока ничего не запоминал. Напиши мне, например: «запомни: по средам я занят до 19»."
 URL_RE = re.compile(r"https?://[^\s<>«»\"']+")
 
 
@@ -78,8 +81,7 @@ async def memory_command(ctx: AppContext, args: str) -> str:
         await ctx.kv.set("memory_facts", facts)
         return f"Забыл: «{escape(str(gone.get('text', '')))}»"
     if not facts and not links:
-        where = "…" if ctx.is_main else "мне"
-        return f"…{where}…"
+        return NOTHING_KEPT if ctx.is_main else NOTHING_KEPT_PERSON
     parts = []
     if facts:
         lines = [f"{n}. {escape(str(f.get('text', '')))}" for n, f in enumerate(facts, 1)]

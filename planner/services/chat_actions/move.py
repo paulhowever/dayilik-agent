@@ -29,7 +29,7 @@ THIS_RE = re.compile(r"\b(?:это|эт[уо]т|эту|его|её|ее|туда
 THIS_WINDOW = timedelta(hours=3)  # as the chat's history: an older receipt is not «это»
 # Another person asks to move a deed to a topic his chat does not have (ctx.plan_roles): what he has instead
 NO_TOPIC = "Тем у тебя нет: все дела в одном плане. Снять дату — ответь «без даты»."
-NO_SUCH_TOPIC = "…"
+NO_SUCH_TOPIC = "Такой темы у тебя нет: кроме общего плана — только {roles}. Снять дату — ответь «без даты»."
 
 
 def _role(word: str) -> str | None:
@@ -292,7 +292,9 @@ async def no_topic(ctx: AppContext) -> str:
     roles = await ctx.plan_roles()
     if len(roles) <= 1:
         return NO_TOPIC
-    return NO_SUCH_TOPIC.format(roles=", ".join(roles))
+    named = [f"{r} ({capture.PERSON_MEANING[r].split(':')[0]})" if r in capture.PERSON_MEANING else r
+             for r in roles if r != capture.DEFAULT_ROLE]  # his summary is the plan itself: «itmo (учёба группы)»
+    return NO_SUCH_TOPIC.format(roles=", ".join(named))
 
 
 async def move_button(ctx: AppContext, item: Item, topic: str) -> InlineKeyboardButton:

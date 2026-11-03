@@ -80,6 +80,8 @@ async def _close(ctx: AppContext, item_id: int) -> str:
 
 async def prepare(ctx: AppContext, p: Proposed, question: str) -> Prepared:
     found = await items_matched(ctx, p.arg)
+    if not found and not ctx.is_main:
+        return Prepared(f"Не нашёл в плане «{escape(p.arg)}». Напиши, как дело названо в плане.")
     if not found:
         return Prepared(f"Не нашёл в плане «{escape(p.arg)}». Напиши, как дело названо в плане, или "
                         "закрой его вечером кнопкой «Сделано».")

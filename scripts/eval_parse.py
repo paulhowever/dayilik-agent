@@ -15,8 +15,8 @@ from planner.config import Settings
 from planner.db import Database
 from planner.llm import build_llm
 from planner.models import IncomingMessage
-from planner.repo import GlossaryRepo, UsageRepo
-from planner.services.parse import Draft, Parser
+from planner.repo import GlossaryRepo, KVSettings, UsageRepo
+from planner.services.parse import SUBJECTS_STATE, Draft, Parser
 from planner.text.dates import fmt_when
 from planner.packs.owner import OWNER_GLOSSARY
 from planner.text.segment import segment_message
@@ -41,6 +41,7 @@ def card_fields(d: Draft) -> dict[str, Any]:
         "type": item.type.value,
         "date": item.start_at.date().isoformat() if item.start_at else None,
         "time": None if item.all_day or item.start_at is None else f"{item.start_at:%H:%M}",
+        "subject": item.subject,
     }
 
 
@@ -50,10 +51,11 @@ class Score:
     extra: int  # cards nobody expected
     strict: bool  # the whole message right: every expected card and nothing more
     notes: list[str]
+    subjects: tuple[int, int] = (0, 0)  # expected subjects exactly right, of those expected
 
 
 def _diffs(exp: dict[str, Any], card: dict[str, Any]) -> list[str]:
-    return [k for k in ("type", "date", "time") if k in exp and exp[k] != card[k]]
+    return [k for k in ("type", "date", "time", "subject") if k in exp and exp[k] != card.get(k)]
 
 
 def score(expected: list[dict[str, Any]], cards: list[dict[str, Any]]) -> Score:
@@ -66,12 +68,13 @@ def score(expected: list[dict[str, Any]], cards: list[dict[str, Any]]) -> Score:
         if i is not None:
             free.remove(i)
         found.append(i)
-    ok, notes = 0, []
+    ok, notes, subjects = 0, [], 0
     for exp, i in zip(expected, found, strict=True):
         if i is None:
             i = next((i for i in free if exp["title"].lower() in cards[i]["title"].lower()), None)
             if i is not None:
                 free.remove(i)
+        subjects += i is not None and "subject" in exp and cards[i].get("subject") == exp["subject"]
         if i is None:
             notes.append(f"нет карточки «{exp['title']}»")
         elif diffs := _diffs(exp, cards[i]):
@@ -79,32 +82,43 @@ def score(expected: list[dict[str, Any]], cards: list[dict[str, Any]]) -> Score:
         else:
             ok += 1
     notes += [f"лишняя: {cards[i]['type']} «{cards[i]['title']}»" for i in free]
-    return Score(ok, len(free), ok == len(expected) and not free, notes)
+    asked = sum("subject" in exp for exp in expected)
+    return Score(ok, len(free), ok == len(expected) and not free, notes, (subjects, asked))
 
 
-async def run(path: Path, names: list[str] | None) -> int:
+async def his_subjects(db: Database, path: Path | None) -> KVSettings | None:
+    """The parse's settings with his subjects from the file, or None (no list in the prompt)."""
+    if path is None:
+        return None
+    kv = KVSettings(db)
+    await kv.set(SUBJECTS_STATE, json.loads(await asyncio.to_thread(path.read_text, encoding="utf-8")))
+    return kv
+
+
+async def run(path: Path, names: list[str] | None, subjects_path: Path | None = None) -> int:
     samples = load_samples(path)
     settings = Settings()
     db = Database(":memory:")
     await db.connect()
     glossary = GlossaryRepo(db)
     await glossary.seed(OWNER_GLOSSARY)
+    kv = await his_subjects(db, subjects_path)
     base = build_llm(settings, UsageRepo(db), FixedClock(datetime.now()))
     available = [n for n in base.paid_order if names is None or n in names]
     if not available:
         print("Нет настроенных провайдеров: заполни GIGACHAT_AUTH_KEY в .env")
         return 1
 
-    totals: dict[str, tuple[int, int, int, int, int]] = {}
+    totals: dict[str, tuple[int, int, int, int, int, int, int]] = {}
     for name in available:
         print(f"\n## {name}\n")
-        good = total = extra = right = scored = 0
+        good = total = extra = right = scored = subj_right = subj_asked = 0
         llm = build_llm(settings, UsageRepo(db), FixedClock(datetime.now(), settings.tz))  # one LLM per provider
         llm.paid_order = [name]  # this provider only, no fallback
         for i, sample in enumerate(samples, 1):
             when = datetime.fromisoformat(sample.get("date") or datetime.now().isoformat(timespec="minutes"))
             clock = FixedClock(when, settings.tz)
-            parser = Parser(llm=llm, glossary=glossary, clock=clock)
+            parser = Parser(llm=llm, glossary=glossary, clock=clock, kv=kv)
             topic = sample.get("topic", "summary")
             msg = IncomingMessage(chat_id=0, msg_id=i, thread_id=None, date=clock.now(), text=sample["text"],
                                   topic=topic)
@@ -115,21 +129,25 @@ async def run(path: Path, names: list[str] | None) -> int:
             if result.fallback:
                 print(f"- ⚠️ без разбора ({result.fallback})")
             for d, c in zip(result.drafts, cards, strict=True):
-                print(f"- {c['type']}: {c['title']} — {fmt_when(d.item.start_at, d.item.end_at, d.item.all_day)}")
+                subject = f" · {c['subject']}" if c["subject"] else ""
+                print(f"- {c['type']}: {c['title']} — {fmt_when(d.item.start_at, d.item.end_at, d.item.all_day)}"
+                      f"{subject}")
             if "expect" in sample:
                 s = score(sample["expect"], cards)
                 good, total, extra = good + s.ok, total + len(sample["expect"]), extra + s.extra
                 right, scored = right + s.strict, scored + 1
+                subj_right, subj_asked = subj_right + s.subjects[0], subj_asked + s.subjects[1]
                 mark = "✅" if s.strict else "❌"
                 print(f"- {mark} **{s.ok}/{len(sample['expect'])}**, лишних {s.extra}"
                       + "".join(f"\n  - {n}" for n in s.notes))
             print()
-        totals[name] = (right, scored, good, total, extra)
+        totals[name] = (right, scored, good, total, extra, subj_right, subj_asked)
 
     if any(t[1] for t in totals.values()):
-        print("…")
-        for name, (right, scored, good, total, extra) in totals.items():
-            print(f"| {name} | {right}/{scored} | {good}/{total} | {extra} |")
+        print("\n## Итог\n\n| провайдер | сообщений строго | карточек верно | лишних | предмет строго |"
+              "\n|---|---|---|---|---|")
+        for name, (right, scored, good, total, extra, subj_right, subj_asked) in totals.items():
+            print(f"| {name} | {right}/{scored} | {good}/{total} | {extra} | {subj_right}/{subj_asked} |")
     await db.close()
     return 0
 
@@ -138,9 +156,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("samples", type=Path)
     parser.add_argument("--providers", help="comma-separated (default: all configured; only gigachat exists)")
+    parser.add_argument("--subjects", type=Path, help="his subjects, {name: [words]} (the setting state:subjects)")
     args = parser.parse_args()
     names = [n.strip() for n in args.providers.split(",")] if args.providers else None
-    sys.exit(asyncio.run(run(args.samples, names)))
+    sys.exit(asyncio.run(run(args.samples, names, args.subjects)))
 
 
 if __name__ == "__main__":

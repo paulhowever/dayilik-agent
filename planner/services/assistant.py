@@ -17,7 +17,7 @@ from planner.models import IncomingMessage, Item, ItemStatus, ItemType
 from planner.text.answer import Numbered, Pick, picked, render
 from planner.text.dates import WEEKDAY_UPPER, fmt_day
 from planner.text.html import to_html
-from planner.topics import NO_LLM_ROLES
+from planner.topics import IGNORED_ROLES, NO_LLM_ROLES
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -59,6 +59,7 @@ HISTORY_TURNS = 6  # a question and an answer are two
 HISTORY_WINDOW = timedelta(hours=3)
 PLAN_DAYS = 14
 LIST_LIMIT = 40
+HIDDEN = frozenset(NO_LLM_ROLES | IGNORED_ROLES)  # items the model never sees: docs, reminds and the like
 NOTE_ROLES_SHOWN = ("it", "work", "me")
 NOTES_LIMIT = 5  # every turn pays for them: a short tail unless the talk is about his ideas
 NOTE_CHARS = 200
@@ -225,11 +226,11 @@ async def plan_text(ctx: AppContext, *, sport: bool = True, exclude: frozenset[i
 
     today = ctx.clock.today()
     dated = [(d, i) for d, i in await active_between(ctx, today - timedelta(days=7), today + timedelta(days=PLAN_DAYS))
-             if i.topic not in NO_LLM_ROLES and (d >= today or i.type == ItemType.DEADLINE)
+             if i.topic not in HIDDEN and (d >= today or i.type == ItemType.DEADLINE)
              and (sport or i.topic != "sport") and i.id not in exclude]
     items = unique(ctx, [i for _, i in dated])
     undated = [i for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE], undated=True)
-               if i.topic not in NO_LLM_ROLES and i.type != ItemType.NOTE and i.id not in exclude]
+               if i.topic not in HIDDEN and i.type != ItemType.NOTE and i.id not in exclude]
     by_day: dict[Any, list[str]] = {}
     for d, i in dated:
         if i in items:

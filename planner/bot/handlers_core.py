@@ -267,6 +267,7 @@ async def status_answer(ctx: AppContext) -> str:
     empty = sorted({m for p in getattr(ctx.llm, "providers", {}).values() for m in getattr(p, "exhausted", ())})
     if empty:
         lines.append("⚠️ Пусты пулы: " + ", ".join(escape(m) for m in empty))
+    lines += await ctx.metrics.status_lines()
     lines.append(await _vault_line(ctx))
     version = _version_line(ctx)
     if version:

@@ -242,3 +242,11 @@ CREATE TABLE IF NOT EXISTS undated_reviews (
     msg_id INTEGER,
     decision TEXT
 );
+-- Usage metrics (services/metrics): what was used, never what was said. kind + a short word, no texts, no ids.
+CREATE TABLE IF NOT EXISTS usage_events (
+    id INTEGER PRIMARY KEY,
+    at TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    key TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS usage_events_at ON usage_events (at);

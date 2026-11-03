@@ -40,6 +40,7 @@ from planner.services.bus import Event, EventBus, ItemEvent
 from planner.services.cards import CardService
 from planner.services.dispatch import CORE_PENDING, PendingHandler
 from planner.services.intake import Intake
+from planner.services.metrics import Metrics
 from planner.services.notify import Notifier
 from planner.services.parse import Parser
 from planner.text.glossary import SEED
@@ -74,6 +75,7 @@ class AppContext:
     kv: KVSettings
     topics: TopicsRepo
     usage: UsageRepo
+    metrics: Metrics  # what the person used (usage_events): note() from the middleware, services and jobs
     pending: PendingRepo
     mutes: MutesRepo
     plan_events: PlanEventsRepo
@@ -177,6 +179,7 @@ async def build_context(
         await seed_owner(ctx)
     ctx.topics = TopicsRepo(db)
     ctx.usage = UsageRepo(db)
+    ctx.metrics = Metrics(db, ctx.clock)
     ctx.pending = PendingRepo(db, ctx.clock)
     ctx.mutes = MutesRepo(db)
     ctx.plan_events = PlanEventsRepo(db, ctx.clock)

@@ -6,6 +6,7 @@ import logging
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
+from planner.services.metrics import KEEP as USAGE_EVENTS
 from planner.text.links import sheet_id
 
 if TYPE_CHECKING:
@@ -40,6 +41,7 @@ async def housekeeping(ctx: AppContext) -> dict[str, int]:
         await run("reminders", "reminders WHERE sent = 1 AND due_at < ?", ((now - SENT_REMINDERS).isoformat(),))
         await run("pending_inputs", "pending_inputs WHERE created_at < ?", ((now - PENDING_INPUTS).isoformat(),))
         await run("proactive_log", "proactive_log WHERE day < ?", ((now - PROACTIVE_LOG).date().isoformat(),))
+        await run("usage_events", "usage_events WHERE at < ?", ((now - USAGE_EVENTS).isoformat(),))
         await run("captures", "captures WHERE created_at < ?", ((now - CAPTURES).isoformat(),))
         await run("handled_replies",
                   "handled_replies WHERE EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = handled_replies.chat_id"

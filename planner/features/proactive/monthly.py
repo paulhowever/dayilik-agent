@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 from planner.features.proactive.common import SUMMARY, Target, active_between, day_start
 from planner.models import Item, ItemStatus, ItemType
 from planner.services.agenda import trainings_done
-from planner.text.dates import MONTH_IN, MONTH_LOWER, MONTH_NAMES
+from planner.text.dates import MONTH_IN, MONTH_LOWER, MONTH_NAMES, week_monday
 from planner.text.ru import fmt_decimal, plural
 
 if TYPE_CHECKING:
@@ -106,7 +106,7 @@ async def _trainings(ctx: AppContext, first: date, end: date, today: date) -> tu
     summary and /gym)."""
     weeks: list[int] = []
     labels: list[str] = []
-    monday = first - timedelta(days=first.weekday())
+    monday = week_monday(first)
     while monday < end:
         lo, hi = max(monday, first), min(monday + timedelta(days=7), end, today + timedelta(days=1))
         weeks.append(await trainings_done(ctx, lo, hi) if lo < hi else 0)

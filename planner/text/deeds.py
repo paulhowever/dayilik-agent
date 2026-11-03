@@ -1,0 +1,171 @@
+"""Pure heuristics over a plan line: words, days, times, remarks, links (no model, no I/O)."""
+
+from __future__ import annotations
+
+import re
+from datetime import time
+
+from planner.text.dates import (
+    MONTH_OF,
+    MONTH_SHORT,
+    WEEKDAY_SHORT,
+    has_explicit_date,
+    normalize_times,
+)
+
+_WORD_RE = re.compile(r"\w+")
+_TRAINING_WORDS = {"тренировка", "тренировки", "трен", "трень", "зал", "качалка", "gym"}
+
+
+def _words(text: str) -> list[str]:
+    return _WORD_RE.findall(text.lower().replace("ё", "е"))
+
+
+def user_words_title(title: str, segment_text: str, *, first: bool = True) -> str:
+    """Keep the model's title only if it uses the user's own words (it may drop dates, never rephrase).
+    first: the line's first item, which starts where the line does (a later one is the rest of a split line)."""
+    words = _words(title)
+    source = _words(segment_text)
+    if not words or any(w not in source for w in words):
+        return segment_text
+    # Before the title only a date, the request or a label with «:» may go — never the deed's name («дача (…)»)
+    head = source[:source.index(words[0])]
+    dropped = segment_text[:_word_at(segment_text, len(head))]
+    if first and any(not _droppable(w) for w in head) and ":" not in dropped:
+        return segment_text
+    return title.strip()
+
+
+def _word_at(text: str, n: int) -> int:
+    """Where the n-th word of the text starts (its length past the last word)."""
+    starts = [m.start() for m in _WORD_RE.finditer(text)]
+    return starts[n] if n < len(starts) else len(text)
+
+
+def is_training(title: str) -> bool:
+    words = _words(title)
+    return bool(words) and (words[0] in _TRAINING_WORDS or words[0].startswith("тренир"))
+
+
+_WHEN_RE = re.compile(
+    r"\b\d{1,2}[:.]\d{2}\b|(?<![а-яё])(?:сегодня|завтра|послезавтра|пн|вт|ср|чт|пт|сб|вс|понедельник\w*|вторник\w*|"
+    r"сред[аеуы]|четверг\w*|пятниц\w*|суббот\w*|воскресень\w*|до\s+(?:\d{1,2}|конца)|дедлайн\w*|собес\w*|"
+    r"созвон\w*)(?![а-яё])",
+    re.IGNORECASE,
+)
+
+
+_DAY_WORD_RE = re.compile(
+    r"(?<![а-яё])(?:сегодня|завтра|послезавтра|пн|вт|ср|чт|пт|сб|вс|понедельник\w*|вторник\w*|сред[аеуы]|"
+    r"четверг\w*|пятниц\w*|суббот\w*|воскресень\w*)(?![а-яё])", re.IGNORECASE)
+
+
+def names_day(text: str) -> bool:
+    return has_explicit_date(text) or bool(_DAY_WORD_RE.search(text))
+
+
+def mentions_when(text: str) -> bool:
+    """A date, a time or a day word: worth a model call even in a notes topic."""
+    return has_explicit_date(text) or bool(_WHEN_RE.search(text))
+
+
+# Words that only say when: a line of nothing else («19:00», «в 18:30», «12 ноября») is no deed.
+_WHEN_ONLY = {"в", "во", "к", "с", "до", "на", "от", "и", *MONTH_OF, *MONTH_SHORT, *WEEKDAY_SHORT}
+# «вечером позвонить», «к вечеру», «с утра» name today as much as «сегодня» does.
+_PART_OF_DAY_RE = re.compile(
+    r"(?<![а-яё])(?:утром|днем|днём|вечером|ночью|(?:к|до|с|после)\s+(?:вечер[уа]|утра|обед[уа]|ночи))(?![а-яё])", re.I)
+_PART_OF_DAY_WORDS = {"утром", "днем", "вечером", "ночью", "вечеру", "вечера", "утра", "обеду", "обеда", "ночи"}
+# «на этой неделе» names no day: the date the model gave (today, or one it invented) is dropped.
+# «до конца недели» keeps the model's deadline; dated today, it goes by the rule for undated lines.
+_WEEK_RE = re.compile(r"(?<![а-яё])на\s+(?:этой\s+|следующей\s+|той\s+)?неделе(?![а-яё])", re.I)
+
+
+def bare_when(text: str) -> bool:
+    """Only a time or a date, no deed: an addition to an earlier message, never a card of its own."""
+    return all(w.isdigit() or w in _WHEN_ONLY or _DAY_WORD_RE.fullmatch(w) for w in _words(text))
+
+
+_URL_RE = re.compile(r"https?://\S+?(?=[.,;)]*(?:\s|$))")
+
+
+def link_line(text: str) -> str | None:
+    """The URL of a line that is only a link with a label («Ссылка на подключение: https://…»), else None."""
+    m = _URL_RE.search(text)
+    if m is None:
+        return None
+    rest = (text[:m.start()] + text[m.end():]).strip(" .,:;-–—()")
+    if rest and not ("ссылк" in rest.lower() or text[:m.start()].rstrip().endswith(":")) or len(rest.split()) > 4:
+        return None
+    return m[0]
+
+
+# A remark to the bot left in a plan topic: «ответь», «скажи, что завтра?», «ты не поправил…». Plan lines are
+# his deeds in his own words; he talks to the bot in «бот», so these never become cards.
+_TO_BOT_FIRST = {"ответь", "скажи", "объясни"}
+_REMARK_LINES = 2  # a remark is a line or two; a plan with «сказать Ане, что ты придёшь» is still a plan
+_YOU = {"ты", "тебя", "тебе", "тобой", "твой", "твоя", "твое", "твои", "твоего", "твоей"}
+# The bot's own rendering of an item («лаба 2 · чт, 12 нояб», «дз · до пн, 26 окт»): pasted back, it is a quote.
+_BOT_LINE_RE = re.compile(r"\s·\s(?:до\s)?(?:" + "|".join(WEEKDAY_SHORT) + r"),\s\d{1,2}\s(?:"
+                          + "|".join(MONTH_SHORT) + r")\b")
+
+
+def is_remark(lines: list[str]) -> bool:
+    text = "\n".join(lines)
+    if len(_BOT_LINE_RE.findall(text)) >= 2:
+        return True
+    words = _words(text)
+    return bool(words) and len(lines) <= _REMARK_LINES and (words[0] in _TO_BOT_FIRST or bool(_YOU.intersection(words)))
+
+
+# «закинь таску», «поставь задачу на сегодня»: he asks for a task; the request itself is no deed.
+_ASK_TASK_RE = re.compile(r"(?<![а-яё])(?:закинь|поставь|добавь|запиши|создай)\s+(?:мне\s+)?"
+                          r"(?:таск\w*|задач\w*)(?![а-яё])", re.I)
+_ASK_WORDS = {"закинь", "поставь", "добавь", "запиши", "создай", "мне", "таску", "таск", "таски",
+              "задачу", "задачи", "задачку", "на", "в", "сегодня", "завтра", "план"}
+_DROPPABLE = {*_WHEN_ONLY, *_ASK_WORDS, "дд", "дедлайн", "срок"}
+
+
+def _droppable(word: str) -> bool:
+    """A word the model's title may leave out before the deed: a date, a day, a part of the day, the request."""
+    return (word.isdigit() or word in _DROPPABLE or word in _PART_OF_DAY_WORDS
+            or bool(_DAY_WORD_RE.fullmatch(word)))
+_DD_RE = re.compile(r"(?<![а-яё])(?:дд|дедлайн\w*)(?![а-яё])", re.I)
+
+
+def _not_a_deed(title: str, line: str, others: bool) -> bool:
+    if not others:
+        return False
+    words = _words(title)
+    if title.lstrip().startswith("+") or not words or all(w in _ASK_WORDS for w in words):
+        return True
+    at = line.lower().find(title.strip().lower())
+    return at > 0 and line[:at].rstrip(" (").endswith("+")
+
+
+_SPOKEN_RE = re.compile(r"(?<![\d.:])(\d{1,2})(?:[:.](\d{2}))?\s*(?:ч\w*\s+)?(утра|дня|вечера|ночи)\b", re.I)
+_NOON = {"полдень": time(12), "полдня": time(12), "полночь": time(0)}
+
+
+def _spoken(m: re.Match[str]) -> time | None:
+    """«7 вечера» → 19:00, «3 дня» → 15:00, «12 ночи» → 0:00."""
+    hour, minute, part = int(m[1]), int(m[2] or 0), m[3].lower()
+    if part in ("дня", "вечера") and hour < 12:
+        hour += 12
+    elif part in ("ночи", "утра") and hour == 12:
+        hour = 0
+    return time(hour, minute) if hour < 24 and minute < 60 else None
+
+
+def _names_time(text: str, t: time) -> bool:
+    """«15:00», «15.00», «15 00», «в 15», «3 дня», «в полдень» or «сейчас» for 15:00 in the text itself."""
+    low = text.lower()
+    if re.search(r"\bсейчас\b", low) or any(word in low and t == at for word, at in _NOON.items()):
+        return True
+    if any(_spoken(m) == t for m in _SPOKEN_RE.finditer(low)):
+        return True
+    text = normalize_times(text)
+    hours = {str(t.hour), f"{t.hour:02d}"}
+    if any(f"{h}{sep}{t.minute:02d}" in text for h in hours for sep in ":."):
+        return True
+    return t.minute == 0 and re.search(
+        rf"(?<![\w.:])(?:(?:в|к|с|до)\s+0?{t.hour}(?![\d.:])|0?{t.hour}\s*ч(?![а-яё]))", text, re.I) is not None

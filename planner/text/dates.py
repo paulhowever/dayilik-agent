@@ -51,9 +51,14 @@ def month_index(word: str) -> int | None:
     return None
 
 
+def week_monday(day: date) -> date:
+    """The Monday of the week the day falls in."""
+    return day - timedelta(days=day.weekday())
+
+
 def plan_week_monday(msg_day: date) -> date:
     """Weekly plans name days without dates: a plan written on Sat/Sun is for next week."""
-    monday = msg_day - timedelta(days=msg_day.weekday())
+    monday = week_monday(msg_day)
     if msg_day.weekday() >= 5:
         monday += timedelta(days=7)
     return monday
@@ -106,6 +111,17 @@ def calendar_table(start: date, days: int = 21) -> str:
     return "\n".join(
         f"{WEEKDAY_SHORT[d.weekday()]} {d:%d.%m.%Y}" for d in (start + timedelta(days=i) for i in range(days))
     )
+
+
+def calendar_block(week_start: date) -> list[str]:
+    """The «Календарь:» heading and the 35-day table, as the prompts give them to the model."""
+    return ["Календарь:", calendar_table(week_start, 35)]
+
+
+def message_stamp(local: datetime) -> str:
+    """The prompt line that tells the model when a message was written."""
+    return (f"Дата и время сообщения: {local:%Y-%m-%d %H:%M}, {WEEKDAY_SHORT[local.weekday()]}. "
+            "Часовой пояс Europe/Moscow.")
 
 
 @dataclass(frozen=True)

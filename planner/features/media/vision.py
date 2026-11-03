@@ -6,7 +6,7 @@ import base64
 import hashlib
 import logging
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date
 from html import escape
 from typing import TYPE_CHECKING, Any
 
@@ -26,7 +26,7 @@ from planner.llm.base import BudgetExceeded, LLMError, ProviderUnavailable
 from planner.models import Item, ItemStatus, stage_label
 from planner.services import capture
 from planner.services.parse import PARSE_SCHEMA
-from planner.text.dates import WEEKDAY_SHORT, calendar_table, fmt_when
+from planner.text.dates import calendar_block, fmt_when, message_stamp, week_monday
 from planner.text.glossary import glossary_prompt
 from planner.text.redact import redact
 from planner.text.segment import Segment, normalize
@@ -144,15 +144,14 @@ async def build_prompt_text(ctx: AppContext, msg: IncomingMessage, files: list[F
         "",
         f"Файл: {_file_label(files[0])}" if len(files) == 1 else
         f"Файлов: {len(files)} (один альбом, разбери их вместе): " + ", ".join(_file_label(f) for f in files),
-        f"Дата и время сообщения: {local:%Y-%m-%d %H:%M}, {WEEKDAY_SHORT[local.weekday()]}. "
-        "Часовой пояс Europe/Moscow.",
+        message_stamp(local),
         f"Топик: {msg.topic or 'general'}",
     ]
     if msg.forward_from:
         lines.append(f"Переслано от: {msg.forward_from}")
-    week_start = local.date() - timedelta(days=local.weekday())
+    week_start = week_monday(local.date())
     glossary = glossary_prompt(await ctx.glossary.all())
-    lines += ["", "Календарь:", calendar_table(week_start, 35), "", "Словарь сокращений:", glossary or "(пусто)",
+    lines += ["", *calendar_block(week_start), "", "Словарь сокращений:", glossary or "(пусто)",
               "", "Открытые пункты (id: название):"]
     today = ctx.clock.today()
     lines += [_item_line(i, today) for i in open_items] or ["(нет)"]

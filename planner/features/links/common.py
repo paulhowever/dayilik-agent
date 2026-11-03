@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import logging
-from datetime import date, timedelta
+from datetime import date
 
+from planner.text.dates import week_monday as _week_monday
 from planner.text.links import item_title_html, linked, source_link
 
 __all__ = ["item_title_html", "linked", "source_link"]  # shared with schedule/itmo: they live in text/links
@@ -13,7 +14,7 @@ log = logging.getLogger(__name__)
 
 
 def week_monday(day: date) -> date:
-    return day - timedelta(days=day.weekday())
+    return _week_monday(day)
 
 
 

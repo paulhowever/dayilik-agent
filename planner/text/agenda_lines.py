@@ -22,11 +22,16 @@ def title(item: Item) -> str:
     return linked(" ".join(item.title.split()), work_url(item))
 
 
-def lesson_line(clock: Clock, item: Item) -> str:
-    """«<code>10:00–11:30</code> статистика · ауд. 1234»: the time in a column, the link on the name."""
+def lesson_span(clock: Clock, item: Item) -> str:
+    """«10:00–11:30», or «10:00» for a class without an end."""
     assert item.start_at is not None
     start = clock.local(item.start_at)
-    span = f"{start:%H:%M}–{clock.local(item.end_at):%H:%M}" if item.end_at else f"{start:%H:%M}"
+    return f"{start:%H:%M}–{clock.local(item.end_at):%H:%M}" if item.end_at else f"{start:%H:%M}"
+
+
+def lesson_line(clock: Clock, item: Item) -> str:
+    """«<code>10:00–11:30</code> статистика · ауд. 1234»: the time in a column, the link on the name."""
+    span = lesson_span(clock, item)
     name = escape(" ".join(item.title.split()))
     link = str(item.meta.get("link") or "")
     if link.startswith(("https://", "http://")):

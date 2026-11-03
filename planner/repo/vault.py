@@ -9,7 +9,7 @@ from datetime import datetime, tzinfo
 from pathlib import Path
 
 from planner.db import Database
-from planner.repo.search import fts_query
+from planner.repo.search import _WORD_RE, fts_query
 
 log = logging.getLogger(__name__)
 
@@ -19,7 +19,6 @@ SYNCED = ".synced"  # written by the Mac on every run: when the vault last came,
 _ALIASES_RE = re.compile(r"^aliases:\s*\[(.*)\]\s*$", re.M)
 _UPDATED_RE = re.compile(r"^updated:\s*(\S+)", re.M)
 _TERM_RE = re.compile(r"[0-9a-zа-яё]+", re.I)
-_WORD_RE = re.compile(r"[0-9a-zа-яё]+\*?", re.I)
 MIN_NAME = 4  # a shorter title (Go, uv) is a hit only as the whole query: as a word of a question it is noise
 
 

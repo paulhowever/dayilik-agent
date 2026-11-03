@@ -315,6 +315,19 @@ async def capture_row(ctx: AppContext, capture_id: int) -> Any:
     return await ctx.db.fetchone("SELECT * FROM captures WHERE id = ?", (capture_id,))
 
 
+async def receipt_row(ctx: AppContext, chat_id: int, bot_msg_id: int) -> Any:
+    """The recorded capture whose receipt is bot_msg_id in chat_id. A groupmate's news keeps the groupmates' chat
+    as its own, but its receipt is in his planner chat: looked up there too, his own
+    message's receipt first."""
+    chats = [chat_id]
+    if ctx.group_chat is not None and chat_id == ctx.owner.chat_id:
+        chats.append(ctx.group_chat)
+    marks = ", ".join("?" * len(chats))
+    return await ctx.db.fetchone(f"SELECT * FROM captures WHERE chat_id IN ({marks}) AND bot_msg_id = ?"
+                                 " AND state = 'recorded' ORDER BY chat_id = ? DESC, id DESC LIMIT 1",
+                                 (*chats, bot_msg_id, chat_id))
+
+
 async def blocked(ctx: AppContext, capture_id: int, action: str, *, msg_id: int | None = None) -> str | None:
     """The toast for a press that cannot act, else None: a quick look before the slow press(), so the handler
     answers Telegram first and never edits from a stale snapshot. msg_id: the message the button is under."""

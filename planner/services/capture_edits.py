@@ -11,12 +11,12 @@ import json
 import logging
 from dataclasses import replace
 from html import escape
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from planner.services import assistant, chat_actions, subjects
 from planner.services.capture import (
-    MANY_HINT, UNDONE, capture_row, edit_receipt, enabled, kept_toast, lock, owned_items, receipt_kb, receipt_text,
-    undo_capture,
+    MANY_HINT, UNDONE, capture_row, edit_receipt, enabled, kept_toast, lock, owned_items, receipt_kb, receipt_row,
+    receipt_text, undo_capture,
 )
 from planner.services.replies import UNDO_WORDS, mark_handled, reply_to_card
 from planner.text.dates import parse_date_input, parse_time_input
@@ -113,21 +113,8 @@ async def _reparse(ctx: AppContext, msg: IncomingMessage, capture_id: int) -> bo
     return True
 
 
-async def _receipt_row(ctx: AppContext, chat_id: int, bot_msg_id: int) -> Any:
-    """The recorded capture whose receipt is bot_msg_id in chat_id. A groupmate's news keeps the groupmates' chat
-    as its own, but its receipt is in his planner chat: looked up there too, his own
-    message's receipt first."""
-    chats = [chat_id]
-    if ctx.group_chat is not None and chat_id == ctx.owner.chat_id:
-        chats.append(ctx.group_chat)
-    marks = ", ".join("?" * len(chats))
-    return await ctx.db.fetchone(f"SELECT * FROM captures WHERE chat_id IN ({marks}) AND bot_msg_id = ?"
-                                 " AND state = 'recorded' ORDER BY chat_id = ? DESC, id DESC LIMIT 1",
-                                 (*chats, bot_msg_id, chat_id))
-
-
 async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
-    if msg.reply_to_msg_id is None or await _receipt_row(ctx, msg.chat_id, msg.reply_to_msg_id) is None:
+    if msg.reply_to_msg_id is None or await receipt_row(ctx, msg.chat_id, msg.reply_to_msg_id) is None:
         return False
     text = msg.text.strip().lower()
     undo = text in UNDO_WORDS
@@ -140,7 +127,7 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
     await mark_handled(ctx, msg)
     where = {"thread_id": msg.thread_id, "reply_to": msg.msg_id, "chat_id": msg.chat_id}
     async with lock(ctx):  # read again: «Не то» may have been pressed meanwhile
-        row = await _receipt_row(ctx, msg.chat_id, msg.reply_to_msg_id)
+        row = await receipt_row(ctx, msg.chat_id, msg.reply_to_msg_id)
         if row is None:
             await ctx.tg.send("Уже убрал.", **where)
             return True

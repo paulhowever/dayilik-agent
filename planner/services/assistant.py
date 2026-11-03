@@ -90,6 +90,8 @@ RETRY_PAUSE = 3.0  # seconds before the second try when the provider is down
 GUEST_DOWN = {"day": "На сегодня лимит модели всё", "month": "Лимит модели на этот месяц всё",
               "pools": "Модель сейчас недоступна", "error": "Модель сейчас не отвечает"}
 KEPT_AS_IS = "{why}: записал как есть, без даты и разбора."
+# A reply to a receipt that is no date, topic or subject needs the model; a reply is no new deed to keep as is
+REPLY_DOWN = "…"
 
 
 class Down(str):
@@ -478,9 +480,12 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
     capture_on = msg is not None and await capture.enabled(ctx)
     text, proposed, wanted = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id,
                                         quoted=quoted, ask_history=ask_history, capture_on=capture_on)
-    if isinstance(text, Down) and msg is not None and capture_on and not ctx.is_main \
-            and not question.rstrip().endswith("?"):
-        return await keep_as_is(ctx, msg, text)
+    if isinstance(text, Down) and msg is not None and capture_on and not ctx.is_main:
+        if msg.reply_to_msg_id is not None and await capture.receipt_row(ctx, msg.chat_id, msg.reply_to_msg_id):
+            # an answer to the receipt is no new deed: kept as is it would be a stray item, so he is told instead
+            return await ctx.tg.send(REPLY_DOWN, thread_id=thread_id, reply_to=reply_to, chat_id=chat_id)
+        if not question.rstrip().endswith("?"):
+            return await keep_as_is(ctx, msg, text)
     if wanted is not None and msg is not None:
         await ctx.metrics.note("assistant", "capture")
         return await _record(ctx, msg, wanted, text)

@@ -215,9 +215,10 @@ def _when(ctx: AppContext, item: Item) -> str | None:
     return day if item.all_day else f"{day} {local:%H:%M}"
 
 
-def line(ctx: AppContext, item: Item, *, topic: bool = True, shorts: Mapping[str, str] | None = None) -> str:
+def line(ctx: AppContext, item: Item, *, topic: bool = True, topic_name: bool = True,
+         shorts: Mapping[str, str] | None = None) -> str:
     title = escape(clip(item.title, TITLE_CHARS, squash=True))
-    named = ctx.owner.chat_id is not None
+    named = ctx.owner.chat_id is not None and topic_name
     role = escape(item.topic or DEFAULT_ROLE) if named else ""
     when = _when(ctx, item)
     if not topic:

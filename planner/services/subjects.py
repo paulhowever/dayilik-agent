@@ -166,9 +166,11 @@ async def remember_sender(ctx: AppContext, origin: str, subject: str) -> None:
 
 
 async def on_day(ctx: AppContext, day: date) -> list[str]:
+    """His subjects with a my.itmo class on the day, the first class first."""
     start = datetime.combine(day, time(0), tzinfo=ctx.clock.tz)
     items = await ctx.items.query(statuses=[ItemStatus.ACTIVE], start_from=start, start_before=start + timedelta(1))
-    return sorted({name_of(i.title) for i in items if is_myitmo(i)}, key=str.lower)
+    lessons = sorted((i for i in items if is_myitmo(i) and i.start_at is not None), key=lambda i: i.start_at or start)
+    return list(dict.fromkeys(name_of(i.title) for i in lessons))
 
 
 async def guess(ctx: AppContext, text: str, *, origin: str | None = None, day: date | None = None) -> Guess:

@@ -78,7 +78,7 @@ class MediaFeature(Feature):
             await caption_fallback(ctx, msg)
             return
         if file.is_xlsx:
-            await sheets.handle_xlsx(ctx, msg, file)
+            await sheets.handle_xlsx(ctx, msg, file)  # the table goes through the text intake
         elif file.is_pdf or file.is_image:
             msg, taken = await ctx.intake.route(msg, skip=self)
             if not taken and msg.topic not in NO_LLM_ROLES and reads(msg.topic):
@@ -130,11 +130,10 @@ class MediaFeature(Feature):
 
     async def button(self, ctx: AppContext, action: str, target: int, *, chat_id: int, msg_id: int,
                      arg: str | None = None) -> str:
+        """m:close|keep:<item_id>[:<stage>]. Returns the toast text."""
         if action in ("close", "keep"):
             return await vision.close_answer(ctx, target, close=action == "close", chat_id=chat_id, msg_id=msg_id,
                                              stage=arg)
-        if action in ("xlsx_ok", "xlsx_no"):
-            return await sheets.decide_batch(ctx, target, accept=action == "xlsx_ok")
         return "Неизвестная кнопка"
 
 

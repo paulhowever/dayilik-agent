@@ -10,8 +10,8 @@ from aiogram.types import InlineKeyboardButton
 
 from planner.models import Item, ItemStatus, ItemType
 from planner.services import capture
-from planner.services.chat_actions.base import Prepared, Proposed
-from planner.services.chat_actions.done import items_matched
+from planner.services.chat_actions.base import _WORD_RE, WORD_SYNONYMS, Prepared, Proposed
+from planner.services.chat_actions.done import _same_word, items_matched
 from planner.services.chat_actions.move import THIS_RE, THIS_WINDOW, move
 from planner.text.dates import fmt_day
 from planner.text.ru import clip
@@ -20,20 +20,51 @@ if TYPE_CHECKING:
     from planner.context import AppContext
 
 REMOVE_RE = re.compile(r"\b(?:удали|удалить|удалите|убери|уберите|убрать|сотри|вычеркни|выкинь)\b")
-DATE_WORDS_RE = re.compile(r"…")
+# «убери дату у клк», «сними дедлайн», «без срока»: the date off, not the item (a title may hold «дат», «числ»)
+DATE_OFF_RE = re.compile(r"\b(?:удали|удалить|убери|уберите|убрать|сними|снять)\s+(?:у\s+\S+\s+)?"
+                         r"(?:дат|дедлайн|срок)\w*|\bбез\s+(?:дат|дедлайн|срок)\w*")
+STOP_WORDS = {"по", "до", "на", "в", "во", "к", "с", "и", "для", "из", "от", "за"}
 SAME_BUTTONS = 2
+
+
+def date_off(question: str) -> bool:
+    return bool(DATE_OFF_RE.search(question.lower().replace("ё", "е")))
 
 
 def removes(question: str) -> bool:
     """«убери», «удали клк», «просто убери»: the item off the plan, not «убери дату» (that is «без даты»)."""
-    low = question.lower().replace("ё", "е")
-    return bool(REMOVE_RE.search(low)) and not DATE_WORDS_RE.search(low)
+    return bool(REMOVE_RE.search(question.lower().replace("ё", "е"))) and not date_off(question)
+
+
+def _tokens(text: str) -> list[str]:
+    """The words that tell a deed, numbers too («лаба 2»): no «по», «до»; «клк» is «коллок»."""
+    words = (w.replace("ё", "е") for w in _WORD_RE.findall(text.lower()))
+    return [WORD_SYNONYMS.get(w) or w for w in words if w not in STOP_WORDS]
+
+
+def covers(words: str, title: str) -> bool:
+    want, have = _tokens(words), _tokens(title)
+    if not any(len(w) >= 3 for w in want):
+        return False
+    numbers = {w for w in want if w.isdigit()}
+    if numbers != {w for w in have if w.isdigit()}:
+        return False
+    return all(any(w == t if w.isdigit() else _same_word(w, t) for t in have) for w in want)
 
 
 async def prepare(ctx: AppContext, p: Proposed, question: str) -> Prepared:
-    found = await items_matched(ctx, p.arg)
-    if not found and THIS_RE.search(question):
-        found = await capture.last_recorded(ctx, since=ctx.clock.now() - THIS_WINDOW)
+    """«Убрать из плана? …» for the item all the model's words name (on «это» the last receipt's first), or what
+    to say instead. «убери дату у …» the model named a drop is the date off (move)."""
+    if date_off(question):
+        from planner.services.chat_actions.move import move_question
+
+        asked, proposed = await move_question(ctx, Proposed("move", f"- 1 - {p.arg}"), question)
+        return Prepared(asked) if proposed is None else Prepared(proposed=proposed, closing=asked)
+    found = [i for i in await items_matched(ctx, p.arg) if covers(p.arg, i.title)]
+    if THIS_RE.search(question):
+        last = await capture.last_recorded(ctx, since=ctx.clock.now() - THIS_WINDOW)
+        if last and (not found or last[0].id in {i.id for i in found}):
+            found = last
     if not found:
         return Prepared(f"Не нашёл в плане «{escape(p.arg)}». Напиши, как дело названо в плане.")
     item = found[0]
@@ -65,8 +96,9 @@ async def same_items(ctx: AppContext, created: list[Item]) -> list[tuple[Item, I
         if new.type == ItemType.NOTE or new.start_at is None or len(pairs) >= SAME_BUTTONS:
             continue
         for old in await items_matched(ctx, new.title):
-            if (old.id not in new_ids and old.topic == new.topic and old.start_at is not None
-                    and _day(ctx, old) != _day(ctx, new) and not old.meta.get("schedule_key")):
+            if (covers(new.title, old.title) and old.id not in new_ids and old.topic == new.topic
+                    and old.start_at is not None and _day(ctx, old) != _day(ctx, new)
+                    and not old.meta.get("schedule_key")):
                 pairs.append((new, old))
                 break
     return pairs
@@ -84,9 +116,9 @@ async def same_button(ctx: AppContext, new: Item, old: Item) -> InlineKeyboardBu
 async def apply_same(ctx: AppContext, p: Proposed) -> str:
     old_id, new_id = (int(x) for x in p.arg.split())
     old, new = await ctx.items.get(old_id), await ctx.items.get(new_id)
-    if old is None or new is None or old.status != ItemStatus.ACTIVE or (day := _day(ctx, new)) is None:
+    if (old is None or new is None or old.status != ItemStatus.ACTIVE or new.status != ItemStatus.ACTIVE
+            or (day := _day(ctx, new)) is None):  # either one closed or gone meanwhile: nothing to merge
         return "<i>уже закрыто</i>"
     await move(ctx, old_id, None, False, day)
-    if new.status == ItemStatus.ACTIVE:
-        await ctx.actions.drop(new_id)
+    await ctx.actions.drop(new_id)
     return f"✅ <i>перенёс «{escape(clip(old.title, 40, squash=True))}» на {fmt_day(day)}, второй пункт убрал</i>"

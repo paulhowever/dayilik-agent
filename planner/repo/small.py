@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
@@ -33,8 +34,12 @@ class GlossaryRepo:
             [(k.lower(), v) for k, v in entries.items()],
         )
 
-    async def drop_seed(self) -> None:
-        await self.db.execute("DELETE FROM glossary WHERE source = 'seed'")
+    async def drop_seed(self, keep: Iterable[str] = ()) -> None:
+        """The seeded rows only (source = 'seed'), but those in keep: a row the person wrote or pinned himself has
+        another source."""
+        kept = sorted(k.lower() for k in keep)
+        where = f" AND short NOT IN ({', '.join('?' * len(kept))})" if kept else ""
+        await self.db.execute(f"DELETE FROM glossary WHERE source = 'seed'{where}", tuple(kept))
 
 
 class UsageRepo:

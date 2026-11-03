@@ -3,6 +3,15 @@ from __future__ import annotations
 
 import re
 
+# Anyone's: a student's and a job seeker's words, nobody's subjects (every base gets them, the owner's too)
+COMMON: dict[str, str] = {
+    "кр": "контрольная работа",
+    "дз": "домашнее задание",
+    "лаба": "лабораторная работа",
+    "собес": "собеседование",
+    "рега": "регистрация",
+}
+
 _LINE_RE = re.compile(r"^\s*(?:[-–—•*]\s*)?(?P<short>[^=\n]{1,40}?)\s*=\s*(?P<full>[^=\n]{1,200}?)\s*$")
 
 

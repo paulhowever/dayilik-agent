@@ -24,7 +24,7 @@ from planner.features.media.files import (
 from planner.features.media.transcribe import media_state
 from planner.llm.base import BudgetExceeded, LLMError, ProviderUnavailable
 from planner.models import Item, ItemStatus, stage_label
-from planner.services import capture
+from planner.services import capture, subjects
 from planner.services.parse import PARSE_SCHEMA
 from planner.text.dates import calendar_block, fmt_when, message_stamp, week_monday
 from planner.text.glossary import glossary_prompt
@@ -150,7 +150,7 @@ async def build_prompt_text(ctx: AppContext, msg: IncomingMessage, files: list[F
     if msg.forward_from:
         lines.append(f"Переслано от: {msg.forward_from}")
     week_start = week_monday(local.date())
-    glossary = glossary_prompt(await ctx.glossary.all())
+    glossary = glossary_prompt(await subjects.glossary(ctx))  # a groupmate's: the group's abbreviations too
     lines += ["", *calendar_block(week_start), "", "Словарь сокращений:", glossary or "(пусто)",
               "", "Открытые пункты (id: название):"]
     today = ctx.clock.today()

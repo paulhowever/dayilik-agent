@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
@@ -48,6 +49,11 @@ def name_of(title: str) -> str:
     """«Общее языкознание (лекция)» → «Общее языкознание»; «Матан (углубл.) (лекция)» keeps «(углубл.)»."""
     head, sep, tail = title.rpartition(" (")
     return " ".join((head if sep and tail.endswith(")") else title).split())
+
+
+def key(name: str) -> str:
+    """A subject in a button's callback data: a short hash (a name may not fit 64 bytes, a place in a list shifts)."""
+    return hashlib.sha256(name.encode()).hexdigest()[:10]
 
 
 @dataclass(frozen=True)
@@ -193,7 +199,7 @@ async def teachers(ctx: AppContext) -> dict[str, list[str]]:
     if (found := await source(ctx)) is not None:
         return {t: list(taught) for t, taught in found.teachers.items()}
     out: dict[str, set[str]] = {}
-    for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE]):
+    for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE], topic=STUDY_ROLE, start_from=ctx.clock.now()):
         if is_myitmo(i) and (name := " ".join(str(i.meta.get("teacher") or "").split())):
             out.setdefault(name, set()).add(name_of(i.title))
     return {name: sorted(taught, key=str.lower) for name, taught in out.items()}

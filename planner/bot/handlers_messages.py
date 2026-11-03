@@ -149,6 +149,10 @@ async def on_capture_button(query: CallbackQuery, ctx: AppContext) -> None:
     if toast is not None:
         await query.answer(toast)
         return
+    if action not in ("add", "undo"):
+        await query.answer(await capture.press(ctx, capture_id, action, chat_id=message.chat.id,
+                                               msg_id=message.message_id, html=message.html_text))
+        return
     # Answer before the slow work (a model parse, CalDAV): Telegram rejects a late answer, and the error would
     # come after the items were written. A tap that lost a race in press() changes nothing (press edits nothing).
     await query.answer("Записываю…" if action == "add" else None)

@@ -54,7 +54,7 @@ MANY_HINT = ("В этой квитанции несколько пунктов: 
              "тогда напиши дела по одному.")
 UNDONE = "↩️ убрал"
 WHICH = "Какой предмет?"
-SUBJECT_ACTION = re.compile(r"s(\d+|-)")
+SUBJECT_ACTION = re.compile(r"s([0-9a-f]{10}|-)")  # «s<key>»: his subject (subjects.key), «s-»: none
 NOTHING = "<i>записать нечего</i>"  # the press is answered before the work: the outcome goes in the message
 KEPT_TOAST = "Уже в закрепе — не трогаю"
 KEPT_TOAST_BOARD = "Уже в плане из другого сообщения — не трогаю"  # plan_source board: no pin to speak of
@@ -338,7 +338,7 @@ async def question_rows(ctx: AppContext, offered: list[str], *, data: Callable[[
                         ) -> list[list[InlineKeyboardButton]]:
     names, shorts = await subjects.names(ctx), await subjects.shorts(ctx)
     shown = names if every else [n for n in offered if n in names]
-    rows = [[InlineKeyboardButton(text=shorts.get(n, n), callback_data=data(f"s{names.index(n)}"))] for n in shown]
+    rows = [[InlineKeyboardButton(text=shorts.get(n, n), callback_data=data(f"s{subjects.key(n)}"))] for n in shown]
     if not every:
         rows.append([InlineKeyboardButton(text="другое", callback_data=data("all"))])
     rows.append([InlineKeyboardButton(text="без предмета", callback_data=data("s-"))])
@@ -346,10 +346,12 @@ async def question_rows(ctx: AppContext, offered: list[str], *, data: Callable[[
 
 
 async def answer_subject(ctx: AppContext, row: Any, action: str) -> str | None:
+    """The answer to «какой предмет?» (s<key>, s-) for the receipt's items still without one; the one a forward came
+    from is remembered with the subject (services/subjects.remember_sender). The toast; None: a stale button (no
+    subject of his has that key now)."""
     owned = await owned_items(ctx, row)
-    names = await subjects.names(ctx)
     pick = action.removeprefix("s")
-    name = names[int(pick)] if pick.isdigit() and int(pick) < len(names) else None
+    name = next((n for n in await subjects.names(ctx) if subjects.key(n) == pick), None)
     if not owned or (pick != "-" and name is None):
         return None
     if name is None:

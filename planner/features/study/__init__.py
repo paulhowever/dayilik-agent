@@ -1,7 +1,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 from datetime import date, timedelta
 from html import escape
@@ -19,6 +18,7 @@ from planner.services.access import named, who
 from planner.services.agenda import local_day
 from planner.services.assistant import PLAN_DAYS
 from planner.services.subjects import STUDY_ROLE, Source
+from planner.services.subjects import key as subject_key  # «скрыть <предмет>» (st:h:<key>)
 from planner.settings import SettingSpec, parse_flag
 from planner.storage import log_tag
 from planner.text.agenda_lines import lesson_line, lesson_span, time_note
@@ -124,9 +124,6 @@ async def hidden(ctx: AppContext, item: Item) -> bool:
     seen = " ".join(f"{item.title} {item.subject or ''}".split()).lower()  # as subjects() names it
     return any(w in seen for w in words)
 
-
-def subject_key(subject: str) -> str:
-    return hashlib.sha256(subject.encode()).hexdigest()[:10]
 
 
 async def lessons(ctx: AppContext, day: date) -> list[Item]:

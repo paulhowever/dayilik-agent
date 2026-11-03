@@ -30,7 +30,10 @@ log = logging.getLogger(__name__)
 
 SUBJECT_WORDS = 20
 EDIT_LOCKS = 100  # «Не то» on items a pinned line took over (or already closed)
-EDIT_DOWN = "…"
+# Another person's edit of a recorded message while the model cannot read it: said once for that message, with the
+# reason and when to try again (assistant.GUEST_DOWN); a date or a time under the receipt is read by code meanwhile
+EDIT_DOWN = ("Правку не разобрал — {why}. Пункт прежний: поправь сообщение {later} или ответь на квитанцию датой или "
+             "временем.")
 
 
 # --- an edit of a recorded message --------------------------------------------------------------------------
@@ -57,7 +60,7 @@ def _edit_lock(ctx: AppContext, msg: IncomingMessage) -> asyncio.Lock:
     return locks.setdefault((msg.chat_id, msg.msg_id), asyncio.Lock())
 
 
-async def _tell_edit_down(ctx: AppContext, msg: IncomingMessage) -> None:
+async def _tell_edit_down(ctx: AppContext, msg: IncomingMessage, down: assistant.Down) -> None:
     told: dict[tuple[int, int], None] = ctx.extras.setdefault("edit_down_told", {})
     key = (msg.chat_id, msg.msg_id)
     if key in told:
@@ -65,7 +68,8 @@ async def _tell_edit_down(ctx: AppContext, msg: IncomingMessage) -> None:
     told[key] = None
     while len(told) > EDIT_LOCKS:
         del told[next(iter(told))]
-    await ctx.tg.send(EDIT_DOWN, thread_id=msg.thread_id, reply_to=msg.msg_id, chat_id=msg.chat_id)
+    said = EDIT_DOWN.format(why=assistant.why_down(down.reason), later=assistant.later_of(down.reason))
+    await ctx.tg.send(said, thread_id=msg.thread_id, reply_to=msg.msg_id, chat_id=msg.chat_id)
 
 
 async def _reparse(ctx: AppContext, msg: IncomingMessage, capture_id: int) -> bool:
@@ -81,7 +85,7 @@ async def _reparse(ctx: AppContext, msg: IncomingMessage, capture_id: int) -> bo
         own = frozenset(i.id for i in await ctx.items.by_source(msg.chat_id, msg.msg_id) if i.id is not None)
         wanted = await assistant.capture_again(ctx, msg, own)
         if isinstance(wanted, assistant.Down):  # another person's edit the model could not read: the item stays
-            await _tell_edit_down(ctx, msg)
+            await _tell_edit_down(ctx, msg, wanted)
             return True
         if wanted is None or not wanted.lines:
             log.info("edited message %s is not news any more: the plan is left as it is", msg.msg_id)

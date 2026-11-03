@@ -93,9 +93,21 @@ RETRY_PAUSE = 3.0  # seconds before the second try when the provider is down
 # Another person's words when the model is out (no /status: it is the owner's); his deed is kept as is
 GUEST_DOWN = {"day": "На сегодня лимит модели всё", "month": "Лимит модели на этот месяц всё",
               "pools": "Модель сейчас недоступна", "error": "Модель сейчас не отвечает"}
+# ...and when to try again: a limit lasts till tomorrow or the 1st, anything else a while
+GUEST_LATER = {"day": "завтра", "month": "в следующем месяце"}
 KEPT_AS_IS = "{why}: записал как есть, без даты и разбора."
 # A reply to a receipt that is no date, topic or subject needs the model; a reply is no new deed to keep as is
-REPLY_DOWN = "…"
+REPLY_DOWN = "Не разобрал ответ — {why}. Попробуй {later}."
+
+
+def why_down(reason: str) -> str:
+    """The reason as a part of a sentence: «на сегодня лимит модели всё», «модель сейчас не отвечает»."""
+    why = GUEST_DOWN[reason]
+    return why[0].lower() + why[1:]
+
+
+def later_of(reason: str) -> str:
+    return GUEST_LATER.get(reason, "чуть позже")
 
 
 class Down(str):
@@ -114,8 +126,7 @@ class Down(str):
 def _down(ctx: AppContext, owner_text: str, reason: str, *, provider_down: bool = False) -> Down:
     if ctx.is_main:
         return Down(owner_text, reason, provider_down)
-    later = {"day": "…", "month": "…"}.get(reason, "…")
-    return Down(f"{GUEST_DOWN[reason]}…{later}.", reason, provider_down)
+    return Down(f"{GUEST_DOWN[reason]}: ответить сейчас не могу, спроси {later_of(reason)}.", reason, provider_down)
 # Only these are worth a second paid call; a refusal or a cut-off answer would come back the same.
 _BROKEN_OUTPUT_RE = re.compile(r"invalid JSON|not an object|output misses|unexpected .* response", re.I)
 # matches reach the model only when the talk is about them: otherwise it retells them unasked (quotes: markets)
@@ -531,7 +542,8 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
     if isinstance(text, Down) and msg is not None and capture_on and not ctx.is_main:
         if msg.reply_to_msg_id is not None and await capture.receipt_row(ctx, msg.chat_id, msg.reply_to_msg_id):
             # an answer to the receipt is no new deed: kept as is it would be a stray item, so he is told instead
-            return await ctx.tg.send(REPLY_DOWN, thread_id=thread_id, reply_to=reply_to, chat_id=chat_id)
+            said = REPLY_DOWN.format(why=why_down(text.reason), later=later_of(text.reason))
+            return await ctx.tg.send(said, thread_id=thread_id, reply_to=reply_to, chat_id=chat_id)
         if not no_deed(question):  # «что у меня завтра», «спасибо»: the limit line, nothing kept
             return await keep_as_is(ctx, msg, text)
     if wanted is not None and msg is not None:

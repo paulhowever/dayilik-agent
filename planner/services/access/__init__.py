@@ -1,0 +1,311 @@
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import shutil  # noqa: F401 - tests patch acc.shutil.rmtree (the wipe in decisions)
+import time  # noqa: F401 - tests patch acc.time.monotonic (the throttle in requests)
+from collections.abc import Awaitable, Callable
+from datetime import date, datetime
+from html import escape
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+from planner.db import Database
+from planner.repo.users import User, UsersRepo
+from planner.storage import log_tag, user_dir
+
+if TYPE_CHECKING:
+    from planner.context import AppContext
+    from planner.tenants import Tenants
+
+log = logging.getLogger(__name__)
+
+COMMON_DB = "common.db"
+THROTTLE = 600.0  # seconds between two answers to the same stranger
+OPEN_MAX = 3  # requests waiting for the owner at once
+DAILY_MAX = 10  # new requests a day
+REJECT_DAYS = 30  # «Отклонить»: he may ask again after this
+KEEP_DAYS = 30  # a revoked person's folder stays this long («Разблокировать» brings it back)
+INACTIVE_DAYS = 90  # no message this long: his folder goes (a warning WARN_BEFORE days earlier)
+WARN_BEFORE = 7
+DROPPED = "state:access_dropped"  # {"day": ISO, "n": requests turned away that day}, reported the next day
+DAILY_TIME = "10:00"
+USERS_HEAD = "Свободных мест"  # the first words of /users: the buttons under it redraw the list, not a card
+BLOCKED_HEAD = "Заблокированы"  # the first words of the blocked list (acc:bl:<page>)
+BLOCKED_PAGE = 20  # rows of the blocked list per message: /users itself shows them as a count
+OLD_GUESTS = "state:allowed_users_moved"  # ALLOWED_USERS turned into requests once, not after every /forget
+
+# {owner}: the owner_name setting, one form of it (blank: «владелец»), so every text names him in the nominative
+REQUEST_SENT = "…"
+ALREADY = "…"
+CLOSED = "сейчас заявки не принимаются"
+ASK_START = "напиши /start, чтобы попросить доступ"
+REJECTED = "{owner} пока не пустил"
+NO_PLACE = "мест нет: сначала кого-то отозвать в /users"
+BROKEN = "у тебя бот пока не запустился, {owner} уже знает"
+NOT_LOADED = "таблица доступа не загрузилась: перезапусти бота"
+FORGETTING = "уже удаляю"
+FORGET_ASK = ("…"
+              "…")
+CONSENT = (
+    "…"
+    "…"
+    "…"
+    "…"
+    "…"
+    "Согласен — жми кнопку, без неё бот молчит."
+)
+AGREED = CONSENT.rsplit("\n\n", 1)[0] + "\n\n✅ согласен"
+WELCOME = ("…"
+           "…")
+REVOKED = "{owner} закрыл доступ. Твои данные удалятся через 30 дней, архив — ниже."
+WIPED = "{owner} закрыл доступ, твои данные удалены."
+RESTORED = "{owner} снова открыл доступ: всё на месте."
+FORGOTTEN = "Всё удалил. Захочешь вернуться — /start."
+FORGOTTEN_REVOKED = "Всё удалил."
+NOT_WIPED = "Удалить файлы сразу не вышло, {owner} уже знает и удалит их сам."
+INACTIVE_WARNING = ("Ты не писал боту почти три месяца: через 7 дней удалю твои данные. Напиши что-нибудь, "
+                    "чтобы остаться; /export — архив.")
+OWNER_WORD = "владелец"
+
+
+def named(text: str, name: str) -> str:
+    """A text with the owner's name in it (blank: «владелец»), capitalized when it starts the text."""
+    said = text.replace("{owner}", name or OWNER_WORD)
+    return said[:1].upper() + said[1:] if text.startswith("{owner}") else said
+
+
+INACTIVE_GONE = "Три месяца тишины: твои данные удалены. Захочешь вернуться — /start."
+
+
+def kb(*rows: list[tuple[str, str]]) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t, callback_data=d) for t, d in row]
+                                                 for row in rows])
+
+
+def who(user: User) -> str:
+    name = escape(user.name) if user.name else "без имени"
+    return f"<b>{name}</b>" + (f" @{escape(user.username)}" if user.username else "")
+
+
+def _iso(value: str | None) -> datetime | None:
+    return datetime.fromisoformat(value) if value else None
+
+
+# the work, after the texts and helpers above that it imports from here
+from planner.services.access import decisions, lifetime, requests, views  # noqa: E402
+from planner.services.access.lifetime import export_bytes  # noqa: E402
+
+
+class Access:
+    def __init__(self, main: AppContext, db: Database, *,
+                 open_tenant: Callable[[int], Awaitable[AppContext]],
+                 member: Callable[[int], Awaitable[bool | None]] | None = None) -> None:
+        self.main = main
+        self.repo = UsersRepo(db)
+        self.open_tenant = open_tenant  # builds his context (build_tenant with his own BotMessenger)
+        self.member = member  # is he in the groupmates' chat (getChatMember); None: not checked
+        self.users: dict[int, User] = {}
+        self._told: dict[int, float] = {}
+        self._seen: dict[int, date] = {}
+        self._locks: dict[int, asyncio.Lock] = {}  # one decision per person at a time (a double tap)
+        self._places = asyncio.Lock()  # the places are a shared count: check and take them in one go
+        self._forgetting: set[int] = set()  # a second «Да, удалить всё» answers at once instead of queueing
+        self.loaded = False  # load() failed: nobody is let in or decided on (an empty table is no ban list)
+
+    def _lock(self, uid: int) -> asyncio.Lock:
+        return self._locks.setdefault(uid, asyncio.Lock())
+
+    # --- state ---
+
+    @property
+    def tenants(self) -> Tenants:
+        if self.main.tenants is None:
+            raise RuntimeError("the owner's context has no tenants registry")
+        return self.main.tenants
+
+    @property
+    def owner_id(self) -> int | None:
+        return self.main.owner.id
+
+    def now(self) -> datetime:
+        return self.main.clock.now()
+
+    async def load(self) -> None:
+        await self.repo.setup()
+        self.users = {u.user_id: u for u in await self.repo.all()}
+        self.loaded = True
+        if not await self.main.kv.get(OLD_GUESTS):  # once: after it a /forget or an unblock is final
+            for uid in sorted(self.main.settings.guest_ids):
+                if uid != self.owner_id and uid not in self.users:  # the old guests: the owner decides with buttons
+                    self.users[uid] = await self.repo.request(uid, "", None, self.now())
+                    try:
+                        await self._card(self.users[uid], note="был в ALLOWED_USERS")
+                    except Exception:  # the row is there, /users shows it; the active people must still start
+                        log.exception("the card of an old guest was not sent")
+            await self.main.kv.set(OLD_GUESTS, True)
+        for user in list(self.users.values()):
+            if user.active and user.revoked_at is None:
+                await self._start_or_report(user.user_id)
+
+    async def places_left(self) -> int:
+        taken = 1 + sum(1 for u in self.users.values() if u.status == "approved")
+        return int(await self.main.kv.get("max_users") or 0) - taken
+
+    async def _tell(self, uid: int, text: str, *, markup: InlineKeyboardMarkup | None = None) -> int | None:
+        """A message to his private chat; he may have blocked the bot: then a log line, nothing else."""
+        try:
+            return await self.main.tg.send(await self._named(text), chat_id=uid, kb=markup)
+        except Exception as exc:  # noqa: BLE001 - e.g. Forbidden: he blocked the bot
+            log.warning("could not write to %s (%s)", log_tag(uid), type(exc).__name__)
+            return None
+
+    async def _named(self, text: str) -> str:
+        return named(text, str(await self.main.kv.get("owner_name") or ""))
+
+    async def _owner_line(self, text: str) -> None:
+        try:
+            await self.main.tg.send(text, thread_id=await self.main.bot_thread())
+        except Exception:  # noqa: BLE001 - a bonus line
+            log.warning("could not send an access line to the owner")
+
+    async def _refresh(self, uid: int) -> None:
+        user = await self.repo.get(uid)
+        if user is None:
+            self.users.pop(uid, None)
+        else:
+            self.users[uid] = user
+
+    def _folder(self, uid: int) -> Path:
+        return user_dir(self.main.settings.data_dir, uid)
+
+    # --- strangers (bot/middleware.py routes every private update of a non-active person here): requests.py ---
+
+    async def outsider(self, user: Any, text: str | None) -> None:
+        """A private message from someone who is not the owner and not an active person."""
+        if getattr(user, "is_bot", False):
+            return
+        async with self._lock(user.id):  # two quick /start are one request, not two cards
+            await self._outsider(user, text)
+
+    async def _outsider(self, user: Any, text: str | None) -> None:
+        await requests.outsider(self, user, text)
+
+    async def outsider_button(self, uid: int, data: str | None, msg_id: int | None) -> None:
+        """His own button before he is active: «Согласен» starts his planner."""
+        async with self._lock(uid):
+            await self._consent(uid, data, msg_id)
+
+    async def _consent(self, uid: int, data: str | None, msg_id: int | None) -> None:
+        await requests.consent(self, uid, data, msg_id)
+
+    def _throttled(self, uid: int) -> bool:
+        return requests.throttled(self, uid)
+
+    def _room_for_request(self) -> bool:
+        return requests.room_for_request(self)
+
+    async def _dropped(self, now: datetime) -> None:
+        await requests.dropped(self, now)
+
+    async def _card(self, user: User, *, note: str = "") -> None:
+        await requests.card(self, user, note=note)
+
+    # --- the owner's buttons: decisions.py ---
+
+    async def decide(self, uid: int, action: str) -> tuple[str | None, str]:
+        """«Пустить» / «Отклонить» / «🚫 Навсегда» under a request: (a line for the card or None, the answer)."""
+        async with self._lock(uid):
+            return await self._decide(uid, action)
+
+    async def _decide(self, uid: int, action: str) -> tuple[str | None, str]:
+        return await decisions.decide(self, uid, action)
+
+    async def revoke(self, uid: int, *, wipe: bool) -> str:
+        async with self._lock(uid):  # a double tap, or his «Согласен» at the same moment
+            return await self._revoke(uid, wipe=wipe)
+
+    async def _revoke(self, uid: int, *, wipe: bool) -> str:
+        return await decisions.revoke(self, uid, wipe=wipe)
+
+    async def unblock(self, uid: int) -> str:
+        async with self._lock(uid):
+            return await self._unblock(uid)
+
+    async def _unblock(self, uid: int) -> str:
+        return await decisions.unblock(self, uid)
+
+    async def _wipe(self, uid: int) -> bool:
+        """His folder removed; False (a log line and one to the owner) when it could not be."""
+        return await decisions.wipe(self, uid)
+
+    async def _start_or_report(self, uid: int) -> AppContext | None:
+        """His context, jobs and registry entry; a failure is one line to the owner (he stays approved)."""
+        return await decisions.start_or_report(self, uid)
+
+    async def _welcome(self, ctx: AppContext) -> None:
+        await decisions.welcome(self, ctx)
+
+    # --- the owner's lists: views.py ---
+
+    async def users_view(self) -> tuple[str, InlineKeyboardMarkup | None]:
+        """/users: who is in, who is waiting, whose data is still kept, each with buttons; the other blocked people as
+        a count with a button to their pages (blocked_view), so the list stays one message."""
+        return await views.users_view(self)
+
+    def _blocked(self) -> list[User]:
+        """The blocked people without data kept (rejected for now or for good), the latest decision first."""
+        return views.blocked(self)
+
+    async def blocked_view(self, page: int) -> tuple[str, InlineKeyboardMarkup]:
+        """One page of the blocked people with «Разблокировать» each (acc:bl:<page>); «← /users» goes back."""
+        return await views.blocked_view(self, page)
+
+    # --- the person's own exit and every day: lifetime.py ---
+
+    def claim_forget(self, uid: int) -> bool:
+        """«Да, удалить всё» pressed: False when his deletion already runs (a double tap answers at once)."""
+        if uid in self._forgetting:
+            return False
+        self._forgetting.add(uid)
+        return True
+
+    def release_forget(self, uid: int) -> None:
+        self._forgetting.discard(uid)
+
+    async def forget(self, uid: int) -> None:
+        """/forget confirmed: his context, folder and row go now; he may ask again."""
+        async with self._lock(uid):
+            await self._forget(uid)
+
+    async def _forget(self, uid: int) -> None:
+        await lifetime.forget(self, uid)
+
+    async def _revoked_exit(self, uid: int, command: str) -> None:
+        """A revoked person's /export (his folder while it is kept) and /forget (asked once more with buttons)."""
+        await lifetime.revoked_exit(self, uid, command)
+
+    async def _revoked_forget(self, uid: int, yes: bool, msg_id: int | None) -> None:
+        """His «Да, удалить всё» after the revocation: the folder goes now; the row (the owner's decision) stays."""
+        await lifetime.revoked_forget(self, uid, yes, msg_id)
+
+    async def export(self, uid: int) -> bytes:
+        return await asyncio.to_thread(export_bytes, self._folder(uid))  # a copy and a zip: off the event loop
+
+    async def _send_export(self, uid: int) -> None:
+        await lifetime.send_export(self, uid)
+
+    async def seen(self, uid: int) -> None:
+        """An update from an active person: last_seen once a day (the inactivity cleanup)."""
+        await lifetime.seen(self, uid)
+
+    async def daily(self) -> None:
+        await lifetime.daily(self)
+
+    async def _daily_one(self, uid: int, now: datetime) -> None:
+        await lifetime.daily_one(self, uid, now)
+
+

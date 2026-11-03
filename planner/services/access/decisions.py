@@ -1,0 +1,156 @@
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import shutil
+from datetime import timedelta
+from typing import TYPE_CHECKING
+
+from planner.services.access import (
+    CONSENT,
+    KEEP_DAYS,
+    NO_PLACE,
+    NOT_LOADED,
+    REJECT_DAYS,
+    REJECTED,
+    RESTORED,
+    REVOKED,
+    WELCOME,
+    WIPED,
+    kb,
+)
+from planner.storage import USERS, log_tag
+
+if TYPE_CHECKING:
+    from planner.context import AppContext
+    from planner.services.access import Access
+
+log = logging.getLogger("planner.services.access")
+
+
+async def decide(acc: Access, uid: int, action: str) -> tuple[str | None, str]:
+    if not acc.loaded:
+        return None, NOT_LOADED
+    user = acc.users.get(uid)
+    if user is None or user.status != "pending":
+        return None, "заявки уже нет"
+    now = acc.now()
+    stamp = f"{now:%d.%m %H:%M}"
+    if action == "ok":
+        async with acc._places:
+            if await acc.places_left() <= 0:
+                return None, NO_PLACE
+            acc.users[uid] = await acc.repo.decide(uid, "approved", acc.owner_id, now)
+        log.info("access granted to %s", log_tag(uid))
+        await acc._tell(uid, CONSENT, markup=kb([("Согласен", "acc:yes")]))
+        return f"✅ пустил {stamp}", "пустил"
+    if action == "no":
+        acc.users[uid] = await acc.repo.decide(uid, "blocked", acc.owner_id, now,
+                                               until=now + timedelta(days=REJECT_DAYS))
+        await acc._tell(uid, REJECTED)
+        return f"❌ отклонено {stamp}", "отклонил"
+    if action == "ban":
+        acc.users[uid] = await acc.repo.decide(uid, "blocked", acc.owner_id, now)
+        return f"🚫 навсегда {stamp}", "больше не услышишь"
+    return None, NO_PLACE if action == "full" else ""
+
+
+async def revoke(acc: Access, uid: int, *, wipe: bool) -> str:
+    user = acc.users.get(uid)
+    if user is None or user.status != "approved":
+        return "его уже нет в планере"
+    if user.consent_at is None:  # let in but never agreed: no data, nothing to keep for 30 days
+        acc.users[uid] = await acc.repo.decide(uid, "blocked", acc.owner_id, acc.now())
+        return "отозвал: он ещё не начинал"
+    await acc.tenants.remove(uid)
+    acc.users[uid] = await acc.repo.revoke(uid, acc.owner_id, acc.now())
+    log.info("access revoked for %s (wipe=%s)", log_tag(uid), wipe)
+    if wipe:
+        if not await acc._wipe(uid):
+            await acc._tell(uid, REVOKED)
+            return f"отозвал, но папку стереть не вышло: удалится через {KEEP_DAYS} дней"
+        acc.users[uid] = await acc.repo.purged(uid)
+        await acc._tell(uid, WIPED)
+        return "отозвал и стёр"
+    await acc._tell(uid, REVOKED)
+    await acc._send_export(uid)
+    return f"отозвал: данные удалятся через {KEEP_DAYS} дней"
+
+
+async def unblock(acc: Access, uid: int) -> str:
+    if not acc.loaded:
+        return NOT_LOADED
+    user = acc.users.get(uid)
+    if user is None or user.status != "blocked":
+        return "он не заблокирован"
+    if user.revoked_at is not None and user.consent_at is not None and acc._folder(uid).exists():
+        async with acc._places:
+            if await acc.places_left() <= 0:
+                return NO_PLACE
+            acc.users[uid] = await acc.repo.restore(uid)
+        if await acc._start_or_report(uid) is not None:
+            await acc._tell(uid, RESTORED)
+        return "вернул"
+    await acc.repo.delete(uid)  # never let in, or nothing left: he may ask again
+    acc.users.pop(uid, None)
+    return "разблокировал: может снова подать заявку"
+
+
+async def wipe(acc: Access, uid: int) -> bool:
+    if uid == acc.owner_id:  # never the owner's: his data is only ever moved, by hand
+        raise ValueError("refusing to delete the owner's folder")
+    folder = acc._folder(uid)
+    if folder.parent.name != USERS or folder.name != str(uid):
+        raise ValueError(f"unexpected folder {folder}")
+    if not folder.exists():
+        return True
+    try:
+        await asyncio.to_thread(shutil.rmtree, folder)
+    except OSError as exc:
+        log.error("could not remove the folder of %s (%s)", log_tag(uid), type(exc).__name__)
+        await acc._owner_line(f"не смог стереть папку {log_tag(uid)}: {type(exc).__name__}, проверь на сервере")
+        return False
+    return True
+
+
+async def start_or_report(acc: Access, uid: int) -> AppContext | None:
+    from planner.packs import guest_jobs
+
+    found = acc.tenants.get(uid)
+    if found is not None:
+        return found
+    ctx = None
+    try:
+        ctx = await acc.open_tenant(uid)
+        ctx.access = acc
+        acc.tenants.add(ctx)
+        await acc.tenants.schedule(ctx, guest_jobs(ctx.features))
+        return ctx
+    except Exception:
+        log.exception("could not start %s", log_tag(uid))
+        if ctx is not None:
+            if acc.tenants.get(uid) is ctx:
+                await acc.tenants.remove(uid)
+            else:
+                await ctx.db.close()
+        await acc._owner_line(f"⚠️ планер {uid} не запустился — подробности в логах")
+        return None
+
+
+async def welcome(acc: Access, ctx: AppContext) -> None:
+    uid = ctx.owner.id
+    if uid is None:
+        return
+    await acc._tell(uid, WELCOME)
+    for step in ctx.onboarding:
+        try:
+            await step(ctx)
+        except Exception:
+            log.exception("an onboarding step failed for %s", log_tag(uid))
+    morning = next((j for f in ctx.features for j in f.jobs() if j.id == "proactive.morning"), None)
+    if morning is not None:
+        try:
+            await morning.func(ctx)
+        except Exception:
+            log.exception("the first morning failed for %s", log_tag(uid))

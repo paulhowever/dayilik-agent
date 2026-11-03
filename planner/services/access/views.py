@@ -1,0 +1,79 @@
+"""The owner's lists: /users and the pages of the blocked people (planner/services/access/__init__.py holds the
+texts and the facade)."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from aiogram.types import InlineKeyboardMarkup
+
+from planner.repo.users import User
+from planner.services.access import BLOCKED_HEAD, BLOCKED_PAGE, NOT_LOADED, USERS_HEAD, _iso, kb, who
+
+if TYPE_CHECKING:
+    from planner.services.access import Access
+
+
+async def users_view(acc: Access) -> tuple[str, InlineKeyboardMarkup | None]:
+    head = [] if acc.loaded else [NOT_LOADED]
+    if not acc.users:
+        return "\n".join([*head, "Кроме тебя в планере никого. Заявки приходят сюда карточками."]), None
+    today = acc.main.clock.today()
+    month = today.replace(day=1)
+    lines = [f"{USERS_HEAD}: {await acc.places_left()} из {await acc.main.kv.get('max_users')} (с тобой)", *head]
+    rows: list[list[tuple[str, str]]] = []
+    room = await acc.places_left() > 0
+    blocked = 0
+    for user in list(acc.users.values()):  # a stranger's /start may add a row while one line awaits
+        since = _iso(user.consent_at or user.decided_at or user.requested_at)
+        day = f"с {since:%d.%m}" if since else ""
+        label = user.name[:12] or str(user.user_id)
+        if user.status == "approved":
+            tokens = ""
+            ctx = acc.tenants.get(user.user_id)
+            if ctx is not None:
+                used = sum(p + c for p, c in (await ctx.usage.tokens_between(month, today)).values())
+                tokens = f", {used // 1000}k токенов за месяц"
+            state = "в планере" if user.consent_at else "ещё не согласился"
+            lines.append(f"• {who(user)} — {state} {day}{tokens}")
+            rows.append([(f"Отозвать {label}", f"acc:rv:{user.user_id}"),
+                         ("…и стереть", f"acc:wp:{user.user_id}")])
+        elif user.status == "pending":
+            lines.append(f"• {who(user)} — ждёт решения {day}")
+            let_in = (f"Пустить {label}", f"acc:ok:{user.user_id}") if room \
+                else (f"мест нет ({label})", f"acc:full:{user.user_id}")
+            rows.append([let_in, ("Отклонить", f"acc:no:{user.user_id}"),
+                         ("🚫", f"acc:ban:{user.user_id}")])
+        elif user.revoked_at:  # his folder waits 30 days: «Разблокировать» brings him back
+            lines.append(f"• {who(user)} — отозван, данные ещё на месте")
+            rows.append([(f"Разблокировать {label}", f"acc:ub:{user.user_id}")])
+        else:
+            blocked += 1
+    if blocked:
+        lines.append(f"🚫 заблокированы: {blocked}")
+        rows.append([(f"Заблокированные ({blocked})", "acc:bl:0")])
+    return "\n".join(lines), kb(*rows) if rows else None
+
+
+def blocked(acc: Access) -> list[User]:
+    found = [u for u in acc.users.values() if u.status == "blocked" and not u.revoked_at]
+    return sorted(found, key=lambda u: u.decided_at or u.requested_at, reverse=True)
+
+
+async def blocked_view(acc: Access, page: int) -> tuple[str, InlineKeyboardMarkup]:
+    people = acc._blocked()
+    pages = max(1, -(-len(people) // BLOCKED_PAGE))
+    page = min(max(page, 0), pages - 1)
+    shown = people[page * BLOCKED_PAGE:(page + 1) * BLOCKED_PAGE]
+    lines = [f"{BLOCKED_HEAD}: {len(people)}" + (f", стр. {page + 1} из {pages}" if pages > 1 else "")]
+    rows: list[list[tuple[str, str]]] = []
+    for user in shown:
+        until = _iso(user.blocked_until)
+        lines.append(f"• {who(user)} — " + (f"до {until:%d.%m}" if until else "навсегда"))
+        rows.append([(f"Разблокировать {user.name[:12] or user.user_id}", f"acc:ub:{user.user_id}")])
+    nav = [("←", f"acc:bl:{page - 1}")] if page > 0 else []
+    nav.append(("к /users", "acc:us:0"))
+    if page + 1 < pages:
+        nav.append(("→", f"acc:bl:{page + 1}"))
+    rows.append(nav)
+    return "\n".join(lines), kb(*rows)

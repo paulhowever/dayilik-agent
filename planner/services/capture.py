@@ -263,7 +263,7 @@ async def _owned(ctx: AppContext, row: Any) -> list[Item]:
 def _refusal(row: Any, action: str, msg_id: int | None) -> str | None:
     if row is None or action not in ("add", "undo"):
         return "Устарело"
-    if msg_id is not None and row["bot_msg_id"] != msg_id:
+    if msg_id is not None and row["bot_msg_id"] is not None and row["bot_msg_id"] != msg_id:
         return "Устарело"
     if action == "add" and row["state"] != "offered":
         return "Уже записано" if row["state"] == "recorded" else "Устарело"

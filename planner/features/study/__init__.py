@@ -37,6 +37,7 @@ NOT_JOINED = "…"
 OWNER_OFF = "…"
 OUTSIDER = "…"
 GONE = "…"
+STUDY_LINE = "…"
 
 
 def _words(value: Any) -> list[str]:
@@ -242,7 +243,7 @@ class StudyFeature(Feature):
         if await joined(ctx):  # his /day is the core's, with the group's lines in it
             return ["…", self.help()[1],
                     "…"]
-        return ["…"] if offered(ctx) else []
+        return [await named_text(ctx, STUDY_LINE)] if offered(ctx) else []
 
     def router(self) -> Router:
         root = Router(name="study")

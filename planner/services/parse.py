@@ -184,11 +184,15 @@ def _parse_time(value: Any) -> time | None:
 
 class Parser:
     def __init__(self, *, llm: LLM, glossary: GlossaryRepo, clock: Clock, kv: KVSettings | None = None,
-                 roles: Callable[[], Awaitable[tuple[str, ...]]] | None = None) -> None:
+                 roles: Callable[[], Awaitable[tuple[str, ...]]] | None = None,
+                 terms: Callable[[], Awaitable[tuple[dict[str, str], dict[str, list[str]]]]] | None = None) -> None:
         self.llm = llm
         self.glossary = glossary
         self.clock = clock
         self.kv = kv
+        # The abbreviations and the subjects with their words (services/subjects.terms: a groupmate's are the
+        # group's); None: the glossary and the subjects kept in kv, as they are.
+        self.terms = terms
         # Another person's plan topics (ctx.plan_roles): the model's guess and a training's gym only among them, and
         # an undated note is kept as one (his chat has no note topics). None: the owner's forum (PLAN_ROLES).
         self.roles = roles
@@ -239,7 +243,7 @@ class Parser:
             return ParseResult([])
         if msg.topic in NOTE_ROLES and not any(mentions_when(s.text) for s in targets):
             return ParseResult(self.note_drafts(msg, targets))
-        glossary = await self.glossary.all()
+        glossary, known = await self._terms()
         links: dict[int, str] = {}  # segment idx -> the link line right under it
         if msg.topic not in NOTE_ROLES:
             if is_remark([s.text for s in segments]):
@@ -247,13 +251,10 @@ class Parser:
             targets, links = self._deeds(segments, targets)
             if not targets:
                 return ParseResult([])
-        known: dict[str, list[str]] = {}
         if self.kv is not None:
             await self.kv.get("training_time")  # refreshes kv.seen
             if self.roles is not None:
                 self._own_training = await self.kv.has("training_time")
-            got = await self.kv.get(SUBJECTS_STATE)
-            known = {str(k): [str(w) for w in v] for k, v in got.items()} if isinstance(got, dict) else {}
         roles = await self.roles() if self.roles is not None else PLAN_ROLES
         down = MODEL_DOWN.get()
         if down is not None:  # the provider was just heard to be out: the same failing call is not made again
@@ -290,6 +291,13 @@ class Parser:
                 if d.segment.idx == idx:
                     d.item.meta.setdefault("url", url)
         return ParseResult(drafts)
+
+    async def _terms(self) -> tuple[dict[str, str], dict[str, list[str]]]:
+        if self.terms is not None:
+            return await self.terms()
+        got = await self.kv.get(SUBJECTS_STATE) if self.kv is not None else None
+        known = {str(k): [str(w) for w in v] for k, v in got.items()} if isinstance(got, dict) else {}
+        return await self.glossary.all(), known
 
     @staticmethod
     def _his_subjects(drafts: list[Draft], known: dict[str, list[str]], glossary: dict[str, str]) -> None:

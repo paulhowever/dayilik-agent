@@ -18,7 +18,7 @@ from planner.features.study import deeds
 from planner.services.access import named, who
 from planner.services.agenda import local_day
 from planner.services.assistant import PLAN_DAYS
-from planner.services.subjects import STUDY_ROLE
+from planner.services.subjects import STUDY_ROLE, Source
 from planner.settings import SettingSpec, parse_flag
 from planner.storage import log_tag
 from planner.text.agenda_lines import lesson_line, lesson_span, time_note
@@ -84,6 +84,21 @@ async def joined(ctx: AppContext) -> bool:
 async def capture_roles(ctx: AppContext) -> list[str]:
     """His news may go to itmo once he joined the group's layer (ctx.plan_roles): the study topic is the group's."""
     return [STUDY_ROLE] if await joined(ctx) else []
+
+
+async def subject_source(ctx: AppContext) -> Source | None:
+    """His subjects once he joined: the group's — the layer's classes, minus those he
+    hides, with the group's abbreviations, words and teachers of them; None before he joined or without a layer."""
+    source = await his_layer(ctx)
+    if source is None:
+        return None
+    hide = [str(w) for w in await ctx.kv.get("study_hide") or []]
+    names = [n for n in source.names() if not any(w in n.lower() for w in hide)]
+    kept, words = set(names), source.words()
+    teachers = {t: [n for n in taught if n in kept] for t, taught in source.teachers().items()}
+    return Source(names=names, slang={k: n for k, n in source.slang().items() if n in kept},
+                  words={n: words.get(n, []) for n in names}, teachers={t: ns for t, ns in teachers.items() if ns},
+                  days={d: [n for n in found if n in kept] for d, found in source.classes().items()})
 
 
 async def his_layer(ctx: AppContext) -> StudyLayer | None:
@@ -383,6 +398,7 @@ class StudyFeature(Feature):
             ctx.onboarding.append(onboarding)
             ctx.resume.append(resume)
             ctx.capture_roles.append(capture_roles)
+            ctx.subject_sources.append(subject_source)
 
 
 feature = StudyFeature()

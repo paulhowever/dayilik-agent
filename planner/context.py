@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import date
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -38,6 +39,7 @@ from planner.repo.vault import VaultIndex
 from planner.services.actions import Actions
 from planner.services.bus import Event, EventBus, ItemEvent
 from planner.services.cards import CardService
+from planner.services import subjects
 from planner.services.replies import CORE_PENDING, PendingHandler
 from planner.services.intake import Intake
 from planner.services.metrics import Metrics
@@ -51,6 +53,7 @@ if TYPE_CHECKING:
     from planner.llm.base import LLM
     from planner.scheduler import Scheduler
     from planner.services.access import Access
+    from planner.services.subjects import Source
     from planner.tenants import Tenants
 
 log = logging.getLogger(__name__)
@@ -120,6 +123,9 @@ class AppContext:
     # capture_roles: async (ctx) -> list[str], the plan topics a feature adds to another person's summary (study:
     # itmo once he joined the group's layer); see plan_roles. The owner's forum has its own (topics.PLAN_ROLES).
     capture_roles: list[Callable[[AppContext], Awaitable[list[str]]]]
+    # subject_sources: async (ctx) -> subjects.Source | None, another person's subjects when they are not his own
+    # classes (study: the group's names, abbreviations and teachers once he joined); the first one given is his
+    subject_sources: list[Callable[[AppContext], Awaitable[Source | None]]]
 
     @property
     def owner(self) -> Owner:
@@ -242,7 +248,7 @@ async def build_context(
     ctx.cards = CardService(ctx)
     ctx.actions = Actions(ctx)
     ctx.parser = Parser(llm=llm, glossary=ctx.glossary, clock=ctx.clock, kv=ctx.kv,
-                        roles=None if ctx.is_main else ctx.plan_roles)
+                        roles=None if ctx.is_main else ctx.plan_roles, terms=partial(subjects.terms, ctx))
     await ctx.kv.get("training_time")  # the parser reads it synchronously (kv.seen)
     ctx.intake = Intake(ctx)
     ctx.pending_handlers = dict(CORE_PENDING)
@@ -260,6 +266,7 @@ async def build_context(
     ctx.resume = []
     ctx.setting_hooks = {}
     ctx.capture_roles = []
+    ctx.subject_sources = []
 
     if features is None:
         from planner.features import load_features

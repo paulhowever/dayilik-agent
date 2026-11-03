@@ -20,7 +20,7 @@ import re
 from dataclasses import dataclass, replace
 from datetime import datetime
 from html import escape
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -53,6 +53,8 @@ OFFER_TEXT = "Похоже на дело. Записать в план?"
 MANY_HINT = ("В этой квитанции несколько пунктов: дату, время или тему ответом не поправить. «Не то» уберёт все — "
              "тогда напиши дела по одному.")
 UNDONE = "↩️ убрал"
+WHICH = "Какой предмет?"
+SUBJECT_ACTION = re.compile(r"s(\d+|-)")
 NOTHING = "<i>записать нечего</i>"  # the press is answered before the work: the outcome goes in the message
 KEPT_TOAST = "Уже в закрепе — не трогаю"
 KEPT_TOAST_BOARD = "Уже в плане из другого сообщения — не трогаю"  # plan_source board: no pin to speak of
@@ -185,7 +187,7 @@ async def _subjects_from_text(ctx: AppContext, rec: Recorded, text: str, origin:
     his = await subjects.names(ctx)
     if not his:
         return
-    glossary = await ctx.glossary.all()
+    glossary = await subjects.glossary(ctx)
     subject = (await subjects.guess(ctx, text, origin=origin)).subject
     study = subjects.STUDY_ROLE in await ctx.plan_roles()
     for i, item in enumerate(rec.created):
@@ -306,10 +308,81 @@ async def send_receipt(ctx: AppContext, src: IncomingMessage, rec: Recorded, *, 
         return await ctx.tg.send(text, kb=InlineKeyboardMarkup(inline_keyboard=rows) if rows else None, **where)
     capture_id = await _insert(ctx, src, "recorded", topic, lines, rec)
     kb = receipt_kb(capture_id, "undo")
+    offered = await _offered(ctx, src, rec.created)
+    if offered is not None:
+        text += f"\n{WHICH}"
+        rows = [*await question_rows(ctx, offered, data=lambda a: f"cap:{capture_id}:{a}"), *kb.inline_keyboard,
+                *rows]
+    else:
+        rows = [*kb.inline_keyboard, *rows]
     text += await hints.once(ctx, hints.FIRST_RECEIPT)
-    msg_id = await ctx.tg.send(text, kb=InlineKeyboardMarkup(inline_keyboard=[*kb.inline_keyboard, *rows]), **where)
+    msg_id = await ctx.tg.send(text, kb=InlineKeyboardMarkup(inline_keyboard=rows), **where)
     await ctx.db.execute("UPDATE captures SET bot_msg_id = ? WHERE id = ?", (msg_id, capture_id))
     return msg_id
+
+
+def unclear(items: list[Item]) -> list[Item]:
+    return [i for i in items if i.topic == subjects.STUDY_ROLE and not i.subject and i.type != ItemType.NOTE]
+
+
+async def _offered(ctx: AppContext, src: IncomingMessage, created: list[Item]) -> list[str] | None:
+    asked = unclear(created)
+    if ctx.is_main or not asked or not await subjects.names(ctx):
+        return None
+    first = asked[0].start_at
+    day = ctx.clock.local(first).date() if first is not None else None
+    return (await subjects.guess(ctx, src.text, origin=src.forward_from, day=day)).candidates
+
+
+async def question_rows(ctx: AppContext, offered: list[str], *, data: Callable[[str], str], every: bool = False
+                        ) -> list[list[InlineKeyboardButton]]:
+    names, shorts = await subjects.names(ctx), await subjects.shorts(ctx)
+    shown = names if every else [n for n in offered if n in names]
+    rows = [[InlineKeyboardButton(text=shorts.get(n, n), callback_data=data(f"s{names.index(n)}"))] for n in shown]
+    if not every:
+        rows.append([InlineKeyboardButton(text="другое", callback_data=data("all"))])
+    rows.append([InlineKeyboardButton(text="без предмета", callback_data=data("s-"))])
+    return rows
+
+
+async def answer_subject(ctx: AppContext, row: Any, action: str) -> str | None:
+    owned = await owned_items(ctx, row)
+    names = await subjects.names(ctx)
+    pick = action.removeprefix("s")
+    name = names[int(pick)] if pick.isdigit() and int(pick) < len(names) else None
+    if not owned or (pick != "-" and name is None):
+        return None
+    if name is None:
+        return "Без предмета"
+    for item in unclear(owned):
+        assert item.id is not None
+        await ctx.actions.update(item.id, actor="user", group_id=row["group_id"], subject=name)
+        if origin := item.meta.get("forward_from"):
+            await subjects.remember_sender(ctx, str(origin), name)
+    return "Записал"
+
+
+async def _asked_press(ctx: AppContext, row: Any, action: str, *, chat_id: int, msg_id: int) -> str:
+    capture_id = row["id"]
+    owned = await owned_items(ctx, row)
+    if not owned:
+        return "Устарело"
+    if action == "all":
+        rows = await question_rows(ctx, [], data=lambda a: f"cap:{capture_id}:{a}", every=True)
+        rows += receipt_kb(capture_id, "undo").inline_keyboard
+        await edit_receipt(ctx, msg_id, f"{await _receipt_now(ctx, row)}\n{WHICH}", chat_id=chat_id,
+                           kb=InlineKeyboardMarkup(inline_keyboard=rows))
+        return "Все предметы"
+    toast = await answer_subject(ctx, row, action)
+    if toast is None:
+        return "Устарело"
+    await edit_receipt(ctx, msg_id, await _receipt_now(ctx, row), chat_id=chat_id, kb=receipt_kb(capture_id, "undo"))
+    return toast
+
+
+async def _receipt_now(ctx: AppContext, row: Any) -> str:
+    kept = [i for i in [await ctx.items.get(int(n)) for n in json.loads(row["kept_ids"] or "[]")] if i is not None]
+    return receipt_text(ctx, await owned_items(ctx, row), kept, shorts=await subjects.shorts(ctx))
 
 
 async def offer(ctx: AppContext, src: IncomingMessage, wanted: Wanted, html: str) -> int:
@@ -353,7 +426,8 @@ def _refusal(row: Any, action: str, msg_id: int | None) -> str | None:
     """The toast for a press that cannot act on this capture (gone, an unknown action, under another message than
     its own — a button of a base since forgotten, whose ids start again; none saved yet is no refusal —, already
     decided), else None. The one rule for the quick look (blocked) and for press() itself under the lock."""
-    if row is None or action not in ("add", "undo"):
+    asked = action == "all" or SUBJECT_ACTION.fullmatch(action) is not None
+    if row is None or (action not in ("add", "undo") and not asked):
         return "Устарело"
     if msg_id is not None and row["bot_msg_id"] is not None and row["bot_msg_id"] != msg_id:
         return "Устарело"
@@ -361,6 +435,8 @@ def _refusal(row: Any, action: str, msg_id: int | None) -> str | None:
         return "Уже записано" if row["state"] == "recorded" else "Устарело"
     if action == "undo" and row["state"] != "recorded":
         return "Уже убрал"
+    if asked and row["state"] != "recorded":
+        return "Устарело"
     return None
 
 
@@ -397,6 +473,8 @@ async def press(ctx: AppContext, capture_id: int, action: str, *, chat_id: int, 
         toast = _refusal(row, action, msg_id)  # read again under the lock: a concurrent press may have decided it
         if toast is not None:
             return toast
+        if action not in ("add", "undo"):
+            return await _asked_press(ctx, row, action, chat_id=chat_id, msg_id=msg_id)
         if action == "add":
             src = _src(row)
             rec = await record(ctx, src, row["topic"], row["lines"])

@@ -50,6 +50,39 @@ def name_of(title: str) -> str:
     return " ".join((head if sep and tail.endswith(")") else title).split())
 
 
+@dataclass(frozen=True)
+class Source:
+    """Another person's subjects when they are not his own classes (ctx.subject_sources): a joined groupmate's are
+    the group's, from the study layer."""
+
+    names: list[str]
+    slang: dict[str, str]  # the group's abbreviations of these names («стата» → its name)
+    words: dict[str, list[str]]  # every one of the names, with its words or none
+    teachers: dict[str, list[str]]  # a teacher → the subjects he teaches
+    days: dict[date, list[str]]  # the subjects with a class that day, the first class first
+
+
+async def source(ctx: AppContext) -> Source | None:
+    """The first subjects a feature gives this person, or None: the owner's are his own classes."""
+    for hook in ctx.subject_sources:
+        try:
+            if (found := await hook(ctx)) is not None:
+                return found
+        except Exception:
+            log.exception("subject source %s failed", getattr(hook, "__name__", hook))
+    return None
+
+
+async def glossary(ctx: AppContext) -> dict[str, str]:
+    found = await source(ctx)
+    return {**(found.slang if found else {}), **await ctx.glossary.all()}
+
+
+async def terms(ctx: AppContext) -> tuple[dict[str, str], dict[str, list[str]]]:
+    """What the parse is told (services/parse): the abbreviations and his subjects with their words."""
+    return await glossary(ctx), await words(ctx)
+
+
 async def semester(ctx: AppContext) -> list[str]:
     """The names of the subjects of his my.itmo classes still ahead, each once, sorted."""
     items = await ctx.items.query(statuses=[ItemStatus.ACTIVE], start_from=ctx.clock.now())
@@ -57,26 +90,30 @@ async def semester(ctx: AppContext) -> list[str]:
 
 
 async def names(ctx: AppContext) -> list[str]:
+    """His subjects: a source's (a groupmate's), else those `refresh` keeps with their words, else the classes ahead
+    (before the first refresh)."""
+    if (found := await source(ctx)) is not None:
+        return list(found.names)
     return list(await words(ctx)) or await semester(ctx)
 
 
 async def shorts(ctx: AppContext) -> dict[str, str]:
-    glossary = await ctx.glossary.all()
+    said = await glossary(ctx)
     out: dict[str, str] = {}
     for name in await names(ctx):
-        keys = [k for k, full in glossary.items() if " " not in k and full.lower() == name.lower()]
+        keys = [k for k, full in said.items() if " " not in k and full.lower() == name.lower()]
         out[name] = max(keys, key=lambda k: (len(k), k)) if keys else name
     return out
 
 
 async def listing(ctx: AppContext) -> str:
     """/subjects: his subjects as he writes them, their my.itmo names, his other abbreviations and their words."""
-    glossary = await ctx.glossary.all()
+    said = await glossary(ctx)
     kept = await words(ctx)
     lines = ["<b>Предметы семестра</b>"]
     for name, short in (await shorts(ctx)).items():
         line = f"<b>{escape(short)}</b> — {escape(name)}" if short != name else f"<b>{escape(name)}</b>"
-        his = [k for k, full in glossary.items() if full.lower() == name.lower() and k != short]
+        his = [k for k, full in said.items() if full.lower() == name.lower() and k != short]
         # «рядам» is kept for reading «по рядам», a form of «ряды», not an abbreviation of his
         if more := [k for k in his if not any(o != k and len(o) < len(k) and same_word(o, k) for o in his)]:
             line += f" (ещё: {escape(', '.join(more))})"
@@ -100,7 +137,7 @@ class Fixes:
 
 async def fixes(ctx: AppContext) -> Fixes:
     his = await names(ctx)
-    glossary, kept = await ctx.glossary.all(), await words(ctx)
+    said, kept = await glossary(ctx), await words(ctx)
     out = Fixes()
     for item in await ctx.items.query(statuses=OPEN, topic=STUDY_ROLE):
         old = (item.subject or "").strip()
@@ -108,7 +145,7 @@ async def fixes(ctx: AppContext) -> Fixes:
             continue
         nulled = old.lower() in NULLS
         exact = [n for n in his if n.lower() == old.lower()]
-        name = exact[0] if exact else named_in(item.title if nulled else f"{old} {item.title}", his, glossary, kept)
+        name = exact[0] if exact else named_in(item.title if nulled else f"{old} {item.title}", his, said, kept)
         if name:
             out.named.append((item, name))
             continue
@@ -119,6 +156,8 @@ async def fixes(ctx: AppContext) -> Fixes:
 
 
 async def words(ctx: AppContext) -> dict[str, list[str]]:
+    if (found := await source(ctx)) is not None:
+        return {n: list(ws) for n, ws in found.words.items()}
     got = await ctx.kv.get(STATE)
     return {str(k): [str(w) for w in v] for k, v in got.items()} if isinstance(got, dict) else {}
 
@@ -151,6 +190,8 @@ async def refresh(ctx: AppContext) -> None:
 
 async def teachers(ctx: AppContext) -> dict[str, list[str]]:
     """The teachers of his my.itmo classes and their subjects (meta.teacher, as the sync writes it)."""
+    if (found := await source(ctx)) is not None:
+        return {t: list(taught) for t, taught in found.teachers.items()}
     out: dict[str, set[str]] = {}
     for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE]):
         if is_myitmo(i) and (name := " ".join(str(i.meta.get("teacher") or "").split())):
@@ -167,6 +208,8 @@ async def remember_sender(ctx: AppContext, origin: str, subject: str) -> None:
 
 async def on_day(ctx: AppContext, day: date) -> list[str]:
     """His subjects with a my.itmo class on the day, the first class first."""
+    if (found := await source(ctx)) is not None:
+        return list(found.days.get(day, []))
     start = datetime.combine(day, time(0), tzinfo=ctx.clock.tz)
     items = await ctx.items.query(statuses=[ItemStatus.ACTIVE], start_from=start, start_before=start + timedelta(1))
     lessons = sorted((i for i in items if is_myitmo(i) and i.start_at is not None), key=lambda i: i.start_at or start)
@@ -175,11 +218,11 @@ async def on_day(ctx: AppContext, day: date) -> list[str]:
 
 async def guess(ctx: AppContext, text: str, *, origin: str | None = None, day: date | None = None) -> Guess:
     """The subject the text is about, by code (text/subjects.resolve), or the ones to ask about."""
-    return resolve(text, await names(ctx), await ctx.glossary.all(), await words(ctx), teachers=await teachers(ctx),
+    return resolve(text, await names(ctx), await glossary(ctx), await words(ctx), teachers=await teachers(ctx),
                    senders=dict(await ctx.kv.get(SENDERS) or {}), origin=origin,
                    day=await on_day(ctx, day) if day else [])
 
 
 async def named(ctx: AppContext, text: str) -> str | None:
     """The one subject of his the text names, or None."""
-    return named_in(text, await names(ctx), await ctx.glossary.all(), await words(ctx))
+    return named_in(text, await names(ctx), await glossary(ctx), await words(ctx))

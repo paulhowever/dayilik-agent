@@ -41,9 +41,21 @@ class UsageMiddleware(BaseMiddleware):
             if message is not None and (name := command_name(message.text)) is not None:
                 if await self._counts(ctx, message, name):
                     await ctx.metrics.note("command", name)
-            elif query is not None and query.data:
+            elif query is not None and query.data and await self._button_counts(ctx, query.message):
                 await ctx.metrics.note("button", query.data.split(":")[0])
         return await handler(event, data)
+
+    @staticmethod
+    async def _button_counts(ctx: Any, message: Any) -> bool:
+        if message is None:
+            return True
+        if ctx.group_chat is not None and message.chat.id == ctx.group_chat:
+            return False
+        if ctx.owner.chat_id is not None and message.chat.id == ctx.owner.chat_id:
+            thread = thread_of(message) if isinstance(message, Message) else None
+            role = await ctx.topics.role_for(thread)
+            return role not in UNREAD_ROLES and role not in IGNORED_ROLES
+        return True
 
     @staticmethod
     async def _counts(ctx: Any, message: Message, name: str) -> bool:

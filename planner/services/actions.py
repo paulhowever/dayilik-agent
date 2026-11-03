@@ -168,16 +168,16 @@ class Actions:
     async def set_date(self, item_id: int, day: date, actor: str = "user") -> Item:
         async with self.group("set_date", actor) as g:
             item = await self.get(item_id)
-            if item.start_at is None:
-                changed = item.copy(start_at=self._at(day, None), all_day=True, end_at=None)
-            else:
-                start = self.ctx.clock.local(item.start_at)
-                delta = self._at(day, start.timetz().replace(tzinfo=None)) - start
-                changed = item.copy(
-                    start_at=start + delta, end_at=item.end_at + delta if item.end_at else None
-                )
-            saved = await g.save(item, changed)
+            saved = await g.save(item, item.copy(**self._dated(item, day)))
         return saved
+
+    def _dated(self, item: Item, day: date) -> dict[str, Any]:
+        """The changes that put item on day: an undated one all day, a dated one at its own time."""
+        if item.start_at is None:
+            return {"start_at": self._at(day, None), "all_day": True, "end_at": None}
+        start = self.ctx.clock.local(item.start_at)
+        delta = self._at(day, start.timetz().replace(tzinfo=None)) - start
+        return {"start_at": start + delta, "end_at": item.end_at + delta if item.end_at else None}
 
     async def set_time(self, item_id: int, ti: TimeInput, actor: str = "user") -> Item:
         async with self.group("set_time", actor) as g:
@@ -210,12 +210,16 @@ class Actions:
             await g.fact(PlanEventKind.ROLLED_OVER, item.id, _planned_for(item), {"days": days})
         return saved
 
-    async def move(self, item_id: int, *, topic: str | None = None, undated: bool = False, actor: str = "user"
-                   ) -> Item:
+    async def move(self, item_id: int, *, topic: str | None = None, undated: bool = False, day: date | None = None,
+                   actor: str = "user") -> Item:
+        """Another plan topic, another day and/or no date: the same item (its source line, its journal), in one
+        group for /undo. An undated deadline or event is a plain task: «до …» without a day says nothing."""
         async with self.group("move", actor) as g:
             item = await self.get(item_id)
             changes: dict[str, Any] = {"topic": topic} if topic else {}
-            if undated:
+            if day is not None:
+                changes.update(self._dated(item, day))
+            elif undated:
                 changes.update(start_at=None, end_at=None, all_day=False)
                 if item.type in (ItemType.DEADLINE, ItemType.EVENT):
                     changes["type"] = ItemType.TASK

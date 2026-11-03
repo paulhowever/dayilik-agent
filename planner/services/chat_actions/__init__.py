@@ -26,10 +26,12 @@ from planner.services.chat_actions.move import (
     UNDATED_RE,
     _move_arg,
     _role,
+    date_answer,
     move,
     move_asked,
     move_button,
     move_question,
+    moved_news,
     moves,
     where,
 )
@@ -44,10 +46,10 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ARROW_RE", "DONE_SCORE", "KINDS", "MAX_FACTS", "MOVE_WORDS", "SETTINGS_ALLOWED", "UNDATED_RE", "URL_RE",
-    "WEEKDAY_SYNONYMS", "WORD_SYNONYMS", "Prepared", "Proposed", "describe", "done_question", "facts_text",
-    "items_matched", "lessons_matched", "link_rule", "memory_command", "move", "move_asked", "move_button",
-    "move_question", "moves", "normalize", "prepare", "prompt_part", "propose", "resolve", "routines_matched",
-    "skip_question", "where",
+    "WEEKDAY_SYNONYMS", "WORD_SYNONYMS", "Prepared", "Proposed", "date_answer", "describe", "done_question",
+    "facts_text", "items_matched", "lessons_matched", "link_rule", "memory_command", "move", "move_asked",
+    "move_button", "move_question", "moved_news", "moves", "normalize", "prepare", "prompt_part", "propose",
+    "resolve", "routines_matched", "skip_question", "where",
 ]
 
 KINDS = ("hide_lessons", "remember", "setting", "done", "move", "skip")
@@ -82,6 +84,8 @@ def prompt_part() -> str:
 
 
 
+
+
 {", ".join(PLAN_ROLES)}…
 
 
@@ -112,13 +116,14 @@ def normalize(kind: str, arg: str) -> Proposed | None:
         return Proposed(kind, arg[:300]) if arg else None
     if kind == "done":  # the words of a title; reply() swaps them for the id of the item they match
         return Proposed(kind, arg[:120]) if _words(arg) else None
-    if kind == "move":
+    if kind == "move":  # «тема на день без даты» before the colon, the words of a title after it; reply() finds it
         head, sep, words = arg.partition(":")
         topic = next((r for w in _WORD_RE.findall(head.lower()) if (r := _role(w))), None)
         undated = bool(UNDATED_RE.search(head.lower()))
-        if not sep or not (topic or undated) or not _words(words):
+        day = None if undated else moving._day_word(head)
+        if not sep or not (topic or undated or day) or not _words(words):
             return None
-        return Proposed(kind, f"{topic or '-'} {int(undated)} {words.strip()[:120]}")
+        return Proposed(kind, f"{topic or '-'} {int(undated)} {day or moving.NO_DAY} {words.strip()[:120]}")
     if kind == "skip":  # «тренировка: пт -> чт»: the day, the new day or «-», the words; reply() finds the item
         words, sep, days = arg.rpartition(":")
         said = [_day_word(d) for d in ARROW_RE.split(days.strip(), maxsplit=1)]
@@ -146,8 +151,8 @@ def describe(p: Proposed) -> str:
         url, _, key = p.arg.partition(" ")
         return f"ссылка для «{escape(key)}»: {link_label(url)} {escape(url)} вместо ссылки из my.itmo"
     if p.kind == "move":
-        topic, undated, _ = _move_arg(p.arg)
-        return f"перенести: {where(topic, undated)}"
+        topic, undated, day, _ = _move_arg(p.arg)
+        return f"перенести: {where(topic, undated, date.fromisoformat(day) if day != moving.NO_DAY else None)}"
     if p.kind == "skip":
         _, day, new = p.arg.split(" ")
         old_day = fmt_day(date.fromisoformat(day))

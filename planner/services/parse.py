@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
@@ -124,6 +127,22 @@ SUBJECTS_STATE = "state:subjects"  # his subjects and their words (services/subj
 _HHMM_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
 
 
+# Set while a message is kept as is because the caller has just heard the provider is out (services/assistant, a
+# guest's chat): the parse goes straight to its fallback instead of a second call that fails the same way after the
+# same timeout. The value is the fallback's reason, "pools" or "error".
+MODEL_DOWN: ContextVar[str | None] = ContextVar("model_down", default=None)
+
+
+@contextmanager
+def model_down(reason: str) -> Iterator[None]:
+    """Inside: parse() does not ask the model, it returns its fallback drafts with this reason."""
+    token = MODEL_DOWN.set(reason)
+    try:
+        yield
+    finally:
+        MODEL_DOWN.reset(token)
+
+
 @dataclass
 class Draft:
     segment: Segment
@@ -216,6 +235,9 @@ class Parser:
             await self.kv.get("training_time")  # refreshes kv.seen
             got = await self.kv.get(SUBJECTS_STATE)
             known = {str(k): [str(w) for w in v] for k, v in got.items()} if isinstance(got, dict) else {}
+        down = MODEL_DOWN.get()
+        if down is not None:  # the provider was just heard to be out: the same failing call is not made again
+            return ParseResult(self.fallback_drafts(msg, targets), fallback=down)
         try:
             data = await self.llm.complete(
                 "parse", PARSE_SCHEMA, "text",

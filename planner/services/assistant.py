@@ -5,14 +5,14 @@ import asyncio
 import logging
 import re
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from datetime import date, datetime, timedelta
 from html import escape, unescape
 from typing import TYPE_CHECKING, Any
 
 from planner.llm.base import BudgetExceeded, LLMError, PoolExhausted, ProviderUnavailable
-from planner.services import capture, chat_actions, hints, history, plan_input
+from planner.services import capture, chat_actions, hints, history, parse, plan_input
 from planner.models import IncomingMessage, Item, ItemStatus, ItemType
 from planner.text.answer import Numbered, Pick, picked, render
 from planner.text.dates import WEEKDAY_UPPER, fmt_day
@@ -96,18 +96,20 @@ class Down(str):
     """What to say instead of an answer when the model could not give one; reason: day, month, pools or error."""
 
     reason: str
+    provider_down: bool  # the provider itself did not answer (down or out of tokens): a second call fails the same
 
-    def __new__(cls, text: str, reason: str) -> Down:
+    def __new__(cls, text: str, reason: str, provider_down: bool = False) -> Down:
         said = super().__new__(cls, text)
         said.reason = reason
+        said.provider_down = provider_down
         return said
 
 
-def _down(ctx: AppContext, owner_text: str, reason: str) -> Down:
+def _down(ctx: AppContext, owner_text: str, reason: str, *, provider_down: bool = False) -> Down:
     if ctx.is_main:
-        return Down(owner_text, reason)
+        return Down(owner_text, reason, provider_down)
     later = "…" if reason == "day" else "…"
-    return Down(f"{GUEST_DOWN[reason]}…{later}.", reason)
+    return Down(f"{GUEST_DOWN[reason]}…{later}.", reason, provider_down)
 # Only these are worth a second paid call; a refusal or a cut-off answer would come back the same.
 _BROKEN_OUTPUT_RE = re.compile(r"invalid JSON|not an object|output misses|unexpected .* response", re.I)
 # matches reach the model only when the talk is about them: otherwise it retells them unasked (quotes: markets)
@@ -387,12 +389,12 @@ async def _complete(ctx: AppContext, question: str, turns: list[tuple[str, str]]
             return _down(ctx, "на сегодня лимит запросов к модели всё, завтра продолжим", "day")
         except PoolExhausted:
             return _down(ctx, "у GigaChat кончились токены во всех пулах, отвечу после пополнения (расход — /status)",
-                         "pools")
+                         "pools", provider_down=True)
         except LLMError as exc:
             log.warning("assistant failed (attempt %d): %s: %s", attempt, type(exc).__name__, exc)
             down = isinstance(exc, ProviderUnavailable)
             if attempt == 2 or not (down or _BROKEN_OUTPUT_RE.search(str(exc))):
-                return _down(ctx, "модель сейчас не отвечает, попробуй чуть позже", "error")
+                return _down(ctx, "модель сейчас не отвечает, попробуй чуть позже", "error", provider_down=down)
             if down:
                 await asyncio.sleep(RETRY_PAUSE)
     return {}
@@ -508,7 +510,9 @@ async def date_reply(ctx: AppContext, question: str, dated: tuple[str, chat_acti
 
 
 async def _keep_as_is(ctx: AppContext, msg: IncomingMessage, down: Down) -> int:
-    rec = await capture.record(ctx, msg, capture.DEFAULT_ROLE, msg.text)
+    # a limit is refused by the facade before any request; a provider that is out would be asked once more by the parse
+    with parse.model_down("pools" if down.reason == "pools" else "error") if down.provider_down else nullcontext():
+        rec = await capture.record(ctx, msg, capture.DEFAULT_ROLE, msg.text)
     head = KEPT_AS_IS.format(why=GUEST_DOWN[down.reason])
     receipt_id = await capture.send_receipt(ctx, msg, rec, topic=capture.DEFAULT_ROLE, head=head)
     if receipt_id is not None:

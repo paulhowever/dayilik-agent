@@ -11,6 +11,7 @@ from planner.features.media.files import TOO_BIG, FileRef, caption_fallback, rep
 from planner.features.media.transcribe import Transcriber, shutdown_executor
 from planner.features.media.voice import handle_voice
 from planner.services import capture
+from planner.services.chat import chat_text
 from planner.topics import CHAT_ROLES, IGNORED_ROLES, NO_LLM_ROLES, reads
 
 if TYPE_CHECKING:
@@ -108,11 +109,18 @@ class MediaFeature(Feature):
             await self.handle(ctx, msg, file)
 
     async def _chat_files(self, ctx: AppContext, msg: IncomingMessage, files: list[FileRef]) -> None:
+        """Photos and PDFs sent to the chat with the bot are recorded like news (asks_capture): the topic from the
+        caption, else the file's model guesses it from summary; the answer is a receipt with «Не то». Other files
+        (tables, archives) are not read there, but their caption is a message of the chat; capture off: the old
+        hint."""
         if not await capture.enabled(ctx):
             await reply(ctx, msg, CHAT_HINT)
             return
         if not all(f.is_image or f.is_pdf for f in files):
-            await reply(ctx, msg, FILES_HINT)
+            if msg.text.strip():
+                await chat_text(ctx, replace(msg, reply_to_msg_id=None))
+            else:
+                await reply(ctx, msg, FILES_HINT)
             return
         if any(f.too_big for f in files):
             await reply(ctx, msg, TOO_BIG)

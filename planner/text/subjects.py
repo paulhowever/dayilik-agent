@@ -47,11 +47,23 @@ def clean(words: Sequence[object]) -> list[str]:
     return out[:MAX_WORDS]
 
 
+def read_out(said: Sequence[str], glossary: Mapping[str, str]) -> list[str]:
+    """What the abbreviations among the words stand for, in a form with a stem of 4+ letters («по системке», «стату»;
+    not «рядом» for «рядам»); a short of two words («вч гем») by two words in a row («вч гему»)."""
+    pairs = [f"{a} {b}" for a, b in zip(said, said[1:], strict=False)]
+
+    def says(w: str, short: str) -> bool:
+        return w == short or (len(os.path.commonprefix([w, short])) >= 4 and same_word(w, short))
+
+    return [full for short, full in glossary.items()
+            if any(says(w, short.replace("ё", "е")) for w in (pairs if " " in short else said))]
+
+
 def named_in(text: str, subjects: Sequence[str], glossary: Mapping[str, str],
              words: Mapping[str, Sequence[str]] | None = None) -> str | None:
     """The one subject the text names (its whole name, else words only its list has), or None."""
     said = words_of(text)
-    said += [w for s in said if s in glossary for w in words_of(glossary[s])]
+    said += [w for full in read_out(said, glossary) for w in words_of(full)]
 
     def has(w: str) -> bool:
         return any(same_word(w, x) for x in said)

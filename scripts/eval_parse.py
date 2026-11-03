@@ -5,6 +5,7 @@ import argparse
 import asyncio
 import json
 import sys
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -43,19 +44,42 @@ def card_fields(d: Draft) -> dict[str, Any]:
     }
 
 
-def score(expected: list[dict[str, Any]], cards: list[dict[str, Any]]) -> tuple[int, list[str]]:
+@dataclass
+class Score:
+    ok: int  # expected cards parsed right
+    extra: int  # cards nobody expected
+    strict: bool  # the whole message right: every expected card and nothing more
+    notes: list[str]
+
+
+def _diffs(exp: dict[str, Any], card: dict[str, Any]) -> list[str]:
+    return [k for k in ("type", "date", "time") if k in exp and exp[k] != card[k]]
+
+
+def score(expected: list[dict[str, Any]], cards: list[dict[str, Any]]) -> Score:
+    """Each expected card takes one card once: an exact one first, then any with its title. Leftovers are extra."""
+    free = list(range(len(cards)))
+    found: list[int | None] = []
+    for exp in expected:  # exact matches first, so «тренировка пн» never takes the card «тренировка ср» needs
+        title = exp["title"].lower()
+        i = next((i for i in free if title in cards[i]["title"].lower() and not _diffs(exp, cards[i])), None)
+        if i is not None:
+            free.remove(i)
+        found.append(i)
     ok, notes = 0, []
-    for exp in expected:
-        match = next((c for c in cards if exp["title"].lower() in c["title"].lower()), None)
-        if match is None:
+    for exp, i in zip(expected, found, strict=True):
+        if i is None:
+            i = next((i for i in free if exp["title"].lower() in cards[i]["title"].lower()), None)
+            if i is not None:
+                free.remove(i)
+        if i is None:
             notes.append(f"нет карточки «{exp['title']}»")
-            continue
-        diffs = [k for k in ("type", "date", "time") if k in exp and exp[k] != match[k]]
-        if diffs:
-            notes.append(f"«{exp['title']}»: " + ", ".join(f"{k} {match[k]} ≠ {exp[k]}" for k in diffs))
+        elif diffs := _diffs(exp, cards[i]):
+            notes.append(f"«{exp['title']}»: " + ", ".join(f"{k} {cards[i][k]} ≠ {exp[k]}" for k in diffs))
         else:
             ok += 1
-    return ok, notes
+    notes += [f"лишняя: {cards[i]['type']} «{cards[i]['title']}»" for i in free]
+    return Score(ok, len(free), ok == len(expected) and not free, notes)
 
 
 async def run(path: Path, names: list[str] | None) -> int:
@@ -71,10 +95,10 @@ async def run(path: Path, names: list[str] | None) -> int:
         print("Нет настроенных провайдеров: заполни GIGACHAT_AUTH_KEY в .env")
         return 1
 
-    totals: dict[str, tuple[int, int]] = {}
+    totals: dict[str, tuple[int, int, int, int, int]] = {}
     for name in available:
         print(f"\n## {name}\n")
-        good = total = 0
+        good = total = extra = right = scored = 0
         llm = build_llm(settings, UsageRepo(db), FixedClock(datetime.now(), settings.tz))  # one LLM per provider
         llm.paid_order = [name]  # this provider only, no fallback
         for i, sample in enumerate(samples, 1):
@@ -90,20 +114,22 @@ async def run(path: Path, names: list[str] | None) -> int:
             print(f"### {i}. {sample['text'].splitlines()[0][:60]}")
             if result.fallback:
                 print(f"- ⚠️ без разбора ({result.fallback})")
-            for d, c in zip(result.drafts, cards):
+            for d, c in zip(result.drafts, cards, strict=True):
                 print(f"- {c['type']}: {c['title']} — {fmt_when(d.item.start_at, d.item.end_at, d.item.all_day)}")
-            if sample.get("expect"):
-                ok, notes = score(sample["expect"], cards)
-                good, total = good + ok, total + len(sample["expect"])
-                print(f"- **{ok}/{len(sample['expect'])}**" + "".join(f"\n  - {n}" for n in notes))
+            if "expect" in sample:
+                s = score(sample["expect"], cards)
+                good, total, extra = good + s.ok, total + len(sample["expect"]), extra + s.extra
+                right, scored = right + s.strict, scored + 1
+                mark = "✅" if s.strict else "❌"
+                print(f"- {mark} **{s.ok}/{len(sample['expect'])}**, лишних {s.extra}"
+                      + "".join(f"\n  - {n}" for n in s.notes))
             print()
-        totals[name] = (good, total)
+        totals[name] = (right, scored, good, total, extra)
 
-    if any(t for _, t in totals.values()):
+    if any(t[1] for t in totals.values()):
         print("…")
-        for name, (good, total) in totals.items():
-            share = f"{good / total:.0%}" if total else "—"
-            print(f"| {name} | {good} | {total} | {share} |")
+        for name, (right, scored, good, total, extra) in totals.items():
+            print(f"| {name} | {right}/{scored} | {good}/{total} | {extra} |")
     await db.close()
     return 0
 

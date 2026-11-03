@@ -400,9 +400,15 @@ async def _complete(ctx: AppContext, question: str, turns: list[tuple[str, str]]
     return {}
 
 
-async def capture_again(ctx: AppContext, msg: IncomingMessage, exclude: frozenset[int]) -> capture.Wanted | None:
+async def capture_again(ctx: AppContext, msg: IncomingMessage, exclude: frozenset[int]
+                        ) -> capture.Wanted | Down | None:
+    """The capture of an edited news message, asked anew with the plan as it was before the message (its own
+    items left out). Nothing is said or remembered: the receipt shows the outcome. None: not news now, or the
+    model could not answer; another person's edit it could not read at all is that Down (he is told)."""
     turns = await _history(ctx, msg.chat_id, msg.thread_id)
     data = await _complete(ctx, msg.text, turns, quoted=None, capture_on=True, exclude=exclude)
+    if isinstance(data, Down) and not ctx.is_main:
+        return data
     if isinstance(data, str) or chat_actions.normalize(str(data.get("action") or ""),
                                                        str(data.get("action_arg") or "")) is not None:
         return None

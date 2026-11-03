@@ -150,7 +150,9 @@ def describe(p: Proposed) -> str:
         return f"перенести: {where(topic, undated)}"
     if p.kind == "skip":
         _, day, new = p.arg.split(" ")
-        return f"…{escape(day)}" if new == "-" else f"…{escape(day)} → {escape(new)}"
+        old_day = fmt_day(date.fromisoformat(day))
+        return f"…{old_day}" if new == "-" else (
+            f"…{old_day} → {fmt_day(date.fromisoformat(new))}")
     key, _, value = p.arg.partition(" ")
     return f"настройка {escape(key)} = {escape(value)}"
 
@@ -488,6 +490,8 @@ async def skip_question(ctx: AppContext, p: Proposed) -> tuple[str, Proposed | N
         return f"<b>Отменить?</b> {title}", Proposed("skip", f"{item.id} {day.isoformat()} -")
     if new == day:
         return f"Уже так: {title}", None
+    if occurrence_starts(ctx, item, new, new + timedelta(days=1)):  # a one-off there would be its twin
+        return f"{_on(new)} «{escape(item.title)}» и так есть.", None
     return (f"<b>Перенести?</b> {title} → {fmt_day(new)}",
             Proposed("skip", f"{item.id} {day.isoformat()} {new.isoformat()}"))
 
@@ -503,10 +507,12 @@ async def _skip(ctx: AppContext, arg: str) -> str:
         return "<i>уже закрыто</i>"
     day = date.fromisoformat(day_iso)
     starts = occurrence_starts(ctx, item, day, day + timedelta(days=1))
+    if day_iso in (item.meta.get("skip") or []) or not starts:  # a second «Да» for that day
+        return "<i>уже снято</i>"
     async with ctx.actions.group("skip", actor="user") as g:
         meta = {**item.meta, "skip": sorted({*(item.meta.get("skip") or []), day_iso})}
         await g.save(item, item.copy(meta=meta), "edit")
-        if new_iso != "-" and starts:
+        if new_iso != "-":
             start = datetime.combine(date.fromisoformat(new_iso), starts[0].timetz())
             length = (item.end_at - item.start_at) if item.end_at and item.start_at else None
             await g.save(None, Item(

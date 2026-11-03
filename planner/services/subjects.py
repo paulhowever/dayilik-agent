@@ -1,16 +1,35 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import logging
+from typing import TYPE_CHECKING, Any
 
+from planner.llm.base import LLMError
 from planner.models import ItemStatus
-from planner.services.chat_actions.done import _same_word, _words
+from planner.services.parse import SUBJECTS_STATE
 from planner.text.study import is_myitmo
+from planner.text.subjects import clean, named_in
 
 if TYPE_CHECKING:
     from planner.context import AppContext
 
+log = logging.getLogger(__name__)
+
+STATE = SUBJECTS_STATE
 STUDY_ROLE = "itmo"  # an item of one of his subjects is study
+TASK = "subject_words"
+SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"subjects": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"name": {"type": "string"}, "words": {"type": "array", "items": {"type": "string"}}},
+        "required": ["name", "words"]}}},
+    "required": ["subjects"],
+}
+SYSTEM = """…
+…
+…
+…"""
 
 
 def name_of(title: str) -> str:
@@ -25,12 +44,31 @@ async def semester(ctx: AppContext) -> list[str]:
     return sorted({name_of(i.title) for i in items if is_myitmo(i)}, key=str.lower)
 
 
-def named_in(text: str, subjects: list[str], glossary: dict[str, str]) -> str | None:
-    said = _words(text)
-    said += [w for s in said if s in glossary for w in _words(glossary[s])]
-    found = [s for s in subjects if (words := _words(s)) and all(any(_same_word(w, x) for x in said) for w in words)]
-    return found[0] if len(found) == 1 else None
+async def words(ctx: AppContext) -> dict[str, list[str]]:
+    got = await ctx.kv.get(STATE)
+    return {str(k): [str(w) for w in v] for k, v in got.items()} if isinstance(got, dict) else {}
+
+
+async def refresh(ctx: AppContext) -> None:
+    names = await semester(ctx)
+    if not names:
+        return  # no classes ahead (a break, a failed sync): the list stays as it was
+    known = await words(ctx)
+    fresh = {n: known.get(n, []) for n in names}
+    new = [n for n in names if n not in known]
+    if new:
+        try:
+            data = await ctx.llm.complete(TASK, SCHEMA, "text", system=SYSTEM,
+                                          content="Предметы:\n" + "\n".join(f"- {n}" for n in new))
+            for row in data.get("subjects") or []:
+                if isinstance(row, dict) and str(row.get("name") or "").strip() in new:
+                    fresh[str(row["name"]).strip()] = clean(row.get("words") or [])
+        except LLMError as exc:  # BudgetExceeded and PoolExhausted too
+            log.warning("subject words for %d subjects failed: %s", len(new), type(exc).__name__)
+    if fresh != known:
+        await ctx.kv.set(STATE, fresh)
 
 
 async def named(ctx: AppContext, text: str) -> str | None:
-    return named_in(text, await semester(ctx), await ctx.glossary.all())
+    """The one subject of his the text names, or None."""
+    return named_in(text, await semester(ctx), await ctx.glossary.all(), await words(ctx))

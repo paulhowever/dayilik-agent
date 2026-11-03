@@ -40,6 +40,8 @@ from planner.text.deeds import (
 from planner.text.glossary import glossary_prompt
 from planner.text.repeat import parse_repeat, strip_repeat
 from planner.text.segment import Segment
+from planner.text.subjects import canonical, named_in
+from planner.text.subjects import prompt_part as subjects_prompt
 from planner.topics import NO_LLM_ROLES, NOTE_ROLES, PLAN_ROLES
 
 if TYPE_CHECKING:
@@ -118,6 +120,7 @@ SYSTEM_PROMPT = """Ты разбираешь сообщения из лично�
 («вычгем» под «по экзам:») — тоже заголовок, а не пункт. Из одного сегмента делай несколько \
 пунктов, только если в нём явно несколько дел с разными сроками."""
 
+SUBJECTS_STATE = "state:subjects"  # his subjects and their words (services/subjects writes it after a my.itmo sync)
 _HHMM_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
 
 
@@ -165,7 +168,7 @@ class Parser:
         return _parse_time(value) or time(19, 0)
 
     def build_content(self, msg: IncomingMessage, segments: list[Segment], targets: list[Segment],
-                      glossary: dict[str, str]) -> str:
+                      glossary: dict[str, str], subjects: dict[str, list[str]] | None = None) -> str:
         local = self.clock.local(msg.when)
         written = self.clock.local(msg.date).date()
         week_start = week_monday(min(local.date(), written))
@@ -178,7 +181,8 @@ class Parser:
         if msg.forward_from:
             lines.append(f"Переслано от: {msg.forward_from}")
         lines += ["", *calendar_block(week_start), "", "Словарь сокращений:",
-                  glossary_prompt(glossary) or "(пусто)", "", "Сегменты сообщения:"]
+                  glossary_prompt(glossary) or "(пусто)", "",
+                  *([subjects_prompt(subjects), ""] if subjects else []), "Сегменты сообщения:"]
         for seg in segments:
             marks = ""
             if seg.day is not None:
@@ -207,13 +211,16 @@ class Parser:
             targets, links = self._deeds(segments, targets)
             if not targets:
                 return ParseResult([])
+        known: dict[str, list[str]] = {}
         if self.kv is not None:
             await self.kv.get("training_time")  # refreshes kv.seen
+            got = await self.kv.get(SUBJECTS_STATE)
+            known = {str(k): [str(w) for w in v] for k, v in got.items()} if isinstance(got, dict) else {}
         try:
             data = await self.llm.complete(
                 "parse", PARSE_SCHEMA, "text",
                 system=SYSTEM_PROMPT,
-                content=self.build_content(msg, segments, targets, glossary),
+                content=self.build_content(msg, segments, targets, glossary, known),
                 effort="low",
             )
         except BudgetExceeded:
@@ -225,6 +232,8 @@ class Parser:
             return ParseResult(self.fallback_drafts(msg, targets), fallback="error")
         # A malformed output shape is handled in to_drafts; our own bugs are not caught here.
         drafts = self.to_drafts(data, msg, targets)
+        if known:
+            self._his_subjects(drafts, known, glossary)
         raw_skipped = data.get("skipped")
         skipped = {i for i in raw_skipped if isinstance(i, int)} if isinstance(raw_skipped, list) else set()
         # A line the model silently dropped (neither an item nor skipped) still gets a plain card.
@@ -239,6 +248,15 @@ class Parser:
                 if d.segment.idx == idx:
                     d.item.meta.setdefault("url", url)
         return ParseResult(drafts)
+
+    @staticmethod
+    def _his_subjects(drafts: list[Draft], known: dict[str, list[str]], glossary: dict[str, str]) -> None:
+        names = list(known)
+        for d in drafts:
+            subject = canonical(d.item.subject, names, known) if d.item.subject else None
+            if subject is None and d.item.topic == "itmo":
+                subject = named_in(d.segment.text, names, glossary, known)
+            d.item.subject = subject
 
     @staticmethod
     def _deeds(segments: list[Segment], targets: list[Segment]) -> tuple[list[Segment], dict[int, str]]:

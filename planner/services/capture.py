@@ -25,9 +25,10 @@ from typing import TYPE_CHECKING, Any
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from planner.models import IncomingMessage, Item, ItemType
-from planner.services import hints, parse_misses, plan_input
+from planner.services import hints, parse_misses, plan_input, subjects
 from planner.text.dates import WEEKDAY_SHORT
 from planner.text.ru import clip
+from planner.text.subjects import named_in
 from planner.topics import ALIASES, NOTE_ROLES, PLAN_ROLES
 
 if TYPE_CHECKING:
@@ -140,7 +141,19 @@ async def record(ctx: AppContext, src: IncomingMessage, topic: str, lines: str, 
                                        quiet=quiet)
     if rec.created:
         await ctx.metrics.note("capture", "recorded")
+        await _subjects_from_text(ctx, rec, src.text)
     return rec
+
+
+async def _subjects_from_text(ctx: AppContext, rec: Recorded, text: str) -> None:
+    known = await subjects.words(ctx)
+    if not known:
+        return
+    subject = named_in(text, list(known), await ctx.glossary.all(), known)
+    for i, item in enumerate(rec.created):
+        if subject and item.id is not None and item.topic == subjects.STUDY_ROLE and item.subject not in known:
+            rec.created[i] = await ctx.actions.update(item.id, actor="bot", group_id=rec.group_id,
+                                                      subject=subject)  # «Не то» takes it back with the rest
 
 
 # --- the receipt -----------------------------------------------------------------------------------------

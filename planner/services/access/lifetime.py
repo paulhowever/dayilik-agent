@@ -13,6 +13,7 @@ from datetime import date, datetime, timedelta
 from html import escape
 from pathlib import Path
 from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
 from planner.services.access import (
     DAILY_MAX,
@@ -38,7 +39,35 @@ if TYPE_CHECKING:
 log = logging.getLogger("planner.services.access")
 
 
-def export_bytes(folder: Path) -> bytes:
+PLAN_MD = "plan.md"
+_SECTIONS = (("Открытое", ("active", "proposed")), ("Сделано", ("done",)))
+
+
+def plan_markdown(base: Path, tz: ZoneInfo) -> str:
+    """His items as text: the open ones with their dates first, then the done ones; dropped: none."""
+    with closing(sqlite3.connect(base)) as con:
+        rows = con.execute("SELECT title, topic, start_at, all_day, status FROM items WHERE status != 'dropped' "
+                           "ORDER BY start_at IS NULL, start_at, id").fetchall()
+    out = ["# Мой план", ""]
+    for head, statuses in _SECTIONS:
+        lines = []
+        for title, topic, start_at, all_day, status in rows:
+            if status not in statuses:
+                continue
+            when = ""
+            if start_at:
+                at = datetime.fromisoformat(start_at).astimezone(tz)
+                when = f"{at:%d.%m.%Y}" if all_day else f"{at:%d.%m.%Y %H:%M}"
+            lines.append(f"- {when + ' ' if when else ''}{' '.join(str(title).split())}"
+                         + (f" · {topic}" if topic else ""))
+        if lines:
+            out += [f"## {head}", "", *lines, ""]
+    return "\n".join(out)
+
+
+def export_bytes(folder: Path, tz: ZoneInfo | None = None) -> bytes:
+    """His folder as a zip: the base copied with SQLite's backup (safe while it is open), his plan as text next to
+    it (plan.md), the other files as they are."""
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive, tempfile.TemporaryDirectory() as tmp:
         base = folder / DB_NAME
@@ -47,6 +76,10 @@ def export_bytes(folder: Path) -> bytes:
             with closing(sqlite3.connect(base)) as src, closing(sqlite3.connect(copy)) as dest:
                 src.backup(dest)
             archive.write(copy, DB_NAME)
+            try:
+                archive.writestr(PLAN_MD, plan_markdown(copy, tz or ZoneInfo("Europe/Moscow")))
+            except sqlite3.Error as exc:  # a base without items yet: the archive is still his base
+                log.warning("export: no plan.md (%s)", type(exc).__name__)
         for path in sorted(folder.rglob("*")):
             if path.is_file() and path.name not in (DB_NAME, f"{DB_NAME}-wal", f"{DB_NAME}-shm"):
                 archive.write(path, path.relative_to(folder).as_posix())

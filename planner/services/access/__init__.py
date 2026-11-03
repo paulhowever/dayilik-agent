@@ -297,7 +297,8 @@ class Access:
         await lifetime.revoked_forget(self, uid, yes, msg_id)
 
     async def export(self, uid: int) -> bytes:
-        return await asyncio.to_thread(export_bytes, self._folder(uid))  # a copy and a zip: off the event loop
+        # a copy and a zip: off the event loop
+        return await asyncio.to_thread(export_bytes, self._folder(uid), self.main.clock.tz)
 
     async def _send_export(self, uid: int) -> None:
         await lifetime.send_export(self, uid)

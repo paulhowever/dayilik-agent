@@ -12,7 +12,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from planner.features.links.common import item_title_html, week_monday
 from planner.models import Item, ItemStatus, ItemType, PlanEventKind
-from planner.services.agenda import day_start, occurrence_starts, trainings_done
+from planner.services.agenda import day_start, occurrence_starts, occurrences, trainings_done
 from planner.services.bus import ItemEvent
 from planner.text.dates import WEEKDAY_KEYS, WEEKDAY_SHORT, fmt_day, parse_time_input, weekday_index
 from planner.text.repeat import BYDAY
@@ -131,7 +131,10 @@ async def on_item_event(ctx: AppContext, event: ItemEvent) -> None:
     """Done on a gym training -> training_done; a recurring plan stays active for the next sessions."""
     item = event.item
     if event.kind == "occurrence_done" and is_training(item):  # a struck training line of a series
-        await ctx.plan_events.add(PlanEventKind.TRAINING_DONE, item.id, ctx.clock.today())
+        today = ctx.clock.today()
+        # the struck line is the latest occurrence up to today (the event carries no day of its own)
+        days = occurrences(ctx, item, today - timedelta(days=7), today + timedelta(days=1))
+        await ctx.plan_events.add(PlanEventKind.TRAINING_DONE, item.id, days[-1] if days else today)
         return
     if event.kind != "done" or not is_training(item) or item.status != ItemStatus.DONE:
         return

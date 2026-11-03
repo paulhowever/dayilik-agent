@@ -217,16 +217,17 @@ class StudyFeature(Feature):
 
     def settings(self) -> list[SettingSpec]:
         return [SettingSpec("study_hide", [], _words, doc="пары с этими словами не показывать (свои предметы)"),
-                SettingSpec(JOINED, False, parse_flag, doc="…")]
+                SettingSpec(JOINED, False, parse_flag, doc="…",
+                            editable=False)]
 
-    def help(self) -> list[str]:
-        return ["…",
-                "/hide <слово> и /unhide <слово> — скрыть или вернуть пары со словом (английский, физра)",
-                "…"]
+    def help(self) -> list[str]:  # the owner's /help, as it was
+        return ["/pairs [завтра|неделя] — пары группы; /day — сегодня и завтра; /dd — дедлайны по учёбе",
+                "/hide <слово> и /unhide <слово> — скрыть или вернуть пары со словом (английский, физра)"]
 
     async def guest_help(self, ctx: AppContext) -> list[str]:
-        if await joined(ctx):
-            return self.help()
+        if await joined(ctx):  # his /day is the core's, with the group's lines in it
+            return ["…", self.help()[1],
+                    "…"]
         return ["…"] if layer(ctx) is not None else []
 
     def router(self) -> Router:

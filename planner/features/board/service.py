@@ -6,13 +6,13 @@ import hashlib
 import logging
 import re
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, timedelta
 from html import escape, unescape
 from typing import TYPE_CHECKING, Any
 
 from planner.models import Item, ItemStatus, ItemType
-from planner.services.agenda import DAY_TYPES, hhmm, local_day
-from planner.text.dates import fmt_day
+from planner.services.agenda import DAY_TYPES, GYM, active_between, hhmm, local_day
+from planner.text.dates import MONTH_SHORT, WEEKDAY_SHORT, fmt_day
 from planner.text.links import linked, message_link
 from planner.text.study import when as study_when, work_url
 from planner.text.ru import plural
@@ -27,7 +27,8 @@ log = logging.getLogger(__name__)
 STATE = "state:plan_board"  # role -> {id, thread, hash}: the message and the hash of the text it shows
 LIMIT = 4096  # Telegram's message, in UTF-16 units of the text after the markup
 DEBOUNCE = 60.0
-WEEK = 7
+WEEK = 7  # the days of the summary message, today first; later ones go to «Позже»
+BARE_TRAINING = frozenset({"тренировка", "тренировки", "трен", "зал", "…"})
 
 
 def visible_len(html: str) -> int:
@@ -144,24 +145,43 @@ def _study_tail(ctx: AppContext, study: list[Item], link: str | None) -> str:
     return f"{text}…{study_line(ctx, nearest, link=False)}" if nearest else text
 
 
-def summary_text(ctx: AppContext, plan: list[Item], study: list[Item], link: str | None) -> str:
+async def training_days(ctx: AppContext) -> set[date]:
     today = ctx.clock.today()
-    tomorrow = today + timedelta(days=1)
-    sections = [Section(f"…{fmt_day(today, today)}", [], "—"),
-                Section(f"…{fmt_day(tomorrow, today)}", [], "—"),
-                Section("…", []), Section("<b>Позже</b>", []), Section("<b>Без даты</b>", [])]
+    found = await active_between(ctx, today, today + timedelta(days=WEEK), types=(ItemType.EVENT, ItemType.TASK),
+                                 topic=GYM)
+    return {day for day, _ in found}
+
+
+def _day_head(day: date, today: date, training: bool) -> str:
+    head = f"<b>{WEEKDAY_SHORT[day.weekday()].upper()} · {day.day} {MONTH_SHORT[day.month - 1]}</b>"
+    return head + ("…" if training else "") + (" · сегодня" if day == today else "")
+
+
+def _bare_training(ctx: AppContext, item: Item) -> bool:
+    return item.topic == GYM and hhmm(ctx, item) is None and " ".join(item.title.lower().split()) in BARE_TRAINING
+
+
+def summary_text(ctx: AppContext, plan: list[Item], study: list[Item], link: str | None,
+                 trainings: set[date] | None = None) -> str:
+    today = ctx.clock.today()
+    days = [today + timedelta(days=n) for n in range(WEEK)]
+    sections = [Section(_day_head(d, today, d in (trainings or set())), [], "—") for d in days]
+    sections += [Section("<b>Позже</b>", []), Section("<b>Без даты</b>", [])]
+    later, undated = WEEK, WEEK + 1
     for item in plan:
         if item.start_at is None:
-            sections[4].lines.append(f"• {_title(item)}")
+            sections[undated].lines.append(f"• {_title(item)}")
             continue
         day = local_day(ctx, item.start_at)
         if day < today:
             sections[0].lines.append(_dated(ctx, item, "⚠️ "))
-        elif day <= tomorrow:
-            sections[0 if day == today else 1].lines.append(_on_day(ctx, item))
+        elif day < today + timedelta(days=WEEK):
+            if not _bare_training(ctx, item):
+                sections[(day - today).days].lines.append(_on_day(ctx, item))
         else:
-            sections[2 if day <= today + timedelta(days=WEEK) else 3].lines.append(_dated(ctx, item))
-    return fit("🗂 <b>План</b>", sections, _study_tail(ctx, study, link), cut=[3, 4, 2, 1, 0])
+            sections[later].lines.append(_dated(ctx, item))
+    cut = [later, undated, *range(WEEK - 1, -1, -1)]
+    return fit("🗂 <b>План</b>", sections, _study_tail(ctx, study, link), cut=cut)
 
 
 # --- the messages --------------------------------------------------------------------------------------------
@@ -203,7 +223,8 @@ async def refresh(ctx: AppContext, *, force: bool = False) -> None:
     await _put(ctx, state, "itmo", itmo_text(ctx, study), force)
     itmo = state.get("itmo")
     link = message_link(ctx.owner.chat_id, int(itmo["id"]), itmo["thread"]) if itmo else None
-    await _put(ctx, state, "summary", summary_text(ctx, await plan_items(ctx), study, link), force)
+    text = summary_text(ctx, await plan_items(ctx), study, link, await training_days(ctx))
+    await _put(ctx, state, "summary", text, force)
 
 
 class Board:

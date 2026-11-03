@@ -12,7 +12,7 @@ from planner.models import Item, ItemStatus, ItemType
 from planner.services import capture
 from planner.services.chat_actions.base import _WORD_RE, WORD_SYNONYMS, Prepared, Proposed
 from planner.services.chat_actions.done import _same_word, items_matched
-from planner.services.chat_actions.move import THIS_RE, THIS_WINDOW, move
+from planner.services.chat_actions.move import THIS_RE, THIS_WINDOW, _lies, move
 from planner.text.dates import fmt_day
 from planner.text.ru import clip
 
@@ -68,9 +68,9 @@ async def prepare(ctx: AppContext, p: Proposed, question: str) -> Prepared:
     if not found:
         return Prepared(f"Не нашёл в плане «{escape(p.arg)}». Напиши, как дело названо в плане.")
     item = found[0]
+    lies = _lies(ctx, item, await ctx.plan_roles())  # another person's: only among his roles
     return Prepared(proposed=Proposed("drop", str(item.id)),
-                    closing=f"<b>Убрать из плана?</b> {capture.line(ctx, item, topic=False)} · "
-                            f"{escape(item.topic or '')}")
+                    closing=f"<b>Убрать из плана?</b> {capture.line(ctx, item, topic=False)}{lies}")
 
 
 async def apply(ctx: AppContext, p: Proposed) -> str:

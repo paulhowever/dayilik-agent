@@ -26,10 +26,15 @@ SCHEMA: dict[str, Any] = {
         "required": ["name", "words"]}}},
     "required": ["subjects"],
 }
-SYSTEM = """…
-…
-…
-…"""
+VERSION = 2
+VERSION_KEY = "state:subjects_v"
+SYSTEM = """Ты помогаешь боту-планеру студента ИТМО понять, к какому предмету относится сообщение о дз или лабе \
+(«лаба 3: разбор умлаута и аблаута» — это общее языкознание). Для каждого предмета из \
+списка дай 20–25 отдельных слов, по одному слову в элементе, без фраз: как студенты и преподаватели пишут в \
+чатах — направления и их сокращения (IPA, SVO), задачи (транскрипция, разбор, глоссирование), понятия и методы \
+(умлаут, аблаут, корпус, префикс, суффикс), инструменты и словари; и по-русски, и латиницей, как пишут. Не пиши \
+общие слова учёбы (дз, лаба, лекция, задание, экзамен), общие английские слова (data, learning, model, system) и \
+слова, которые подходят многим предметам. name — название как в списке."""
 
 
 def name_of(title: str) -> str:
@@ -50,12 +55,18 @@ async def words(ctx: AppContext) -> dict[str, list[str]]:
 
 
 async def refresh(ctx: AppContext) -> None:
+    """After a my.itmo sync: the semester's subjects with their words; one model call for the new ones only (all of
+    them after a new VERSION of the prompt). A failed call keeps what there was (the name still works), it is not
+    asked again."""
     names = await semester(ctx)
     if not names:
         return  # no classes ahead (a break, a failed sync): the list stays as it was
     known = await words(ctx)
     fresh = {n: known.get(n, []) for n in names}
-    new = [n for n in names if n not in known]
+    stale = await ctx.kv.get(VERSION_KEY) != VERSION
+    new = names if stale else [n for n in names if n not in known]
+    if stale:  # asked once by this prompt, whatever comes of it
+        await ctx.kv.set(VERSION_KEY, VERSION)
     if new:
         try:
             data = await ctx.llm.complete(TASK, SCHEMA, "text", system=SYSTEM,

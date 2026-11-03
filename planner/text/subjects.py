@@ -12,8 +12,10 @@ from collections.abc import Mapping, Sequence
 _WORD_RE = re.compile(r"[\wё]+")
 # Kinds of work, not subjects: every subject has a «дз» and a «лаба»; the model's list must not tell by them
 GENERIC = frozenset({"дз", "домашка", "домашнее", "задание", "лаба", "лабораторная", "лекция", "практика", "кр",
-                     "контрольная", "экзамен", "зачет", "курсовая", "проект", "отчет", "сдать", "дедлайн", "тест"})
-MAX_WORDS = 20  # a subject's list
+                     "контрольная", "экзамен", "зачет", "курсовая", "проект", "отчет", "сдать", "дедлайн", "тест",
+                     "data", "learning", "model", "models", "system", "systems", "analysis", "method", "theory",
+                     "rate", "state", "space", "quality", "form", "group", "plot", "unit", "root", "review"})
+MAX_WORDS = 30  # a subject's list
 WORD_CHARS = 30
 
 
@@ -30,8 +32,12 @@ def same_word(a: str, b: str) -> bool:
 
 
 def clean(words: Sequence[object]) -> list[str]:
+    """The model's words for a subject: lower case, no kinds of work, each once. A phrase is dropped whole: its
+    words apart («learning», «rate») say nothing; «IPA/SVO» is two words."""
     out: list[str] = []
     for raw in words:
+        if len(str(raw).split()) > 1:
+            continue
         for w in words_of(str(raw)[:WORD_CHARS]):
             if w not in GENERIC and w not in out:
                 out.append(w)

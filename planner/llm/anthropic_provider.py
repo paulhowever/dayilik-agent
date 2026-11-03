@@ -42,6 +42,13 @@ def _content(content: Any) -> Any:
     return out
 
 
+def _api_message(exc: anthropic.APIStatusError) -> str:
+    """The API's own error text (body error.message, else the SDK message), cut: never headers, so never the key."""
+    error = exc.body.get("error") if isinstance(exc.body, dict) else None
+    text = error.get("message") if isinstance(error, dict) else None
+    return str(text or exc.message)[:300]
+
+
 class AnthropicProvider:
     name = "anthropic"
     paid = True
@@ -106,7 +113,7 @@ class AnthropicProvider:
                 output_config=output_config,  # type: ignore[arg-type]  # a plain dict: the SDK types it as a TypedDict
             )
         except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as exc:
-            log.error("anthropic: the key is refused (%s): closed key, region or account", type(exc).__name__)
+            log.error("anthropic: access refused (%s): %s", exc.status_code, _api_message(exc))
             raise ProviderUnavailable(type(exc).__name__) from exc
         except anthropic.BadRequestError as exc:
             if "credit balance" in str(exc).lower():

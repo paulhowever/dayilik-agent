@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS wishlist (
     created_at TEXT NOT NULL
 );
 
-…
+-- The weekly «актуально?» of old notes in me, removed on 03.11 (the bot does not look at me): no longer written.
+-- Kept so that a deployed base and a fresh one have the same shape; dropping it is a migration of its own.
 CREATE TABLE IF NOT EXISTS me_reviews (
     item_id INTEGER PRIMARY KEY,
     reviewed_at TEXT NOT NULL,

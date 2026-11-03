@@ -61,7 +61,7 @@ HISTORY_WINDOW = timedelta(hours=3)
 PLAN_DAYS = 14
 LIST_LIMIT = 40
 HIDDEN = frozenset(NO_LLM_ROLES | IGNORED_ROLES)  # items the model never sees: docs, reminds and the like
-NOTE_ROLES_SHOWN = ("it", "work", "me")
+NOTE_ROLES_SHOWN = ("it", "work")
 NOTES_LIMIT = 5  # every turn pays for them: a short tail unless the talk is about his ideas
 NOTE_CHARS = 200
 NOTES_LIMIT_FULL = 20

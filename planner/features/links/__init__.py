@@ -8,9 +8,9 @@ from typing import TYPE_CHECKING
 import httpx
 from aiogram import Router
 
-from planner.features.base import TAKEN, Feature, JobSpec, Route
+from planner.features.base import TAKEN, Feature, Route
 from planner.settings import SettingSpec, documented
-from planner.features.links import fam, gym, inbox, me, work
+from planner.features.links import fam, gym, inbox, work
 from planner.features.schedule import itmo
 from planner.features.links.schema import SCHEMA
 from planner.services.bus import ItemEvent
@@ -32,7 +32,6 @@ class LinksFeature(Feature):
 
     def settings(self) -> list[SettingSpec]:
         return [
-            documented("me_review_time", "…"),
             documented("gym_days", "дни зала, например tue,thu"),
             documented("gym_goal_date", "дата цели по залу, ГГГГ-ММ-ДД"),
             documented("itmo_day", "день ИТМО (mon..sun) для списка лаб"),
@@ -44,11 +43,6 @@ class LinksFeature(Feature):
         from planner.features.links.handlers import build_router
 
         return build_router()
-
-    def jobs(self) -> list[JobSpec]:
-        return [
-            JobSpec("links.me_review", me.review_job, schedule_setting="me_review_time"),
-        ]
 
     def help(self) -> list[str]:
         from planner.features.links.handlers import HELP

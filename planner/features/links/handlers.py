@@ -7,7 +7,7 @@ from aiogram.types import CallbackQuery, Message
 
 from planner.bot.convert import thread_of
 from planner.context import AppContext
-from planner.features.links import fam, gym, me, work
+from planner.features.links import fam, gym, work
 from planner.features.schedule import itmo
 from planner.services.actions import ItemNotFound
 
@@ -27,8 +27,6 @@ async def button(ctx: AppContext, data: str, *, chat_id: int, thread_id: int | N
         if len(parts) == 4 and parts[1] == "vac" and parts[2].isdigit():
             return await work.vacancy_action(ctx, int(parts[2]), parts[3], chat_id=chat_id, thread_id=thread_id,
                                              card_msg_id=msg_id)
-        if len(parts) == 4 and parts[1] == "me" and parts[3].isdigit():
-            return await me.review_action(ctx, parts[2], int(parts[3]), chat_id=chat_id)
         if data == gym.DONE_BUTTON:
             return await gym.mark_done(ctx)
     except ItemNotFound:

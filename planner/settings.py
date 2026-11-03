@@ -64,7 +64,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # Fixed classes. every: "week" = weekly recurring event; "irregular" = every 2-3 weeks, asked on Sunday.
     "classes": [],
     "weekly_rhythm_time": "sun 18:30",
-    "me_review_time": "sat 12:00",
     "quiet_topics": ["summary", "itmo", "it", "work", "me", "gym", "docs"],
     "bot_topic": "bot",
     "market_morning": True,
@@ -104,7 +103,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 
 _SCHEDULE_KEYS = {
     "morning_time", "deadlines_time", "evening_time", "weekly_time", "monthly_time", "mail_time",
-    "rhythm_question_time", "weekly_rhythm_time", "me_review_time", "classes_question_time", "sport_time",
+    "rhythm_question_time", "weekly_rhythm_time", "classes_question_time", "sport_time",
 }
 # Kept by the bot itself (message ids, offers it made) or by their own commands: /settings neither shows nor
 # changes them.

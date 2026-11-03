@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 from html import escape
 
 from aiogram import Router
@@ -104,6 +104,9 @@ BUG_ASK = "…"
 BUG_SENT = "…"
 BUG_FAILED = "…"
 BUG_CHARS = 500
+BUG_CAP = 3
+BUG_WINDOW = timedelta(hours=1)
+BUG_ENOUGH = "…"
 
 
 async def his_bug(message: Message, command: CommandObject, ctx: AppContext) -> None:
@@ -112,6 +115,13 @@ async def his_bug(message: Message, command: CommandObject, ctx: AppContext) -> 
         await message.reply(BUG_ASK)
         return
     access = ctx.access
+    now = ctx.clock.now()
+    process = access.main if access is not None else ctx
+    sent: dict[int | None, list[datetime]] = process.extras.setdefault("bug_sent", {})
+    recent = [t for t in sent.get(ctx.owner.id, []) if now - t < BUG_WINDOW]
+    if len(recent) >= BUG_CAP:
+        await message.reply(BUG_ENOUGH)
+        return
     row = access.users.get(ctx.owner.id) if access is not None and ctx.owner.id is not None else None
     name = who(row) if row is not None else f"<b>{escape(message.from_user.full_name if message.from_user else '')}</b>"
     try:
@@ -122,6 +132,7 @@ async def his_bug(message: Message, command: CommandObject, ctx: AppContext) -> 
         log.warning("a /bug could not reach the owner (%s)", type(exc).__name__)
         await message.reply(BUG_FAILED)
         return
+    sent[ctx.owner.id] = [*recent, now]
     await message.reply(BUG_SENT)
 
 

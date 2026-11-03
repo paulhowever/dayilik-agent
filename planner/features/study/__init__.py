@@ -13,8 +13,8 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 
 from planner.features.base import Feature
 from planner.features.group import pairs, relay
-from planner.features.study import deeds
 from planner.features.group.layer import STUDY_LAYER, StudyLayer
+from planner.features.study import deeds
 from planner.services.access import named, who
 from planner.services.agenda import local_day
 from planner.services.assistant import PLAN_DAYS
@@ -42,6 +42,8 @@ OUTSIDER = "…"
 GONE = "…"
 STUDY_LINE = "…"
 DD_LINE = "/dd — твои дедлайны, дела без даты и заметки"  # his /help: /dd is his own list first (deeds)
+# his chat model, once he joined (assistant_section)
+TOLD = "Учёба его группы (пары и дедлайны группы, не его дела: не записывай, не переноси и не удаляй их):"
 
 
 def _words(value: Any) -> list[str]:
@@ -144,9 +146,6 @@ async def day_section(ctx: AppContext, day: date) -> list[str]:
                     if i.start_at is not None and local_day(ctx, i.start_at) == day]
 
 
-TOLD = "Учёба его группы (пары и дедлайны группы, не его дела: не записывай, не переноси и не удаляй их):"
-
-
 def _ago(n: int) -> str:
     return {0: "сегодня", 1: "завтра", -1: "вчера"}.get(n, f"через {n} дн." if n > 0 else f"{-n} дн. назад")
 
@@ -167,7 +166,7 @@ async def assistant_section(ctx: AppContext, _talk: str) -> str | None:
     for n in range(-7, PLAN_DAYS):
         day = today + timedelta(days=n)
         parts = []
-        if classes := await lessons(ctx, day):
+        if n >= 0 and (classes := await lessons(ctx, day)):  # the snapshot's classes start today
             parts.append("пары " + ", ".join(f"{lesson_span(ctx.clock, i)} {' '.join(i.title.split())}"
                                               for i in classes))
         if day in due:

@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import shutil  # noqa: F401 - tests patch acc.shutil.rmtree (the wipe in decisions)
-import time  # noqa: F401 - tests patch acc.time.monotonic (the throttle in requests)
+import time
 from collections.abc import Awaitable, Callable
 from datetime import date, datetime
 from html import escape
@@ -112,6 +112,7 @@ class Access:
         self.member = member  # is he in the groupmates' chat (getChatMember); None: not checked
         self.users: dict[int, User] = {}
         self._told: dict[int, float] = {}
+        self.monotonic: Callable[[], float] = time.monotonic  # the throttle's clock: a test sets its own
         self._seen: dict[int, date] = {}
         self._locks: dict[int, asyncio.Lock] = {}  # one decision per person at a time (a double tap)
         self._places = asyncio.Lock()  # the places are a shared count: check and take them in one go

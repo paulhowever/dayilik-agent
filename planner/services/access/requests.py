@@ -4,7 +4,6 @@ and the limits on open and daily requests (planner/services/access/__init__.py h
 from __future__ import annotations
 
 import logging
-import time
 from datetime import datetime
 from html import escape
 from typing import TYPE_CHECKING, Any
@@ -34,7 +33,7 @@ log = logging.getLogger("planner.services.access")
 
 
 def throttled(acc: Access, uid: int) -> bool:
-    now = time.monotonic()
+    now = acc.monotonic()
     if now - acc._told.get(uid, -THROTTLE) < THROTTLE:
         return True
     acc._told[uid] = now
@@ -78,7 +77,7 @@ async def outsider(acc: Access, user: Any, text: str | None) -> None:
         return
     acc.users[uid] = await acc.repo.request(uid, getattr(user, "full_name", "") or "",
                                             getattr(user, "username", None), now)
-    acc._told[uid] = time.monotonic()
+    acc._told[uid] = acc.monotonic()
     log.info("access request from %s", log_tag(uid))
     await acc._tell(uid, REQUEST_SENT)
     await acc._card(acc.users[uid])

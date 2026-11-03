@@ -15,6 +15,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from planner.db import Database
 from planner.repo.users import User, UsersRepo
+from planner.services.notify import ping_owner
 from planner.storage import log_tag, user_dir
 
 if TYPE_CHECKING:
@@ -181,6 +182,14 @@ class Access:
     async def named_text(self, text: str) -> str:
         """A text for a person with the owner's name in it ({owner}): only the name leaves the owner's settings."""
         return await self._named(text)
+
+    async def to_owner(self, text: str, markup: InlineKeyboardMarkup | None = None) -> None:
+        """A line about a person for the owner, with its buttons: his private chat, the «бот» topic if Telegram
+        refuses it (notify.ping_owner); a failure is a log line, never the person's."""
+        try:
+            await ping_owner(self.main, text, who="access", kb=markup)
+        except Exception:  # noqa: BLE001 - a bonus line
+            log.warning("could not send a line about a person to the owner")
 
     async def _owner_line(self, text: str) -> None:
         try:

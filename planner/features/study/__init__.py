@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from datetime import date, timedelta
 from html import escape
 from typing import TYPE_CHECKING, Any
@@ -13,14 +14,17 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 from planner.features.base import Feature
 from planner.features.group import pairs, relay
 from planner.features.group.layer import STUDY_LAYER, StudyLayer
-from planner.services.access import named
+from planner.services.access import named, who
 from planner.services.agenda import local_day
 from planner.settings import SettingSpec, parse_flag
+from planner.storage import log_tag
 from planner.text.agenda_lines import lesson_line
 
 if TYPE_CHECKING:
     from planner.context import AppContext
     from planner.models import Item
+
+log = logging.getLogger(__name__)
 
 NO_LAYER = "…"
 JOINED = "study_group"
@@ -29,6 +33,9 @@ ASK = ("…"
        "…")
 OFF = "…"
 NOT_JOINED = "…"
+OWNER_OFF = "…"
+OUTSIDER = "…"
+GONE = "…"
 
 
 def _words(value: Any) -> list[str]:
@@ -42,6 +49,11 @@ def _squeeze(text: str) -> str:
 
 async def _not_main(_event: object, ctx: AppContext) -> bool:
     return not ctx.is_main
+
+
+async def _owner_press(cb: CallbackQuery, ctx: AppContext) -> bool:
+    """A button the owner himself pressed in his own context (his private chat or «бот»), never a guest's."""
+    return ctx.is_main and ctx.owner.is_owner(cb.from_user.id)
 
 
 def layer(ctx: AppContext) -> StudyLayer | None:
@@ -162,6 +174,32 @@ async def answer_group(ctx: AppContext, yes: bool) -> tuple[str, InlineKeyboardM
     return await hide_text(ctx, ""), await hide_buttons(ctx)
 
 
+async def tell_owner(ctx: AppContext) -> None:
+    uid, access = ctx.owner.id, ctx.access
+    if access is None or uid is None or await access.in_group(uid) is not False:
+        return
+    user = access.users.get(uid)
+    text = OUTSIDER.format(who=who(user) if user is not None else f"<code>{uid}</code>")
+    await access.to_owner(text, InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="…", callback_data=f"st:off:{uid}")]]))
+
+
+async def owner_off(ctx: AppContext, uid: int | None) -> str:
+    guest = ctx.tenants.get(uid) if ctx.tenants is not None else None
+    if guest is None:  # revoked, forgotten, wiped: his base is closed
+        return GONE
+
+    async def off() -> None:
+        await guest.kv.set(JOINED, False)
+        try:
+            await guest.tg.send(await named_text(guest, OWNER_OFF), chat_id=guest.owner.dm_chat)
+        except Exception:  # noqa: BLE001 - e.g. he blocked the bot: the layer is off all the same
+            log.warning("could not tell %s the study layer is off", log_tag(uid))
+
+    await guest.inflight.run(off())  # in his registry too: removing him waits for it before his base closes
+    return "отключил"
+
+
 async def unhide_text(ctx: AppContext, args: str) -> str:
     gone = {_squeeze(w) for w in _words(args)} | {_squeeze(args)}  # a word, or a whole subject a button hid
     await ctx.kv.set("study_hide", [w for w in await ctx.kv.get("study_hide") or [] if _squeeze(w) not in gone])
@@ -186,9 +224,22 @@ class StudyFeature(Feature):
         return ["…"] if layer(ctx) is not None else []
 
     def router(self) -> Router:
-        router = Router(name="study")
+        root = Router(name="study")
+        router = Router(name="study.guest")
         router.message.filter(F.chat.type == "private", _not_main)
         router.callback_query.filter(_not_main)
+        owner = Router(name="study.owner")
+        owner.callback_query.filter(_owner_press)
+        root.include_router(router)
+        root.include_router(owner)
+
+        @owner.callback_query(F.data.startswith("st:off:"))
+        async def _off(cb: CallbackQuery, ctx: AppContext) -> None:
+            raw = (cb.data or "").rsplit(":", 1)[-1]
+            answer = await owner_off(ctx, int(raw) if raw.isdigit() else None)
+            await cb.answer(answer)
+            if answer != GONE and isinstance(cb.message, Message):
+                await cb.message.edit_text(f"{cb.message.html_text}…", reply_markup=None)
 
         async def _closed(message: Message, ctx: AppContext) -> bool:
             """Not his (he did not join) or no layer now: one line instead."""
@@ -223,10 +274,13 @@ class StudyFeature(Feature):
 
         @router.callback_query(F.data.in_({"st:g:y", "st:g:n"}))
         async def _group_button(cb: CallbackQuery, ctx: AppContext) -> None:
-            text, kb = await answer_group(ctx, cb.data == "st:g:y")
+            yes, was = cb.data == "st:g:y", await joined(ctx)
+            text, kb = await answer_group(ctx, yes)
             await cb.answer()
             if isinstance(cb.message, Message):
                 await cb.message.edit_text(text, reply_markup=kb)
+            if yes and not was:
+                await tell_owner(ctx)
 
         @router.message(Command("hide"))
         async def _hide(message: Message, command: CommandObject, ctx: AppContext) -> None:
@@ -249,7 +303,7 @@ class StudyFeature(Feature):
             if isinstance(cb.message, Message):
                 await cb.message.edit_text(await hide_text(ctx, ""), reply_markup=await hide_buttons(ctx))
 
-        return router
+        return root
 
     async def on_startup(self, ctx: AppContext) -> None:
         if not ctx.is_main:

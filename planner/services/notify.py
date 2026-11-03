@@ -170,18 +170,23 @@ class Notifier:
 
 
 async def ping_owner(ctx: AppContext, text: str, *, who: str,
-                     then: Callable[[int | None, int | None], Awaitable[object]] | None = None) -> int | None:
+                     then: Callable[[int | None, int | None], Awaitable[object]] | None = None,
+                     kb: InlineKeyboardMarkup | None = None) -> int | None:
+    """A ping he asked for: to his private chat with the bot; the «бот» topic only if Telegram refuses the DM (he
+    never pressed Start there). `then(chat_id, thread_id)` runs right after the text where it went (a sticker);
+    when it fails after the DM, the text goes to the «бот» topic as well. `kb`: the text's buttons, wherever it
+    goes. Returns the id of the message sent."""
     owner = ctx.owner.dm_chat
     if owner:
         try:
-            msg_id = await ctx.tg.send(text, chat_id=owner)
+            msg_id = await ctx.tg.send(text, chat_id=owner, kb=kb)
             if then is not None:
                 await then(owner, None)
             return msg_id
         except Exception as exc:  # noqa: BLE001 - e.g. Forbidden: bot can't initiate conversation
             log.warning("%s: DM failed (%s), using the bot topic", who, type(exc).__name__)
     thread = await ctx.bot_thread()
-    msg_id = await ctx.tg.send(text, thread_id=thread)
+    msg_id = await ctx.tg.send(text, thread_id=thread, kb=kb)
     if then is not None:
         await then(None, thread)
     return msg_id

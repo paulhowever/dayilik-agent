@@ -406,7 +406,7 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
         await _remember(ctx, chat_id, thread_id, "assistant", re.sub(r"<[^>]+>", "", html))
         return html, None, None
     wanted = capture.from_answer(data) if capture_on and proposed is None else None
-    if wanted is not None and (moved := await chat_actions.moved_news(ctx, question)) is not None:
+    if wanted is not None and (moved := await chat_actions.moved_news(ctx, question, wanted.lines)) is not None:
         proposed, wanted = moved, None
     if proposed is None and claims_deed(text):  # the receipt or nothing: never the model's word
         text = "" if wanted is not None else await not_done(ctx)
@@ -445,9 +445,6 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
     message is noted by what came of it: assistant:capture, assistant:action (a proposal with «Да») or
     assistant:question (an answer). Without msg (/q) the caller notes it."""
     capture_on = msg is not None and await capture.enabled(ctx)
-    dated = await chat_actions.date_answer(ctx, question) if msg is not None else None
-    if dated is not None:
-        return await _date_answer(ctx, question, dated, chat_id=chat_id, thread_id=thread_id, reply_to=reply_to)
     text, proposed, wanted = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id,
                                         quoted=quoted, ask_history=ask_history, capture_on=capture_on)
     if wanted is not None and msg is not None:
@@ -474,8 +471,8 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
     return await ctx.tg.send(text, thread_id=thread_id, reply_to=reply_to, chat_id=chat_id, kb=kb)
 
 
-async def _date_answer(ctx: AppContext, question: str, dated: tuple[str, chat_actions.Proposed | None], *,
-                       chat_id: int, thread_id: int | None, reply_to: int | None) -> int:
+async def date_reply(ctx: AppContext, question: str, dated: tuple[str, chat_actions.Proposed | None], *,
+                     chat_id: int, thread_id: int | None, reply_to: int | None) -> int:
     text, proposed = dated
     await ctx.metrics.note("assistant", "action" if proposed is not None else "question")
     kb = await chat_actions.propose(ctx, proposed) if proposed is not None else None

@@ -11,8 +11,8 @@ from aiogram.types import InlineKeyboardButton
 from planner.models import Item, ItemStatus
 from planner.services import capture
 from planner.services.chat_actions.base import _WORD_RE, Prepared, Proposed
-from planner.services.chat_actions.done import _words, items_matched
-from planner.text.dates import fmt_day, nearest_future, parse_date_input, weekday_index
+from planner.services.chat_actions.done import _score, _words, items_matched
+from planner.text.dates import fmt_day, month_index, parse_date_input, weekday_index
 from planner.text.ru import clip
 from planner.topics import ALIASES, PLAN_ROLES
 
@@ -51,51 +51,101 @@ def move_asked(text: str) -> tuple[str | None, bool] | None:
     return (topic, undated) if topic or undated else None
 
 
-NUM_DAY_RE = re.compile(r"…"
-                        r"…")
+_NUM_RE = re.compile(r"(?<![\d:.,])(\d{1,2})(?:\.(\d{1,2})(?:\.(\d{2,4}))?)?(?![\d:.,])"
+                     r"(?:\s*-?\s*(е|го|ое|ого)\b)?(?:\s+([а-я]+))?")
+_UNITS_RE = re.compile(r"час|мин|сек|раз|дн|ден|недел|мес|год|лет|руб|шт|пар|чел|балл|км|кг|процент")
+_ON_RE = re.compile(r"(?:^|\s)на\s*$")
 NAMED_DAYS = ("сегодня", "завтра", "послезавтра")
 SET_DAY_RE = re.compile(r"…"
                         r"\s+на\s+(?P<day>.+)$")
-MOVED_RE = re.compile(r"…")
-DATE_TALK_RE = re.compile(r"…")
+# news that something of the plan moved: «перенесли», «перенесён», «перенос», not his own «перенёс сайт» (a deed)
+# or «перенесу» (a promise)
+MOVED_RE = re.compile(r"\b(?:перенесли|перенесен\w*|перенос|сдвинули|сдвинут\w*|передвинули|отложили)\b")
+DATE_TALK_RE = re.compile(r"\bчисл|\bдат[аыуе]?\b|\bнедел")  # with a day in it: «Уже так» is no answer
 WHEN = "?"  # moved, the day not said yet
 NO_DAY = "-"
-ASK_KEY = "move_ask"  # the item «на какое число?» was asked about, for the next message
-ASK_FILLERS = {"на", "давай", "его", "ее", "это", "перенеси", "поставь", "число", "числа", "…", "е", "ок", "в", "во"}
+ASK_KEY = "state:move_ask"  # the item «на какое число?» was asked about, for the next message
+ASK_FILLERS = {"на", "давай", "его", "ее", "это", "перенеси", "поставь", "число", "числа", "ок", "в", "во"}
 
 
 def _day_of_month(n: int, today: date) -> date | None:
-    month = today.month if n >= today.day else today.month % 12 + 1
-    return nearest_future(month, n, today) if 1 <= n <= 31 else None
-
-
-def parse_day(text: str, today: date) -> date | None:
-    t = " ".join(text.lower().replace("ё", "е").split()).removeprefix("на ")
-    m = re.fullmatch(r"…", t)
-    if m:
-        return _day_of_month(int(m[1]), today)
-    return parse_date_input(t, today)
-
-
-def day_in(text: str, today: date) -> date | None:
-    low = text.lower().replace("ё", "е")
-    for m in NUM_DAY_RE.finditer(low):
-        if (day := parse_day(m[0], today)) is not None:
+    if not 1 <= n <= 31:
+        return None
+    for k in range(13):
+        year, month = divmod(today.month - 1 + k, 12)
+        try:
+            day = date(today.year + year, month + 1, n)
+        except ValueError:
+            continue
+        if day >= today:
             return day
-    for w in _WORD_RE.findall(low):
-        if w in NAMED_DAYS or weekday_index(w) is not None:
-            return parse_date_input(w, today)
     return None
 
 
+def _num_day(m: re.Match[str], low: str, today: date) -> tuple[date | None, int]:
+    """The day one number match names (or None) and where its words end."""
+    d, mo, year, suffix, word = m.groups()
+    unit = bool(word and _UNITS_RE.match(word))
+    if mo:
+        end = m.end(3) if year else m.end(2)
+        return (None if unit else parse_date_input(low[m.start():end], today)), end
+    if word and month_index(word) is not None:
+        return parse_date_input(f"{d} {word}", today), m.end(5)
+    if word and word.startswith("числ"):
+        return _day_of_month(int(d), today), m.end(5)
+    if suffix and not unit:
+        return _day_of_month(int(d), today), m.end(4)
+    if not word and _ON_RE.search(low[:m.start()]):  # «на 27»
+        return _day_of_month(int(d), today), m.end(1)
+    return None, m.end()
+
+
+def day_spans(text: str, today: date) -> list[tuple[date, int, int]]:
+    """The days named in text, by code, in order: (day, start, end) in its lowercase «е» form."""
+    low = text.lower().replace("ё", "е")
+    found = []
+    for m in _NUM_RE.finditer(low):
+        day, end = _num_day(m, low, today)
+        if day is not None:
+            found.append((day, m.start(), end))
+    for m in re.finditer(r"[а-я]+", low):
+        if m[0] in NAMED_DAYS or weekday_index(m[0]) is not None:
+            day = parse_date_input(m[0], today)
+            if day is not None:
+                found.append((day, m.start(), m.end()))
+    return sorted(found, key=lambda f: f[1])
+
+
+def parse_day(text: str, today: date) -> date | None:
+    spans = day_spans(text.replace("_", " "), today)
+    return spans[0][0] if spans else None
+
+
+def target_day(text: str, today: date) -> tuple[date, int, int] | None:
+    """The day he moves something to: right after «на» that follows a verb of moving (not «висит на 10 число»)."""
+    low = text.lower().replace("ё", "е")
+    m = SET_DAY_RE.search(low)
+    if m is None:
+        return None
+    start = m.start("day")
+    first = next((f for f in day_spans(m["day"], today) if f[1] == 0), None)
+    return (first[0], start + first[1], start + first[2]) if first else None
+
+
 def _day_word(head: str) -> str | None:
+    """The day of the model's head («на 27.10», «itmo на пт», «на ?»): «?» (not said), the day's text with «_» for
+    spaces (read again in prepare, with that day's today), or None."""
     low = head.lower().replace("ё", "е")
     if "?" in low or re.search(r"\bкогда\b", low):
         return WHEN
-    m = NUM_DAY_RE.search(low)
-    if m and parse_day(m[0], date(2026, 1, 5)) is not None:
-        return m[0].strip().replace(" ", "_")
-    return next((w for w in _WORD_RE.findall(low) if w in NAMED_DAYS or weekday_index(w) is not None), None)
+    spans = day_spans(low, date.today())  # only the text is kept: any today finds the same words
+    return low[spans[0][1]:spans[0][2]].replace(" ", "_") if spans else None
+
+
+def _cut(low: str, spans: list[tuple[int, int]]) -> str:
+    for start, end in sorted(spans, reverse=True):
+        low = low[:start] + " " + low[end:]
+    return low
 
 
 def where(topic: str | None, undated: bool, day: date | None = None) -> str:
@@ -147,46 +197,55 @@ def _proposal(ctx: AppContext, item: Item, topic: str | None, undated: bool, day
 async def move_question(ctx: AppContext, p: Proposed, question: str = "") -> tuple[str, Proposed | None]:
     topic, undated, word, words = _move_arg(p.arg)
     today = ctx.clock.today()
-    day = parse_day(word.replace("_", " "), today) if word not in (NO_DAY, WHEN) else None
-    if word == NO_DAY and not undated and (m := SET_DAY_RE.search(question.lower().replace("ё", "е"))):
-        day = day_in(m["day"], today)
+    day = parse_day(word, today) if word not in (NO_DAY, WHEN) else None
+    if word == NO_DAY and not undated and (said := target_day(question, today)) is not None:
+        day = said[0]
     found = await items_matched(ctx, words)
     if not found and THIS_RE.search(question):
         found = await capture.last_recorded(ctx, since=ctx.clock.now() - THIS_WINDOW)
     if not found:
         return (f"Не нашёл в плане «{escape(words)}». Напиши, как дело названо в плане, или ответь на его "
                 "…"), None
-    if day is not None or word == WHEN:
-        found = sorted(found, key=lambda i: i.start_at is None)
+    if day is not None or word == WHEN:  # of equally good matches the dated one, not its undated twin
+        wanted = _words(words)
+        found = sorted(found, key=lambda i: (-_score(wanted, i.title), i.start_at is None))
+    item = found[0]
     if word == WHEN:
-        return await _ask_when(ctx, found[0], topic), None
-    item = next((i for i in found if moves(i, topic, undated, day, _local_day(ctx, i))), found[0])
+        return await _ask_when(ctx, item, topic), None
     if not moves(item, topic, undated, day, _local_day(ctx, item)):
-        if day is None and not undated and DATE_TALK_RE.search(question.lower()):
-            return await _ask_when(ctx, item, topic), None
+        low = question.lower().replace("ё", "е")
+        if day is None and not undated and (DATE_TALK_RE.search(low) or day_spans(low, today)):
+            return await _ask_when(ctx, item, topic), None  # about a day it can't read: never «Уже так»
         return f"Уже так: {capture.line(ctx, item, topic=False)} · {escape(item.topic or '')}", None
     return _proposal(ctx, item, topic, undated, day)
 
 
 async def date_answer(ctx: AppContext, text: str) -> tuple[str, Proposed | None] | None:
     asked = await ctx.kv.get(ASK_KEY)
-    if not isinstance(asked, dict) or ctx.clock.now() - _at(asked.get("at")) > THIS_WINDOW:
+    if not isinstance(asked, dict):
+        return None
+    await ctx.kv.set(ASK_KEY, None)
+    if ctx.clock.now() - _at(asked.get("at")) > THIS_WINDOW:
         return None
     today = ctx.clock.today()
     low = text.lower().replace("ё", "е")
-    day = day_in(low, today)
-    rest = [w for w in _WORD_RE.findall(NUM_DAY_RE.sub(" ", low))
-            if w not in ASK_FILLERS and w not in NAMED_DAYS and weekday_index(w) is None]
-    await ctx.kv.set(ASK_KEY, None)
-    if day is None or rest:
+    spans = day_spans(low, today)
+    rest = [w for w in _WORD_RE.findall(_cut(low, [(s, e) for _, s, e in spans])) if w not in ASK_FILLERS]
+    if not spans or rest:
         return None
     item = await ctx.items.get(int(asked["id"]))
     if item is None or item.status != ItemStatus.ACTIVE:
         return None
-    topic = asked.get("topic")
+    topic, day = asked.get("topic"), spans[0][0]
     if not moves(item, topic, False, day, _local_day(ctx, item)):
         return f"Уже так: {capture.line(ctx, item, topic=False)} · {escape(item.topic or '')}", None
     return _proposal(ctx, item, topic, False, day)
+
+
+async def end_ask(ctx: AppContext) -> None:
+    """A message that answers something else (a reply to a receipt, a card): «на какое число?» is over."""
+    if await ctx.kv.get(ASK_KEY) is not None:
+        await ctx.kv.set(ASK_KEY, None)
 
 
 def _at(raw: object) -> datetime:
@@ -196,18 +255,18 @@ def _at(raw: object) -> datetime:
         return datetime.min.replace(tzinfo=UTC)
 
 
-async def moved_news(ctx: AppContext, question: str) -> Proposed | None:
+async def moved_news(ctx: AppContext, question: str, lines: str) -> Proposed | None:
     low = question.lower().replace("ё", "е")
-    if not MOVED_RE.search(low):
+    if not MOVED_RE.search(low) or len(lines.splitlines()) > 1:
         return None
-    m = SET_DAY_RE.search(low)
-    said = _day_word(m["day"]) if m else None
-    plain = SET_DAY_RE.sub(" ", low) if m else low
-    words = " ".join(w for w in _words(MOVED_RE.sub(" ", NUM_DAY_RE.sub(" ", plain)))
-                     if w not in ASK_FILLERS and not THIS_RE.fullmatch(w))
+    today = ctx.clock.today()
+    said = target_day(low, today)
+    plain = MOVED_RE.sub(" ", _cut(low, [(s, e) for _, s, e in day_spans(low, today)]))
+    words = " ".join(w for w in _words(plain) if w not in ASK_FILLERS and not THIS_RE.fullmatch(w))
     if not words or not await items_matched(ctx, words):
         return None
-    return Proposed("move", f"- 0 {said or WHEN} {words[:120]}")
+    word = low[said[1]:said[2]].replace(" ", "_") if said else WHEN
+    return Proposed("move", f"- 0 {word} {words[:120]}")
 
 
 async def move_button(ctx: AppContext, item: Item, topic: str) -> InlineKeyboardButton:

@@ -27,6 +27,7 @@ from planner.services.chat_actions.move import (
     _move_arg,
     _role,
     date_answer,
+    end_ask,
     move,
     move_asked,
     move_button,
@@ -46,7 +47,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ARROW_RE", "DONE_SCORE", "KINDS", "MAX_FACTS", "MOVE_WORDS", "SETTINGS_ALLOWED", "UNDATED_RE", "URL_RE",
-    "WEEKDAY_SYNONYMS", "WORD_SYNONYMS", "Prepared", "Proposed", "date_answer", "describe", "done_question",
+    "WEEKDAY_SYNONYMS", "WORD_SYNONYMS", "Prepared", "Proposed", "date_answer", "describe", "done_question", "end_ask",
     "facts_text", "items_matched", "lessons_matched", "link_rule", "memory_command", "move", "move_asked",
     "move_button", "move_question", "moved_news", "moves", "normalize", "prepare", "prompt_part", "propose",
     "resolve", "routines_matched", "skip_question", "where",

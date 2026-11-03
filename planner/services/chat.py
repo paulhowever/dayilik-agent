@@ -10,7 +10,7 @@ from __future__ import annotations
 from html import escape
 from typing import TYPE_CHECKING
 
-from planner.services import assistant, capture_edits, reminders
+from planner.services import assistant, capture_edits, chat_actions, reminders
 from planner.services.replies import dispatch_reply
 
 if TYPE_CHECKING:
@@ -22,6 +22,11 @@ REMINDER_LIST_WORDS = ("напоминания", "мои напоминания"
 
 async def chat_text(ctx: AppContext, msg: IncomingMessage, *, quoted: str | None = None) -> None:
     where = {"chat_id": msg.chat_id, "thread_id": msg.thread_id}
+    if msg.reply_to_msg_id is None and (dated := await chat_actions.date_answer(ctx, msg.text)) is not None:
+        await assistant.date_reply(ctx, msg.text, dated, reply_to=msg.msg_id, **where)
+        return
+    if msg.reply_to_msg_id is not None:
+        await chat_actions.end_ask(ctx)
     if msg.reply_to_msg_id is not None and (await dispatch_reply(ctx, msg, chat=True)
                                             or await capture_edits.on_reply(ctx, msg)):
         return

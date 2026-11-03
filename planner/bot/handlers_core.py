@@ -44,6 +44,7 @@ GUEST_HELP = [
     "/undo — откатить последнее действие",
     "/what — ответом на своё сообщение: что бот из него понял",
     "…",
+    "…",
 ]
 PERSON_HELP = ["…", "…"]
 
@@ -241,6 +242,23 @@ async def settings_cmd(message: Message, command: CommandObject, ctx: AppContext
     await message.reply(await settings_answer(ctx, command.args or ""))
 
 
+GUEST_SETTINGS = {"morning_time": "утренний план", "deadlines_time": "…",
+                  "quiet_hours": "тихие часы: в них бот молчит, сообщения придут после"}
+
+
+async def guest_settings_answer(ctx: AppContext, args: str) -> str:
+    key = args.split(maxsplit=1)[0] if args.strip() else ""
+    if key in GUEST_SETTINGS:
+        return await settings_answer(ctx, args)
+    lines = [f"{k} = {escape(str(await ctx.kv.get(k)))} — {doc}" for k, doc in GUEST_SETTINGS.items()]
+    return ("<b>Твои настройки</b>\n" + "\n".join(lines)
+            + "\n\n<i>Поменять: /settings morning_time 08:30, /settings quiet_hours 00:00-08:00. Время московское.</i>")
+
+
+async def guest_settings_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
+    await message.reply(await guest_settings_answer(ctx, command.args or ""))
+
+
 def _tokens(n: int) -> str:
     return f"{n:,}".replace(",", " ")
 
@@ -357,6 +375,7 @@ def build_router() -> Router:
     router = Router(name="core-commands")
     router.message.register(his_day, Command("day", "день"), _not_main)
     router.message.register(his_week, Command("week", "неделя"), _not_main)
+    router.message.register(guest_settings_cmd, Command("settings"), _not_main)
     router.message.register(not_yours, Command(*MAIN_ONLY), _not_main)
     router.message.register(whoami, Command("whoami"))
     router.message.register(help_, Command("help", "start"))

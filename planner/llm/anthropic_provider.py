@@ -2,12 +2,22 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 import anthropic
 
-from planner.llm.base import LLMError, LLMRefused, LLMRequest, parse_json_object
+from planner.llm.base import (
+    LLMError,
+    LLMRefused,
+    LLMRequest,
+    PoolExhausted,
+    ProviderUnavailable,
+    parse_json_object,
+)
 from planner.llm.gigachat_provider import MAX_ATTACHMENTS
+
+log = logging.getLogger(__name__)
 
 
 def _content(content: Any) -> Any:
@@ -78,11 +88,26 @@ class AnthropicProvider:
         return parse_json_object(text, req.schema, LLMError, f"{req.task}: anthropic")
 
     async def _create(self, req: LLMRequest, output_config: dict[str, Any]) -> Any:
-        return await self.client.messages.create(
-            model=self._model(req),
-            max_tokens=req.max_tokens,
-            # the stable system prompt first: repeated calls of a task read it from the cache
-            system=[{"type": "text", "text": req.system, "cache_control": {"type": "ephemeral"}}],
-            messages=[{"role": "user", "content": _content(req.content)}],
-            output_config=output_config,  # type: ignore[arg-type]  # a plain dict: the SDK types it as a TypedDict
-        )
+        try:
+            return await self.client.messages.create(
+                model=self._model(req),
+                max_tokens=req.max_tokens,
+                # the stable system prompt first: repeated calls of a task read it from the cache
+                system=[{"type": "text", "text": req.system, "cache_control": {"type": "ephemeral"}}],
+                messages=[{"role": "user", "content": _content(req.content)}],
+                output_config=output_config,  # type: ignore[arg-type]  # a plain dict: the SDK types it as a TypedDict
+            )
+        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as exc:
+            log.error("anthropic: the key is refused (%s): closed key, region or account", type(exc).__name__)
+            raise ProviderUnavailable(type(exc).__name__) from exc
+        except anthropic.BadRequestError as exc:
+            if "credit balance" in str(exc).lower():
+                log.error("anthropic: no credits left: top up the balance in the console")
+                raise PoolExhausted("anthropic: credit balance is empty") from exc
+            raise LLMError(f"{req.task}: anthropic rejected the request (400)") from exc
+        except (anthropic.RateLimitError, anthropic.APIConnectionError, anthropic.InternalServerError) as exc:
+            raise ProviderUnavailable(type(exc).__name__) from exc  # APITimeoutError is a connection error
+        except anthropic.APIStatusError as exc:
+            if exc.status_code >= 500:
+                raise ProviderUnavailable(f"status {exc.status_code}") from exc
+            raise LLMError(f"{req.task}: anthropic status {exc.status_code}") from exc

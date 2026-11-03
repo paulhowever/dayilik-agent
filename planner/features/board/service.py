@@ -77,8 +77,8 @@ def _shown(ctx: AppContext, item: Item) -> bool:
     """Not a class (my.itmo, the schedule), not a routine, not an event already past."""
     if item.meta.get("schedule_key") or item.meta.get("rrule"):
         return False
-    return not (item.type == ItemType.EVENT and item.start_at is not None
-                and local_day(ctx, item.start_at) < ctx.clock.today())
+    ended = item.end_at or item.start_at  # a trip that began earlier is still on until its end
+    return not (item.type == ItemType.EVENT and ended is not None and local_day(ctx, ended) < ctx.clock.today())
 
 
 async def study_items(ctx: AppContext) -> list[Item]:

@@ -16,10 +16,12 @@ from planner.features.group import pairs, relay
 from planner.features.group.layer import STUDY_LAYER, StudyLayer
 from planner.services.access import named, who
 from planner.services.agenda import local_day
+from planner.services.assistant import PLAN_DAYS
 from planner.services.subjects import STUDY_ROLE
 from planner.settings import SettingSpec, parse_flag
 from planner.storage import log_tag
-from planner.text.agenda_lines import lesson_line
+from planner.text.agenda_lines import lesson_line, lesson_span, time_note
+from planner.text.dates import fmt_day
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -138,6 +140,39 @@ async def day_section(ctx: AppContext, day: date) -> list[str]:
     lines = [lesson_line(ctx.clock, i) for i in await lessons(ctx, day)]
     return lines + [relay.line(ctx, i) for i in await work(ctx)
                     if i.start_at is not None and local_day(ctx, i.start_at) == day]
+
+
+TOLD = "Учёба его группы (пары и дедлайны группы, не его дела: не записывай, не переноси и не удаляй их):"
+
+
+def _ago(n: int) -> str:
+    return {0: "сегодня", 1: "завтра", -1: "вчера"}.get(n, f"через {n} дн." if n > 0 else f"{-n} дн. назад")
+
+
+async def assistant_section(ctx: AppContext, _talk: str) -> str | None:
+    """What his chat model is told of the group's study once he joined: a line a day, over the days his plan in
+    the prompt covers (the week back for the work, as its deadlines), the classes with their time, then the work due
+    that day; his hidden subjects are left out. None when he did not join, or on days with nothing."""
+    if await his_layer(ctx) is None:
+        return None
+    today = ctx.clock.today()
+    due: dict[date, list[str]] = {}
+    for i in await work(ctx):
+        if i.start_at is not None:
+            note = time_note(ctx.clock, i)
+            due.setdefault(local_day(ctx, i.start_at), []).append(" ".join(f"{i.title} {note}".split()))
+    lines = []
+    for n in range(-7, PLAN_DAYS):
+        day = today + timedelta(days=n)
+        parts = []
+        if classes := await lessons(ctx, day):
+            parts.append("пары " + ", ".join(f"{lesson_span(ctx.clock, i)} {' '.join(i.title.split())}"
+                                              for i in classes))
+        if day in due:
+            parts.append("сдать: " + ", ".join(due[day]))
+        if parts:
+            lines.append(f"- {fmt_day(day)} ({_ago(n)}): " + "; ".join(parts))
+    return "\n".join([TOLD, *lines]) if lines else None
 
 
 async def hide_text(ctx: AppContext, args: str) -> str:
@@ -340,6 +375,7 @@ class StudyFeature(Feature):
         if not ctx.is_main:
             ctx.morning_sections.append(morning_section)
             ctx.day_sections.append(day_section)
+            ctx.assistant_sections.append(assistant_section)
             ctx.onboarding.append(onboarding)
             ctx.resume.append(resume)
             ctx.capture_roles.append(capture_roles)

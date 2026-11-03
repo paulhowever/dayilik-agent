@@ -1,3 +1,8 @@
+"""An "aggregate" request may only carry numbers, booleans and identifier-like labels.
+
+The rhythm reports promise to send counts, not the plan's text; any personal text is rejected in code before
+a request is built (the request then goes through the same chain as text).
+"""
 
 from __future__ import annotations
 

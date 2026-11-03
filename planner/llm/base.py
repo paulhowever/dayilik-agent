@@ -1,3 +1,9 @@
+"""Single entry point for every LLM call: complete(task, schema, data_class).
+
+data_class="text"      -> personal text, after redaction.
+data_class="aggregate" -> numbers and labels only (checked by the guard), sent as JSON.
+Both go through the same provider chain (LLM_ORDER), within the daily budget of calls.
+"""
 
 from __future__ import annotations
 

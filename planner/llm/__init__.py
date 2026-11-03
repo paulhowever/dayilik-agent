@@ -34,9 +34,16 @@ def build_llm(settings: Settings, usage: UsageRepo, clock: Clock) -> LLM:
             base_url=settings.gigachat_base_url,
             ca_bundle=settings.gigachat_ca_bundle,
         )
+    if settings.anthropic_api_key:
+        from planner.llm.anthropic_provider import AnthropicProvider  # the SDK is ~35 MB RSS: import only if used
+
+        paid["anthropic"] = AnthropicProvider(settings.anthropic_model, api_key=settings.anthropic_api_key)
     if not paid:
-        log.warning("GIGACHAT_AUTH_KEY is not set: messages become plain cards without parsing")
-    return LLM(providers=paid, usage=usage, clock=clock, paid_daily_limit=settings.paid_daily_limit)
+        log.warning("no LLM key (ANTHROPIC_API_KEY, GIGACHAT_AUTH_KEY): messages become plain cards without parsing")
+    order = [name.strip() for name in settings.llm_order.split(",") if name.strip()]
+    if paid and not [n for n in order if n in paid]:
+        log.warning("LLM_ORDER=%s names no provider with a key: using %s", settings.llm_order, list(paid))
+    return LLM(providers=paid, usage=usage, clock=clock, paid_daily_limit=settings.paid_daily_limit, paid_order=order)
 
 
 __all__ = [

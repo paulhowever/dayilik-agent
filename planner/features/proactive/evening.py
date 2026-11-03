@@ -1,3 +1,14 @@
+"""Evening review (22:00).
+
+Check mode (setting evening_check, the owner's default): his plan is the truth (plan_source board: the plan in the
+base the bot's posts show; pin: his pinned plan), the bot only checks it.
+Classes and trainings are listed as «было» (they always happen, nothing to mark), today's tasks get one
+«Сделано» button, nothing is moved by the bot, and «Не забыли?» lists tomorrow's events the bot knows about
+(irregular classes, later matches) that the owner's plan does not mention.
+
+Review mode: today's open items with Сделано / На завтра / Снять. No answer -> the item is moved to the next
+day once (actor bot, plan_event rolled_over); unanswered again -> the next review asks «висит второй день».
+"""
 
 from __future__ import annotations
 

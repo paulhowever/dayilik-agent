@@ -228,10 +228,12 @@ async def build_draft(ctx: AppContext, monday: date) -> WeekDraft:
     return WeekDraft(monday, plain, entries)
 
 
-def summary_text(stats: WeekStats, comment: str | None, draft: WeekDraft) -> str:
+def summary_text(stats: WeekStats, comment: str | None, draft: WeekDraft | None) -> str:
     parts = [stats_text(stats)]
     if comment:
         parts.append(escape(tidy(comment)))
+    if draft is None:
+        return "\n\n".join(parts)
     if draft.empty:
         parts.append(f"На {week_range(draft.monday)} пока ничего не запланировано.")
     else:  # the owner's pinned plan is the truth: the draft is only what the bot knows
@@ -247,13 +249,15 @@ async def run_weekly(ctx: AppContext, target: Target | None = None) -> tuple[int
     A quiet week with an empty draft is not sent proactively."""
     today = ctx.clock.today()
     stats = await week_stats(ctx, today)
-    draft = await build_draft(ctx, plan_week_monday(today))
-    if target is None and stats.empty and draft.empty:
+    draft: WeekDraft | None = None
+    if await ctx.kv.get("plan_source") != "board":
+        draft = await build_draft(ctx, plan_week_monday(today))
+    if target is None and stats.empty and (draft is None or draft.empty):
         return None, None
     text = summary_text(stats, await week_comment(ctx, stats), draft)
     first = await deliver(ctx, "weekly", text, target=target)
     second = None
-    if not draft.empty:
+    if draft is not None and not draft.empty:
         sent = await deliver(ctx, "weekly", escape(draft.plain), target=target)
         second = sent[1] if sent is not None else None
     return (first[1] if first else None), second

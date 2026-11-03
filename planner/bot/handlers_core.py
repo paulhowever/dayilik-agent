@@ -201,9 +201,12 @@ async def settings_answer(ctx: AppContext, args: str) -> str:
     await ctx.kv.set(key, value)
     if ctx.scheduler is not None:
         await ctx.scheduler.reschedule()
+    notes = []
     for hook in ctx.setting_hooks.get(key, []):
-        await hook(ctx)  # e.g. classes: the plan follows now, not on the next restart or Sunday
-    return f"{escape(key)} = {escape(json.dumps(value, ensure_ascii=False))}"
+        note = await hook(ctx)  # e.g. classes: the plan follows now, not on the next restart or Sunday
+        if isinstance(note, str) and note:  # a warning about what the new value means
+            notes.append(note)
+    return "\n".join([f"{escape(key)} = {escape(json.dumps(value, ensure_ascii=False))}", *notes])
 
 
 async def settings_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:

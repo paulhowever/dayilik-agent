@@ -1,3 +1,7 @@
+"""The owner keeps the week plan in a pinned message that may predate the bot. Edits arrive live, but a
+message the bot never saw would stay unknown until the next edit — so it is read at start and every morning
+and compared line by line like any edit (no duplicates). Only with plan_source = pin: with board the plan is the
+bot's own posts and a pin is not the plan."""
 
 from __future__ import annotations
 
@@ -13,7 +17,7 @@ log = logging.getLogger(__name__)
 
 
 async def sync_pinned(ctx: AppContext) -> bool:
-    if ctx.owner.chat_id is None or ctx.owner.id is None:
+    if ctx.owner.chat_id is None or ctx.owner.id is None or await ctx.kv.get("plan_source") == "board":
         return False
     pin = await ctx.tg.get_pinned()
     if pin is None or not pin.message.text:

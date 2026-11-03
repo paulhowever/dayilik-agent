@@ -40,6 +40,7 @@ MANY_HINT = ("В этой квитанции несколько пунктов: 
 UNDONE = "↩️ убрал"
 NOTHING = "<i>записать нечего</i>"  # the press is answered before the work: the outcome goes in the message
 KEPT_TOAST = "Уже в закрепе — не трогаю"
+KEPT_TOAST_BOARD = "Уже в плане из другого сообщения — не трогаю"  # plan_source board: no pin to speak of
 
 
 def prompt_part() -> str:
@@ -107,6 +108,10 @@ def caption_topic(caption: str) -> str | None:
         if role is not None:
             return role
     return None
+
+
+async def kept_toast(ctx: AppContext) -> str:
+    return KEPT_TOAST_BOARD if await ctx.kv.get("plan_source") == "board" else KEPT_TOAST
 
 
 async def enabled(ctx: AppContext) -> bool:
@@ -271,7 +276,7 @@ async def blocked(ctx: AppContext, capture_id: int, action: str) -> str | None:
     row = await _row(ctx, capture_id)
     toast = _refusal(row, action)
     if toast is None and action == "undo" and not await _owned(ctx, row):
-        return KEPT_TOAST  # the receipt stays: its items live in the pinned plan now
+        return await kept_toast(ctx)  # the receipt stays: its items live in the pinned plan now
     return toast
 
 
@@ -295,7 +300,7 @@ async def press(ctx: AppContext, capture_id: int, action: str, *, chat_id: int, 
             await _edit(ctx, msg_id, f"{html}\n\n{text}", kb=kb, chat_id=chat_id)
             return "Записал" if rec.created else "Уже в плане"
         if not await _undo(ctx, row):
-            return KEPT_TOAST  # the receipt stays: its items live in the pinned plan now
+            return await kept_toast(ctx)  # the receipt stays: its items live in the pinned plan now
         await ctx.metrics.note("capture", "wrong")
         await _edit(ctx, msg_id, UNDONE, chat_id=chat_id)
         return "Убрал"

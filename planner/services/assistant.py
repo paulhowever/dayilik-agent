@@ -74,6 +74,7 @@ _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+|\n")  # not on the dot of «24.11»
 NOT_DONE = ("Этого я не делал: сам план не меняю. Перенести пункт — ответь на его квитанцию «в itmo» или «без "
             "даты», или напиши «перенеси … в itmo» и нажми «Да»; убрать записанное — «Не то» под квитанцией. "
             "Закреп с планом правишь ты сам.")
+NOT_DONE_BOARD = NOT_DONE.removesuffix(" Закреп с планом правишь ты сам.")
 NOTHING_RECORDED = "Не понял, что записать в план. Напиши дело одной строкой, например «дз вычгем до 24.11»."
 MAX_ANSWER = 3800  # Telegram allows 4096
 LIMIT = 15
@@ -154,9 +155,23 @@ PERSON_INTRO = """…
 _OWNER_INTRO = ROLE.split("\n\n", 1)[0]
 
 
-def role_of(ctx: AppContext, *, capture_on: bool) -> str:
+# plan_source board: the plan is the bot's own posts in summary and itmo, his news comes here — never «his pin»
+BOARD_SWAPS = (
+    ("читает закреплённое сообщение с планом недели и задачи по учёбе",
+     "…"),
+    ("дай готовую строку для его закреплённого сообщения в summary внутри <code>…</code>, короткую, в его стиле, с "
+     "датой: <code>дз вычгем до 24.11</code>; он скопирует её тапом", "скажи, что записать его можно, написав "
+     "дело одной строкой"),
+    ("добавить дело — правка его закреплённого сообщения, её делает он сам", "добавить дело он пишет сюда"),
+    (" и не давай строку для закрепа", ""),
+)
+
+
+def role_of(ctx: AppContext, *, capture_on: bool, board: bool = False) -> str:
     role = ROLE_CAPTURE if capture_on else ROLE
     if ctx.is_main:
+        for old, new in BOARD_SWAPS if board else ():
+            role = role.replace(old, new)
         return role
     return role.replace(_OWNER_INTRO, PERSON_INTRO, 1).replace(" в этом топике", " здесь")
 
@@ -271,10 +286,14 @@ async def notes_text(ctx: AppContext, *, full: bool = False) -> str | None:
     return "Его последние заметки:\n" + "\n".join(lines)
 
 
+async def not_done(ctx: AppContext) -> str:
+    return NOT_DONE_BOARD if await ctx.kv.get("plan_source") == "board" else NOT_DONE
+
+
 async def system_prompt(ctx: AppContext, *, capture_on: bool = False) -> str:
     # What rarely changes goes first, what changes goes last: GigaChat caches the prompt's prefix per session
     # (X-Session-ID), so a /memory fact or a hidden class must not move the role and the rules out of the cache.
-    parts = [role_of(ctx, capture_on=capture_on)]
+    parts = [role_of(ctx, capture_on=capture_on, board=await ctx.kv.get("plan_source") == "board")]
     about = about_text(ctx) if ctx.is_main else ""
     if about:
         parts.append("О владельце:\n" + about)
@@ -396,7 +415,7 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
         return html, None, None
     wanted = capture.from_answer(data) if capture_on and proposed is None else None
     if proposed is None and claims_deed(text):  # the receipt or nothing: never the model's word
-        text = "" if wanted is not None else NOT_DONE
+        text = "" if wanted is not None else await not_done(ctx)
     if not text and not refs and proposed is None and wanted is None:
         return "хм, модель промолчала. переформулируй?", None, None
     cut = MAX_LEAD if refs else MAX_ANSWER

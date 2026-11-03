@@ -227,6 +227,17 @@ async def refresh(ctx: AppContext, *, force: bool = False) -> None:
     await _put(ctx, state, "summary", text, force)
 
 
+NOWHERE = ("⚠️ План сейчас не видно нигде: plan_source = board (закрепы — не план), а сообщения плана выключены. "
+           "Включи: /settings plan_board on")
+
+
+async def nowhere_warning(ctx: AppContext) -> str | None:
+    """/settings plan_source or plan_board: the warning when the plan is the board's and the board is off."""
+    if await ctx.kv.get("plan_source") == "board" and not await ctx.kv.get("plan_board"):
+        return NOWHERE
+    return None
+
+
 class Board:
 
     def __init__(self, delay: float | None = DEBOUNCE) -> None:

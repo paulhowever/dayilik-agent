@@ -50,6 +50,10 @@ class BoardFeature(Feature):
 
         return router
 
+    async def on_startup(self, ctx: AppContext) -> None:
+        for key in ("plan_source", "plan_board"):  # /settings warns when the plan is shown nowhere
+            ctx.setting_hooks.setdefault(key, []).append(service.nowhere_warning)
+
     async def on_shutdown(self, ctx: AppContext) -> None:
         self.board(ctx).cancel()
 

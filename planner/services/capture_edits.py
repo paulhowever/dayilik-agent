@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from planner.services import assistant, chat_actions
 from planner.services.capture import (
-    KEPT_TOAST, MANY_HINT, UNDONE, _edit, _kb, _lock, _owned, _row, _undo, enabled, receipt_text,
+    MANY_HINT, UNDONE, _edit, _kb, _lock, _owned, _row, _undo, enabled, kept_toast, receipt_text,
 )
 from planner.services.dispatch import UNDO_WORDS, mark_handled, reply_to_card
 from planner.text.dates import parse_date_input, parse_time_input
@@ -120,7 +120,7 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
             await ctx.tg.send(MANY_HINT, **where)
             return True
         if not owned:
-            await ctx.tg.send(KEPT_TOAST + ".", **where)
+            await ctx.tg.send(await kept_toast(ctx) + ".", **where)
             return True
         if undo:
             await _undo(ctx, row)

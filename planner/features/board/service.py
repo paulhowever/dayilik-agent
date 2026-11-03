@@ -106,8 +106,15 @@ def study_line(ctx: AppContext, item: Item, *, link: bool = True) -> str:
     return f"{label} · {said}" if said else label
 
 
+def _ongoing(ctx: AppContext, item: Item) -> bool:
+    """An event of several days that began earlier and is still on (a trip 14→18 seen on the 16th)."""
+    return (item.type == ItemType.EVENT and item.start_at is not None and item.end_at is not None
+            and local_day(ctx, item.start_at) < ctx.clock.today() <= local_day(ctx, item.end_at))
+
+
 def _overdue(ctx: AppContext, item: Item) -> bool:
-    return item.start_at is not None and local_day(ctx, item.start_at) < ctx.clock.today()
+    return item.start_at is not None and local_day(ctx, item.start_at) < ctx.clock.today() \
+        and not _ongoing(ctx, item)
 
 
 def itmo_text(ctx: AppContext, study: list[Item]) -> str:
@@ -173,7 +180,12 @@ def summary_text(ctx: AppContext, plan: list[Item], study: list[Item], link: str
             sections[undated].lines.append(f"• {_title(item)}")
             continue
         day = local_day(ctx, item.start_at)
-        if day < today:
+        if _ongoing(ctx, item):
+            assert item.end_at is not None
+            last = min((local_day(ctx, item.end_at) - today).days, WEEK - 1)
+            for n in range(last + 1):
+                sections[n].lines.append(f"• {_title(item)}")
+        elif day < today:
             sections[0].lines.append(_dated(ctx, item, "⚠️ "))
         elif day < today + timedelta(days=WEEK):
             if not _bare_training(ctx, item):

@@ -69,7 +69,12 @@ NOTES_DAYS = 90
 CLAIM_RE = re.compile(r"…"
                       r"…"
                       r"…"
-                      r"…", re.I)
+                      r"…"
+                      r"…"
+                      r"…"
+                      r"…"
+                      r"…",
+                      re.I)
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+|\n")  # not on the dot of «24.11»
 NOT_DONE = ("Этого я не делал: сам план не меняю. Перенести пункт — ответь на его квитанцию «в itmo» или «без "
             "даты», или напиши «перенеси … в itmo» и нажми «Да»; убрать записанное — «Не то» под квитанцией. "
@@ -196,7 +201,8 @@ def _when(ctx: AppContext, item: Item) -> str:
 
 def _line(ctx: AppContext, item: Item) -> str:
     kind = {ItemType.DEADLINE: " (дедлайн)", ItemType.EVENT: " (событие)"}.get(item.type, "")
-    return f"{_when(ctx, item)}: {' '.join(item.title.split())}{kind}"
+    topic = f" · {item.topic}" if item.topic else ""
+    return f"{_when(ctx, item)}: {' '.join(item.title.split())}{kind}{topic}"
 
 
 def _pick(item: Item, day: date | None) -> Pick:
@@ -246,7 +252,7 @@ async def plan_text(ctx: AppContext, *, sport: bool = True, exclude: frozenset[i
     shown = [f"- {line}" for line in numbered.lines]
     if picks is not None:
         picks.update(numbered.picks)
-    lines += ["", f"План на {PLAN_DAYS} дней:"]
+    lines += ["", f"План на {PLAN_DAYS} дней (после «·» — топик, где лежит дело):"]
     lines += shown[:min(len(items), LIST_LIMIT)] or ["- пусто"]
     if undated:
         lines += ["", "Задачи без даты:"] + shown[min(len(items), LIST_LIMIT):]
@@ -411,15 +417,22 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
     if refs:  # a list from the plan: its lines drawn by code, as /day and /dd draw them
         html = render(html, refs, lines, ctx.clock, limit=LIMIT, html=True) or html
     await _remember(ctx, chat_id, thread_id, "user", question)
-    if html or wanted is None:
-        await _remember(ctx, chat_id, thread_id, "assistant", unescape(re.sub(r"<[^>]+>", "", html)) if refs else text)
+    if (html or wanted is None) and proposed is None:
+        await _remember(ctx, chat_id, thread_id, "assistant", _plain(html) if refs else text)
     return html, proposed, wanted
+
+
+def _plain(html: str) -> str:
+    """What he read: the HTML of a sent answer without its tags."""
+    return unescape(re.sub(r"<[^>]+>", "", html))
 
 
 async def answer(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None,
                  quoted: str | None = None) -> str:
     """Ask the model, remember the turn, return the reply (HTML-escaped)."""
-    text, _, _ = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id, quoted=quoted)
+    text, proposed, _ = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id, quoted=quoted)
+    if proposed is not None:  # no buttons here: the answer as it was
+        await _remember(ctx, chat_id, thread_id, "assistant", _plain(text))
     return text
 
 
@@ -436,6 +449,7 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
         await ctx.metrics.note("assistant", "capture")
         return await _record(ctx, msg, wanted, text)
     kb = None
+    asked_action = proposed is not None
     # the item, the classes or the rule the model's words name, or what to say instead (then proposed is None)
     prep = await chat_actions.prepare(ctx, proposed, question)
     text = prep.text if prep.text is not None else text
@@ -450,6 +464,8 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
             text += "\nПопадут:\n" + "\n".join(f"• {escape(c)}" for c in caught[:3]) + more
     elif msg is not None and text:
         text += await hints.once(ctx, hints.FIRST_ANSWER)
+    if asked_action:
+        await _remember(ctx, chat_id, thread_id, "assistant", _plain(text))
     return await ctx.tg.send(text, thread_id=thread_id, reply_to=reply_to, chat_id=chat_id, kb=kb)
 
 
@@ -461,7 +477,7 @@ async def _record(ctx: AppContext, msg: IncomingMessage, wanted: capture.Wanted,
     answer_id = await ctx.tg.send(html, **where) if html else None
     moves = [await chat_actions.move_button(ctx, i, wanted.topic) for i in capture.strays(rec.kept, wanted.topic)]
     receipt_id = await capture.send_receipt(ctx, msg, rec, topic=wanted.topic, lines=wanted.lines, extra=moves)
-    if receipt_id is not None and not html:
+    if receipt_id is not None:
         receipt = capture.receipt_text(ctx, rec.created, rec.kept, topic=wanted.topic if moves else None)
         await _remember(ctx, msg.chat_id, msg.thread_id, "assistant", re.sub(r"<[^>]+>", "", receipt))
     if receipt_id is None and answer_id is None and not rec.created and not rec.consumed:

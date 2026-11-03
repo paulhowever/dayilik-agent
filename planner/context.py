@@ -101,6 +101,7 @@ class AppContext:
     # morning_sections: async (ctx, day, shown) -> str | None, appended to the morning plan (e.g. ITMO-day list);
     # shown = ids of the items the plan's «Сегодня», «Дедлайны» and «Тренировка» already list
     morning_sections: list[Callable[[AppContext, date, frozenset[int]], Awaitable[str | None]]]
+    morning_delivered: list[Callable[[AppContext, date], Awaitable[None]]]
     # reminder_rules: async (ctx, item, due, today) -> True (remind today) | False (suppress) | None (default
     # rule); due is the occurrence being reminded about (the next one of a recurring deadline)
     reminder_rules: list[Callable[[AppContext, Item, date, date], Awaitable[bool | None]]]
@@ -219,6 +220,7 @@ async def build_context(
     ctx.inflight = inflight if inflight is not None else InFlight()  # empty is falsy (len)
     ctx.extras = dict(extras or {})
     ctx.morning_sections = []
+    ctx.morning_delivered = []
     ctx.reminder_rules = []
     ctx.assistant_sections = []
     ctx.onboarding = []

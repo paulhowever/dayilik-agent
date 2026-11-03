@@ -155,6 +155,12 @@ async def run_morning(ctx: AppContext, target: Target | None = None) -> int | No
             return None
         text = EMPTY
     sent = await deliver(ctx, "morning", text, target=target)
+    if sent:
+        for hook in ctx.morning_delivered:
+            try:
+                await hook(ctx, ctx.clock.today())
+            except Exception:
+                log.exception("morning_delivered hook %s failed", getattr(hook, "__name__", hook))
     if sent and target is None:  # the scheduled brief carries a sticker from the ping_stickers pack, if set
         from planner.services.stickers import send_random
 

@@ -90,7 +90,8 @@ async def morning_section(ctx: AppContext, day: date, shown: frozenset[int] = fr
     if day.weekday() != await lab_weekday(ctx):
         return None
     items = [i for i in await open_study_items(ctx)
-             if i.type in (ItemType.TASK, ItemType.DEADLINE) and i.id not in shown]
+             if i.type in (ItemType.TASK, ItemType.DEADLINE) and i.id not in shown
+             and i.start_at is not None and i.status == ItemStatus.ACTIVE]
     if not items:
         return None
     items.sort(key=lambda i: (i.start_at is None, i.start_at or 0, i.id or 0))

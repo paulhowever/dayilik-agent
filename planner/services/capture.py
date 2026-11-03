@@ -213,8 +213,9 @@ def line(ctx: AppContext, item: Item, *, topic: bool = True) -> str:
         return " · ".join([title, *([when] if when else [])])
     if item.type == ItemType.NOTE:
         return f"📝 в {role}: «{title}»" if role else f"📝 заметка: «{title}»"
-    if item.meta.get("fallback"):
-        return f"📌 как есть: «{title}»" + (f" · {role}" if role else "")
+    if item.meta.get("fallback"):  # another person's dated by his reply: the day shows (the owner's as it was)
+        dated = [when] if when and not ctx.is_main else []
+        return f"📌 как есть: «{title}»" + "".join(f" · {x}" for x in [*dated, *([role] if role else [])])
     return "📌 " + " · ".join([title, *([when] if when else []), *([role] if role else [])])
 
 

@@ -113,7 +113,7 @@ class Down(str):
 def _down(ctx: AppContext, owner_text: str, reason: str, *, provider_down: bool = False) -> Down:
     if ctx.is_main:
         return Down(owner_text, reason, provider_down)
-    later = "…" if reason == "day" else "…"
+    later = {"day": "…", "month": "…"}.get(reason, "…")
     return Down(f"{GUEST_DOWN[reason]}…{later}.", reason, provider_down)
 # Only these are worth a second paid call; a refusal or a cut-off answer would come back the same.
 _BROKEN_OUTPUT_RE = re.compile(r"invalid JSON|not an object|output misses|unexpected .* response", re.I)
@@ -552,7 +552,7 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
         if caught:  # exactly which classes go, so a wrong guess (a lecture instead of a lab) is seen before «Да»
             more = f"\n…и ещё {len(caught) - 3}" if len(caught) > 3 else ""
             text += "\nПопадут:\n" + "\n".join(f"• {escape(c)}" for c in caught[:3]) + more
-    elif msg is not None and text:
+    elif msg is not None and text and not isinstance(text, Down):  # «ответить не могу» is no answer to hint at
         text += await hints.once(ctx, hints.FIRST_ANSWER)
     if asked_action:
         await _remember(ctx, chat_id, thread_id, "assistant", _plain(text))

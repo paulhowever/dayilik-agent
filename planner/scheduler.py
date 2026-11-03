@@ -24,6 +24,7 @@ log = logging.getLogger(__name__)
 
 START_DELAY = 60  # seconds after the start for JobSpec.after_start: the bot is polling by then
 CATCH_UP = timedelta(minutes=30)  # a cron run missed by a restart this recently still runs, once
+CATCH_UP_DELAY = START_DELAY + 120
 
 
 async def _outbox_job(ctx: AppContext) -> None:
@@ -194,6 +195,7 @@ class Scheduler:
     async def start(self, jobs: list[JobSpec]) -> None:
         self.jobs = list(jobs)
         at = self.ctx.clock.now() + timedelta(seconds=START_DELAY)
+        catch_at = self.ctx.clock.now() + timedelta(seconds=CATCH_UP_DELAY)
         for job in self.jobs:
             trigger = await self._trigger(job)
             cron = isinstance(trigger, CronTrigger)
@@ -206,7 +208,8 @@ class Scheduler:
                                    id=f"{self.prefix}{job.id}:start", replace_existing=True, misfire_grace_time=600)
             elif isinstance(trigger, CronTrigger) and await self._missed(job, trigger):
                 log.info("catching up %s missed by a restart", self.log_prefix + job.id)
-                self.sched.add_job(self._runner(job, record=True), DateTrigger(at, timezone=self.ctx.clock.tz),
+                self.sched.add_job(self._runner(job, record=True),
+                                   DateTrigger(catch_at, timezone=self.ctx.clock.tz),
                                    id=f"{self.prefix}{job.id}:catch_up", replace_existing=True,
                                    misfire_grace_time=600)
         if self.owns:

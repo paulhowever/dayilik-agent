@@ -436,39 +436,10 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
         await ctx.metrics.note("assistant", "capture")
         return await _record(ctx, msg, wanted, text)
     kb = None
-    caught: list[str] = []
-    if proposed is not None and proposed.kind == "hide_lessons":
-        caught = await chat_actions.lessons_matched(ctx, proposed.arg)
-        words = set(proposed.arg.replace("(", " ").replace(")", " ").split())
-        already = [str(r) for r in await ctx.kv.get("myitmo_hide") or [] if set(str(r).split()) <= words]
-        if not caught and already:
-            text, proposed = f"Такие пары уже скрываю: «{escape(already[0])}» (список: /myitmo hide).", None
-        elif not caught:
-            text, proposed = (f"Не нашёл пар под «{escape(proposed.arg)}». Напиши слова из названия пары, как в "
-                              "плане, например «чт python лаба», или /myitmo hide …"), None
-    if proposed is not None and proposed.kind == "remember":
-        proposed = await chat_actions.link_rule(ctx, proposed, question) or proposed
-    closing: str | None = None
-    if proposed is not None and proposed.kind == "done":
-        found = await chat_actions.items_matched(ctx, proposed.arg)
-        if not found:
-            text, proposed = (f"Не нашёл в плане «{escape(proposed.arg)}». Напиши, как дело названо в плане, или "
-                              "закрой его вечером кнопкой «Сделано»."), None
-        else:
-            proposed = chat_actions.Proposed("done", str(found[0].id))
-            closing = chat_actions.done_question(found[0], capture.line(ctx, found[0], topic=False))
-    if proposed is not None and proposed.kind == "skip":
-        question, proposed = await chat_actions.skip_question(ctx, proposed)
-        if proposed is None:
-            text = question
-        else:
-            closing = question
-    if proposed is not None and proposed.kind == "move":
-        question, proposed = await chat_actions.move_question(ctx, proposed)
-        if proposed is None:
-            text = question
-        else:
-            closing = question
+    # the item, the classes or the rule the model's words name, or what to say instead (then proposed is None)
+    prep = await chat_actions.prepare(ctx, proposed, question)
+    text = prep.text if prep.text is not None else text
+    proposed, closing, caught = prep.proposed, prep.closing, prep.caught
     if msg is not None:
         await ctx.metrics.note("assistant", "action" if proposed is not None else "question")
     if proposed is not None:  # nothing changes until he presses «Да»; the model's own words could say «done»

@@ -1,0 +1,245 @@
+
+from __future__ import annotations
+
+import json
+from collections.abc import Awaitable, Callable
+from datetime import date
+from html import escape
+from typing import TYPE_CHECKING, Any
+
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+from planner.services.chat_actions import done, memory, skip
+from planner.services.chat_actions import move as moving
+from planner.services.chat_actions.base import WEEKDAY_SYNONYMS, WORD_SYNONYMS, Prepared, Proposed
+from planner.services.chat_actions.done import _WORD_RE, DONE_SCORE, _words, done_question, items_matched
+from planner.services.chat_actions.memory import (
+    MAX_FACTS,
+    URL_RE,
+    facts_text,
+    lessons_matched,
+    link_rule,
+    memory_command,
+)
+from planner.services.chat_actions.move import (
+    MOVE_WORDS,
+    UNDATED_RE,
+    _move_arg,
+    _role,
+    move,
+    move_asked,
+    move_button,
+    move_question,
+    moves,
+    where,
+)
+from planner.services.chat_actions.skip import ARROW_RE, _day_word, routines_matched, skip_question
+from planner.settings import validate_setting
+from planner.text.dates import WEEKDAY_SHORT, fmt_day
+from planner.text.study import link_label
+from planner.topics import PLAN_ROLES
+
+if TYPE_CHECKING:
+    from planner.context import AppContext
+
+__all__ = [
+    "ARROW_RE", "DONE_SCORE", "KINDS", "MAX_FACTS", "MOVE_WORDS", "SETTINGS_ALLOWED", "UNDATED_RE", "URL_RE",
+    "WEEKDAY_SYNONYMS", "WORD_SYNONYMS", "Prepared", "Proposed", "describe", "done_question", "facts_text",
+    "items_matched", "lessons_matched", "link_rule", "memory_command", "move", "move_asked", "move_button",
+    "move_question", "moves", "normalize", "prepare", "prompt_part", "propose", "resolve", "routines_matched",
+    "skip_question", "where",
+]
+
+KINDS = ("hide_lessons", "remember", "setting", "done", "move", "skip")
+SETTINGS_ALLOWED = {
+    "ping_stickers": "пак стикеров к пингам записи (имя пака или off)",
+    "praise": "похвала за вычеркнутые пункты (true/false)",
+    "praise_sound": "звук после похвалы (true/false)",
+    "market_morning": "рынки в утреннем плане (true/false)",
+    "market_alert_pct": "порог алерта по акциям в процентах",
+    "market_alert_crypto_pct": "порог алерта по крипте в процентах",
+    "sport": "футбол в плане (true/false)",
+    "sport_ucl": "вся Лига чемпионов, а не только его команды (true/false)",
+    "ask_mood": "вопрос «оценка дня» вечером (true/false)",
+    "morning_time": "время утреннего плана, ЧЧ:ММ",
+    "evening_time": "время вечерней проверки, ЧЧ:ММ",
+    "quiet_hours": "тихие часы, например 23:30-08:00",
+    "training_time": "время тренировки по умолчанию, ЧЧ:ММ",
+    "gym_days": "дни зала, например вт,чт",
+}
+
+
+def prompt_part() -> str:
+    keys = "; ".join(f"{k} — {v}" for k, v in SETTINGS_ALLOWED.items())
+    return f"""…
+
+
+
+
+
+{keys}…
+
+
+
+
+{", ".join(PLAN_ROLES)}…
+
+
+
+
+
+
+"""
+
+
+def _setting_value(raw: str) -> Any:
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return raw
+
+
+def normalize(kind: str, arg: str) -> Proposed | None:
+    """The action as the bot will apply it, or None when the model's proposal is not acceptable."""
+    arg = " ".join(str(arg or "").split())
+    if kind == "hide_lessons":
+        words = [WEEKDAY_SYNONYMS.get(w, WORD_SYNONYMS.get(w, w)) for w in arg.lower().replace(",", " ").split()]
+        rule = " ".join(dict.fromkeys(words))
+        if not rule or len(rule) > 80 or all(w in WEEKDAY_SHORT for w in rule.split()):
+            return None
+        return Proposed(kind, rule)
+    if kind == "remember":
+        return Proposed(kind, arg[:300]) if arg else None
+    if kind == "done":  # the words of a title; reply() swaps them for the id of the item they match
+        return Proposed(kind, arg[:120]) if _words(arg) else None
+    if kind == "move":
+        head, sep, words = arg.partition(":")
+        topic = next((r for w in _WORD_RE.findall(head.lower()) if (r := _role(w))), None)
+        undated = bool(UNDATED_RE.search(head.lower()))
+        if not sep or not (topic or undated) or not _words(words):
+            return None
+        return Proposed(kind, f"{topic or '-'} {int(undated)} {words.strip()[:120]}")
+    if kind == "skip":  # «тренировка: пт -> чт»: the day, the new day or «-», the words; reply() finds the item
+        words, sep, days = arg.rpartition(":")
+        said = [_day_word(d) for d in ARROW_RE.split(days.strip(), maxsplit=1)]
+        if not sep or not _words(words) or not all(said):
+            return None
+        return Proposed(kind, f"{said[0]} {said[1] if len(said) > 1 else '-'} {words.strip()[:120]}")
+    if kind == "setting":
+        key, _, raw = arg.partition(" ")
+        if key not in SETTINGS_ALLOWED or not raw:
+            return None
+        try:
+            value = validate_setting(key, _setting_value(raw))
+        except ValueError:
+            return None
+        return Proposed(kind, f"{key} {json.dumps(value, ensure_ascii=False)}")
+    return None
+
+
+def describe(p: Proposed) -> str:
+    if p.kind == "hide_lessons":
+        return f"не показывать пары «{escape(p.arg)}»"
+    if p.kind == "remember":
+        return f"запомнить: «{escape(p.arg)}»"
+    if p.kind == "class_link":
+        url, _, key = p.arg.partition(" ")
+        return f"ссылка для «{escape(key)}»: {link_label(url)} {escape(url)} вместо ссылки из my.itmo"
+    if p.kind == "move":
+        topic, undated, _ = _move_arg(p.arg)
+        return f"перенести: {where(topic, undated)}"
+    if p.kind == "skip":
+        _, day, new = p.arg.split(" ")
+        old_day = fmt_day(date.fromisoformat(day))
+        return f"…{old_day}" if new == "-" else (
+            f"…{old_day} → {fmt_day(date.fromisoformat(new))}")
+    key, _, value = p.arg.partition(" ")
+    return f"настройка {escape(key)} = {escape(value)}"
+
+
+async def propose(ctx: AppContext, p: Proposed) -> InlineKeyboardMarkup:
+    action_id = await ctx.db.execute("INSERT INTO chat_actions (kind, arg, created_at) VALUES (?, ?, ?)",
+                                     (p.kind, p.arg, ctx.clock.now().isoformat()))
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✅ Да", callback_data=f"ia:{action_id}:y"),
+        InlineKeyboardButton(text="✖ Нет", callback_data=f"ia:{action_id}:n"),
+    ]])
+
+
+async def resolve(ctx: AppContext, action_id: int, accept: bool) -> str:
+    # Read and decide in one transaction: of two quick taps only the first finds it pending and applies it.
+    async with ctx.db.transaction():
+        row = await ctx.db.fetchone("SELECT kind, arg, state FROM chat_actions WHERE id = ?", (action_id,))
+        if row is None or row["state"] != "pending":
+            return "<i>уже решено</i>"
+        await ctx.db.execute("UPDATE chat_actions SET state = ? WHERE id = ?",
+                             ("done" if accept else "cancelled", action_id))
+    if not accept:
+        return "<i>ок, ничего не меняю</i>"
+    try:
+        return await _apply(ctx, Proposed(row["kind"], row["arg"]))
+    except Exception:  # not applied: the button works again
+        await ctx.db.execute("UPDATE chat_actions SET state = 'pending' WHERE id = ?", (action_id,))
+        raise
+
+
+async def _setting(ctx: AppContext, p: Proposed) -> str:
+    key, _, raw = p.arg.partition(" ")
+    value = validate_setting(key, _setting_value(raw))  # checked again: the list or the rules may have changed
+    await ctx.kv.set(key, value)
+    if ctx.scheduler is not None:
+        await ctx.scheduler.reschedule()
+    return f"✅ <i>{escape(key)} = {escape(json.dumps(value, ensure_ascii=False))}</i>"
+
+
+Apply = Callable[["AppContext", Proposed], Awaitable[str]]
+Prepare = Callable[["AppContext", Proposed, str], Awaitable[Prepared]]
+
+# «Да»: what each kind does; any other kind is a setting.
+APPLY: dict[str, Apply] = {
+    "done": done.apply,
+    "move": moving.apply,
+    "skip": skip.apply,
+    "hide_lessons": memory.hide_lessons,
+    "class_link": memory.class_link,
+    "remember": memory.remember,
+    "setting": _setting,
+}
+
+
+async def _as_is(ctx: AppContext, p: Proposed, question: str) -> Prepared:
+    return Prepared(proposed=p)
+
+
+# Before «Да / Нет», in this order: the model's words become the item, the classes, the rule they name; each step
+# runs on what the one before left. A setting and a class link are proposed as they are.
+PREPARE: dict[str, Prepare] = {
+    "hide_lessons": memory.prepare_hide,
+    "remember": memory.prepare_remember,
+    "done": done.prepare,
+    "skip": skip.prepare,
+    "move": moving.prepare,
+    "setting": _as_is,
+    "class_link": _as_is,
+}
+
+
+async def _apply(ctx: AppContext, p: Proposed) -> str:
+    return await APPLY.get(p.kind, _setting)(ctx, p)
+
+
+async def prepare(ctx: AppContext, proposed: Proposed | None, question: str) -> Prepared:
+    """The proposal readied for «Да / Нет» (see Prepared); proposed may come back None (nothing fits), and then
+    text says why."""
+    text: str | None = None
+    closing: str | None = None
+    caught: list[str] = []
+    for kind, step in PREPARE.items():
+        if proposed is None or proposed.kind != kind:
+            continue
+        got = await step(ctx, proposed, question)
+        proposed = got.proposed
+        text = got.text if got.text is not None else text
+        closing = got.closing if got.closing is not None else closing
+        caught = got.caught or caught
+    return Prepared(text, proposed, closing, caught)

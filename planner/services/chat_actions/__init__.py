@@ -39,6 +39,7 @@ from planner.services.chat_actions.move import (
 )
 from planner.services.chat_actions.skip import ARROW_RE, _day_word, routines_matched, skip_question
 from planner.settings import validate_setting
+from planner.text import guest_settings
 from planner.text.dates import WEEKDAY_SHORT, fmt_day
 from planner.text.study import link_label
 from planner.topics import PLAN_ROLES
@@ -241,6 +242,13 @@ async def resolve(ctx: AppContext, action_id: int, accept: bool) -> str:
 async def _setting(ctx: AppContext, p: Proposed) -> str:
     key, _, raw = p.arg.partition(" ")
     value = validate_setting(key, _setting_value(raw))  # checked again: the list or the rules may have changed
+    if not ctx.is_main and key in guest_settings.DOCS:  # another person: in his words (text/guest_settings)
+        if await ctx.kv.get(key) == value:
+            return f"<i>{escape(guest_settings.unchanged(key, str(value), inline=True))}</i>"
+        await ctx.kv.set(key, value)
+        if ctx.scheduler is not None:
+            await ctx.scheduler.reschedule()
+        return f"✅ <i>{escape(guest_settings.changed(key, str(value), inline=True))}</i>"
     if await ctx.kv.get(key) == value:
         return f"<i>и так {escape(key)} = {escape(json.dumps(value, ensure_ascii=False))}</i>"
     await ctx.kv.set(key, value)
@@ -270,6 +278,22 @@ async def _as_is(ctx: AppContext, p: Proposed, question: str) -> Prepared:
     return Prepared(proposed=p)
 
 
+async def _prepare_setting(ctx: AppContext, p: Proposed, question: str) -> Prepared:
+    """The owner's setting as it is; another person's in his words («Поменять? утро — в 08:30»), a time of day only
+    («sun 18:00» would make his morning weekly)."""
+    key, _, raw = p.arg.partition(" ")
+    if key not in guest_settings.DOCS or ctx.is_main:
+        return Prepared(proposed=p)
+    value = str(_setting_value(raw))
+    if key in guest_settings.TIMES:
+        timed = guest_settings.time_of_day(value)
+        if timed is None:
+            return Prepared(f"Не поменял: {guest_settings.FORMATS[key]}.")
+        value = timed
+    return Prepared(proposed=Proposed("setting", f"{key} {json.dumps(value, ensure_ascii=False)}"),
+                    closing=f"<b>Поменять?</b> {escape(guest_settings.asked(key, value))}")
+
+
 # Before «Да / Нет», in this order: the model's words become the item, the classes, the rule they name; each step
 # runs on what the one before left. A setting and a class link are proposed as they are.
 PREPARE: dict[str, Prepare] = {
@@ -279,7 +303,7 @@ PREPARE: dict[str, Prepare] = {
     "skip": skip.prepare,
     "move": moving.prepare,
     "drop": drop.prepare,  # after move: «убери клк» comes from it as a drop
-    "setting": _as_is,
+    "setting": _prepare_setting,
     "same": _as_is,
     "class_link": _as_is,
 }

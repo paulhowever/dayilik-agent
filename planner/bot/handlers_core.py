@@ -18,6 +18,7 @@ from planner.packs import default_for
 from planner.services.access import who
 from planner.services.notify import ping_owner
 from planner.settings import REGISTRY, default_of, editable_keys, validate_setting
+from planner.text import guest_settings
 from planner.text.glossary import parse_glossary
 from planner.models import ItemStatus
 from planner.text.dates import fmt_when
@@ -266,6 +267,11 @@ async def settings_answer(ctx: AppContext, args: str) -> str:
         value = validate_setting(key, value)
     except ValueError as exc:
         return f"Не сохранил {escape(key)}: {escape(str(exc))}"
+    notes = await _save(ctx, key, value)
+    return "\n".join([f"{escape(key)} = {escape(json.dumps(value, ensure_ascii=False))}", *notes])
+
+
+async def _save(ctx: AppContext, key: str, value: object) -> list[str]:
     await ctx.kv.set(key, value)
     if ctx.scheduler is not None:
         await ctx.scheduler.reschedule()
@@ -274,21 +280,45 @@ async def settings_answer(ctx: AppContext, args: str) -> str:
         note = await hook(ctx)  # e.g. classes: the plan follows now, not on the next restart or Sunday
         if isinstance(note, str) and note:  # a warning about what the new value means
             notes.append(note)
-    return "\n".join([f"{escape(key)} = {escape(json.dumps(value, ensure_ascii=False))}", *notes])
+    return notes
 
 
 async def settings_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
     await message.reply(await settings_answer(ctx, command.args or ""))
 
 
-GUEST_SETTINGS = {"morning_time": "утренний план", "deadlines_time": "…",
-                  "quiet_hours": "тихие часы: в них бот молчит, сообщения придут после"}
+# Another person's /settings: these keys of his own base only, in his words (text/guest_settings). The
+# time zone is the server's one (Moscow) for everybody: one clock runs the scheduler and every date, so it is not his
+# to change here.
+GUEST_SETTINGS = guest_settings.DOCS
+
+
+def _guest_value(key: str, raw: str) -> str:
+    value = guest_settings.time_of_day(raw) if key in guest_settings.TIMES else raw
+    try:
+        if value is None:
+            raise ValueError(key)
+        return str(validate_setting(key, value))
+    except ValueError as exc:
+        raise ValueError(guest_settings.FORMATS[key]) from exc
 
 
 async def guest_settings_answer(ctx: AppContext, args: str) -> str:
-    key = args.split(maxsplit=1)[0] if args.strip() else ""
+    key, _, raw = args.strip().partition(" ")
+    raw = raw.strip()
+    if key in GUEST_SETTINGS and not raw:  # one of his: what it is, its default and how to change it
+        return (f"{key} = {escape(str(await ctx.kv.get(key)))} — {GUEST_SETTINGS[key]}\n"
+                f"<i>по умолчанию {escape(str(default_for(ctx, key)))}; поменять: /settings {key} "
+                f"{guest_settings.EXAMPLES[key]}</i>")
     if key in GUEST_SETTINGS:
-        return await settings_answer(ctx, args)
+        try:
+            value = _guest_value(key, raw)
+        except ValueError as exc:
+            return f"Не сохранил: {escape(str(exc))}."
+        if await ctx.kv.get(key) == value:
+            return guest_settings.unchanged(key, escape(value))
+        notes = await _save(ctx, key, value)
+        return "\n".join([guest_settings.changed(key, escape(value)), *notes])
     lines = [f"{k} = {escape(str(await ctx.kv.get(k)))} — {doc}" for k, doc in GUEST_SETTINGS.items()]
     return ("<b>Твои настройки</b>\n" + "\n".join(lines)
             + "\n\n<i>Поменять: /settings morning_time 08:30, /settings quiet_hours 00:00-08:00. Время московское.</i>")

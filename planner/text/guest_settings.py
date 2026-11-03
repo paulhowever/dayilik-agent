@@ -1,0 +1,59 @@
+"""Another person's settings in his own words: his /settings (bot/handlers_core) and a chat request with
+«Да» (services/chat_actions) say «Утро теперь в 08:30.», never «morning_time = "08:30"». His times are a time of day
+only: «sun 18:00» or «mon,thu 09:00» (the owner's weekly forms) would turn his morning into a weekly one.
+
+The deadlines have a time of their own (the job proactive.deadlines): moving the morning does not move them.
+"""
+
+from __future__ import annotations
+
+import re
+
+# key → what it is, as his /settings lists it
+DOCS = {"morning_time": "утренний план",
+        "deadlines_time": "напоминания о сроках, в своё время: утро его не сдвигает",
+        "quiet_hours": "тихие часы: в них бот молчит, сообщения придут после"}
+EXAMPLES = {"morning_time": "09:00", "deadlines_time": "09:05", "quiet_hours": "00:00-08:00"}
+FORMATS = {"morning_time": "время в формате 08:30", "deadlines_time": "время в формате 08:30",
+           "quiet_hours": "тихие часы в формате 23:30-08:00"}
+# key → (its name at the start of a sentence, the word before its value)
+_NAMES = {"morning_time": ("Утро", "в "), "deadlines_time": ("Напоминания о сроках", "в "),
+          "quiet_hours": ("Тихие часы", "")}
+_HHMM_RE = re.compile(r"(\d{1,2}):(\d{2})")
+TIMES = ("morning_time", "deadlines_time")
+
+
+def time_of_day(raw: str) -> str | None:
+    """«8:30» → «08:30»; None for anything that is no time of day."""
+    m = _HHMM_RE.fullmatch(raw.strip())
+    if not m or int(m[1]) > 23 or int(m[2]) > 59:
+        return None
+    return f"{int(m[1]):02d}:{m[2]}"
+
+
+def _said(key: str, value: str) -> tuple[str, str]:
+    name, before = _NAMES[key]
+    return name, f"{before}{value}"
+
+
+def _sentence(name: str, rest: str, inline: bool) -> str:
+    """«Утро теперь в 08:30.»; inline: «утро теперь в 08:30», a line under «Да» as the other actions' lines are."""
+    return f"{name[0].lower()}{name[1:]} {rest}" if inline else f"{name} {rest}."
+
+
+def changed(key: str, value: str, *, inline: bool = False) -> str:
+    """«Утро теперь в 08:30.», «Тихие часы теперь 00:00-09:00.»"""
+    name, value = _said(key, value)
+    return _sentence(name, f"теперь {value}", inline)
+
+
+def unchanged(key: str, value: str, *, inline: bool = False) -> str:
+    """«Утро и так в 08:30.»: nothing was changed, nothing is claimed."""
+    name, value = _said(key, value)
+    return _sentence(name, f"и так {value}", inline)
+
+
+def asked(key: str, value: str) -> str:
+    """«утро — в 08:30»: what «Да» would change."""
+    name, value = _said(key, value)
+    return f"{name[0].lower()}{name[1:]} — {value}"

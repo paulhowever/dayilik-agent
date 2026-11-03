@@ -15,6 +15,12 @@ from planner.services.dispatch import dispatch_edit, dispatch_text
 from planner.topics import CHAT_ROLES
 
 NO_MEDIA = "…"
+UNKNOWN_COMMAND = "Нет такой команды. Что умею — /help."
+COMMAND_LIKE = r"^/\w+(@\w+)?(\s|$)"  # «/foo», «/foo@bot bar»; not «/usr/bin», not a lone «/»
+
+
+async def guest_private(message: Message, ctx: AppContext) -> bool:
+    return not ctx.is_main and message.chat.type == "private"
 
 
 async def topic_service(message: Message, ctx: AppContext) -> None:
@@ -38,6 +44,10 @@ async def on_guest_media(message: Message, ctx: AppContext) -> None:
         await chat_text(ctx, to_incoming(message, topic=await resolve_topic(ctx, message), tz=ctx.clock.tz))
         return
     await ctx.tg.send(NO_MEDIA, chat_id=message.chat.id, reply_to=message.message_id)
+
+
+async def on_unknown_command(message: Message) -> None:
+    await message.reply(UNKNOWN_COMMAND)
 
 
 async def on_edit(message: Message, ctx: AppContext) -> None:
@@ -120,6 +130,8 @@ def build_router() -> Router:
     router.message.register(topic_service, F.forum_topic_created | F.forum_topic_edited)
     router.message.register(on_text, F.text & ~F.text.startswith("/"))
     router.message.register(on_guest_media, F.voice | F.video_note | F.audio | F.video | F.photo | F.document)
+    # after every router of the dispatcher: a command a core or feature handler answers never gets here
+    router.message.register(on_unknown_command, F.text.regexp(COMMAND_LIKE), guest_private)
     router.edited_message.register(on_edit, F.text)
     router.callback_query.register(on_reminder_button, F.data.startswith("rm:"))
     router.callback_query.register(on_chat_action, F.data.startswith("ia:"))

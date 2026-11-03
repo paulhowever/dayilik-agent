@@ -101,8 +101,7 @@ class Tenants:
 
     @staticmethod
     async def _settle(ctx: AppContext, grace: float) -> None:
-        me = asyncio.current_task()
-        pending = {t for t in ctx.inflight._tasks if t is not me}  # his own registry
+        pending = ctx.inflight.others(asyncio.current_task())  # his own registry
         if not pending:
             return
         _, still = await asyncio.wait(pending, timeout=grace) if grace > 0 else (set(), pending)

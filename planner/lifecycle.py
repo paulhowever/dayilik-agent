@@ -40,18 +40,23 @@ class InFlight:
         while node is not None:
             registries.append(node)
             node = node._parent
-        if task is not None:
-            for registry in registries:
-                registry._tasks.add(task)
+        # a run nested in the same task (the update's run, then the person's) adds only where the task is not yet
+        # and removes only what it added: the inner end must not drop it from the outer's registry
+        added = [r for r in registries if task not in r._tasks] if task is not None else []
+        for registry in added:
+            registry._tasks.add(task)
         try:
             return await work
         finally:
-            if task is not None:
-                for registry in registries:
-                    registry._tasks.discard(task)
+            for registry in added:
+                registry._tasks.discard(task)
 
     def __contains__(self, task: object) -> bool:
         return task in self._tasks
+
+    def others(self, task: asyncio.Task | None) -> set[asyncio.Task]:
+        """The registered tasks but this one (the caller's own, which must not wait for itself)."""
+        return {t for t in self._tasks if t is not task}
 
     def __len__(self) -> int:
         return len(self._tasks)

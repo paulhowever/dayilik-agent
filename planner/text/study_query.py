@@ -188,7 +188,7 @@ def parse_study_query(text: str, today: date, subjects: Iterable[str],
     asked: frozenset[str] = frozenset()
     first: str | None = None
     for i, token in enumerate(tokens):
-        if used[i] or token in FILLER or len(token) < 3:
+        if used[i] or token in FILLER or (len(token) < 3 and token not in words):  # «яз»: his glossary's only
             continue
         key = title_key(_expand(token, words))
         match = next((s for s, k in keys if key and key <= k), None)

@@ -13,6 +13,7 @@ from planner.services.actions import ItemNotFound
 
 HELP = [
     "/itmo — открытое по вузу по предметам и стадиям",
+    "/subj яз — один предмет: ближайшая пара и открытое",
     "/gym — отсчёт до цели, тренировки недели, «тренировка выполнена»",
     "/gym_plan вт,чт 19:00 — повторяющиеся тренировки до цели",
     "/funnel — воронка вакансий hh.ru",
@@ -52,6 +53,10 @@ def build_router() -> Router:
     @router.message(Command("itmo"))
     async def itmo_cmd(message: Message, ctx: AppContext) -> None:
         await message.reply(await itmo.overview(ctx))
+
+    @router.message(Command("subj"))
+    async def subj_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
+        await message.reply(await itmo.subject_view(ctx, command.args or ""))
 
     @router.message(Command("gym"))
     async def gym_cmd(message: Message, ctx: AppContext) -> None:

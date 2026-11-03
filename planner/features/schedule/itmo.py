@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from planner.models import Item, ItemStatus, ItemType, stage_label
 from planner.services import subjects
 from planner.text.study import is_myitmo
+from planner.text.study_query import parse_study_query
 from planner.text.subjects import named_in
 from planner.text.links import item_title_html
 from planner.text.dates import fmt_day, weekday_index
@@ -117,6 +118,26 @@ async def overview(ctx: AppContext) -> str:
         size += len(line) + 1
     rest = sum(line.startswith("•") for line in lines[len(kept):])
     return "\n".join(kept + [f"…и ещё {rest}"])
+
+
+async def subject_view(ctx: AppContext, arg: str) -> str:
+    if not arg.strip():
+        return await overview(ctx)
+    names, glossary, shorts = await subjects.names(ctx), await ctx.glossary.all(), await subjects.shorts(ctx)
+    asked = parse_study_query(arg, ctx.clock.today(), names, glossary)
+    if asked.subject is None or asked.rest:
+        return "Нет такого предмета. Есть: " + (", ".join(escape(shorts.get(n, n)) for n in names) or "—")
+    name, today, tz = asked.subject, ctx.clock.today(), ctx.clock.tz
+    lines = [f"<b>{escape(shorts.get(name, name))}</b>" + (f" — {escape(name)}" if shorts.get(name, name) != name
+                                                           else "")]
+    if (at := (await next_classes(ctx)).get(name)) is not None:
+        local = at.astimezone(tz)
+        lines.append(f"Пара: {fmt_day(local, today)} {local:%H:%M}")
+    work = [i for i in await open_study_items(ctx) if i.type != ItemType.EVENT
+            and _subject_of(i, names, glossary) == name]
+    work.sort(key=lambda i: (i.start_at is None, i.start_at or datetime.min.replace(tzinfo=tz), i.id or 0))
+    lines += [_line(i, today, tz) for i in work] or ["открытого нет"]
+    return "\n".join(lines)
 
 
 async def morning_section(ctx: AppContext, day: date, shown: frozenset[int] = frozenset()) -> str | None:

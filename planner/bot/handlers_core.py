@@ -21,7 +21,7 @@ from planner.settings import REGISTRY, default_of, editable_keys, validate_setti
 from planner.text import guest_settings
 from planner.text.glossary import parse_glossary
 from planner.models import ItemStatus
-from planner.text.dates import fmt_when
+from planner.text.dates import fmt_day, fmt_when, parse_date_input
 from planner.text.redact import redact
 from planner.text.ru import clip, with_count
 from planner.topics import NO_LLM_ROLES, topic_role
@@ -72,10 +72,26 @@ async def not_yours(message: Message) -> None:
     await message.reply(NOT_YOURS)
 
 
-async def his_day(message: Message, ctx: AppContext) -> None:
-    from planner.services.days import DAY, days_text
+# «/day ерунда»: what /day takes, one line (a day is read by code: text/dates, as a card's or a receipt's reply)
+DAY_HINT = "/day — сегодня и завтра; один день — /day пт, /day завтра или /day 20.10; неделя — /week."
 
-    await message.reply(await days_text(ctx, DAY))
+
+async def his_day(message: Message, command: CommandObject, ctx: AppContext) -> None:
+    """/day: today and tomorrow; /day в пн, /day завтра, /day 20.10: that day alone, drawn as /day draws a day."""
+    from planner.services.days import DAY, EMPTY, day_lines, days_text
+
+    said = " ".join((command.args or "").split())
+    if not said:
+        await message.reply(await days_text(ctx, DAY))
+        return
+    today = ctx.clock.today()
+    day = parse_date_input(said, today)
+    if day is None:
+        await message.reply(DAY_HINT)
+        return
+    label = {today: "Сегодня", today + timedelta(days=1): "Завтра"}.get(day)
+    head = f"<b>{label}</b> · {fmt_day(day, today)}" if label else f"<b>{fmt_day(day, today)}</b>"
+    await message.reply(f"🗓 {head}\n" + "\n".join(await day_lines(ctx, day) or [EMPTY]))
 
 
 async def his_week(message: Message, ctx: AppContext) -> None:

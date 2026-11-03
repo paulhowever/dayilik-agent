@@ -114,6 +114,7 @@ class AppContext:
     # (services/days: the study layer's classes and work)
     day_sections: list[Callable[[AppContext, date], Awaitable[list[str]]]]
     onboarding: list[Callable[[AppContext], Awaitable[object]]]
+    resume: list[Callable[[AppContext], Awaitable[object]]]
     setting_hooks: dict[str, list[Callable[[AppContext], Awaitable[object]]]]
 
     @property
@@ -240,6 +241,7 @@ async def build_context(
     ctx.assistant_sections = []
     ctx.day_sections = []
     ctx.onboarding = []
+    ctx.resume = []
     ctx.setting_hooks = {}
 
     if features is None:

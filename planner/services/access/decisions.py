@@ -23,6 +23,8 @@ from planner.services.access import (
 from planner.storage import USERS, log_tag
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from planner.context import AppContext
     from planner.services.access import Access
 
@@ -89,8 +91,10 @@ async def unblock(acc: Access, uid: int) -> str:
             if await acc.places_left() <= 0:
                 return NO_PLACE
             acc.users[uid] = await acc.repo.restore(uid)
-        if await acc._start_or_report(uid) is not None:
+        ctx = await acc._start_or_report(uid)
+        if ctx is not None:
             await acc._tell(uid, RESTORED)
+            await acc._resume(ctx)
         return "вернул"
     await acc.repo.delete(uid)  # never let in, or nothing left: he may ask again
     acc.users.pop(uid, None)
@@ -143,14 +147,22 @@ async def welcome(acc: Access, ctx: AppContext) -> None:
     if uid is None:
         return
     await acc._tell(uid, WELCOME)
-    for step in ctx.onboarding:
-        try:
-            await step(ctx)
-        except Exception:
-            log.exception("an onboarding step failed for %s", log_tag(uid))
+    await _steps(ctx, ctx.onboarding, "an onboarding step")
     morning = next((j for f in ctx.features for j in f.jobs() if j.id == "proactive.morning"), None)
     if morning is not None:
         try:
             await morning.func(ctx)
         except Exception:
             log.exception("the first morning failed for %s", log_tag(uid))
+
+
+async def resume(_acc: Access, ctx: AppContext) -> None:
+    await _steps(ctx, ctx.resume, "a resume step")
+
+
+async def _steps(ctx: AppContext, steps: list[Callable[[AppContext], Awaitable[object]]], what: str) -> None:
+    for step in steps:
+        try:
+            await step(ctx)
+        except Exception:
+            log.exception("%s failed for %s", what, log_tag(ctx.owner.id))

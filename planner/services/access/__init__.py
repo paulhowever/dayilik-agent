@@ -149,7 +149,19 @@ class Access:
             await self.main.kv.set(OLD_GUESTS, True)
         for user in list(self.users.values()):
             if user.active and user.revoked_at is None:
-                await self._start_or_report(user.user_id)
+                ctx = await self._start_or_report(user.user_id)
+                if ctx is not None:
+                    await self._resume(ctx)
+
+    async def in_group(self, uid: int) -> bool | None:
+        """Is he in the groupmates' chat (getChatMember): None when it cannot be checked (no chat, an error)."""
+        if self.member is None:
+            return None
+        try:
+            return await self.member(uid)
+        except Exception:  # noqa: BLE001 - a hint, never worth a failure
+            log.warning("getChatMember failed for %s", log_tag(uid))
+            return None
 
     async def places_left(self) -> int:
         taken = 1 + sum(1 for u in self.users.values() if u.status == "approved")
@@ -252,6 +264,10 @@ class Access:
 
     async def _welcome(self, ctx: AppContext) -> None:
         await decisions.welcome(self, ctx)
+
+    async def _resume(self, ctx: AppContext) -> None:
+        """His context opened again (at start, «Разблокировать»): the features' resume steps (ctx.resume)."""
+        await decisions.resume(self, ctx)
 
     # --- the owner's lists: views.py ---
 

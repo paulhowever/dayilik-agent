@@ -124,13 +124,7 @@ async def dropped(acc: Access, now: datetime) -> None:
 
 
 async def card(acc: Access, user: User, *, note: str = "") -> None:
-    in_group = None
-    if acc.member is not None:
-        try:
-            in_group = await acc.member(user.user_id)
-        except Exception:  # noqa: BLE001 - the line is a hint, the card goes anyway
-            log.warning("getChatMember failed for %s", log_tag(user.user_id))
-    group = {True: "да", False: "нет", None: "не проверить"}[in_group]
+    group = {True: "да", False: "нет", None: "не проверить"}[await acc.in_group(user.user_id)]
     text = (f"🙋 Заявка в планер: {who(user)}\nid <code>{user.user_id}</code> · в беседе группы: {group}"
             + (f"\n<i>{escape(note)}</i>" if note else ""))
     let_in = ("Пустить", f"acc:ok:{user.user_id}") if await acc.places_left() > 0 \

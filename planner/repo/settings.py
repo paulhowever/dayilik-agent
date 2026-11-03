@@ -26,6 +26,10 @@ class KVSettings:
         self.seen[key] = value
         return value
 
+    async def has(self, key: str) -> bool:
+        """A row is stored for the key: «never set» (the default) is not «set to the default»."""
+        return await self.db.fetchone("SELECT 1 FROM settings WHERE key = ?", (key,)) is not None
+
     async def set(self, key: str, value: Any) -> None:
         await self.db.execute(
             "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",

@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 NO_LAYER = "…"
 JOINED = "study_group"
+ASKED = "state:study_asked"
 ASK = ("…"
        "…")
 OFF = "…"
@@ -131,10 +132,25 @@ def ask_buttons() -> InlineKeyboardMarkup:
         InlineKeyboardButton(text="Нет", callback_data="st:g:n")]])
 
 
+async def ask(ctx: AppContext) -> None:
+    await ctx.tg.send(await named_text(ctx, ASK), chat_id=ctx.owner.dm_chat, kb=ask_buttons())
+    await ctx.kv.set(ASKED, True)
+
+
 async def onboarding(ctx: AppContext) -> None:
     if layer(ctx) is None:
         return
-    await ctx.tg.send(await named_text(ctx, ASK), chat_id=ctx.owner.dm_chat, kb=ask_buttons())
+    await ask(ctx)
+
+
+async def resume(ctx: AppContext) -> None:
+    if not isinstance(ctx.extras.get(STUDY_LAYER), StudyLayer) or await ctx.kv.has(JOINED) or await ctx.kv.get(ASKED):
+        return
+    uid = ctx.owner.id
+    if ctx.access is not None and uid is not None and await ctx.access.in_group(uid):
+        await ctx.kv.set(JOINED, True)
+        return
+    await ask(ctx)
 
 
 async def answer_group(ctx: AppContext, yes: bool) -> tuple[str, InlineKeyboardMarkup | None]:
@@ -240,6 +256,7 @@ class StudyFeature(Feature):
             ctx.morning_sections.append(morning_section)
             ctx.day_sections.append(day_section)
             ctx.onboarding.append(onboarding)
+            ctx.resume.append(resume)
 
 
 feature = StudyFeature()

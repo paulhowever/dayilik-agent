@@ -12,6 +12,7 @@ from planner.features.proactive import routines
 from planner.features.proactive.common import Target, active_between, day_start, deliver, hhmm, one_line, week_range
 from planner.llm.base import LLMError
 from planner.models import Item, ItemStatus, ItemType, stage_label
+from planner.services import plan_input
 from planner.services.agenda import trainings_done
 from planner.services.dedupe import unique
 from planner.text.answer import tidy
@@ -250,7 +251,7 @@ async def run_weekly(ctx: AppContext, target: Target | None = None) -> tuple[int
     today = ctx.clock.today()
     stats = await week_stats(ctx, today)
     draft: WeekDraft | None = None
-    if await ctx.kv.get("plan_source") != "board":
+    if not await plan_input.board(ctx):  # solo or a guest: no board posts, the draft is the week
         draft = await build_draft(ctx, plan_week_monday(today))
     if target is None and stats.empty and (draft is None or draft.empty):
         return None, None

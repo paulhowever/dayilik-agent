@@ -28,7 +28,9 @@ FAILED = "🤔"
 
 
 async def board(ctx: AppContext) -> bool:
-    return await ctx.kv.get("plan_source") == "board"
+    """The plan is the bot's posts (plan_source = board), not the pinned messages. Never without a planner group
+    (solo, a guest): there are no summary and itmo posts there, so the board would show the plan nowhere."""
+    return ctx.owner.chat_id is not None and await ctx.kv.get("plan_source") == "board"
 
 
 async def takes(ctx: AppContext, msg: IncomingMessage) -> bool:

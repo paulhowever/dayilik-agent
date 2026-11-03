@@ -112,7 +112,7 @@ def caption_topic(caption: str) -> str | None:
 
 
 async def kept_toast(ctx: AppContext) -> str:
-    return KEPT_TOAST_BOARD if await ctx.kv.get("plan_source") == "board" else KEPT_TOAST
+    return KEPT_TOAST_BOARD if await plan_input.board(ctx) else KEPT_TOAST
 
 
 async def enabled(ctx: AppContext) -> bool:

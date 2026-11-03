@@ -475,8 +475,9 @@ class Access:
     async def _forget(self, uid: int) -> None:
         await self.tenants.remove(uid)
         if not await self._wipe(uid):
-            if uid in self.users:
-                self.users[uid] = await self.repo.revoke(uid, None, self.now() - timedelta(days=KEEP_DAYS))
+            if uid in self.users:  # out now; the daily job retries the folder tomorrow (revoked KEEP_DAYS ago),
+                # decided by himself: once the folder is gone the row goes too, /start works again
+                self.users[uid] = await self.repo.revoke(uid, uid, self.now() - timedelta(days=KEEP_DAYS))
             await self._tell(uid, NOT_WIPED)
             return
         await self.repo.delete(uid)
@@ -555,7 +556,12 @@ class Access:
         revoked = _iso(user.revoked_at)
         if revoked is not None:
             if now - revoked >= timedelta(days=KEEP_DAYS) and await self._wipe(uid):  # failed: again tomorrow
-                self.users[uid] = await self.repo.purged(uid)
+                if user.decided_by == uid:  # his own /forget whose wipe failed: not a ban, the row goes
+                    await self.repo.delete(uid)
+                    self.users.pop(uid, None)
+                    log.info("%s forgot himself (retried)", log_tag(uid))
+                    return
+                self.users[uid] = await self.repo.purged(uid)  # the owner's ban stays a ban
                 log.info("revoked %s: folder removed", log_tag(uid))
             return
         seen = _iso(user.last_seen)

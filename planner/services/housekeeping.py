@@ -6,7 +6,7 @@ import logging
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from planner.services.metrics import KEEP as USAGE_EVENTS
+from planner.services.metrics import KEEP
 from planner.text.links import sheet_id
 
 if TYPE_CHECKING:
@@ -20,6 +20,7 @@ SENT_REMINDERS = timedelta(days=30)
 PENDING_INPUTS = timedelta(days=14)
 PROACTIVE_LOG = timedelta(days=90)
 HANDLED_REPLIES = timedelta(days=90)  # judged by the date of the message itself
+USAGE_EVENTS = KEEP  # the metrics' own retention (services/metrics)
 CAPTURES = timedelta(days=90)  # receipts of «бот» news: «Не то» and replies to one this old no longer matter
 
 

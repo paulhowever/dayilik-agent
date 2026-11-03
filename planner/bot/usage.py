@@ -9,14 +9,22 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from aiogram import BaseMiddleware
-from aiogram.types import TelegramObject
+from aiogram.types import Message, TelegramObject
+
+from planner.bot.convert import thread_of
+from planner.services.metrics import word
+from planner.topics import IGNORED_ROLES, UNREAD_ROLES
+
+
+GROUP_COMMANDS = frozenset({"pairs", "dd", "day", "slots", "help"})  # the group feature: the study layer's commands
 
 
 def command_name(text: str | None) -> str | None:
     """«/dd@bot 5» -> «dd»; None when the text is not a command."""
     if not text or not text.startswith("/"):
         return None
-    return text.split(maxsplit=1)[0][1:].split("@")[0] or None
+    name = word(text.split(maxsplit=1)[0][1:].split("@")[0])
+    return name or None
 
 
 class UsageMiddleware(BaseMiddleware):
@@ -30,8 +38,18 @@ class UsageMiddleware(BaseMiddleware):
         if ctx is not None:
             message = getattr(event, "message", None)
             query = getattr(event, "callback_query", None)
-            if (name := command_name(getattr(message, "text", None))) is not None:
-                await ctx.metrics.note("command", name)
+            if message is not None and (name := command_name(message.text)) is not None:
+                if await self._counts(ctx, message, name):
+                    await ctx.metrics.note("command", name)
             elif query is not None and query.data:
                 await ctx.metrics.note("button", query.data.split(":")[0])
         return await handler(event, data)
+
+    @staticmethod
+    async def _counts(ctx: Any, message: Message, name: str) -> bool:
+        if ctx.group_chat is not None and message.chat.id == ctx.group_chat:
+            return name in GROUP_COMMANDS
+        if ctx.owner.chat_id is not None and message.chat.id == ctx.owner.chat_id:
+            role = await ctx.topics.role_for(thread_of(message))
+            return role not in UNREAD_ROLES and role not in IGNORED_ROLES
+        return True

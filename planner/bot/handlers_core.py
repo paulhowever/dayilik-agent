@@ -287,6 +287,7 @@ async def q_cmd(message: Message, command: CommandObject, ctx: AppContext) -> No
     if not question:
         await message.reply("Пример: /q когда я последний раз сдавал лабу по стате?")
         return
+    await ctx.metrics.note("assistant", "question")
     in_group = ctx.owner.in_planner(message.chat.id)
     thread = await ctx.bot_thread() if in_group else message.message_thread_id
     await assistant.reply(ctx, question, chat_id=message.chat.id, thread_id=thread,

@@ -24,9 +24,10 @@ def error_text(name: str) -> str:
 def build_error_handler(ctx: AppContext) -> Callable[[ErrorEvent], Awaitable[bool]]:
     last: dict[str, datetime] = {}  # exception type -> when the owner was last told
 
-    async def on_error(event: ErrorEvent, **_: Any) -> bool:
+    async def on_error(event: ErrorEvent, **data: Any) -> bool:
         exc = event.exception
         name = type(exc).__name__
+        await (data.get("ctx") or ctx).metrics.note("error", name)  # the person's own base
         log.error("update %s failed: %s", event.update.update_id, name, exc_info=exc)
         query = event.update.callback_query
         if query is not None:

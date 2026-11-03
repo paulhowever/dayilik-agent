@@ -25,7 +25,8 @@ log = logging.getLogger(__name__)
 
 
 async def morning_job(ctx: AppContext) -> None:
-    await run_morning(ctx)
+    if await run_morning(ctx) is not None:
+        await ctx.metrics.note("brief", "morning")
 
 
 async def deadlines_job(ctx: AppContext) -> None:
@@ -37,7 +38,8 @@ async def deadlines_job(ctx: AppContext) -> None:
 
 
 async def evening_job(ctx: AppContext) -> None:
-    await run_evening(ctx)
+    if await run_evening(ctx) is not None:
+        await ctx.metrics.note("brief", "evening")
 
 
 async def weekly_job(ctx: AppContext) -> None:

@@ -124,6 +124,7 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
             return True
         if undo:
             await _undo(ctx, row)
+            await ctx.metrics.note("capture", "wrong")
             await _edit(ctx, row["bot_msg_id"], UNDONE, chat_id=msg.chat_id)
             await ctx.tg.send("↩️ откатил", **where)
             return True
@@ -133,6 +134,7 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
             await chat_actions.move(ctx, item.id, *moved)
         else:
             await reply_to_card(ctx, item.id, msg)
+        await ctx.metrics.note("capture", "reply")
         changed = await ctx.items.get(item.id)
         kept = [k for k in [await ctx.items.get(int(i)) for i in json.loads(row["kept_ids"] or "[]")] if k]
         if changed is not None:  # the receipt shows the new date: the only answer, as on a card

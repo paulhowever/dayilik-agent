@@ -116,9 +116,13 @@ async def enabled(ctx: AppContext) -> bool:
 async def record(ctx: AppContext, src: IncomingMessage, topic: str, lines: str, *, quiet: bool = False
                  ) -> Recorded:
     if topic in NOTE_ROLES:
-        return await ctx.intake.capture(replace(src, topic=topic, reply_to_msg_id=None), quiet=quiet)
-    return await ctx.intake.capture(replace(src, topic=topic, text=lines, struck=[], reply_to_msg_id=None),
-                                    quiet=quiet)
+        rec = await ctx.intake.capture(replace(src, topic=topic, reply_to_msg_id=None), quiet=quiet)
+    else:
+        rec = await ctx.intake.capture(replace(src, topic=topic, text=lines, struck=[], reply_to_msg_id=None),
+                                       quiet=quiet)
+    if rec.created:
+        await ctx.metrics.note("capture", "recorded")
+    return rec
 
 
 # --- the receipt -----------------------------------------------------------------------------------------
@@ -292,6 +296,7 @@ async def press(ctx: AppContext, capture_id: int, action: str, *, chat_id: int, 
             return "Записал" if rec.created else "Уже в плане"
         if not await _undo(ctx, row):
             return KEPT_TOAST  # the receipt stays: its items live in the pinned plan now
+        await ctx.metrics.note("capture", "wrong")
         await _edit(ctx, msg_id, UNDONE, chat_id=chat_id)
         return "Убрал"
 

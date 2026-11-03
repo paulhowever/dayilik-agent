@@ -34,4 +34,5 @@ async def chat_text(ctx: AppContext, msg: IncomingMessage, *, quoted: str | None
         return
     if reminders.wants_reminder(text) and await reminders.handle(ctx, text, reply_to=msg.msg_id, **where):
         return
+    await ctx.metrics.note("assistant", "question")
     await assistant.reply(ctx, text, reply_to=msg.msg_id, quoted=quoted, msg=msg, **where)

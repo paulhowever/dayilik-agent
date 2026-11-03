@@ -427,6 +427,12 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
         else:
             proposed = chat_actions.Proposed("done", str(found[0].id))
             closing = chat_actions.done_question(found[0], capture.line(ctx, found[0], topic=False))
+    if proposed is not None and proposed.kind == "skip":
+        question, proposed = await chat_actions.skip_question(ctx, proposed)
+        if proposed is None:
+            text = question
+        else:
+            closing = question
     if proposed is not None and proposed.kind == "move":
         question, proposed = await chat_actions.move_question(ctx, proposed)
         if proposed is None:

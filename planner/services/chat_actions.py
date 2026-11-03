@@ -6,6 +6,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from html import escape
 from typing import TYPE_CHECKING, Any
 
@@ -15,7 +16,7 @@ from planner.models import STAGE_LABELS, Item, ItemStatus, ItemType, Stage
 from planner.settings import validate_setting
 from planner.services import capture
 from planner.services.actions import NEXT_STAGE
-from planner.text.dates import WEEKDAY_SHORT
+from planner.text.dates import WEEKDAY_SHORT, fmt_day, parse_date_input
 from planner.text.ru import clip
 from planner.text.study import is_myitmo, link_label
 from planner.topics import ALIASES, NO_LLM_ROLES, PLAN_ROLES
@@ -25,7 +26,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-KINDS = ("hide_lessons", "remember", "setting", "done", "move")
+KINDS = ("hide_lessons", "remember", "setting", "done", "move", "skip")
 SETTINGS_ALLOWED = {
     "ping_stickers": "пак стикеров к пингам записи (имя пака или off)",
     "praise": "похвала за вычеркнутые пункты (true/false)",
@@ -59,6 +60,7 @@ TOPIC_STEMS = {"учеб": "itmo", "итмо": "itmo", "универ": "itmo", "
 TOPIC_MARKERS = ("в", "во", "на", "это", "по")
 MOVE_WORDS = 12  # a longer reply is a question for the model
 URL_RE = re.compile(r"https?://[^\s<>«»\"']+")
+ARROW_RE = re.compile(r"\s*(?:->|→|=>|—>)\s*")
 
 
 def prompt_part() -> str:
@@ -75,6 +77,10 @@ def prompt_part() -> str:
 
 
 {", ".join(PLAN_ROLES)}…
+
+
+
+
 
 
 """
@@ -113,6 +119,12 @@ def normalize(kind: str, arg: str) -> Proposed | None:
         if not sep or not (topic or undated) or not _words(words):
             return None
         return Proposed(kind, f"{topic or '-'} {int(undated)} {words.strip()[:120]}")
+    if kind == "skip":  # «тренировка: пт -> чт»: the day, the new day or «-», the words; reply() finds the item
+        words, sep, days = arg.rpartition(":")
+        said = [_day_word(d) for d in ARROW_RE.split(days.strip(), maxsplit=1)]
+        if not sep or not _words(words) or not all(said):
+            return None
+        return Proposed(kind, f"{said[0]} {said[1] if len(said) > 1 else '-'} {words.strip()[:120]}")
     if kind == "setting":
         key, _, raw = arg.partition(" ")
         if key not in SETTINGS_ALLOWED or not raw:
@@ -136,6 +148,9 @@ def describe(p: Proposed) -> str:
     if p.kind == "move":
         topic, undated, _ = _move_arg(p.arg)
         return f"перенести: {where(topic, undated)}"
+    if p.kind == "skip":
+        _, day, new = p.arg.split(" ")
+        return f"…{escape(day)}" if new == "-" else f"…{escape(day)} → {escape(new)}"
     key, _, value = p.arg.partition(" ")
     return f"настройка {escape(key)} = {escape(value)}"
 
@@ -176,6 +191,8 @@ async def _apply(ctx: AppContext, p: Proposed) -> str:
             return "<i>уже закрыто</i>"
         await move(ctx, int(item_id), topic, undated)
         return f"✅ <i>перенёс: {escape(where(topic, undated))}</i>"
+    if p.kind == "skip":
+        return await _skip(ctx, p.arg)
     if p.kind == "hide_lessons":
         rules = [str(r) for r in await ctx.kv.get("myitmo_hide") or []]
         if p.arg not in rules:
@@ -411,3 +428,91 @@ async def move_button(ctx: AppContext, item: Item, topic: str) -> InlineKeyboard
                                      ("move", f"{topic} 0 {item.id}", ctx.clock.now().isoformat()))
     title = clip(item.title, 24, squash=True)
     return InlineKeyboardButton(text=f"➡️ «{title}» в {topic}", callback_data=f"ia:{action_id}:y")
+
+
+
+_PROBE_DAY = date(2026, 1, 5)  # any day: normalize() only checks that the model's day is a day at all
+
+
+def _day_word(text: str) -> str | None:
+    """The model's day as one token parse_date_input reads («пятница» → «пт», «9 нояб» → «9_нояб»), or None."""
+    words = [WEEKDAY_SYNONYMS.get(w, w) for w in text.lower().replace("ё", "е").split()]
+    said = " ".join(w for w in words if w not in ("в", "во", "на"))
+    return said.replace(" ", "_") if said and parse_date_input(said, _PROBE_DAY) is not None else None
+
+
+def _day_of(word: str, today: date) -> date | None:
+    return parse_date_input(word.replace("_", " "), today)
+
+
+def _on(day: date) -> str:
+    """«Во вт, 20 окт», «В пт, 23 окт»."""
+    return f"{'Во' if day.weekday() == 1 else 'В'} {fmt_day(day)}"
+
+
+async def routines_matched(ctx: AppContext, words: str) -> list[Item]:
+    """The open routines (meta.rrule) the model's words name, best first."""
+    wanted = _words(words)
+    if not wanted:
+        return []
+    scored = []
+    for item in await ctx.items.query(statuses=[ItemStatus.ACTIVE]):
+        if not item.meta.get("rrule") or item.topic in NO_LLM_ROLES:
+            continue
+        score = _score(wanted, item.title)
+        if score >= DONE_SCORE:
+            scored.append((-score, item.id or 0, item))
+    return [item for *_, item in sorted(scored, key=lambda s: s[:2])]
+
+
+async def skip_question(ctx: AppContext, p: Proposed) -> tuple[str, Proposed | None]:
+    """«Отменить? тренировка · пт, 23 окт, 19:00» or «Перенести? … → чт, 22 окт» for the routine the words name on
+    that day, or what to say instead (no such routine, no occurrence that day)."""
+    from planner.services.agenda import occurrence_starts
+
+    day_word, new_word, words = p.arg.split(" ", 2)
+    today = ctx.clock.today()
+    day = _day_of(day_word, today)
+    new = _day_of(new_word, today) if new_word != "-" else None
+    found = await routines_matched(ctx, words)
+    if day is None or not found:
+        return f"Не нашёл повторяющегося «{escape(words)}» в плане. Напиши, как оно названо в плане.", None
+    item = found[0]
+    starts = occurrence_starts(ctx, item, day, day + timedelta(days=1))
+    if not starts:
+        return f"{_on(day)} «{escape(item.title)}» и так нет.", None
+    title = f"{escape(clip(item.title, 60, squash=True))} · {fmt_day(day)}"
+    if not item.all_day:
+        title += f", {starts[0]:%H:%M}"
+    if new is None:
+        return f"<b>Отменить?</b> {title}", Proposed("skip", f"{item.id} {day.isoformat()} -")
+    if new == day:
+        return f"Уже так: {title}", None
+    return (f"<b>Перенести?</b> {title} → {fmt_day(new)}",
+            Proposed("skip", f"{item.id} {day.isoformat()} {new.isoformat()}"))
+
+
+async def _skip(ctx: AppContext, arg: str) -> str:
+    """«Да»: the day leaves the series (meta.skip); a move adds a one-off on the new day at the same time. One
+    journal group: /undo takes back both."""
+    from planner.services.agenda import occurrence_starts
+
+    item_id, day_iso, new_iso = arg.split(" ")
+    item = await ctx.items.get(int(item_id))
+    if item is None or item.status != ItemStatus.ACTIVE or not item.meta.get("rrule"):
+        return "<i>уже закрыто</i>"
+    day = date.fromisoformat(day_iso)
+    starts = occurrence_starts(ctx, item, day, day + timedelta(days=1))
+    async with ctx.actions.group("skip", actor="user") as g:
+        meta = {**item.meta, "skip": sorted({*(item.meta.get("skip") or []), day_iso})}
+        await g.save(item, item.copy(meta=meta), "edit")
+        if new_iso != "-" and starts:
+            start = datetime.combine(date.fromisoformat(new_iso), starts[0].timetz())
+            length = (item.end_at - item.start_at) if item.end_at and item.start_at else None
+            await g.save(None, Item(
+                type=item.type, title=item.title, topic=item.topic, status=ItemStatus.ACTIVE, subject=item.subject,
+                start_at=start, end_at=start + length if length else None, all_day=item.all_day,
+                meta={"moved_from": day_iso, "series": item.id}), "create")
+    if new_iso == "-":
+        return f"✅ <i>отменил: {fmt_day(day)}</i>"
+    return f"✅ <i>перенёс: {fmt_day(day)} → {fmt_day(date.fromisoformat(new_iso))}</i>"

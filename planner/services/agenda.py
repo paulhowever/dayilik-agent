@@ -43,8 +43,11 @@ def hhmm(ctx: AppContext, item: Item) -> str | None:
 
 
 def occurrence_starts(ctx: AppContext, item: Item, start: date, end: date) -> list[datetime]:
+    """Local start datetimes in [start, end); meta["rrule"] series are expanded (UNTIL in UTC or floating), the days
+    in meta["skip"] (ISO dates: one occurrence cancelled or moved, services/chat_actions) left out."""
     if item.start_at is None:
         return []
+    skip = set(item.meta.get("skip") or [])
     first = ctx.clock.local(item.start_at)
     rule = item.meta.get("rrule")
     if not rule:
@@ -59,7 +62,7 @@ def occurrence_starts(ctx: AppContext, item: Item, start: date, end: date) -> li
                          for d in rr.between(lo.replace(tzinfo=None), hi.replace(tzinfo=None), inc=True)]
             else:
                 found = [ctx.clock.local(d) for d in rr.between(lo, hi, inc=True)]
-            return sorted(found)
+            return sorted(d for d in found if d.date().isoformat() not in skip)
         except (ValueError, TypeError):
             continue
     log.warning("item %s has an unreadable rrule", item.id)

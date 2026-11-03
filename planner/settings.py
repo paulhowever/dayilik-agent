@@ -49,7 +49,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "push_limit": 6,
     "itmo_day": None,
     "inbox_thread_id": 0,
-    "auto_delete_inbox": False,
     "inbox": False,
     "ask_mood": True,
     "evening_check": True,
@@ -116,7 +115,7 @@ _NOT_EDITABLE = {
     "glossary_msg_id": None,
     "memory_facts": [],  # /memory and «запомни: …»
 }
-_FLAGS = {"inbox", "auto_delete_inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask",
+_FLAGS = {"inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask",
           "evening_check", "sport", "sport_ucl", "rhythm", "busy_calendar", "asks_capture",
           "vault_out", "undated_review", "mail_watch"}
 _RU_WEEKDAYS: dict[str, str] = dict(zip(WEEKDAY_SHORT, WEEKDAY_KEYS, strict=True))

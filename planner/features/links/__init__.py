@@ -38,7 +38,6 @@ class LinksFeature(Feature):
             documented("itmo_day", "день ИТМО (mon..sun) для списка лаб"),
             documented("inbox", "…"),
             documented("inbox_thread_id", "…"),
-            documented("auto_delete_inbox", "…"),
         ]
 
     def router(self) -> Router | None:

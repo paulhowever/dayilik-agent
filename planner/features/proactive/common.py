@@ -42,14 +42,20 @@ async def deliver(
     ctx: AppContext, kind: str, text: str, kb: InlineKeyboardMarkup | None = None, target: Target | None = None
 ) -> tuple[int, int] | None:
     """Send and return (chat_id, msg_id); None when the notifier suppressed or deferred the message."""
+    return (await deliver_why(ctx, kind, text, kb, target))[0]
+
+
+async def deliver_why(
+    ctx: AppContext, kind: str, text: str, kb: InlineKeyboardMarkup | None = None, target: Target | None = None
+) -> tuple[tuple[int, int] | None, str | None]:
     if target is None:
-        msg_id = await ctx.notifier.send(kind, text, topic=SUMMARY, kb=kb, mute_topic=SUMMARY)
+        msg_id, reason = await ctx.notifier.send_why(kind, text, topic=SUMMARY, kb=kb, mute_topic=SUMMARY)
         if msg_id is None:
-            return None
-        return int(ctx.owner.chat_id or 0), msg_id
+            return None, reason
+        return (int(ctx.owner.chat_id or 0), msg_id), None
     msg_id = await ctx.tg.send(text, thread_id=target.thread_id, kb=kb, reply_to=target.reply_to,
                                chat_id=target.chat_id)
-    return target.chat_id, msg_id
+    return (target.chat_id, msg_id), None
 
 
 # --- dates: services/agenda (one implementation for every feature) ------------------------------

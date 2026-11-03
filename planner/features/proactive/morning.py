@@ -10,7 +10,7 @@ from planner.features.proactive.common import (
     Target,
     active_between,
     day_start,
-    deliver,
+    deliver_why,
     hhmm,
     left_text,
     matches_word,
@@ -154,8 +154,8 @@ async def run_morning(ctx: AppContext, target: Target | None = None) -> int | No
         if target is None:
             return None
         text = EMPTY
-    sent = await deliver(ctx, "morning", text, target=target)
-    if sent:
+    sent, why = await deliver_why(ctx, "morning", text, target=target)
+    if sent or why == "quiet_hours":
         for hook in ctx.morning_delivered:
             try:
                 await hook(ctx, ctx.clock.today())

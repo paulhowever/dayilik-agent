@@ -101,6 +101,8 @@ class AppContext:
     # morning_sections: async (ctx, day, shown) -> str | None, appended to the morning plan (e.g. ITMO-day list);
     # shown = ids of the items the plan's «Сегодня», «Дедлайны» and «Тренировка» already list
     morning_sections: list[Callable[[AppContext, date, frozenset[int]], Awaitable[str | None]]]
+    # morning_delivered: async (ctx, day) -> None, run after a morning plan went out or was queued past the quiet
+    # hours (a section that holds state until it was said clears it here, not while building the text; muted: kept)
     morning_delivered: list[Callable[[AppContext, date], Awaitable[None]]]
     # reminder_rules: async (ctx, item, due, today) -> True (remind today) | False (suppress) | None (default
     # rule); due is the occurrence being reminded about (the next one of a recurring deadline)

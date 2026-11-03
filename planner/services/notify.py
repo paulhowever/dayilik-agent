@@ -67,8 +67,20 @@ class Notifier:
         mute_topic: str | None = None,
         defer: bool = True,
     ) -> int | None:
-        msg_id, _ = await self._deliver(kind, text, topic=topic, kb=kb, mute_topic=mute_topic, defer=defer)
+        msg_id, _ = await self.send_why(kind, text, topic=topic, kb=kb, mute_topic=mute_topic, defer=defer)
         return msg_id
+
+    async def send_why(
+        self,
+        kind: str,
+        text: str,
+        *,
+        topic: str = "summary",
+        kb: InlineKeyboardMarkup | None = None,
+        mute_topic: str | None = None,
+        defer: bool = True,
+    ) -> tuple[int | None, str | None]:
+        return await self._deliver(kind, text, topic=topic, kb=kb, mute_topic=mute_topic, defer=defer)
 
     async def send_photo(
         self, kind: str, photo: bytes, caption: str = "", *, topic: str = "summary", mute_topic: str | None = None,

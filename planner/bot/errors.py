@@ -21,6 +21,9 @@ def error_text(name: str) -> str:
     return f"⚠️ Не получилось обработать сообщение ({name}), подробности в логах"
 
 
+GUEST_ERROR = "Что-то сломалось — попробуй ещё раз, владелец уже знает."  # another person's line: no type, no text
+
+
 def _removed(main: AppContext, person: AppContext) -> bool:
     """A person's context no longer in the registry (planner/tenants.py): removed while his update ran."""
     if person is main or person.is_main or main.tenants is None:
@@ -39,6 +42,30 @@ async def _answer(query: Any) -> None:
 
 def build_error_handler(ctx: AppContext) -> Callable[[ErrorEvent], Awaitable[bool]]:
     last: dict[str, datetime] = {}  # exception type -> when the owner was last told
+    told: dict[tuple[int, str], datetime] = {}  # (person id, exception type) -> when he was last told
+
+    async def tell_owner(name: str, now: datetime) -> None:
+        if name in last and now - last[name] < EVERY:
+            return
+        last[name] = now
+        try:
+            await ctx.notifier.send("error", error_text(name), topic="bot")
+        except Exception:  # the report must never fail the update loop
+            log.exception("could not report the failed update")
+
+    async def tell_person(person: AppContext, name: str, now: datetime) -> None:
+        """His own line into his own private chat, never where the update came from (the groupmates' chat is the
+        owner's context, not his): no type and no text of his, one an hour per (person, type)."""
+        uid, chat = person.owner.id, person.owner.dm_chat
+        if person.is_main or uid is None or chat is None or chat == person.group_chat:
+            return
+        if (uid, name) in told and now - told[uid, name] < EVERY:
+            return
+        told[uid, name] = now
+        try:
+            await person.tg.send(GUEST_ERROR, chat_id=chat)
+        except Exception:  # he may have blocked the bot: the report must never fail the update loop
+            log.exception("could not tell the person about the failed update")
 
     async def on_error(event: ErrorEvent, **data: Any) -> bool:
         exc = event.exception
@@ -53,13 +80,8 @@ def build_error_handler(ctx: AppContext) -> Callable[[ErrorEvent], Awaitable[boo
         log.error("update %s failed: %s", event.update.update_id, name, exc_info=exc)
         await _answer(query)
         now = ctx.clock.now()
-        if name in last and now - last[name] < EVERY:
-            return True
-        last[name] = now
-        try:
-            await ctx.notifier.send("error", error_text(name), topic="bot")
-        except Exception:  # the report must never fail the update loop
-            log.exception("could not report the failed update")
+        await tell_owner(name, now)
+        await tell_person(person, name, now)
         return True
 
     return on_error

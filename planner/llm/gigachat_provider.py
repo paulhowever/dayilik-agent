@@ -38,6 +38,7 @@ log = logging.getLogger(__name__)
 DEFAULT_CA = Path(__file__).with_name("certs") / "russian_trusted_root_ca.pem"
 DEFAULT_BASE_URL = "https://api.giga.chat/v1"
 DEFAULT_OAUTH_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
+EXHAUSTED_RETRY_S = 3 * 3600  # a model whose pool was empty is tried again after this long
 MAX_ATTACHMENTS = 3  # files of one message (an album of photos); the rest are dropped
 
 
@@ -84,6 +85,7 @@ class GigaChatProvider:
         # Every model has its own Freemium token pool: when one runs dry (402), the next one answers.
         self.fallback_models = fallback_models
         self.exhausted: set[str] = set()
+        self._exhausted_at: dict[str, float] = {}  # when each model's pool was found empty
         self.base_url = base_url.rstrip("/")
         self.oauth_url = oauth_url
         self.ca_bundle = ca_bundle
@@ -217,7 +219,19 @@ class GigaChatProvider:
         async with self._one_stream:
             return await self._complete(req)
 
+    def _forgive_exhausted(self) -> None:
+        """A model found empty is tried again after EXHAUSTED_RETRY_S: the pool may have been topped up."""
+        now = self._now()
+        for model in list(self.exhausted):
+            since = self._exhausted_at.setdefault(model, now)
+            if now - since >= EXHAUSTED_RETRY_S:
+                self.exhausted.discard(model)
+                del self._exhausted_at[model]
+        for model in [m for m in self._exhausted_at if m not in self.exhausted]:
+            del self._exhausted_at[model]
+
     def _models(self, req: LLMRequest) -> list[str]:
+        self._forgive_exhausted()
         first = req.model or self.task_models.get(req.task) or self.model
         chain = [first, *(m for m in self.fallback_models if m != first)]
         return [m for m in chain if m not in self.exhausted] or [first]
@@ -250,6 +264,7 @@ class GigaChatProvider:
                 except _PoolExhausted:
                     log.warning("gigachat: %s token pool is empty, trying the next model", model)
                     self.exhausted.add(model)
+                    self._exhausted_at[model] = self._now()
             else:
                 raise PoolExhausted("gigachat status 402: every token pool is empty")
         finally:

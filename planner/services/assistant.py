@@ -440,10 +440,14 @@ async def answer(ctx: AppContext, question: str, *, chat_id: int, thread_id: int
 async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None, reply_to: int | None,
                 quoted: str | None = None, ask_history: bool = False,
                 msg: IncomingMessage | None = None) -> int:
+    """msg: the owner's message in the chat with the bot; only then news may be recorded (asks_capture), and the
+    message is noted by what came of it: assistant:capture, assistant:action (a proposal with «Да») or
+    assistant:question (an answer). Without msg (/q) the caller notes it."""
     capture_on = msg is not None and await capture.enabled(ctx)
     text, proposed, wanted = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id,
                                         quoted=quoted, ask_history=ask_history, capture_on=capture_on)
     if wanted is not None and msg is not None:
+        await ctx.metrics.note("assistant", "capture")
         return await _record(ctx, msg, wanted, text)
     kb = None
     caught: list[str] = []
@@ -479,6 +483,8 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
             text = question
         else:
             closing = question
+    if msg is not None:
+        await ctx.metrics.note("assistant", "action" if proposed is not None else "question")
     if proposed is not None:  # nothing changes until he presses «Да»; the model's own words could say «done»
         kb = await chat_actions.propose(ctx, proposed)
         text = closing or f"<b>Сделать?</b> {chat_actions.describe(proposed)}"

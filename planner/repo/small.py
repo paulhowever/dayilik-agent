@@ -33,6 +33,9 @@ class GlossaryRepo:
             [(k.lower(), v) for k, v in entries.items()],
         )
 
+    async def drop_seed(self) -> None:
+        await self.db.execute("DELETE FROM glossary WHERE source = 'seed'")
+
 
 class UsageRepo:
     def __init__(self, db: Database) -> None:

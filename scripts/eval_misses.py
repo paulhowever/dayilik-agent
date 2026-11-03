@@ -49,7 +49,7 @@ async def run(path: Path) -> int:
     from planner.db import Database
     from planner.llm import build_llm
     from planner.repo import GlossaryRepo, UsageRepo
-    from planner.text.glossary import SEED
+    from planner.packs.owner import OWNER_GLOSSARY
 
     samples = load_samples(path)
     if not samples:
@@ -59,7 +59,7 @@ async def run(path: Path) -> int:
     db = Database(":memory:")
     await db.connect()
     glossary = GlossaryRepo(db)
-    await glossary.seed(SEED)
+    await glossary.seed(OWNER_GLOSSARY)
     llm = build_llm(settings, UsageRepo(db), FixedClock(datetime.now(), settings.tz))
     if not llm.paid_order:
         print("Нет настроенных провайдеров: заполни GIGACHAT_AUTH_KEY в .env")

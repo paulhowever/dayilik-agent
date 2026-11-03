@@ -13,7 +13,6 @@ from datetime import date, timedelta
 from typing import TYPE_CHECKING, Literal
 
 from planner.text.dates import parse_date_input, weekday_index
-from planner.text.glossary import SEED
 from planner.text.similar import title_key
 
 if TYPE_CHECKING:
@@ -158,7 +157,7 @@ def subject_key(text: str, glossary: Mapping[str, str]) -> frozenset[str]:
 
 def matches(query: Query, title: str, glossary: Mapping[str, str] | None = None) -> bool:
     """The item is about the query's subject (always, for a query without one)."""
-    return not query.words or query.words <= subject_key(title, {**SEED, **(glossary or {})})
+    return not query.words or query.words <= subject_key(title, glossary or {})
 
 
 def _expand(token: str, glossary: Mapping[str, str]) -> str:
@@ -171,7 +170,7 @@ def _expand(token: str, glossary: Mapping[str, str]) -> str:
 
 def parse_study_query(text: str, today: date, subjects: Iterable[str],
                       glossary: Mapping[str, str] | None = None) -> Query:
-    words = {**SEED, **(glossary or {})}
+    words = glossary or {}
     tokens = _tokens(text)
     used = [False] * len(tokens)
     days = _days(tokens, used, today)

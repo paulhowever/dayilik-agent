@@ -83,25 +83,40 @@ def guest_jobs(features: list[Feature]) -> list[JobSpec]:
 
 
 
-def owner_seed() -> dict[str, Any]:
+def _owner_values(name: str) -> Any:
     try:
         module = importlib.import_module("planner.packs.owner")
     except ModuleNotFoundError as exc:
         if exc.name != "planner.packs.owner":
             raise
         return {}
-    return module.OWNER_SEED
+    return getattr(module, name)
+
+
+def owner_seed() -> dict[str, Any]:
+    return _owner_values("OWNER_SEED")
+
+
+def owner_glossary() -> dict[str, str]:
+    """His subject abbreviations (the glossary of his base); a copy without his file has none."""
+    return _owner_values("OWNER_GLOSSARY")
+
+
+def _is_owner_pack(ctx: AppContext) -> bool:
+    return ctx.is_main and has_pack(ctx.settings, OWNER)
 
 
 def _seeded(ctx: AppContext) -> dict[str, Any]:
     """The seed of this context: the owner's values for the instance owner with his pack, nothing for anyone else."""
-    return owner_seed() if ctx.is_main and has_pack(ctx.settings, OWNER) else {}
+    return owner_seed() if _is_owner_pack(ctx) else {}
 
 
 async def seed_owner(ctx: AppContext) -> None:
     seed = _seeded(ctx)
     if seed:
         await ctx.kv.fill(seed)
+    if _is_owner_pack(ctx):  # his abbreviations are his base's only: a guest's glossary starts empty
+        await ctx.glossary.seed(owner_glossary())
 
 
 def default_for(ctx: AppContext, key: str) -> Any:

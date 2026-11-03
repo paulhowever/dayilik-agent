@@ -43,7 +43,6 @@ from planner.services.intake import Intake
 from planner.services.metrics import Metrics
 from planner.services.notify import Notifier
 from planner.services.parse import Parser
-from planner.text.glossary import SEED
 from planner.tg import Messenger
 
 if TYPE_CHECKING:
@@ -251,7 +250,8 @@ async def build_context(
         features = load_features(instance_feature_names(settings))
     ctx.features = []
 
-    await ctx.glossary.seed(SEED)
+    if not ctx.is_main:
+        await ctx.glossary.drop_seed()
     failed: list[str] = []
     ctx.failed_features = failed
     for feature in sorted(features, key=lambda f: f.priority):  # routers and pre_intake run in this order

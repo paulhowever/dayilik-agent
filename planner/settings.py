@@ -194,6 +194,8 @@ def _quiet_hours_value(value: Any) -> str:
     m = re.fullmatch(r"(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})", str(value).strip())
     if not m or int(m[1]) > 23 or int(m[3]) > 23 or int(m[2]) > 59 or int(m[4]) > 59:
         raise ValueError("формат: 23:30-08:00")
+    if (int(m[1]), int(m[2])) == (int(m[3]), int(m[4])):
+        raise ValueError("начало и конец совпадают — тихих часов не было бы вовсе")
     return str(value).strip()
 
 

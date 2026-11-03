@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from collections.abc import Mapping, Sequence
+from datetime import date, datetime, timedelta
 from html import escape
 from typing import TYPE_CHECKING
 
 from planner.models import Item, ItemStatus, ItemType, stage_label
+from planner.services import subjects
+from planner.text.study import is_myitmo
+from planner.text.subjects import named_in
 from planner.text.links import item_title_html
 from planner.text.dates import fmt_day, weekday_index
 
@@ -50,24 +54,55 @@ def _line(item: Item, today: date, tz) -> str:  # ZoneInfo
     return f"• {mark}" + " · ".join(parts)
 
 
-def group_lines(items: list[Item], today: date, tz) -> list[str]:  # ZoneInfo
+def _subject_of(item: Item, names: Sequence[str], glossary: Mapping[str, str]) -> str:
+    """The item's subject as one of his («стата», «статистика» → the my.itmo name), else as it is written."""
+    raw = " ".join((item.subject or "").split())
+    if raw.lower() in EMPTY_SUBJECTS:
+        return NO_SUBJECT
+    exact = [n for n in names if n.lower() == raw.lower()]
+    return exact[0] if exact else named_in(raw, names, glossary) or raw
+
+
+def group_lines(items: list[Item], today: date, tz, *, names: Sequence[str] = (),  # tz: ZoneInfo
+                glossary: Mapping[str, str] | None = None, shorts: Mapping[str, str] | None = None,
+                classes: Mapping[str, datetime] | None = None) -> list[str]:
+    """Items grouped by his subject: named as he writes it (shorts) with its next class,
+    the group with the nearest deadline first, 'без предмета' last; each group sorted by due date."""
     groups: dict[str, list[Item]] = {}
     for item in items:
-        subject = (item.subject or "").strip()
-        groups.setdefault(NO_SUBJECT if subject.lower() in EMPTY_SUBJECTS else subject, []).append(item)
+        groups.setdefault(_subject_of(item, names, glossary or {}), []).append(item)
+
+    def due(i: Item) -> tuple:
+        return (i.start_at is None, i.start_at or datetime.min.replace(tzinfo=tz), i.id or 0)
+
     lines: list[str] = []
-    for subject in sorted(groups, key=lambda s: (s == NO_SUBJECT, s.lower())):
-        lines.append(f"<b>{escape(subject)}</b>")
-        group = sorted(groups[subject], key=lambda i: (i.start_at is None, i.start_at or 0, i.id or 0))
-        lines += [_line(i, today, tz) for i in group]
+    for subject in sorted(groups, key=lambda s: (s == NO_SUBJECT, min(due(i)[:2] for i in groups[s]), s.lower())):
+        head = f"<b>{escape((shorts or {}).get(subject, subject))}</b>"
+        if (at := (classes or {}).get(subject)) is not None:
+            local = at.astimezone(tz)
+            head += f" · пара {fmt_day(local, today)} {local:%H:%M}"
+        lines.append(head)
+        lines += [_line(i, today, tz) for i in sorted(groups[subject], key=due)]
     return lines
+
+
+async def next_classes(ctx: AppContext) -> dict[str, datetime]:
+    """Each subject's next my.itmo class still ahead."""
+    out: dict[str, datetime] = {}
+    for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE], start_from=ctx.clock.now()):
+        if is_myitmo(i) and i.start_at is not None:
+            name = subjects.name_of(i.title)
+            out[name] = min(out.get(name, i.start_at), i.start_at)
+    return out
 
 
 async def overview(ctx: AppContext) -> str:
     items = [i for i in await open_study_items(ctx) if i.type != ItemType.EVENT]  # labs and homework, not classes
     if not items:
         return "🎓 По вузу всё закрыто."
-    lines = ["🎓 <b>ИТМО: открытое</b>"] + group_lines(items, ctx.clock.today(), ctx.clock.tz)
+    lines = ["🎓 <b>ИТМО: открытое</b>"] + group_lines(
+        items, ctx.clock.today(), ctx.clock.tz, names=await subjects.names(ctx), glossary=await ctx.glossary.all(),
+        shorts=await subjects.shorts(ctx), classes=await next_classes(ctx))
     if any(i.status == ItemStatus.PROPOSED for i in items):
         lines.append("❔ — карточка ещё не принята")
     text = "\n".join(lines)

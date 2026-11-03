@@ -129,7 +129,12 @@ async def list_topics(message: Message, ctx: AppContext) -> None:
 
 
 async def undo(message: Message, ctx: AppContext) -> None:
+    from planner.services import parse_misses
+
+    capture_row = await parse_misses.recorded_capture(ctx, await ctx.journal.last_group())  # the owner's only
     restored = await ctx.actions.undo()
+    if restored and capture_row is not None:
+        await parse_misses.keep(ctx, capture_row, "undo")
     if not restored:
         await message.reply("Нечего откатывать.")
         return

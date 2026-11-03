@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from planner.models import IncomingMessage, Item, ItemType
-from planner.services import hints, plan_input
+from planner.services import hints, parse_misses, plan_input
 from planner.text.dates import WEEKDAY_SHORT
 from planner.text.ru import clip
 from planner.topics import ALIASES, NOTE_ROLES, PLAN_ROLES
@@ -328,6 +328,7 @@ async def press(ctx: AppContext, capture_id: int, action: str, *, chat_id: int, 
         if not await undo_capture(ctx, row):
             return await kept_toast(ctx)  # the receipt stays: its items live in the pinned plan now
         await ctx.metrics.note("capture", "wrong")
+        await parse_misses.keep(ctx, row, "wrong")
         await edit_receipt(ctx, msg_id, UNDONE, chat_id=chat_id)
         return "Убрал"
 

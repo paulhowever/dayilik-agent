@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
+from dataclasses import dataclass
 from html import escape
 
 from aiogram import F, Router
@@ -15,6 +18,9 @@ from planner.services.dispatch import dispatch_edit, dispatch_text
 from planner.topics import CHAT_ROLES
 
 NO_MEDIA = "…"
+ALBUM_WAIT = 1.5  # seconds a bare part of an album waits for a captioned one (Telegram brings the rest within a second)
+ALBUM_TTL = 60.0  # seconds an album is remembered: a late part of it is still not answered again
+ALBUMS = "guest:albums"  # ctx.extras: (chat id, media_group_id) -> _Album
 UNKNOWN_COMMAND = "Нет такой команды. Что умею — /help."
 COMMAND_LIKE = r"^/\w+(@\w+)?(\s|$)"  # «/foo», «/foo@bot bar»; not «/usr/bin», not a lone «/»
 
@@ -37,12 +43,44 @@ async def on_text(message: Message, ctx: AppContext) -> None:
     await dispatch_text(ctx, to_incoming(message, topic=topic, tz=ctx.clock.tz))
 
 
+@dataclass
+class _Album:
+    """An album of his while its parts arrive (separate updates sharing a media_group_id)."""
+
+    at: float  # time.monotonic() of the first part seen
+    captioned: bool = False  # a part with a caption was answered: the album's one reply
+    waiting: bool = False  # a bare part waits for a caption, and says NO_MEDIA if none comes
+
+
+def _album_of(ctx: AppContext, message: Message) -> _Album | None:
+    """The state of the album the message is a part of (None: not a part of one); albums older than ALBUM_TTL go."""
+    if not message.media_group_id:
+        return None
+    albums: dict[tuple[int, str], _Album] = ctx.extras.setdefault(ALBUMS, {})
+    now = time.monotonic()
+    for key in [k for k, a in albums.items() if now - a.at > ALBUM_TTL]:
+        del albums[key]
+    return albums.setdefault((message.chat.id, message.media_group_id), _Album(now))
+
+
 async def on_guest_media(message: Message, ctx: AppContext) -> None:
     if ctx.is_main or message.chat.type != "private":
         return
+    album = _album_of(ctx, message)
     if (message.caption or "").strip():
+        if album is not None:
+            if album.captioned:
+                return
+            album.captioned = True
         await chat_text(ctx, to_incoming(message, topic=await resolve_topic(ctx, message), tz=ctx.clock.tz))
         return
+    if album is not None:
+        if album.captioned or album.waiting:
+            return  # the album has its reply, or a part already waits for one
+        album.waiting = True
+        await asyncio.sleep(ALBUM_WAIT)  # its own task (polling handles updates as tasks): the other parts go on
+        if album.captioned:
+            return
     await ctx.tg.send(NO_MEDIA, chat_id=message.chat.id, reply_to=message.message_id)
 
 

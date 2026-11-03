@@ -192,9 +192,14 @@ class Parser:
         # Another person's plan topics (ctx.plan_roles): the model's guess and a training's gym only among them, and
         # an undated note is kept as one (his chat has no note topics). None: the owner's forum (PLAN_ROLES).
         self.roles = roles
+        self._own_training = roles is None
 
     @property
-    def training_time(self) -> time:
+    def training_time(self) -> time | None:
+        """Read on every use: vision builds drafts without parse(), and /settings may have changed it. None: another
+        person who set none — his training without a time stays without one."""
+        if not self._own_training:
+            return None
         value = self.kv.seen.get("training_time") if self.kv is not None else None
         return _parse_time(value) or time(19, 0)
 
@@ -245,6 +250,8 @@ class Parser:
         known: dict[str, list[str]] = {}
         if self.kv is not None:
             await self.kv.get("training_time")  # refreshes kv.seen
+            if self.roles is not None:
+                self._own_training = await self.kv.has("training_time")
             got = await self.kv.get(SUBJECTS_STATE)
             known = {str(k): [str(w) for w in v] for k, v in got.items()} if isinstance(got, dict) else {}
         roles = await self.roles() if self.roles is not None else PLAN_ROLES
@@ -373,9 +380,12 @@ class Parser:
         return drafts
 
     def _training_defaults(self, msg: IncomingMessage, item: Item, roles: tuple[str, ...] = PLAN_ROLES) -> None:
-        if not is_training(item.title) or item.start_at is None or not item.all_day:
+        """A training without a time is at the usual hour (setting training_time, 19:00) for 1.5 h, in gym when he
+        has that topic. Another person with no hour of his own: it stays as he said it."""
+        at = self.training_time
+        if at is None or not is_training(item.title) or item.start_at is None or not item.all_day:
             return
-        item.start_at = datetime.combine(item.start_at.date(), self.training_time, tzinfo=self.clock.tz)
+        item.start_at = datetime.combine(item.start_at.date(), at, tzinfo=self.clock.tz)
         item.end_at = item.start_at + timedelta(minutes=90)
         item.all_day = False
         item.type = ItemType.EVENT

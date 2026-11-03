@@ -13,8 +13,9 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 from planner.features.base import Feature
 from planner.features.group import pairs, relay
 from planner.features.group.layer import STUDY_LAYER, StudyLayer
+from planner.services.access import named
 from planner.services.agenda import local_day
-from planner.settings import SettingSpec
+from planner.settings import SettingSpec, parse_flag
 from planner.text.agenda_lines import lesson_line
 
 if TYPE_CHECKING:
@@ -22,6 +23,11 @@ if TYPE_CHECKING:
     from planner.models import Item
 
 NO_LAYER = "…"
+JOINED = "study_group"
+ASK = ("…"
+       "…")
+OFF = "…"
+NOT_JOINED = "…"
 
 
 def _words(value: Any) -> list[str]:
@@ -44,9 +50,24 @@ def layer(ctx: AppContext) -> StudyLayer | None:
     return found
 
 
+async def joined(ctx: AppContext) -> bool:
+    return bool(await ctx.kv.get(JOINED))
+
+
+async def his_layer(ctx: AppContext) -> StudyLayer | None:
+    """The layer, once he said he is from the group; else None, as without a layer."""
+    return layer(ctx) if await joined(ctx) else None
+
+
+async def named_text(ctx: AppContext, text: str) -> str:
+    """A text with the owner's name ({owner}): his own setting, through the access facade."""
+    return await ctx.access.named_text(text) if ctx.access is not None else named(text, "")
+
+
 async def hidden(ctx: AppContext, item: Item) -> bool:
-    title = " ".join(item.title.split()).lower()
-    return any(w in title for w in await ctx.kv.get("study_hide") or [])
+    words = await ctx.kv.get("study_hide") or []
+    seen = " ".join(f"{item.title} {item.subject or ''}".split()).lower()  # as subjects() names it
+    return any(w in seen for w in words)
 
 
 def subject_key(subject: str) -> str:
@@ -54,13 +75,13 @@ def subject_key(subject: str) -> str:
 
 
 async def lessons(ctx: AppContext, day: date) -> list[Item]:
-    source = layer(ctx)
+    source = await his_layer(ctx)
     return [i for i in await source.lessons(day) if not await hidden(ctx, i)] if source else []
 
 
 async def work(ctx: AppContext) -> list[Item]:
-    source = layer(ctx)
-    return await source.work() if source else []
+    source = await his_layer(ctx)
+    return [i for i in await source.work() if not await hidden(ctx, i)] if source else []
 
 
 async def morning_section(ctx: AppContext, day: date, shown: frozenset[int]) -> str | None:
@@ -97,10 +118,25 @@ async def hide_buttons(ctx: AppContext) -> InlineKeyboardMarkup | None:
     return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
 
 
+def ask_buttons() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="…", callback_data="st:g:y"),
+        InlineKeyboardButton(text="Нет", callback_data="st:g:n")]])
+
+
 async def onboarding(ctx: AppContext) -> None:
     if layer(ctx) is None:
         return
-    await ctx.tg.send(await hide_text(ctx, ""), chat_id=ctx.owner.dm_chat, kb=await hide_buttons(ctx))
+    await ctx.tg.send(await named_text(ctx, ASK), chat_id=ctx.owner.dm_chat, kb=ask_buttons())
+
+
+async def answer_group(ctx: AppContext, yes: bool) -> tuple[str, InlineKeyboardMarkup | None]:
+    await ctx.kv.set(JOINED, yes)
+    if not yes:
+        return OFF, None
+    if layer(ctx) is None:
+        return f"…{NO_LAYER[:1].upper()}{NO_LAYER[1:]}.", None
+    return await hide_text(ctx, ""), await hide_buttons(ctx)
 
 
 async def unhide_text(ctx: AppContext, args: str) -> str:
@@ -113,21 +149,32 @@ class StudyFeature(Feature):
     name = "study"
 
     def settings(self) -> list[SettingSpec]:
-        return [SettingSpec("study_hide", [], _words, doc="пары с этими словами не показывать (свои предметы)")]
+        return [SettingSpec("study_hide", [], _words, doc="пары с этими словами не показывать (свои предметы)"),
+                SettingSpec(JOINED, False, parse_flag, doc="…")]
 
     def help(self) -> list[str]:
-        return ["/pairs [завтра|неделя] — пары группы; /day — сегодня и завтра; /dd — дедлайны по учёбе",
-                "/hide <слово> и /unhide <слово> — скрыть или вернуть пары со словом (английский, физра)"]
+        return ["…",
+                "/hide <слово> и /unhide <слово> — скрыть или вернуть пары со словом (английский, физра)",
+                "…"]
 
     def router(self) -> Router:
         router = Router(name="study")
         router.message.filter(F.chat.type == "private", _not_main)
         router.callback_query.filter(_not_main)
 
-        @router.message(Command("pairs", "пары"))
-        async def _pairs(message: Message, command: CommandObject, ctx: AppContext) -> None:
+        async def _closed(message: Message, ctx: AppContext) -> bool:
+            """Not his (he did not join) or no layer now: one line instead."""
+            if not await joined(ctx):
+                await message.reply(await named_text(ctx, NOT_JOINED))
+                return True
             if layer(ctx) is None:
                 await message.reply(NO_LAYER)
+                return True
+            return False
+
+        @router.message(Command("pairs", "пары"))
+        async def _pairs(message: Message, command: CommandObject, ctx: AppContext) -> None:
+            if await _closed(message, ctx):
                 return
             await message.reply(await pairs.pairs_text(ctx, command.args or "", lessons=lambda d: lessons(ctx, d)))
 
@@ -141,11 +188,25 @@ class StudyFeature(Feature):
 
         @router.message(Command("dd", "дд"))
         async def _dd(message: Message, command: CommandObject, ctx: AppContext) -> None:
-            if layer(ctx) is None:
-                await message.reply(NO_LAYER)
+            if await _closed(message, ctx):
                 return
             await message.reply(await pairs.dd_text(ctx, command.args or "", work=lambda: work(ctx),
                                                     lessons=lambda d: lessons(ctx, d)))
+
+        @router.message(Command("study"))
+        async def _study(message: Message, ctx: AppContext) -> None:
+            if layer(ctx) is None and not await joined(ctx):
+                await message.reply("Учёбы группы в этом боте сейчас нет.")
+                return
+            now = "…" if await joined(ctx) else "…"
+            await message.reply(f"{await named_text(ctx, ASK)}\n<i>{now}</i>", reply_markup=ask_buttons())
+
+        @router.callback_query(F.data.in_({"st:g:y", "st:g:n"}))
+        async def _group_button(cb: CallbackQuery, ctx: AppContext) -> None:
+            text, kb = await answer_group(ctx, cb.data == "st:g:y")
+            await cb.answer()
+            if isinstance(cb.message, Message):
+                await cb.message.edit_text(text, reply_markup=kb)
 
         @router.message(Command("hide"))
         async def _hide(message: Message, command: CommandObject, ctx: AppContext) -> None:

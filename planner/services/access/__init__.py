@@ -166,6 +166,10 @@ class Access:
     async def _named(self, text: str) -> str:
         return named(text, str(await self.main.kv.get("owner_name") or ""))
 
+    async def named_text(self, text: str) -> str:
+        """A text for a person with the owner's name in it ({owner}): only the name leaves the owner's settings."""
+        return await self._named(text)
+
     async def _owner_line(self, text: str) -> None:
         try:
             await self.main.tg.send(text, thread_id=await self.main.bot_thread())

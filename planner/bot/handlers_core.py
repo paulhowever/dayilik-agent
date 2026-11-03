@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import datetime, timedelta
 from html import escape
 
@@ -267,6 +268,10 @@ async def glossary(message: Message, ctx: AppContext) -> None:
     await message.reply("\n".join(f"{escape(k)} = {escape(v)}" for k, v in entries.items()) or "Словарь пуст.")
 
 
+# «key value», or «key = value» as the listing shows it: one «=» right after the key is not part of the value
+_SETTING_ARGS = re.compile(r"([^\s=]+)\s*=?\s*(.*)", re.S)
+
+
 async def settings_answer(ctx: AppContext, args: str) -> str:
     """/settings — list; /settings key — show it (nothing is saved); /settings key value — change it.
     A setting is cleared only explicitly: [], "" or off."""
@@ -275,8 +280,7 @@ async def settings_answer(ctx: AppContext, args: str) -> str:
         current = await ctx.kv.all()
         lines = [f"{k} = {json.dumps(current[k], ensure_ascii=False)}" for k in editable_keys()]
         return "<pre>" + escape("\n".join(lines)) + "</pre>"
-    key, _, raw = args.partition(" ")
-    raw = raw.strip()
+    key, raw = _SETTING_ARGS.match(args).groups()  # type: ignore[union-attr]  # it matches any non-empty text
     if not raw:
         if key not in editable_keys():
             return f"Нет такой настройки: {escape(key)}"

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Sequence
 
@@ -77,6 +78,8 @@ def is_plain_heading(line: str) -> bool:
     if len(line) > 40 or any(ch.isdigit() for ch in line):
         return False
     if line.endswith(":"):
+        return True
+    if unicodedata.category(line[0]) == "So" and _label_like(line):
         return True
     words = _LABEL_WORD_RE.findall(line.lower())
     if words and all(w in _LABEL_WORDS for w in words) and not re.search(r"[a-z]", line, re.IGNORECASE):

@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING, Any
 from planner.llm.base import BudgetExceeded, LLMError, PoolExhausted
 from planner.models import IncomingMessage, Item, ItemStatus, ItemType, Stage
 from planner.text.dates import (
+    MONTH_OF,
+    MONTH_SHORT,
     WEEKDAY_SHORT,
     calendar_table,
     has_explicit_date,
@@ -96,7 +98,8 @@ SYSTEM_PROMPT = """Ты разбираешь сообщения из лично�
 - день недели определяй только по таблице «Календарь», не вычисляй сам;
 - если в сегменте нет даты и её нельзя вывести, date = null.
 
-…
+Заголовки, ссылки без смысла и служебный текст клади в skipped. Строка из одного названия предмета \
+(«вычгем» под «по экзам:») — тоже заголовок, а не пункт. Из одного сегмента делай несколько \
 пунктов, только если в нём явно несколько дел с разными сроками."""
 
 _HHMM_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
@@ -110,12 +113,25 @@ def _words(text: str) -> list[str]:
     return _WORD_RE.findall(text.lower().replace("ё", "е"))
 
 
-def user_words_title(title: str, segment_text: str) -> str:
+def user_words_title(title: str, segment_text: str, *, first: bool = True) -> str:
+    """Keep the model's title only if it uses the user's own words (it may drop dates, never rephrase).
+    first: the line's first item, which starts where the line does (a later one is the rest of a split line)."""
     words = _words(title)
-    source = set(_words(segment_text))
+    source = _words(segment_text)
     if not words or any(w not in source for w in words):
         return segment_text
+    # Before the title only a date, the request or a label with «:» may go — never the deed's name («дача (…)»)
+    head = source[:source.index(words[0])]
+    dropped = segment_text[:_word_at(segment_text, len(head))]
+    if first and any(not w.isdigit() and w not in _DROPPABLE for w in head) and ":" not in dropped:
+        return segment_text
     return title.strip()
+
+
+def _word_at(text: str, n: int) -> int:
+    """Where the n-th word of the text starts (its length past the last word)."""
+    starts = [m.start() for m in _WORD_RE.finditer(text)]
+    return starts[n] if n < len(starts) else len(text)
 
 
 def is_training(title: str) -> bool:
@@ -143,6 +159,67 @@ def names_day(text: str) -> bool:
 def mentions_when(text: str) -> bool:
     """A date, a time or a day word: worth a model call even in a notes topic."""
     return has_explicit_date(text) or bool(_WHEN_RE.search(text))
+
+
+# Words that only say when: a line of nothing else («19:00», «в 18:30», «12 ноября») is no deed.
+_WHEN_ONLY = {"в", "во", "к", "с", "до", "на", "от", "и", *MONTH_OF, *MONTH_SHORT, *WEEKDAY_SHORT}
+_PART_OF_DAY_RE = re.compile(r"…", re.I)
+
+
+def bare_when(text: str) -> bool:
+    """Only a time or a date, no deed: an addition to an earlier message, never a card of its own."""
+    return all(w.isdigit() or w in _WHEN_ONLY or _DAY_WORD_RE.fullmatch(w) for w in _words(text))
+
+
+_URL_RE = re.compile(r"https?://\S+?(?=[.,;)]*(?:\s|$))")
+
+
+def link_line(text: str) -> str | None:
+    """The URL of a line that is only a link with a label («Ссылка на подключение: https://…»), else None."""
+    m = _URL_RE.search(text)
+    if m is None:
+        return None
+    rest = (text[:m.start()] + text[m.end():]).strip(" .,:;-–—()")
+    if rest and not ("ссылк" in rest.lower() or text[:m.start()].rstrip().endswith(":")) or len(rest.split()) > 4:
+        return None
+    return m[0]
+
+
+# A remark to the bot left in a plan topic: «ответь», «скажи, что завтра?», «ты не поправил…». Plan lines are
+# his deeds in his own words; he talks to the bot in «бот», so these never become cards.
+_TO_BOT_FIRST = {"ответь", "скажи", "…", "объясни", "…"}
+_YOU = {"ты", "тебя", "тебе", "тобой", "твой", "твоя", "твое", "твои", "твоего", "твоей"}
+# The bot's own rendering of an item («лаба 2 · чт, 12 нояб», «дз · до пн, 26 окт»): pasted back, it is a quote.
+_BOT_LINE_RE = re.compile(r"\s·\s(?:до\s)?(?:" + "|".join(WEEKDAY_SHORT) + r"),\s\d{1,2}\s(?:"
+                          + "|".join(MONTH_SHORT) + r")\b")
+
+
+def is_remark(text: str) -> bool:
+    words = _words(text)
+    if not words:
+        return False
+    if words[0] in _TO_BOT_FIRST or _YOU.intersection(words):
+        return True
+    return len(_BOT_LINE_RE.findall(text)) >= 2
+
+
+# «закинь таску», «поставь задачу на сегодня»: he asks for a task; the request itself is no deed.
+_ASK_TASK_RE = re.compile(r"…"
+                          r"(?:таск\w*|задач\w*)(?![а-яё])", re.I)
+_ASK_WORDS = {"закинь", "поставь", "добавь", "запиши", "создай", "…", "мне", "таску", "таск", "таски",
+              "задачу", "задачи", "задачку", "на", "в", "сегодня", "завтра", "план"}
+_DROPPABLE = {*_WHEN_ONLY, *_ASK_WORDS, "дд", "дедлайн", "срок"}
+_DD_RE = re.compile(r"(?<![а-яё])(?:дд|дедлайн\w*)(?![а-яё])", re.I)
+
+
+def _not_a_deed(title: str, line: str, others: bool) -> bool:
+    if not others:
+        return False
+    words = _words(title)
+    if title.lstrip().startswith("+") or not words or all(w in _ASK_WORDS for w in words):
+        return True
+    at = line.lower().find(title.strip().lower())
+    return at > 0 and line[:at].rstrip(" (").endswith("+")
 
 
 _SPOKEN_RE = re.compile(r"(?<![\d.:])(\d{1,2})(?:[:.](\d{2}))?\s*(?:ч\w*\s+)?(утра|дня|вечера|ночи)\b", re.I)
@@ -253,9 +330,16 @@ class Parser:
             return ParseResult([])
         if msg.topic in NOTE_ROLES and not any(mentions_when(s.text) for s in targets):
             return ParseResult(self.note_drafts(msg, targets))
+        glossary = await self.glossary.all()
+        links: dict[int, str] = {}  # segment idx -> the link line right under it
+        if msg.topic not in NOTE_ROLES:
+            if is_remark("\n".join(s.text for s in segments)):
+                return ParseResult([])  # said to the bot, not written into the plan
+            targets, links = self._deeds(segments, targets)
+            if not targets:
+                return ParseResult([])
         if self.kv is not None:
             await self.kv.get("training_time")  # refreshes kv.seen
-        glossary = await self.glossary.all()
         try:
             data = await self.llm.complete(
                 "parse", PARSE_SCHEMA, "text",
@@ -280,7 +364,29 @@ class Parser:
         if msg.topic in NOTE_ROLES:  # a note the model skipped is still his note: never lost («бот» news into it)
             drafts += self.note_drafts(msg, [s for s in targets if s.idx in skipped
                                              and s.idx not in {d.segment.idx for d in drafts}])
-        return ParseResult(drafts + self.fallback_drafts(msg, missing))
+        drafts += self.fallback_drafts(msg, missing)
+        for idx, url in links.items():
+            for d in drafts:
+                if d.segment.idx == idx:
+                    d.item.meta.setdefault("url", url)
+        return ParseResult(drafts)
+
+    @staticmethod
+    def _deeds(segments: list[Segment], targets: list[Segment]) -> tuple[list[Segment], dict[int, str]]:
+        """The targets that can be deeds, and the links that belong to the line above them. A time or a date
+        alone and a labelled link under a line are not."""
+        by_idx = {s.idx: s for s in segments}
+        kept, links = [], {}
+        for seg in targets:
+            if bare_when(seg.text):
+                continue
+            url = link_line(seg.text)
+            above = by_idx.get(seg.idx - 1)
+            if url is not None and above is not None and not above.heading and not link_line(above.text):
+                links[above.idx] = url
+                continue
+            kept.append(seg)
+        return kept, links
 
     def _base_item(self, msg: IncomingMessage, seg: Segment) -> Item:
         meta: dict[str, Any] = {}
@@ -360,6 +466,7 @@ class Parser:
         drafts: list[Draft] = []
         seen: set[tuple[Any, ...]] = set()  # the same item twice from one segment: the model repeating itself
         noted: set[int] = set()  # notes-topic segments already kept as one note
+        titled: set[int] = set()  # segments whose first item is made
         raws = data.get("items")
         for raw in raws if isinstance(raws, list) else []:
             if not isinstance(raw, dict) or not isinstance(raw.get("segment"), int):
@@ -377,7 +484,8 @@ class Parser:
                 item.type = ItemType(raw.get("type"))
             except ValueError:
                 item.type = ItemType.TASK
-            item.title = user_words_title(str(raw.get("title") or ""), seg.text)[:200]
+            item.title = user_words_title(str(raw.get("title") or ""), seg.text, first=seg.idx not in titled)[:200]
+            titled.add(seg.idx)
 
             day = _parse_date(raw.get("date"))
             plan = self._plan_date(msg, seg)
@@ -392,7 +500,8 @@ class Parser:
             if (start_t is not None and start_t == sent.time().replace(second=0, microsecond=0)
                     and not _names_time(seg.text, start_t)):
                 start_t = None
-            if notes and day == msg_day and start_t is None and not names_day(seg.text):
+            if (day == msg_day and plan is None and start_t is None and not names_day(seg.text)
+                    and not _PART_OF_DAY_RE.search(seg.text)):
                 day = None
             end_t = _parse_time(raw.get("end_time"))
             end_day = _parse_date(raw.get("end_date"))
@@ -423,11 +532,30 @@ class Parser:
             if notes and item.start_at is None:
                 drafts += self._one_note(msg, seg, noted)  # undated in it/work/me: the text itself, once
                 continue
-            key = (seg.idx, item.title.casefold(), item.type, item.start_at, item.end_at)
+            if not notes:
+                self._named_type(seg, item)
+            key = (seg.idx, item.title.casefold(), item.start_at, item.end_at)
             if key not in seen:
                 seen.add(key)
                 drafts.append(Draft(seg, item, confidence))
-        return drafts
+        return self._drop_pieces(drafts)
+
+    @staticmethod
+    def _named_type(seg: Segment, item: Item) -> None:
+        if _ASK_TASK_RE.search(seg.text) or item.type == ItemType.NOTE:
+            item.type = ItemType.TASK
+        elif _DD_RE.search(seg.text) and item.start_at is not None and item.type in (ItemType.TASK, ItemType.EVENT):
+            item.type = ItemType.DEADLINE
+
+    @staticmethod
+    def _drop_pieces(drafts: list[Draft]) -> list[Draft]:
+        per_seg: dict[int, int] = {}
+        for d in drafts:
+            per_seg[d.segment.idx] = per_seg.get(d.segment.idx, 0) + 1
+        kept = [d for d in drafts if not _not_a_deed(d.item.title, d.segment.text, per_seg[d.segment.idx] > 1)]
+        # every piece of a line can't go: the line keeps its first card then
+        lost = {d.segment.idx for d in drafts} - {d.segment.idx for d in kept}
+        return kept + [next(d for d in drafts if d.segment.idx == i) for i in sorted(lost)]
 
     def _one_note(self, msg: IncomingMessage, seg: Segment, noted: set[int]) -> list[Draft]:
         if seg.idx in noted:

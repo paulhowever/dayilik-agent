@@ -236,7 +236,8 @@ def _quiet_topics_value(value: Any) -> list[str]:
     unknown = [r for r in roles if r not in KNOWN_ROLES]
     if unknown:
         raise ValueError(f"неизвестные топики: {', '.join(unknown)}")
-    return list(dict.fromkeys([*sorted(HARD_QUIET), "docs", *roles]))
+    # summary, itmo, docs and the topics the bot does not read stay quiet anyway (ALWAYS_QUIET)
+    return list(dict.fromkeys([*sorted(HARD_QUIET), "docs", *sorted(UNREAD_ROLES), *roles]))
 
 
 def _history_topics_value(value: Any) -> list[str]:

@@ -40,7 +40,10 @@ ALIASES = {
 # The owner's plan topics: the bot never posts there, whatever the setting quiet_topics says, except its one live
 # plan message in each (features/board), sent inside plan_post(role) and edited in place since.
 HARD_QUIET = frozenset({"summary", "itmo"})
-ALWAYS_QUIET = HARD_QUIET | {"docs"}
+UNREAD_ROLES = frozenset({"it", "work", "me", "gym", "fam"})
+# Never a target of the bot's sends, whatever quiet_topics says: the plan topics, docs (no access at all) and the
+# topics it does not read.
+ALWAYS_QUIET = HARD_QUIET | {"docs"} | UNREAD_ROLES
 PLAN_POST: ContextVar[str | None] = ContextVar("plan_post", default=None)
 
 
@@ -79,7 +82,6 @@ CHAT_ROLES = frozenset({"bot", "private", "feed"})
 # Topics whose messages are free-form notes: the whole message is one note the bot remembers (no tasks).
 # it / work: ideas and improvements, vacancies; me: own ideas and wishes. The «бот» chat can develop them.
 NOTE_ROLES = {"me", "it", "work"}
-UNREAD_ROLES = frozenset({"it", "work", "me", "gym", "fam"})
 READ_ROLES = frozenset({"summary", "itmo", "rhythm"}) | CHAT_ROLES
 # Topics whose content never reaches an LLM.
 NO_LLM_ROLES = {"docs"}

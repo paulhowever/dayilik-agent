@@ -40,7 +40,7 @@ from planner.services.chat_actions.move import (
 from planner.services.chat_actions.skip import ARROW_RE, _day_word, routines_matched, skip_question
 from planner.settings import validate_setting
 from planner.text import guest_settings
-from planner.text.dates import WEEKDAY_SHORT, fmt_day
+from planner.text.dates import WEEKDAY_SHORT
 from planner.text.study import link_label
 from planner.topics import PLAN_ROLES
 
@@ -209,11 +209,6 @@ def describe(p: Proposed) -> str:
         return f"перенести: {where(topic, undated, date.fromisoformat(day) if day != moving.NO_DAY else None)}"
     if p.kind == "drop":
         return "убрать из плана"
-    if p.kind == "skip":
-        _, day, new = p.arg.split(" ")
-        old_day = fmt_day(date.fromisoformat(day))
-        return f"…{old_day}" if new == "-" else (
-            f"…{old_day} → {fmt_day(date.fromisoformat(new))}")
     key, _, value = p.arg.partition(" ")
     return f"настройка {escape(key)} = {escape(value)}"
 

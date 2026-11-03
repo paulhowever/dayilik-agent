@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass, field
+from html import escape
 from typing import TYPE_CHECKING, Any
 
 from planner.llm.base import LLMError
-from planner.models import ItemStatus
+from planner.models import Item, ItemStatus
 from planner.services.parse import SUBJECTS_STATE
 from planner.text.study import is_myitmo
 from planner.text.subjects import clean, named_in
@@ -17,6 +19,9 @@ log = logging.getLogger(__name__)
 
 STATE = SUBJECTS_STATE
 STUDY_ROLE = "itmo"  # an item of one of his subjects is study
+OPEN = (ItemStatus.ACTIVE, ItemStatus.PROPOSED)
+NULLS = ("", "null", "none")  # what the model wrote for no subject
+LISTED_WORDS = 8
 TASK = "subject_words"
 SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -59,6 +64,53 @@ async def shorts(ctx: AppContext) -> dict[str, str]:
     for name in await names(ctx):
         keys = [k for k, full in glossary.items() if " " not in k and full.lower() == name.lower()]
         out[name] = max(keys, key=lambda k: (len(k), k)) if keys else name
+    return out
+
+
+async def listing(ctx: AppContext) -> str:
+    """/subjects: his subjects as he writes them, their my.itmo names, his other abbreviations and their words."""
+    glossary = await ctx.glossary.all()
+    kept = await words(ctx)
+    lines = ["<b>Предметы семестра</b>"]
+    for name, short in (await shorts(ctx)).items():
+        line = f"<b>{escape(short)}</b> — {escape(name)}" if short != name else f"<b>{escape(name)}</b>"
+        if more := [k for k, full in glossary.items() if full.lower() == name.lower() and k != short]:
+            line += f" (ещё: {escape(', '.join(more))})"
+        if kept.get(name):
+            line += " · " + escape(", ".join(kept[name][:LISTED_WORDS]))
+        lines.append(line)
+    if len(lines) == 1:
+        return "Предметов пока нет: они берутся из пар my.itmo (/myitmo)."
+    return "\n".join([*lines, "Своё сокращение — в «бот»: «яз это общее языкознание». Поправить предметы пунктов: "
+                             "/subjects fix"])
+
+
+@dataclass
+class Fixes:
+    """What /subjects fix would do with his open study items."""
+
+    named: list[tuple[Item, str]] = field(default_factory=list)  # → the name of his subject
+    cleared: list[Item] = field(default_factory=list)  # the model's «null» → no subject
+    unknown: list[Item] = field(default_factory=list)  # no subject of his: left as it is
+
+
+async def fixes(ctx: AppContext) -> Fixes:
+    his = await names(ctx)
+    glossary, kept = await ctx.glossary.all(), await words(ctx)
+    out = Fixes()
+    for item in await ctx.items.query(statuses=OPEN, topic=STUDY_ROLE):
+        old = (item.subject or "").strip()
+        if is_myitmo(item) or old in his:
+            continue
+        nulled = old.lower() in NULLS
+        exact = [n for n in his if n.lower() == old.lower()]
+        name = exact[0] if exact else named_in(item.title if nulled else f"{old} {item.title}", his, glossary, kept)
+        if name:
+            out.named.append((item, name))
+            continue
+        if nulled and item.subject is not None:
+            out.cleared.append(item)
+        out.unknown.append(item)
     return out
 
 

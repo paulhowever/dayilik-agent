@@ -1,3 +1,4 @@
+"""aiogram layer of the links feature: /itmo /subj /subjects /gym /gym_plan /funnel /wishlist and «l:» buttons."""
 
 from __future__ import annotations
 
@@ -9,11 +10,14 @@ from planner.bot.convert import thread_of
 from planner.context import AppContext
 from planner.features.links import fam, gym, me, work
 from planner.features.schedule import itmo
+from planner.services import chat_actions, subjects
 from planner.services.actions import ItemNotFound
+from planner.services.chat_actions import subjects_fix
 
 HELP = [
     "/itmo — открытое по вузу по предметам и стадиям",
     "/subj яз — один предмет: ближайшая пара и открытое",
+    "/subjects — предметы семестра и сокращения; /subjects fix — поправить предметы пунктов",
     "/gym — отсчёт до цели, тренировки недели, «тренировка выполнена»",
     "/gym_plan вт,чт 19:00 — повторяющиеся тренировки до цели",
     "/funnel — воронка вакансий hh.ru",
@@ -57,6 +61,14 @@ def build_router() -> Router:
     @router.message(Command("subj"))
     async def subj_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
         await message.reply(await itmo.subject_view(ctx, command.args or ""))
+
+    @router.message(Command("subjects"))
+    async def subjects_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
+        if (command.args or "").strip().lower() != "fix":
+            await message.reply(await subjects.listing(ctx))
+            return
+        text, proposed = await subjects_fix.report(ctx)
+        await message.reply(text, reply_markup=await chat_actions.propose(ctx, proposed) if proposed else None)
 
     @router.message(Command("gym"))
     async def gym_cmd(message: Message, ctx: AppContext) -> None:

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from planner.services.chat_actions import done, drop, memory, skip
+from planner.services.chat_actions import done, drop, memory, skip, subjects_fix
 from planner.services.chat_actions import move as moving
 from planner.services.chat_actions.base import WEEKDAY_SYNONYMS, WORD_SYNONYMS, Prepared, Proposed
 from planner.services.chat_actions.done import _WORD_RE, DONE_SCORE, _words, done_question, items_matched
@@ -199,6 +199,8 @@ def describe(p: Proposed) -> str:
     if p.kind == "abbrev":
         short, _, full = p.arg.partition("\t")
         return f"сокращение «{escape(short)}» = {escape(full)}"
+    if p.kind == "subjects_fix":
+        return "поправить предметы пунктов itmo"
     if p.kind == "class_link":
         url, _, key = p.arg.partition(" ")
         return f"ссылка для «{escape(key)}»: {link_label(url)} {escape(url)} вместо ссылки из my.itmo"
@@ -273,6 +275,7 @@ APPLY: dict[str, Apply] = {
     "hide_lessons": memory.hide_lessons,
     "class_link": memory.class_link,
     "abbrev": memory.abbrev,
+    "subjects_fix": subjects_fix.apply,
     "remember": memory.remember,
     "setting": _setting,
 }
@@ -311,6 +314,7 @@ PREPARE: dict[str, Prepare] = {
     "same": _as_is,
     "class_link": _as_is,
     "abbrev": _as_is,
+    "subjects_fix": _as_is,
 }
 
 

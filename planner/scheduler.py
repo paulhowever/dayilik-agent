@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 START_DELAY = 60  # seconds after the start for JobSpec.after_start: the bot is polling by then
+CATCH_UP = timedelta(minutes=30)  # a cron run missed by a restart this recently still runs, once
 
 
 async def _outbox_job(ctx: AppContext) -> None:
@@ -109,6 +110,10 @@ def tenant_core_jobs() -> list[JobSpec]:
     return [job for job in CORE_JOBS if job.id in TENANT_CORE]
 
 
+def _last_run_key(job: JobSpec) -> str:
+    return f"state:last_run:{job.id}"
+
+
 class Scheduler:
     """One context's jobs. The owner's owns the process's APScheduler; a tenant's adds his jobs to it (shared=the
     owner's Scheduler) under ids `<uid>:<job>`, and its shutdown removes only them."""
@@ -122,9 +127,14 @@ class Scheduler:
         self.jobs: list[JobSpec] = []
         self.report_to = ctx if shared is None else shared.ctx  # a tenant's failing job is the owner's to see
 
-    def _runner(self, job: JobSpec, func: JobFunc | None = None):
+    def _runner(self, job: JobSpec, func: JobFunc | None = None, *, record: bool = False):
         async def run() -> None:
             key = f"state:job_fail:{job.id}"
+            if record:  # before the run: one killed halfway is lost rather than sent twice
+                try:
+                    await self.ctx.kv.set(_last_run_key(job), self.ctx.clock.now().isoformat())
+                except Exception:
+                    log.exception("job %s: last run not recorded", self.log_prefix + job.id)
             try:
                 await self.ctx.inflight.run((func or job.func)(self.ctx))
             except Exception as exc:
@@ -166,17 +176,39 @@ class Scheduler:
             kwargs = parse_schedule(default)
         return CronTrigger(timezone=self.ctx.clock.tz, **kwargs)
 
+    async def _missed(self, job: JobSpec, trigger: CronTrigger) -> bool:
+        """The last scheduled time passed less than CATCH_UP ago and the recorded last run is older than it. With
+        no record (the first start of this code, a new job) nothing is known, so nothing runs."""
+        now = self.ctx.clock.now()
+        due = trigger.get_next_fire_time(None, now - CATCH_UP)
+        if due is None or due > now:
+            return False
+        last = await self.ctx.kv.get(_last_run_key(job))
+        if not last:
+            return False
+        try:
+            return datetime.fromisoformat(str(last)) < due
+        except ValueError:
+            return False
+
     async def start(self, jobs: list[JobSpec]) -> None:
         self.jobs = list(jobs)
+        at = self.ctx.clock.now() + timedelta(seconds=START_DELAY)
         for job in self.jobs:
+            trigger = await self._trigger(job)
+            cron = isinstance(trigger, CronTrigger)
             self.sched.add_job(
-                self._runner(job), await self._trigger(job), id=self.prefix + job.id, replace_existing=True,
+                self._runner(job, record=cron), trigger, id=self.prefix + job.id, replace_existing=True,
                 misfire_grace_time=120, coalesce=True, max_instances=1,
             )
-            if job.after_start is not None:
-                at = self.ctx.clock.now() + timedelta(seconds=START_DELAY)
+            if job.after_start is not None:  # runs at every start; the proactive ones catch up by their own log
                 self.sched.add_job(self._runner(job, job.after_start), DateTrigger(at, timezone=self.ctx.clock.tz),
                                    id=f"{self.prefix}{job.id}:start", replace_existing=True, misfire_grace_time=600)
+            elif isinstance(trigger, CronTrigger) and await self._missed(job, trigger):
+                log.info("catching up %s missed by a restart", self.log_prefix + job.id)
+                self.sched.add_job(self._runner(job, record=True), DateTrigger(at, timezone=self.ctx.clock.tz),
+                                   id=f"{self.prefix}{job.id}:catch_up", replace_existing=True,
+                                   misfire_grace_time=600)
         if self.owns:
             self.sched.start()
 

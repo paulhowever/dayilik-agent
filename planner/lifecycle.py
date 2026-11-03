@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 T = TypeVar("T")
-GRACE = 20.0
+GRACE = 95.0
 
 
 class InFlight:

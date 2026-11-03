@@ -6,9 +6,10 @@ bot's own posts and a pin is not the plan."""
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from dataclasses import replace
+from planner.services import plan_input
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -17,7 +18,7 @@ log = logging.getLogger(__name__)
 
 
 async def sync_pinned(ctx: AppContext) -> bool:
-    if ctx.owner.chat_id is None or ctx.owner.id is None or await ctx.kv.get("plan_source") == "board":
+    if ctx.owner.chat_id is None or ctx.owner.id is None or await plan_input.board(ctx):
         return False
     pin = await ctx.tg.get_pinned()
     if pin is None or not pin.message.text:

@@ -38,7 +38,7 @@ from planner.repo.vault import VaultIndex
 from planner.services.actions import Actions
 from planner.services.bus import Event, EventBus, ItemEvent
 from planner.services.cards import CardService
-from planner.services.dispatch import CORE_PENDING, PendingHandler
+from planner.services.replies import CORE_PENDING, PendingHandler
 from planner.services.intake import Intake
 from planner.services.metrics import Metrics
 from planner.services.notify import Notifier

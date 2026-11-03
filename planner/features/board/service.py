@@ -11,6 +11,7 @@ from html import escape, unescape
 from typing import TYPE_CHECKING, Any
 
 from planner.models import Item, ItemStatus, ItemType
+from planner.services import plan_input
 from planner.services.agenda import DAY_TYPES, GYM, active_between, hhmm, local_day
 from planner.text.dates import MONTH_SHORT, WEEKDAY_SHORT, fmt_day
 from planner.text.links import linked, message_link
@@ -245,7 +246,7 @@ NOWHERE = ("⚠️ План сейчас не видно нигде: plan_source
 
 async def nowhere_warning(ctx: AppContext) -> str | None:
     """/settings plan_source or plan_board: the warning when the plan is the board's and the board is off."""
-    if await ctx.kv.get("plan_source") == "board" and not await ctx.kv.get("plan_board"):
+    if await plan_input.board(ctx) and not await ctx.kv.get("plan_board"):
         return NOWHERE
     return None
 

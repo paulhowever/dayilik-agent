@@ -11,7 +11,7 @@ from html import escape
 from typing import TYPE_CHECKING
 
 from planner.services import assistant, capture_edits, reminders
-from planner.services.dispatch import dispatch_reply
+from planner.services.replies import dispatch_reply
 
 if TYPE_CHECKING:
     from planner.context import AppContext

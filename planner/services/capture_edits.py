@@ -14,9 +14,10 @@ from typing import TYPE_CHECKING, Any
 
 from planner.services import assistant, chat_actions
 from planner.services.capture import (
-    MANY_HINT, UNDONE, _edit, _kb, _lock, _owned, _row, _undo, enabled, kept_toast, receipt_text,
+    MANY_HINT, UNDONE, capture_row, edit_receipt, enabled, kept_toast, lock, owned_items, receipt_kb, receipt_text,
+    undo_capture,
 )
-from planner.services.dispatch import UNDO_WORDS, mark_handled, reply_to_card
+from planner.services.replies import UNDO_WORDS, mark_handled, reply_to_card
 from planner.text.dates import parse_date_input, parse_time_input
 from planner.topics import NOTE_ROLES
 
@@ -54,7 +55,7 @@ def _edit_lock(ctx: AppContext, msg: IncomingMessage) -> asyncio.Lock:
 
 
 async def _reparse(ctx: AppContext, msg: IncomingMessage, capture_id: int) -> bool:
-    row = await _row(ctx, capture_id)
+    row = await capture_row(ctx, capture_id)
     if row["state"] != "recorded":
         return True
     if " ".join(msg.text.split()) == " ".join(str(row["text"]).split()):
@@ -69,8 +70,8 @@ async def _reparse(ctx: AppContext, msg: IncomingMessage, capture_id: int) -> bo
             log.info("edited message %s is not news any more: the plan is left as it is", msg.msg_id)
             return True
         lines = wanted.lines
-    async with _lock(ctx):
-        row = await _row(ctx, row["id"])  # «Не то» may have been pressed during the model call
+    async with lock(ctx):
+        row = await capture_row(ctx, row["id"])  # «Не то» may have been pressed during the model call
         if row["state"] != "recorded":
             return True
         rec = await ctx.intake.recapture(replace(msg, topic=topic, text=lines, struck=[], reply_to_msg_id=None))
@@ -87,10 +88,11 @@ async def _reparse(ctx: AppContext, msg: IncomingMessage, capture_id: int) -> bo
         if row["bot_msg_id"] is None:
             return True
         if not owned:
-            await _edit(ctx, row["bot_msg_id"], receipt_text(ctx, [], kept) if kept else UNDONE, chat_id=msg.chat_id)
+            await edit_receipt(ctx, row["bot_msg_id"], receipt_text(ctx, [], kept) if kept else UNDONE,
+                               chat_id=msg.chat_id)
         else:
-            await _edit(ctx, row["bot_msg_id"], receipt_text(ctx, owned, kept), kb=_kb(row["id"], "undo"),
-                        chat_id=msg.chat_id)
+            await edit_receipt(ctx, row["bot_msg_id"], receipt_text(ctx, owned, kept),
+                               kb=receipt_kb(row["id"], "undo"), chat_id=msg.chat_id)
     return True
 
 
@@ -118,12 +120,12 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
         return False
     await mark_handled(ctx, msg)
     where = {"thread_id": msg.thread_id, "reply_to": msg.msg_id, "chat_id": msg.chat_id}
-    async with _lock(ctx):  # read again: «Не то» may have been pressed meanwhile
+    async with lock(ctx):  # read again: «Не то» may have been pressed meanwhile
         row = await _receipt_row(ctx, msg.chat_id, msg.reply_to_msg_id)
         if row is None:
             await ctx.tg.send("Уже убрал.", **where)
             return True
-        owned = await _owned(ctx, row)
+        owned = await owned_items(ctx, row)
         if len(owned) > 1:
             await ctx.tg.send(MANY_HINT, **where)
             return True
@@ -131,9 +133,9 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
             await ctx.tg.send(await kept_toast(ctx) + ".", **where)
             return True
         if undo:
-            await _undo(ctx, row)
+            await undo_capture(ctx, row)
             await ctx.metrics.note("capture", "wrong")
-            await _edit(ctx, row["bot_msg_id"], UNDONE, chat_id=msg.chat_id)
+            await edit_receipt(ctx, row["bot_msg_id"], UNDONE, chat_id=msg.chat_id)
             await ctx.tg.send("↩️ откатил", **where)
             return True
         item = owned[0]
@@ -146,6 +148,6 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
         changed = await ctx.items.get(item.id)
         kept = [k for k in [await ctx.items.get(int(i)) for i in json.loads(row["kept_ids"] or "[]")] if k]
         if changed is not None:  # the receipt shows the new date: the only answer, as on a card
-            await _edit(ctx, row["bot_msg_id"], receipt_text(ctx, [changed], kept), kb=_kb(row["id"], "undo"),
-                        chat_id=msg.chat_id)
+            await edit_receipt(ctx, row["bot_msg_id"], receipt_text(ctx, [changed], kept),
+                               kb=receipt_kb(row["id"], "undo"), chat_id=msg.chat_id)
     return True

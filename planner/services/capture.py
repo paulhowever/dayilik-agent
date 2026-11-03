@@ -1,3 +1,15 @@
+"""News sent to the chat with the bot («бот», the feed, his private chat) goes into the plan by itself.
+
+The assistant's own call says whether the message is news (capture yes / maybe / no), where it belongs and the
+plan lines in his style: no extra call to decide. yes: the lines go through the intake
+as a message in that topic under the chat message's own id, so the journal group, /undo and the twins work as for
+a pinned line; a note topic (it, work, me) keeps the whole message as the note. maybe: the answer carries
+«📌 В план» and nothing is written before the press. The receipt is built here from the items really created —
+the model never says «добавил» — and its «Не то» undoes that message's group. Off (asks_capture false): nothing
+of this, the chat only answers. A guest (and the solo mode) gets here too, in his private chat: with no planner
+group the receipt names no topic (line). An edit of a recorded message and a reply to its receipt:
+services/capture_edits.
+"""
 
 from __future__ import annotations
 
@@ -178,7 +190,7 @@ def receipt_text(ctx: AppContext, created: list[Item], kept: list[Item], head: s
     return "\n".join([*([head] if head else []), *shown])
 
 
-def _kb(capture_id: int, action: str) -> InlineKeyboardMarkup:
+def receipt_kb(capture_id: int, action: str) -> InlineKeyboardMarkup:
     text = "📌 В план" if action == "add" else "✖ Не то"
     return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=text,
                                                                        callback_data=f"cap:{capture_id}:{action}")]])
@@ -202,7 +214,7 @@ def _ids(rec: Recorded | None) -> tuple[str, str]:
     return json.dumps([i.id for i in rec.created]), json.dumps([i.id for i in rec.kept])
 
 
-async def _edit(ctx: AppContext, msg_id: int, text: str, *, chat_id: int, kb: InlineKeyboardMarkup | None = None
+async def edit_receipt(ctx: AppContext, msg_id: int, text: str, *, chat_id: int, kb: InlineKeyboardMarkup | None = None
                 ) -> None:
     """An edit of a receipt the owner may have deleted: the state is already changed, so it must not fail."""
     try:
@@ -227,7 +239,7 @@ async def send_receipt(ctx: AppContext, src: IncomingMessage, rec: Recorded, *, 
             plan_input.kept_receipt(ctx, src.chat_id, src.msg_id)
         return await ctx.tg.send(text, kb=InlineKeyboardMarkup(inline_keyboard=rows) if rows else None, **where)
     capture_id = await _insert(ctx, src, "recorded", topic, lines, rec)
-    kb = _kb(capture_id, "undo")
+    kb = receipt_kb(capture_id, "undo")
     msg_id = await ctx.tg.send(text, kb=InlineKeyboardMarkup(inline_keyboard=[*kb.inline_keyboard, *rows]), **where)
     await ctx.db.execute("UPDATE captures SET bot_msg_id = ? WHERE id = ?", (msg_id, capture_id))
     return msg_id
@@ -237,7 +249,7 @@ async def offer(ctx: AppContext, src: IncomingMessage, wanted: Wanted, html: str
     """maybe: the answer with «📌 В план»; nothing is written before the press."""
     capture_id = await _insert(ctx, src, "offered", wanted.topic, wanted.lines)
     msg_id = await ctx.tg.send(html or OFFER_TEXT, thread_id=src.thread_id, reply_to=src.msg_id,
-                               chat_id=src.chat_id, kb=_kb(capture_id, "add"))
+                               chat_id=src.chat_id, kb=receipt_kb(capture_id, "add"))
     await ctx.db.execute("UPDATE captures SET bot_msg_id = ? WHERE id = ?", (msg_id, capture_id))
     return msg_id
 
@@ -245,7 +257,7 @@ async def offer(ctx: AppContext, src: IncomingMessage, wanted: Wanted, html: str
 # --- buttons and replies ---------------------------------------------------------------------------------
 
 
-def _lock(ctx: AppContext) -> asyncio.Lock:
+def lock(ctx: AppContext) -> asyncio.Lock:
     return ctx.extras.setdefault("capture_lock", asyncio.Lock())  # two taps never record or undo twice
 
 
@@ -255,7 +267,7 @@ def _src(row: Any) -> IncomingMessage:
                            topic=row["src_topic"])
 
 
-async def _owned(ctx: AppContext, row: Any) -> list[Item]:
+async def owned_items(ctx: AppContext, row: Any) -> list[Item]:
     """The receipt's items still recorded under its message (a twin pinned later in summary took the rest)."""
     items = [await ctx.items.get(int(i)) for i in json.loads(row["item_ids"] or "[]")]
     return [i for i in items if i is not None and i.is_open
@@ -277,23 +289,23 @@ def _refusal(row: Any, action: str, msg_id: int | None) -> str | None:
     return None
 
 
-async def _row(ctx: AppContext, capture_id: int) -> Any:
+async def capture_row(ctx: AppContext, capture_id: int) -> Any:
     return await ctx.db.fetchone("SELECT * FROM captures WHERE id = ?", (capture_id,))
 
 
 async def blocked(ctx: AppContext, capture_id: int, action: str, *, msg_id: int | None = None) -> str | None:
     """The toast for a press that cannot act, else None: a quick look before the slow press(), so the handler
     answers Telegram first and never edits from a stale snapshot. msg_id: the message the button is under."""
-    row = await _row(ctx, capture_id)
+    row = await capture_row(ctx, capture_id)
     toast = _refusal(row, action, msg_id)
-    if toast is None and action == "undo" and not await _owned(ctx, row):
+    if toast is None and action == "undo" and not await owned_items(ctx, row):
         return await kept_toast(ctx)  # the receipt stays: its items live in the pinned plan now
     return toast
 
 
 async def press(ctx: AppContext, capture_id: int, action: str, *, chat_id: int, msg_id: int, html: str) -> str:
-    async with _lock(ctx):
-        row = await _row(ctx, capture_id)
+    async with lock(ctx):
+        row = await capture_row(ctx, capture_id)
         toast = _refusal(row, action, msg_id)  # read again under the lock: a concurrent press may have decided it
         if toast is not None:
             return toast
@@ -304,23 +316,23 @@ async def press(ctx: AppContext, capture_id: int, action: str, *, chat_id: int, 
             await ctx.db.execute("UPDATE captures SET state = 'recorded', group_id = ?, item_ids = ?, kept_ids = ?"
                                  " WHERE id = ?", (rec.group_id, created, kept, capture_id))
             if not rec.created and not rec.kept:
-                await _edit(ctx, msg_id, f"{html}\n\n{NOTHING}", chat_id=chat_id)
+                await edit_receipt(ctx, msg_id, f"{html}\n\n{NOTHING}", chat_id=chat_id)
                 return "Записать нечего"
             text = receipt_text(ctx, rec.created, rec.kept)
-            kb = _kb(capture_id, "undo") if rec.created and not await ctx.kv.get("confirm_cards") else None
-            await _edit(ctx, msg_id, f"{html}\n\n{text}", kb=kb, chat_id=chat_id)
+            kb = receipt_kb(capture_id, "undo") if rec.created and not await ctx.kv.get("confirm_cards") else None
+            await edit_receipt(ctx, msg_id, f"{html}\n\n{text}", kb=kb, chat_id=chat_id)
             if rec.created or rec.kept:  # his message in summary or itmo quoted in «бот» (plan_input) goes now
                 await plan_input.on_recorded(ctx, row["chat_id"], row["src_msg_id"])
             return "Записал" if rec.created else "Уже в плане"
-        if not await _undo(ctx, row):
+        if not await undo_capture(ctx, row):
             return await kept_toast(ctx)  # the receipt stays: its items live in the pinned plan now
         await ctx.metrics.note("capture", "wrong")
-        await _edit(ctx, msg_id, UNDONE, chat_id=chat_id)
+        await edit_receipt(ctx, msg_id, UNDONE, chat_id=chat_id)
         return "Убрал"
 
 
-async def _undo(ctx: AppContext, row: Any) -> bool:
-    owned = await _owned(ctx, row)
+async def undo_capture(ctx: AppContext, row: Any) -> bool:
+    owned = await owned_items(ctx, row)
     if not owned:
         return False
     total = len(json.loads(row["item_ids"] or "[]"))
@@ -348,7 +360,7 @@ async def follow_move(ctx: AppContext, item: Item) -> None:
         return
     row = await ctx.db.fetchone("SELECT * FROM captures WHERE chat_id = ? AND src_msg_id = ? AND state = 'recorded'"
                                 " ORDER BY id DESC LIMIT 1", (item.source_chat_id, item.source_msg_id))
-    if row is None or [i.id for i in await _owned(ctx, row)] != [item.id]:
+    if row is None or [i.id for i in await owned_items(ctx, row)] != [item.id]:
         return
     await ctx.db.execute("UPDATE captures SET topic = ? WHERE id = ?", (item.topic, row["id"]))
     await ctx.db.execute("UPDATE messages SET topic = ? WHERE chat_id = ? AND msg_id = ?",

@@ -12,7 +12,7 @@ from planner.bot.convert import thread_of
 from planner.context import AppContext
 from planner.services.actions import ItemNotFound
 from planner.services.cards import card_version
-from planner.services.dispatch import DATE_HINT, TIME_HINT
+from planner.services.replies import DATE_HINT, TIME_HINT
 
 CARD_LOCKS = "cards:locks"  # ctx.extras: item id -> lock of its ↩️ and «Перенести»
 

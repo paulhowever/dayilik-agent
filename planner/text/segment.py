@@ -12,11 +12,15 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Sequence
 
-from planner.text.dates import WEEKDAY_NAMES
+from planner.text.dates import WEEKDAY_NAMES, WEEKDAY_SHORT
 
 _HEADER_RE = re.compile(
     r"^(?P<day>понедельник|вторник|среда|четверг|пятница|суббота|воскресенье)(?![а-яё])(?P<rest>.*)$",
     re.IGNORECASE,
+)
+# «ПТ», «пт:», «Пт (зал)»: a short weekday is a header only on its own, never «пт сдать лабу».
+_SHORT_HEADER_RE = re.compile(
+    r"^(?P<day>" + "|".join(WEEKDAY_SHORT) + r")\.?(?P<rest>\s*(?:$|[:\-–—(].*))$", re.IGNORECASE,
 )
 _BULLET_RE = re.compile(r"^\s*(?:[-–—•*·▪●○◦►▶➤]+\s+|\d{1,2}[.)]\s+|\[[ xXхХ]?\]\s*|[☐☑✅✔]️?\s*)")
 _CONTENT_RE = re.compile(r"[0-9a-zа-яё]", re.IGNORECASE)
@@ -74,19 +78,25 @@ def _split_parts(line: str) -> list[tuple[int, str]]:
     return result
 
 
-def is_plain_heading(line: str) -> bool:
+def is_plain_heading(line: str, *, in_day: bool = False) -> bool:
+    """'РАЗОВЫЕ ДЕЛА', 'Учёба:', 'задефать/залить' — short label lines without digits.
+    in_day: the line sits under a day header, where «⏰ Созвон» is that day's deed, not a section."""
     if len(line) > 40 or any(ch.isdigit() for ch in line):
         return False
     if line.endswith(":"):
         return True
     words = line.split()
-    if unicodedata.category(line[0]) == "So" and len(words) == 2 and words[1][:1].isupper():
+    if not in_day and _emoji_led(line) and len(words) == 2 and words[1][:1].isupper():
         return True  # «🎓 Учёба»: an emoji over a section; «💊 купить таблетки» is a deed
     words = _LABEL_WORD_RE.findall(line.lower())
     if words and all(w in _LABEL_WORDS for w in words) and not re.search(r"[a-z]", line, re.IGNORECASE):
         return True
     letters = [ch for ch in line if ch.isalpha()]
     return len(letters) >= 3 and all(ch.isupper() for ch in letters)
+
+
+def _emoji_led(line: str) -> bool:
+    return unicodedata.category(line[0]) == "So"
 
 
 def _indent(line: str) -> int:
@@ -108,20 +118,24 @@ def _label_like(line: str) -> bool:
 def _parse_day_header(line: str) -> tuple[int, list[tuple[int, str]]] | None:
     """Return (weekday, [(offset, remainder)]) when the line is a day header."""
     m = _HEADER_RE.match(line)
-    if not m:
-        return None
-    word = m.group("day")
+    if m:
+        word = m.group("day")
+        rest_stripped = m.group("rest").strip()
+        is_header = (
+            word.isupper()
+            or not rest_stripped
+            or rest_stripped[0] in _SEPARATORS
+            or rest_stripped[0] == "("
+        )
+        if not is_header:
+            return None
+        weekday = WEEKDAY_NAMES.index(word.lower())
+    else:
+        m = _SHORT_HEADER_RE.match(line)
+        if not m:
+            return None
+        weekday = WEEKDAY_SHORT.index(m.group("day").lower())
     rest = m.group("rest")
-    rest_stripped = rest.strip()
-    is_header = (
-        word.isupper()
-        or not rest_stripped
-        or rest_stripped[0] in _SEPARATORS
-        or rest_stripped[0] == "("
-    )
-    if not is_header:
-        return None
-    weekday = WEEKDAY_NAMES.index(word.lower())
     offset = m.start("rest")
     pieces: list[tuple[int, str]] = []
     body = rest
@@ -205,7 +219,12 @@ def segment_message(
                         raw.append((part, day, context, _struck_ratio(mask, a, a + len(part), text) >= 0.8, False))
                 continue
 
-            if is_plain_heading(body) or (not bullet and _opens_block(line, lines[n + 1:]) and _label_like(body)):
+            if day is not None and _emoji_led(body) and body.endswith(":"):
+                # «🎓 Учёба:» under «ПОНЕДЕЛЬНИК»: a section of that day, the day goes on
+                raw.append((body, None, None, _struck_ratio(mask, base, base + len(body), text) >= 0.8, True))
+                continue
+            if is_plain_heading(body, in_day=day is not None) or (
+                    not bullet and _opens_block(line, lines[n + 1:]) and _label_like(body)):
                 day = None
                 context = body
                 raw.append((body, None, None, _struck_ratio(mask, base, base + len(body), text) >= 0.8, True))

@@ -123,7 +123,7 @@ def user_words_title(title: str, segment_text: str, *, first: bool = True) -> st
     # Before the title only a date, the request or a label with «:» may go — never the deed's name («дача (…)»)
     head = source[:source.index(words[0])]
     dropped = segment_text[:_word_at(segment_text, len(head))]
-    if first and any(not w.isdigit() and w not in _DROPPABLE for w in head) and ":" not in dropped:
+    if first and any(not _droppable(w) for w in head) and ":" not in dropped:
         return segment_text
     return title.strip()
 
@@ -163,7 +163,13 @@ def mentions_when(text: str) -> bool:
 
 # Words that only say when: a line of nothing else («19:00», «в 18:30», «12 ноября») is no deed.
 _WHEN_ONLY = {"в", "во", "к", "с", "до", "на", "от", "и", *MONTH_OF, *MONTH_SHORT, *WEEKDAY_SHORT}
-_PART_OF_DAY_RE = re.compile(r"…", re.I)
+# «вечером позвонить», «к вечеру», «с утра» name today as much as «сегодня» does.
+_PART_OF_DAY_RE = re.compile(
+    r"(?<![а-яё])(?:утром|днем|днём|вечером|ночью|(?:к|до|с|после)\s+(?:вечер[уа]|утра|обед[уа]|ночи))(?![а-яё])", re.I)
+_PART_OF_DAY_WORDS = {"утром", "днем", "вечером", "ночью", "вечеру", "вечера", "утра", "обеду", "обеда", "ночи"}
+# «на этой неделе» names no day: the date the model gave (today, or one it invented) is dropped.
+# «до конца недели» keeps the model's deadline; dated today, it goes by the rule for undated lines.
+_WEEK_RE = re.compile(r"(?<![а-яё])на\s+(?:этой\s+|следующей\s+|той\s+)?неделе(?![а-яё])", re.I)
 
 
 def bare_when(text: str) -> bool:
@@ -209,6 +215,12 @@ _ASK_TASK_RE = re.compile(r"(?<![а-яё])(?:закинь|поставь|доб�
 _ASK_WORDS = {"закинь", "поставь", "добавь", "запиши", "создай", "мне", "таску", "таск", "таски",
               "задачу", "задачи", "задачку", "на", "в", "сегодня", "завтра", "план"}
 _DROPPABLE = {*_WHEN_ONLY, *_ASK_WORDS, "дд", "дедлайн", "срок"}
+
+
+def _droppable(word: str) -> bool:
+    """A word the model's title may leave out before the deed: a date, a day, a part of the day, the request."""
+    return (word.isdigit() or word in _DROPPABLE or word in _PART_OF_DAY_WORDS
+            or bool(_DAY_WORD_RE.fullmatch(word)))
 _DD_RE = re.compile(r"(?<![а-яё])(?:дд|дедлайн\w*)(?![а-яё])", re.I)
 
 
@@ -502,6 +514,9 @@ class Parser:
                 start_t = None
             if (day == msg_day and plan is None and start_t is None and not names_day(seg.text)
                     and not _PART_OF_DAY_RE.search(seg.text)):
+                day = None
+            if (day is not None and plan is None and start_t is None and _WEEK_RE.search(seg.text)
+                    and not names_day(seg.text)):
                 day = None
             end_t = _parse_time(raw.get("end_time"))
             end_day = _parse_date(raw.get("end_date"))

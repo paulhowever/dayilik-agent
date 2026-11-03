@@ -95,10 +95,34 @@ async def _check_gigachat(s: Settings) -> Result:
     return Result(OK, "GigaChat", f"ключ принят, модель {s.gigachat_model} доступна")
 
 
+async def _check_anthropic(s: Settings) -> Result:
+    import anthropic
+
+    client = anthropic.AsyncAnthropic(api_key=s.anthropic_api_key, timeout=20.0)
+    try:
+        await client.models.retrieve(s.anthropic_model)
+    except anthropic.AuthenticationError:
+        return Result(FAIL, "Claude", "…")
+    except anthropic.APIConnectionError:
+        return Result(FAIL, "Claude", "…")
+    except anthropic.APIStatusError as exc:
+        return Result(WARN, "Claude", f"…{exc.status_code}…{s.anthropic_model}")
+    finally:
+        await client.close()
+    return Result(OK, "Claude", f"ключ принят, модель {s.anthropic_model} доступна")
+
+
 async def check_llm(s: Settings) -> list[Result]:
+    """Every LLM key that is set is checked; LLM_ORDER says which one the bot tries first."""
+    out: list[Result] = []
+    if s.anthropic_api_key:
+        out.append(await _check_anthropic(s))
     if s.gigachat_auth_key:
-        return [await _check_gigachat(s)]
-    return [Result(FAIL, "LLM", "…")]
+        out.append(await _check_gigachat(s))
+    if not out:
+        out.append(Result(FAIL, "LLM", "нет ни ANTHROPIC_API_KEY, ни GIGACHAT_AUTH_KEY: сообщения станут карточками "
+                                       "без разбора"))
+    return out
 
 
 # --- iCloud ------------------------------------------------------------------------------------

@@ -47,11 +47,11 @@ if TYPE_CHECKING:
     from planner.context import AppContext
 
 __all__ = [
-    "ARROW_RE", "DONE_SCORE", "KINDS", "MAX_FACTS", "MOVE_WORDS", "SETTINGS_ALLOWED", "UNDATED_RE", "URL_RE",
-    "WEEKDAY_SYNONYMS", "WORD_SYNONYMS", "Prepared", "Proposed", "date_answer", "describe", "done_question", "end_ask",
-    "facts_text", "items_matched", "lessons_matched", "link_rule", "memory_command", "move", "move_asked",
-    "move_button", "move_question", "moved_news", "moves", "no_topic", "normalize", "prepare", "prompt_part", "propose",
-    "resolve", "routines_matched", "skip_question", "where",
+    "ARROW_RE", "DONE_SCORE", "KINDS", "MAX_FACTS", "MOVE_WORDS", "NOT_OFFERED", "SETTINGS_ALLOWED", "UNDATED_RE",
+    "URL_RE", "WEEKDAY_SYNONYMS", "WORD_SYNONYMS", "Prepared", "Proposed", "date_answer", "describe", "done_question",
+    "end_ask", "facts_text", "items_matched", "lessons_matched", "link_rule", "memory_command", "move", "move_asked",
+    "move_button", "move_question", "moved_news", "moves", "no_topic", "normalize", "offered", "prepare",
+    "prompt_part", "propose", "resolve", "routines_matched", "skip_question", "where",
 ]
 
 KINDS = ("hide_lessons", "remember", "setting", "done", "move", "drop", "skip")
@@ -74,6 +74,7 @@ SETTINGS_ALLOWED = {
 
 
 PERSON_SETTINGS = ("morning_time", "quiet_hours")
+NOT_OFFERED = "Так здесь не умею."  # an action of the owner's the model named for another person anyway
 
 
 def prompt_part(roles: tuple[str, ...] = PLAN_ROLES, *, own: bool = True) -> str:
@@ -278,6 +279,12 @@ PREPARE: dict[str, Prepare] = {
 
 async def _apply(ctx: AppContext, p: Proposed) -> str:
     return await APPLY.get(p.kind, _setting)(ctx, p)
+
+
+def offered(p: Proposed) -> bool:
+    if p.kind == "hide_lessons":
+        return False
+    return p.kind != "setting" or p.arg.partition(" ")[0] in PERSON_SETTINGS
 
 
 async def prepare(ctx: AppContext, proposed: Proposed | None, question: str) -> Prepared:

@@ -55,6 +55,7 @@ UNDONE = "↩️ убрал"
 NOTHING = "<i>записать нечего</i>"  # the press is answered before the work: the outcome goes in the message
 KEPT_TOAST = "Уже в закрепе — не трогаю"
 KEPT_TOAST_BOARD = "Уже в плане из другого сообщения — не трогаю"  # plan_source board: no pin to speak of
+KEPT_TOAST_PERSON = "Пункт уже закрыт или записан другим сообщением — не трогаю"  # another person: no pin at all
 # Another person's topics in his capture rules: plain words, none of the owner's (vacancies, the gym, hackathons)
 PERSON_MEANING = {"itmo": "учёба группы: пары, дз, лабы и сроки по предметам", "gym": "спорт и тренировки",
                   "work": "работа", "it": "проекты", "fam": "семья", "me": "личное"}
@@ -156,6 +157,9 @@ def caption_topic(caption: str) -> str | None:
 
 
 async def kept_toast(ctx: AppContext) -> str:
+    """«Не то» on items another message took over (a pinned line, a later twin), or closed meanwhile."""
+    if not ctx.is_main:
+        return KEPT_TOAST_PERSON
     return KEPT_TOAST_BOARD if await plan_input.board(ctx) else KEPT_TOAST
 
 

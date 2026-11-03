@@ -371,7 +371,7 @@ async def system_prompt(ctx: AppContext, *, capture_on: bool = False) -> str:
     remembered = await chat_actions.facts_text(ctx)
     if remembered:
         parts.append(remembered)
-    hidden = [str(r) for r in await ctx.kv.get("myitmo_hide") or []]
+    hidden = [str(r) for r in await ctx.kv.get("myitmo_hide") or []] if ctx.is_main else []
     if hidden:  # hidden classes are not in the plan below: without this the model offers to hide what is left
         parts.append("Уже скрытые пары my.itmo (их нет в плане, не предлагай скрыть другие вместо них): "
                      + "; ".join(hidden))
@@ -538,8 +538,10 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
         return await _record(ctx, msg, wanted, text)
     kb = None
     asked_action = proposed is not None
-    # the item, the classes or the rule the model's words name, or what to say instead (then proposed is None)
-    prep = await chat_actions.prepare(ctx, proposed, question)
+    if proposed is not None and not ctx.is_main and not chat_actions.offered(proposed):
+        prep = chat_actions.Prepared(chat_actions.NOT_OFFERED)
+    else:  # the item, the classes or the rule the model's words name, or what to say instead (then proposed is None)
+        prep = await chat_actions.prepare(ctx, proposed, question)
     text = prep.text if prep.text is not None else text
     proposed, closing, caught = prep.proposed, prep.closing, prep.caught
     if msg is not None:

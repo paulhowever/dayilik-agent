@@ -8,7 +8,8 @@ if TYPE_CHECKING:
 
 FIRST_RECEIPT = ("<i>Понял не так — жми «Не то», запись исчезнет. Пиши как удобно, своими словами, хоть пачкой "
                  "сообщений.</i>")
-FIRST_ANSWER = "…"
+# about his deeds and deadlines, never classes: a guest may be no student
+FIRST_ANSWER = "<i>Спрашивать можно и про дела и дедлайны: «что завтра?», «какие дедлайны на неделе?»</i>"
 KEYS = {FIRST_RECEIPT: "state:hint_receipt", FIRST_ANSWER: "state:hint_answer"}
 
 

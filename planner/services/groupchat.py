@@ -23,6 +23,11 @@ async def _sent(ctx: AppContext) -> dict[str, Any]:
     return state if state.get("day") == today else {"day": today, "n": 0}
 
 
+async def can_post(ctx: AppContext) -> bool:
+    """Within group_daily today (the quiet hours are the caller's)."""
+    return (await _sent(ctx))["n"] < int(await ctx.kv.get("group_daily") or 0)
+
+
 async def _send(ctx: AppContext, chat: int, text: str, reply_to: int | None = None) -> int | None:
     async with ctx.extras.setdefault("group_send_lock", asyncio.Lock()):
         state = await _sent(ctx)

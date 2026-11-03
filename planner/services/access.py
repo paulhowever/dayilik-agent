@@ -39,6 +39,9 @@ WARN_BEFORE = 7
 DROPPED = "state:access_dropped"  # {"day": ISO, "n": requests turned away that day}, reported the next day
 DAILY_TIME = "10:00"
 USERS_HEAD = "Свободных мест"  # the first words of /users: the buttons under it redraw the list, not a card
+BLOCKED_HEAD = "Заблокированы"  # the first words of the blocked list (acc:bl:<page>)
+BLOCKED_PAGE = 20  # rows of the blocked list per message: /users itself shows them as a count
+OLD_GUESTS = "state:allowed_users_moved"  # ALLOWED_USERS turned into requests once, not after every /forget
 
 # {owner}: the owner_name setting, one form of it (blank: «владелец»), so every text names him in the nominative
 REQUEST_SENT = "…"
@@ -48,6 +51,10 @@ ASK_START = "напиши /start, чтобы попросить доступ"
 REJECTED = "{owner} пока не пустил"
 NO_PLACE = "мест нет: сначала кого-то отозвать в /users"
 BROKEN = "у тебя бот пока не запустился, {owner} уже знает"
+NOT_LOADED = "таблица доступа не загрузилась: перезапусти бота"
+FORGETTING = "уже удаляю"
+FORGET_ASK = ("…"
+              "…")
 CONSENT = (
     "…"
     "…"
@@ -63,6 +70,7 @@ REVOKED = "{owner} закрыл доступ. Твои данные удалят
 WIPED = "{owner} закрыл доступ, твои данные удалены."
 RESTORED = "{owner} снова открыл доступ: всё на месте."
 FORGOTTEN = "Всё удалил. Захочешь вернуться — /start."
+FORGOTTEN_REVOKED = "Всё удалил."
 NOT_WIPED = "Удалить файлы сразу не вышло, {owner} уже знает и удалит их сам."
 INACTIVE_WARNING = ("Ты не писал боту почти три месяца: через 7 дней удалю твои данные. Напиши что-нибудь, "
                     "чтобы остаться; /export — архив.")
@@ -120,6 +128,8 @@ class Access:
         self._seen: dict[int, date] = {}
         self._locks: dict[int, asyncio.Lock] = {}  # one decision per person at a time (a double tap)
         self._places = asyncio.Lock()  # the places are a shared count: check and take them in one go
+        self._forgetting: set[int] = set()  # a second «Да, удалить всё» answers at once instead of queueing
+        self.loaded = False  # load() failed: nobody is let in or decided on (an empty table is no ban list)
 
     def _lock(self, uid: int) -> asyncio.Lock:
         return self._locks.setdefault(uid, asyncio.Lock())
@@ -142,13 +152,16 @@ class Access:
     async def load(self) -> None:
         await self.repo.setup()
         self.users = {u.user_id: u for u in await self.repo.all()}
-        for uid in sorted(self.main.settings.guest_ids):
-            if uid != self.owner_id and uid not in self.users:  # the old guests: the owner decides with buttons
-                self.users[uid] = await self.repo.request(uid, "", None, self.now())
-                try:
-                    await self._card(self.users[uid], note="был в ALLOWED_USERS")
-                except Exception:  # the row is there, /users shows it; the active people must still start
-                    log.exception("the card of an old guest was not sent")
+        self.loaded = True
+        if not await self.main.kv.get(OLD_GUESTS):  # once: after it a /forget or an unblock is final
+            for uid in sorted(self.main.settings.guest_ids):
+                if uid != self.owner_id and uid not in self.users:  # the old guests: the owner decides with buttons
+                    self.users[uid] = await self.repo.request(uid, "", None, self.now())
+                    try:
+                        await self._card(self.users[uid], note="был в ALLOWED_USERS")
+                    except Exception:  # the row is there, /users shows it; the active people must still start
+                        log.exception("the card of an old guest was not sent")
+            await self.main.kv.set(OLD_GUESTS, True)
         for user in list(self.users.values()):
             if user.active and user.revoked_at is None:
                 await self._start_or_report(user.user_id)
@@ -198,12 +211,19 @@ class Access:
 
     async def _outsider(self, user: Any, text: str | None) -> None:
         uid = user.id
+        if not self.loaded:  # the table did not load: a ban may be in it, so no request and no write
+            if not self._throttled(uid):
+                await self._tell(uid, CLOSED)
+            return
         now = self.now()
         known = self.users.get(uid)
-        if known is not None and known.blocked_at(now):
-            return  # rejected or forever: silence
         words = (text or "").split()
         command = words[0].split("@")[0] if words else ""
+        if known is not None and known.revoked_at is not None and command in ("/export", "/forget"):
+            await self._revoked_exit(uid, command)  # the consent promised /forget; the 30 days keep his data
+            return
+        if known is not None and known.blocked_at(now):
+            return  # rejected or forever: silence
         if known is not None and known.status == "approved":
             if known.consent_at is None:
                 if not self._throttled(uid):
@@ -238,6 +258,9 @@ class Access:
 
     async def _consent(self, uid: int, data: str | None, msg_id: int | None) -> None:
         user = self.users.get(uid)
+        if data in ("acc:fg", "acc:fgno") and user is not None and user.revoked_at is not None:
+            await self._revoked_forget(uid, data == "acc:fg", msg_id)
+            return
         if data != "acc:yes" or user is None or user.status != "approved" or user.consent_at is not None:
             return
         self.users[uid] = await self.repo.consent(uid, self.now())
@@ -295,6 +318,8 @@ class Access:
             return await self._decide(uid, action)
 
     async def _decide(self, uid: int, action: str) -> tuple[str | None, str]:
+        if not self.loaded:
+            return None, NOT_LOADED
         user = self.users.get(uid)
         if user is None or user.status != "pending":
             return None, "заявки уже нет"
@@ -348,6 +373,8 @@ class Access:
             return await self._unblock(uid)
 
     async def _unblock(self, uid: int) -> str:
+        if not self.loaded:
+            return NOT_LOADED
         user = self.users.get(uid)
         if user is None or user.status != "blocked":
             return "он не заблокирован"
@@ -364,13 +391,17 @@ class Access:
         return "разблокировал: может снова подать заявку"
 
     async def users_view(self) -> tuple[str, InlineKeyboardMarkup | None]:
+        """/users: who is in, who is waiting, whose data is still kept, each with buttons; the other blocked people as
+        a count with a button to their pages (blocked_view), so the list stays one message."""
+        head = [] if self.loaded else [NOT_LOADED]
         if not self.users:
-            return "Кроме тебя в планере никого. Заявки приходят сюда карточками.", None
+            return "\n".join([*head, "Кроме тебя в планере никого. Заявки приходят сюда карточками."]), None
         today = self.main.clock.today()
         month = today.replace(day=1)
-        lines = [f"{USERS_HEAD}: {await self.places_left()} из {await self.main.kv.get('max_users')} (с тобой)"]
+        lines = [f"{USERS_HEAD}: {await self.places_left()} из {await self.main.kv.get('max_users')} (с тобой)", *head]
         rows: list[list[tuple[str, str]]] = []
         room = await self.places_left() > 0
+        blocked = 0
         for user in list(self.users.values()):  # a stranger's /start may add a row while one line awaits
             since = _iso(user.consent_at or user.decided_at or user.requested_at)
             day = f"с {since:%d.%m}" if since else ""
@@ -391,13 +422,50 @@ class Access:
                     else (f"мест нет ({label})", f"acc:full:{user.user_id}")
                 rows.append([let_in, ("Отклонить", f"acc:no:{user.user_id}"),
                              ("🚫", f"acc:ban:{user.user_id}")])
-            else:
-                until = _iso(user.blocked_until)
-                kept = "…" if user.revoked_at else ""
-                lines.append(f"• {who(user)}…" + (f" до {until:%d.%m}" if until else "") + kept)
+            elif user.revoked_at:  # his folder waits 30 days: «Разблокировать» brings him back
+                lines.append(f"• {who(user)} — отозван, данные ещё на месте")
                 rows.append([(f"Разблокировать {label}", f"acc:ub:{user.user_id}")])
+            else:
+                blocked += 1
+        if blocked:
+            lines.append(f"🚫 заблокированы: {blocked}")
+            rows.append([(f"Заблокированные ({blocked})", "acc:bl:0")])
         return "\n".join(lines), kb(*rows) if rows else None
 
+    def _blocked(self) -> list[User]:
+        """The blocked people without data kept (rejected for now or for good), the latest decision first."""
+        found = [u for u in self.users.values() if u.status == "blocked" and not u.revoked_at]
+        return sorted(found, key=lambda u: u.decided_at or u.requested_at, reverse=True)
+
+    async def blocked_view(self, page: int) -> tuple[str, InlineKeyboardMarkup]:
+        """One page of the blocked people with «Разблокировать» each (acc:bl:<page>); «← /users» goes back."""
+        people = self._blocked()
+        pages = max(1, -(-len(people) // BLOCKED_PAGE))
+        page = min(max(page, 0), pages - 1)
+        shown = people[page * BLOCKED_PAGE:(page + 1) * BLOCKED_PAGE]
+        lines = [f"{BLOCKED_HEAD}: {len(people)}" + (f", стр. {page + 1} из {pages}" if pages > 1 else "")]
+        rows: list[list[tuple[str, str]]] = []
+        for user in shown:
+            until = _iso(user.blocked_until)
+            lines.append(f"• {who(user)} — " + (f"до {until:%d.%m}" if until else "навсегда"))
+            rows.append([(f"Разблокировать {user.name[:12] or user.user_id}", f"acc:ub:{user.user_id}")])
+        nav = [("←", f"acc:bl:{page - 1}")] if page > 0 else []
+        nav.append(("к /users", "acc:us:0"))
+        if page + 1 < pages:
+            nav.append(("→", f"acc:bl:{page + 1}"))
+        rows.append(nav)
+        return "\n".join(lines), kb(*rows)
+
+
+    def claim_forget(self, uid: int) -> bool:
+        """«Да, удалить всё» pressed: False when his deletion already runs (a double tap answers at once)."""
+        if uid in self._forgetting:
+            return False
+        self._forgetting.add(uid)
+        return True
+
+    def release_forget(self, uid: int) -> None:
+        self._forgetting.discard(uid)
 
     async def forget(self, uid: int) -> None:
         """/forget confirmed: his context, folder and row go now; he may ask again."""
@@ -407,12 +475,38 @@ class Access:
     async def _forget(self, uid: int) -> None:
         await self.tenants.remove(uid)
         if not await self._wipe(uid):
+            if uid in self.users:
+                self.users[uid] = await self.repo.revoke(uid, None, self.now() - timedelta(days=KEEP_DAYS))
             await self._tell(uid, NOT_WIPED)
             return
         await self.repo.delete(uid)
         self.users.pop(uid, None)
         log.info("%s forgot himself", log_tag(uid))
         await self._tell(uid, FORGOTTEN)
+
+    async def _revoked_exit(self, uid: int, command: str) -> None:
+        """A revoked person's /export (his folder while it is kept) and /forget (asked once more with buttons)."""
+        if command == "/export":
+            if self._folder(uid).exists():
+                await self._send_export(uid)
+            return
+        await self._tell(uid, FORGET_ASK, markup=kb([("Да, удалить всё", "acc:fg"), ("Нет", "acc:fgno")]))
+
+    async def _revoked_forget(self, uid: int, yes: bool, msg_id: int | None) -> None:
+        """His «Да, удалить всё» after the revocation: the folder goes now; the row (the owner's decision) stays."""
+        if msg_id is not None:
+            try:
+                await self.main.tg.edit(msg_id, "удаляю…" if yes else "ничего не удаляю", chat_id=uid)
+            except Exception:  # noqa: BLE001 - the old message is a bonus
+                log.debug("forget question not edited")
+        if not yes:
+            return
+        if not await self._wipe(uid):  # still revoked: the daily job retries
+            await self._tell(uid, NOT_WIPED)
+            return
+        self.users[uid] = await self.repo.purged(uid)
+        log.info("revoked %s forgot himself", log_tag(uid))
+        await self._tell(uid, FORGOTTEN_REVOKED)
 
     async def export(self, uid: int) -> bytes:
         return await asyncio.to_thread(export_bytes, self._folder(uid))  # a copy and a zip: off the event loop
@@ -452,6 +546,11 @@ class Access:
     async def _daily_one(self, uid: int, now: datetime) -> None:
         user = self.users.get(uid)
         if user is None:
+            return
+        until = _iso(user.blocked_until)
+        if user.status == "blocked" and not user.revoked_at and until is not None and until <= now:
+            await self.repo.delete(uid)  # a rejection that ran out: he may ask again anyway, /users stays short
+            self.users.pop(uid, None)
             return
         revoked = _iso(user.revoked_at)
         if revoked is not None:

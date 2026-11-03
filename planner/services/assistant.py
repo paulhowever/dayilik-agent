@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import random
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -125,7 +124,6 @@ ROLE = """Ты — ассистент внутри личного Telegram-бо�
   длинный план — блоками по дням с пустой строкой между ними; без markdown (звёздочек, решёток)."""
 
 
-
 def claims_deed(text: str) -> bool:
     text = re.sub(r"«[^»]*»", "", text)
     return any(CLAIM_RE.search(one) for one in _SENTENCE_RE.split(text) if not one.rstrip().endswith("?"))
@@ -174,19 +172,6 @@ def role_of(ctx: AppContext, *, capture_on: bool, board: bool = False) -> str:
             role = role.replace(old, new)
         return role
     return role.replace(_OWNER_INTRO, PERSON_INTRO, 1).replace(" в этом топике", " здесь")
-
-
-REFUSALS = (
-    "…",
-    "…",
-    "…",
-    "…",
-    "…",
-)
-
-
-def refusal() -> str:
-    return random.choice(REFUSALS)
 
 
 def about_text(ctx: AppContext) -> str:

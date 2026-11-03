@@ -8,7 +8,7 @@ from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import BufferedInputFile, CallbackQuery, Message
 
-from planner.services.access import USERS_HEAD, kb
+from planner.services.access import BLOCKED_HEAD, FORGET_ASK, FORGETTING, USERS_HEAD, kb
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -16,8 +16,6 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 CARD_ACTIONS = ("ok", "no", "ban", "full")
-FORGET_ASK = ("…"
-              "…")
 
 
 async def _main(_event: object, ctx: AppContext) -> bool:
@@ -82,6 +80,12 @@ def build_router() -> Router:
                 await msg.edit_text(answer, reply_markup=None)
             await cb.answer(answer)
             return
+        if action in ("bl", "us"):
+            if msg is not None:
+                text, markup = await (access.blocked_view(uid) if action == "bl" else access.users_view())
+                await msg.edit_text(text, reply_markup=markup)
+            await cb.answer()
+            return
         if action == "rv":
             answer = await access.revoke(uid, wipe=False)
         elif action == "ub":
@@ -90,7 +94,8 @@ def build_router() -> Router:
             await cb.answer()
             return
         if msg is not None:
-            text, markup = await access.users_view()
+            blocked = (msg.text or "").startswith(BLOCKED_HEAD)
+            text, markup = await (access.blocked_view(0) if blocked else access.users_view())
             await msg.edit_text(text, reply_markup=markup)
         await cb.answer(answer)
 
@@ -115,16 +120,24 @@ def build_router() -> Router:
 
     @person.callback_query(F.data.in_({"acc:fg", "acc:fgno"}))
     async def forget_button(cb: CallbackQuery, ctx: AppContext) -> None:
-        assert ctx.access is not None and ctx.owner.id is not None
+        access, uid = ctx.access, ctx.owner.id
+        assert access is not None and uid is not None
         msg = cb.message if isinstance(cb.message, Message) else None
-        await cb.answer()
         if cb.data == "acc:fgno":
+            await cb.answer()
             if msg is not None:
                 await msg.edit_text("ничего не удаляю", reply_markup=None)
             return
-        if msg is not None:
-            await msg.edit_text("удаляю…", reply_markup=None)
-        await ctx.access.forget(ctx.owner.id)
+        if not access.claim_forget(uid):  # a double tap: the first is already deleting (and waits for this one)
+            await cb.answer(FORGETTING)
+            return
+        try:
+            await cb.answer()
+            if msg is not None:
+                await msg.edit_text("удаляю…", reply_markup=None)
+            await access.forget(uid)
+        finally:
+            access.release_forget(uid)
 
     router = Router(name="access")
     router.include_router(owner)

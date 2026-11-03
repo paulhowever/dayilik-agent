@@ -21,6 +21,11 @@ DAILY_TOKENS = 40_000
 MONTHLY_TOKENS = 1_000_000
 GROUP_DAILY_TOKENS = 120_000
 LIMITS_LOCK = "llm:tenant_limits"
+# Removing one person (revoke, /forget, the 90-day cleanup) waits this long for his handlers and jobs, not the
+# process shutdown's GRACE: a GigaChat call alone may take 90 s. What still runs after it is cancelled, so his base
+# never closes under it.
+REMOVE_GRACE = 120.0
+CANCEL_GRACE = 5.0
 
 
 def tenant_llm(main: AppContext, usage: UsageRepo, user_id: int, *,
@@ -66,7 +71,7 @@ class Tenants:
         ctx.scheduler = Scheduler(ctx, shared=self.main.scheduler)
         await ctx.scheduler.start(jobs)
 
-    async def remove(self, user_id: int) -> None:
+    async def remove(self, user_id: int, *, grace: float | None = None) -> None:
         if user_id in self._removing:
             ctx, gone = self._removing[user_id]
             if asyncio.current_task() not in ctx.inflight:  # his own /forget is what the first waits for
@@ -78,15 +83,15 @@ class Tenants:
         gone = asyncio.Event()
         self._removing[user_id] = (ctx, gone)
         try:
-            await self._unload(ctx)
+            await self._unload(ctx, REMOVE_GRACE if grace is None else grace)
         finally:
             del self._removing[user_id]
             gone.set()
 
-    async def _unload(self, ctx: AppContext) -> None:
+    async def _unload(self, ctx: AppContext, grace: float) -> None:
         if ctx.scheduler is not None:
             ctx.scheduler.shutdown()
-        await ctx.inflight.wait()
+        await self._settle(ctx, grace)  # his running job or handler finishes (or is cancelled) before his base closes
         for feature in ctx.features:
             try:
                 await feature.on_shutdown(ctx)
@@ -94,6 +99,22 @@ class Tenants:
                 log.exception("feature %s failed to shut down for a tenant", feature.name)
         await ctx.db.close()
 
+    @staticmethod
+    async def _settle(ctx: AppContext, grace: float) -> None:
+        me = asyncio.current_task()
+        pending = {t for t in ctx.inflight._tasks if t is not me}  # his own registry
+        if not pending:
+            return
+        _, still = await asyncio.wait(pending, timeout=grace) if grace > 0 else (set(), pending)
+        if not still:
+            return
+        log.warning("removing a tenant: cancelling %d handlers/jobs after %.0f s", len(still), grace)
+        for task in still:
+            task.cancel()
+        await asyncio.wait(still, timeout=CANCEL_GRACE)
+
     async def close(self) -> None:
+        """On the process shutdown, after the owner's scheduler and the in-flight work had their GRACE: whatever of
+        theirs still runs is cancelled at once (docker stops the container soon)."""
         for user_id in list(self._people):
-            await self.remove(user_id)
+            await self.remove(user_id, grace=0)

@@ -1,3 +1,12 @@
+"""Is the bot really talking to Telegram? The heartbeat file follows this, not the scheduler.
+
+A request middleware on the bot's session notes the time of every getUpdates that succeeded (the 50 s long poll
+makes one a minute): a send that works while polling is dead must not keep the heartbeat fresh. The heartbeat job
+writes data/heartbeat only while that time is fresh, so a revoked token, a dead route to api.telegram.org or a
+polling loop that died all make it go stale and deploy/watchdog.sh tells the owner. A 409 Conflict on getUpdates
+(a second instance polling with the same token) leaves data/conflict, which the watchdog reports as such; the first
+successful getUpdates afterwards removes it.
+"""
 
 from __future__ import annotations
 
@@ -22,7 +31,7 @@ CONFLICT_FILE = "conflict"
 class TelegramLiveness(BaseRequestMiddleware):
     def __init__(self, data_dir: str | Path) -> None:
         self.data_dir = Path(data_dir)
-        self.last_ok: float | None = None
+        self.last_ok: float | None = None  # time.monotonic() of the last successful getUpdates
         self.in_conflict = False
 
     def fresh(self, now: float | None = None) -> bool:
@@ -55,8 +64,10 @@ class TelegramLiveness(BaseRequestMiddleware):
             if polling:
                 self._conflict()
             raise
+        if not polling:
+            return result
         self.last_ok = time.monotonic()
-        if polling and (self.in_conflict or (self.data_dir / CONFLICT_FILE).exists()):
+        if (self.in_conflict or (self.data_dir / CONFLICT_FILE).exists()):
             self._resolved()
         return result
 

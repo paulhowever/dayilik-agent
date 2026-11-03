@@ -2,21 +2,20 @@
 from __future__ import annotations
 
 import logging
-import time
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from aiogram import BaseMiddleware
 from aiogram.types import TelegramObject
 
 from planner.config import Settings
+from planner.storage import log_tag
 
 if TYPE_CHECKING:
     from planner.tenants import Tenants
 
 log = logging.getLogger(__name__)
-
-THROTTLE = 600.0
 
 
 def is_allowed(
@@ -44,7 +43,6 @@ class AccessMiddleware(BaseMiddleware):
         self.settings = settings
         self.tenants = tenants
         self.group_open = group_open  # the group feature's gate router takes the groupmates' chat
-        self._refused: dict[int, float] = {}
 
     async def __call__(
         self,
@@ -58,6 +56,8 @@ class AccessMiddleware(BaseMiddleware):
         text = getattr(message, "text", None) if message is not None else None
         person = self._person(user, chat)
         if person is not None:
+            if await self._before_consent(person, event):
+                return None
             data["ctx"] = person  # every handler below works on his base, his chat and his features only
             # in his own registry too: removing him (revoke, the 90-day cleanup) waits for it before his base closes
             return await person.inflight.run(self._his(person, handler, event, data))
@@ -87,6 +87,25 @@ class AccessMiddleware(BaseMiddleware):
                 log.exception("last_seen not written")
         return await handler(event, data)
 
+    @staticmethod
+    async def _before_consent(person: Any, event: Any) -> bool:
+        """His button under a message older than his consent: answered (the spinner stops), not handled."""
+        callback = getattr(event, "callback_query", None)
+        shown = getattr(callback, "message", None)
+        when = getattr(shown, "date", None)
+        if callback is None or person.access is None or not isinstance(when, datetime) or when.timestamp() <= 0:
+            return False  # an inaccessible message has no date: the handlers check their own rows
+        row = person.access.users.get(person.owner.id)
+        consent = datetime.fromisoformat(row.consent_at) if row is not None and row.consent_at else None
+        if consent is None or when >= consent.replace(microsecond=0):  # Telegram's dates are whole seconds
+            return False
+        log.info("a button of %s from before his consent dropped", log_tag(person.owner.id))
+        try:
+            await callback.answer()
+        except Exception:  # noqa: BLE001 - an expired query
+            log.debug("callback answer failed")
+        return True
+
     def _person(self, user: Any, chat: Any) -> Any:
         if self.tenants is None or self.settings.setup_mode or user is None or chat is None:
             return None
@@ -111,17 +130,6 @@ class AccessMiddleware(BaseMiddleware):
             return
         if access is not None:
             await access.outsider(user, message.text)
-            return
-        if ctx is None:
-            return
-        from planner.services import assistant
-
-        now = time.monotonic()
-        if now - self._refused.get(user.id, -THROTTLE) < THROTTLE:
-            return
-        self._refused[user.id] = now
-        log.info("refused a private message from a stranger")
-        await ctx.tg.send(assistant.refusal(), chat_id=message.chat.id)
 
 
 class InFlightMiddleware(BaseMiddleware):

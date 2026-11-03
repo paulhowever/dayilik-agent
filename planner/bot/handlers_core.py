@@ -41,13 +41,14 @@ CORE_HELP = [
 PERSON_HELP = ["…", "…"]
 
 
-MAIN_ONLY = ("topic", "topics", "settings", "memory", "q", "status", "mute", "unmute", "users",
+MAIN_ONLY = ("topic", "topics", "settings", "q", "status", "mute", "unmute", "users",
              "week", "month", "review", "routines")
 NOT_YOURS = "эта команда пока только у владельца бота"
 
 
 def _command_of(line: str) -> str:
-    return line.split()[0].lstrip("/")
+    words = line.split()
+    return words[0].lstrip("/") if words and words[0].startswith("/") else ""
 
 
 async def _not_main(_event: object, ctx: AppContext) -> bool:
@@ -95,9 +96,11 @@ async def calendar_help(ctx: AppContext) -> list[str]:
 
 
 async def help_(message: Message, ctx: AppContext) -> None:
-    lines = [line for line in CORE_HELP if ctx.is_main or _command_of(line) not in MAIN_ONLY]
+    lines = list(CORE_HELP)
     for feature in ctx.features:
         lines += feature.help()
+    if not ctx.is_main:
+        lines = [line for line in lines if _command_of(line) not in MAIN_ONLY]
     if ctx.is_main:
         lines += await calendar_help(ctx)
     else:

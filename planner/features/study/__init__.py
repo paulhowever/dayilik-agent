@@ -13,6 +13,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 
 from planner.features.base import Feature
 from planner.features.group import pairs, relay
+from planner.features.study import deeds
 from planner.features.group.layer import STUDY_LAYER, StudyLayer
 from planner.services.access import named, who
 from planner.services.agenda import local_day
@@ -40,6 +41,7 @@ OWNER_OFF = "…"
 OUTSIDER = "…"
 GONE = "…"
 STUDY_LINE = "…"
+DD_LINE = "/dd — твои дедлайны, дела без даты и заметки"  # his /help: /dd is his own list first (deeds)
 
 
 def _words(value: Any) -> list[str]:
@@ -281,9 +283,10 @@ class StudyFeature(Feature):
 
     async def guest_help(self, ctx: AppContext) -> list[str]:
         if await joined(ctx):  # his /day is the core's, with the group's lines in it
-            return ["…", self.help()[1],
+            return ["/pairs [завтра|неделя] — пары группы",
+                    f"{DD_LINE}, потом дедлайны группы; /dd стата — по предмету", self.help()[1],
                     "…"]
-        return [await named_text(ctx, STUDY_LINE)] if offered(ctx) else []
+        return [DD_LINE, *([await named_text(ctx, STUDY_LINE)] if offered(ctx) else [])]
 
     def router(self) -> Router:
         root = Router(name="study")
@@ -319,10 +322,18 @@ class StudyFeature(Feature):
 
         @router.message(Command("dd", "дд"))
         async def _dd(message: Message, command: CommandObject, ctx: AppContext) -> None:
-            if await _closed(message, ctx):
-                return
-            await message.reply(await pairs.dd_text(ctx, command.args or "", work=lambda: work(ctx),
-                                                    lessons=lambda d: lessons(ctx, d), glossary=await glossary(ctx)))
+            """His own deadlines, deeds and notes without a date (deeds), then the group's work once he joined;
+            «/dd стата», «/dd до пт» read the group's work only (a subject or days of it)."""
+            asked = (command.args or "").strip()
+            group = ""
+            if await joined(ctx):
+                group = NO_LAYER if layer(ctx) is None else await pairs.dd_text(
+                    ctx, asked, work=lambda: work(ctx), lessons=lambda d: lessons(ctx, d), glossary=await glossary(ctx))
+                if asked:
+                    await message.reply(group)
+                    return
+            own = await deeds.deeds_text(ctx)
+            await message.reply(deeds.fit(f"{own}\n\n{group}" if group else own))
 
         @router.message(Command("study"))
         async def _study(message: Message, ctx: AppContext) -> None:

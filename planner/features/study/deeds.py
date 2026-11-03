@@ -1,0 +1,94 @@
+"""Another person's /dd: his own open deadlines, his deeds without a date and his latest notes, drawn by code as
+services/days draws his /day and /week (which list dated items only). The group's study work follows it in
+features/study once he joined the group's layer.
+
+/dd is his own command: nothing here is sent unasked, so the rule «a deed without a date is never listed by itself»
+(the morning, the evening, the deadlines job) holds.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from html import escape
+from typing import TYPE_CHECKING
+
+from planner.models import ItemStatus, ItemType
+from planner.services.agenda import hhmm, local_day, occurrences
+from planner.services.dedupe import unique
+from planner.text.dates import fmt_day
+from planner.topics import IGNORED_ROLES, NON_PLAN_TOPICS
+
+if TYPE_CHECKING:
+    from datetime import date
+
+    from planner.context import AppContext
+    from planner.models import Item
+
+EMPTY_DD = "⏳ Дедлайнов и дел без даты нет"
+NOTES = 10
+NOTE_CHARS = 100
+SERIES_DAYS = 366  # a recurring deadline shows its next day within a year
+LIMIT = 3900  # one Telegram message is 4096 characters; a long list is cut at whole lines below that
+MORE = "…и ещё — не влезло в одно сообщение"
+_SKIP = NON_PLAN_TOPICS | IGNORED_ROLES  # not his plan (sport, reminders): never in his lists
+
+
+def _name(item: Item, chars: int | None = None) -> str:
+    text = " ".join(item.title.split())
+    if chars is not None and len(text) > chars:
+        text = text[:chars].rsplit(" ", 1)[0] + "…"
+    return escape(text)
+
+
+async def _deadlines(ctx: AppContext) -> list[tuple[date, Item]]:
+    """His open deadlines with a date, by day (the next one of a series), overdue ones first."""
+    today = ctx.clock.today()
+    found: list[tuple[date, Item]] = []
+    for item in await ctx.items.query(statuses=[ItemStatus.ACTIVE], types=[ItemType.DEADLINE], undated=False):
+        if item.topic in _SKIP or item.start_at is None:
+            continue
+        if item.meta.get("rrule"):
+            days = occurrences(ctx, item, today, today + timedelta(days=SERIES_DAYS))
+            if days:
+                found.append((days[0], item))
+        else:
+            found.append((local_day(ctx, item.start_at), item))
+    kept = {id(i) for i in unique(ctx, [i for _, i in found])}
+    return sorted([(d, i) for d, i in found if id(i) in kept], key=lambda r: (r[0], hhmm(ctx, r[1]) or ""))
+
+
+def _deadline_line(ctx: AppContext, day: date, item: Item) -> str:
+    today = ctx.clock.today()
+    time = hhmm(ctx, item)
+    late = "⚠️ " if day < today else ""
+    return f"• {late}{_name(item)}…{fmt_day(day, today)}{f', {time}' if time else ''}"
+
+
+async def deeds_text(ctx: AppContext) -> str:
+    blocks = []
+    deadlines = await _deadlines(ctx)
+    if deadlines:
+        blocks.append("…" + "\n".join(_deadline_line(ctx, d, i) for d, i in deadlines))
+    undated = [i for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE], undated=True)
+               if i.type != ItemType.NOTE and i.topic not in _SKIP]
+    if undated:
+        blocks.append("📝 <b>Без даты</b>\n" + "\n".join(f"• {_name(i)}" for i in unique(ctx, undated)))
+    notes = [i for i in await ctx.items.query(statuses=[ItemStatus.PROPOSED, ItemStatus.ACTIVE],
+                                              types=[ItemType.NOTE]) if i.topic not in _SKIP]
+    if notes:
+        latest = sorted(notes, key=lambda i: i.id or 0, reverse=True)[:NOTES]
+        blocks.append("💡 <b>Заметки</b>\n" + "\n".join(f"• {_name(i, NOTE_CHARS)}" for i in latest))
+    return "\n\n".join(blocks) or EMPTY_DD
+
+
+def fit(text: str) -> str:
+    """The text while it fits one message, cut at a whole line, then MORE."""
+    if len(text) <= LIMIT:
+        return text
+    kept, size = [], len(MORE) + 1
+    for line in text.split("\n"):
+        if size + len(line) + 1 > LIMIT:
+            break
+        kept.append(line)
+        size += len(line) + 1
+    return "\n".join([*kept, MORE])

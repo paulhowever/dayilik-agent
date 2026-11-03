@@ -112,7 +112,8 @@ async def _reparse(ctx: AppContext, msg: IncomingMessage, capture_id: int) -> bo
             await edit_receipt(ctx, row["bot_msg_id"], receipt_text(ctx, [], kept) if kept else UNDONE,
                                chat_id=msg.chat_id)
         else:
-            await edit_receipt(ctx, row["bot_msg_id"], receipt_text(ctx, owned, kept),
+            shorts = await subjects.shorts(ctx)
+            await edit_receipt(ctx, row["bot_msg_id"], receipt_text(ctx, owned, kept, shorts=shorts),
                                kb=receipt_kb(row["id"], "undo"), chat_id=msg.chat_id)
     return True
 
@@ -174,6 +175,7 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
         changed = await ctx.items.get(item.id)
         kept = [k for k in [await ctx.items.get(int(i)) for i in json.loads(row["kept_ids"] or "[]")] if k]
         if changed is not None:  # the receipt shows the new date: the only answer, as on a card
-            await edit_receipt(ctx, row["bot_msg_id"], receipt_text(ctx, [changed], kept),
+            shorts = await subjects.shorts(ctx)
+            await edit_receipt(ctx, row["bot_msg_id"], receipt_text(ctx, [changed], kept, shorts=shorts),
                                kb=receipt_kb(row["id"], "undo"), chat_id=msg.chat_id)
     return True

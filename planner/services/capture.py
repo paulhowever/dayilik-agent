@@ -20,6 +20,7 @@ import re
 from dataclasses import dataclass, replace
 from datetime import datetime
 from html import escape
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -214,7 +215,7 @@ def _when(ctx: AppContext, item: Item) -> str | None:
     return day if item.all_day else f"{day} {local:%H:%M}"
 
 
-def line(ctx: AppContext, item: Item, *, topic: bool = True) -> str:
+def line(ctx: AppContext, item: Item, *, topic: bool = True, shorts: Mapping[str, str] | None = None) -> str:
     title = escape(clip(item.title, TITLE_CHARS, squash=True))
     named = ctx.owner.chat_id is not None
     role = escape(item.topic or DEFAULT_ROLE) if named else ""
@@ -226,7 +227,9 @@ def line(ctx: AppContext, item: Item, *, topic: bool = True) -> str:
     if item.meta.get("fallback"):  # another person's dated by his reply: the day shows (the owner's as it was)
         dated = [when] if when and not ctx.is_main else []
         return f"📌 как есть: «{title}»" + "".join(f" · {x}" for x in [*dated, *([role] if role else [])])
-    return "📌 " + " · ".join([title, *([when] if when else []), *([role] if role else [])])
+    said = (shorts or {}).get(item.subject or "")
+    subject = [escape(said)] if said and said.lower() not in item.title.lower() else []  # «📌 яз · дз 2 · …»
+    return "📌 " + " · ".join([*subject, title, *([when] if when else []), *([role] if role else [])])
 
 
 def strays(kept: list[Item], topic: str) -> list[Item]:
@@ -237,10 +240,10 @@ def strays(kept: list[Item], topic: str) -> list[Item]:
 
 
 def receipt_text(ctx: AppContext, created: list[Item], kept: list[Item], head: str | None = None,
-                 topic: str | None = None) -> str:
+                 topic: str | None = None, shorts: Mapping[str, str] | None = None) -> str:
     """topic: the one the news asked for; a matched item in another one is offered to move (its button: the
     caller's). Another person's stray lies in a topic that is none of his (an older version filed it): «в плане»."""
-    rows = [line(ctx, i) for i in created]
+    rows = [line(ctx, i, shorts=shorts) for i in created]
     away = {i.id for i in strays(kept, topic)} if topic else set()
     rows += [f"☑️ уже есть в {escape(i.topic or '') if ctx.is_main else 'плане'}: "
              f"«{escape(clip(i.title, TITLE_CHARS, squash=True))}» — перенести в {escape(topic or '')}?" if i.id in away
@@ -291,7 +294,8 @@ async def send_receipt(ctx: AppContext, src: IncomingMessage, rec: Recorded, *, 
         return None
     if to is None and await ctx.kv.get("confirm_cards") and rec.created:
         return None
-    text = receipt_text(ctx, rec.created, rec.kept, head, topic=topic if extra else None)
+    text = receipt_text(ctx, rec.created, rec.kept, head, topic=topic if extra else None,
+                        shorts=await subjects.shorts(ctx))
     where: dict[str, Any] = ({"chat_id": to[0], "thread_id": to[1]} if to is not None
                              else {"thread_id": src.thread_id, "reply_to": src.msg_id, "chat_id": src.chat_id})
     rows = [[b] for b in extra or []]
@@ -401,7 +405,7 @@ async def press(ctx: AppContext, capture_id: int, action: str, *, chat_id: int, 
             if not rec.created and not rec.kept:
                 await edit_receipt(ctx, msg_id, f"{html}\n\n{NOTHING}", chat_id=chat_id)
                 return "Записать нечего"
-            text = receipt_text(ctx, rec.created, rec.kept)
+            text = receipt_text(ctx, rec.created, rec.kept, shorts=await subjects.shorts(ctx))
             kb = receipt_kb(capture_id, "undo") if rec.created and not await ctx.kv.get("confirm_cards") else None
             await edit_receipt(ctx, msg_id, f"{html}\n\n{text}", kb=kb, chat_id=chat_id)
             if rec.created or rec.kept:  # his message in summary or itmo quoted in «бот» (plan_input) goes now

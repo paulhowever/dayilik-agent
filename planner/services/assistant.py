@@ -12,7 +12,7 @@ from html import escape, unescape
 from typing import TYPE_CHECKING, Any
 
 from planner.llm.base import BudgetExceeded, LLMError, PoolExhausted, ProviderUnavailable
-from planner.services import capture, chat_actions, hints, history, parse, plan_input
+from planner.services import capture, chat_actions, hints, history, parse, plan_input, subjects
 from planner.models import IncomingMessage, Item, ItemStatus, ItemType
 from planner.text.answer import Numbered, Pick, picked, render
 from planner.text.asked import no_deed
@@ -614,7 +614,8 @@ async def _record(ctx: AppContext, msg: IncomingMessage, wanted: capture.Wanted,
     receipt_id = await capture.send_receipt(ctx, msg, rec, topic=wanted.topic, lines=wanted.lines,
                                             extra=[*moves, *same])
     if receipt_id is not None:
-        receipt = capture.receipt_text(ctx, rec.created, rec.kept, topic=wanted.topic if moves else None)
+        receipt = capture.receipt_text(ctx, rec.created, rec.kept, topic=wanted.topic if moves else None,
+                                       shorts=await subjects.shorts(ctx))
         await _remember(ctx, msg.chat_id, msg.thread_id, "assistant", re.sub(r"<[^>]+>", "", receipt))
     if receipt_id is None and answer_id is None and not rec.created and not rec.consumed:
         return await ctx.tg.send(NOTHING_RECORDED if ctx.is_main else NOTHING_RECORDED_PERSON, **where)

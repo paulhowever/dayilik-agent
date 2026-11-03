@@ -53,6 +53,15 @@ async def names(ctx: AppContext) -> list[str]:
     return list(await words(ctx)) or await semester(ctx)
 
 
+async def shorts(ctx: AppContext) -> dict[str, str]:
+    glossary = await ctx.glossary.all()
+    out: dict[str, str] = {}
+    for name in await names(ctx):
+        keys = [k for k, full in glossary.items() if " " not in k and full.lower() == name.lower()]
+        out[name] = max(keys, key=lambda k: (len(k), k)) if keys else name
+    return out
+
+
 async def words(ctx: AppContext) -> dict[str, list[str]]:
     got = await ctx.kv.get(STATE)
     return {str(k): [str(w) for w in v] for k, v in got.items()} if isinstance(got, dict) else {}

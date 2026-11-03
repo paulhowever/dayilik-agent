@@ -87,7 +87,7 @@ async def on_capture_button(query: CallbackQuery, ctx: AppContext) -> None:
         await query.answer("Устарело")
         return
     capture_id, action = int(parts[1]), parts[2]
-    toast = await capture.blocked(ctx, capture_id, action)
+    toast = await capture.blocked(ctx, capture_id, action, msg_id=message.message_id)
     if toast is not None:
         await query.answer(toast)
         return

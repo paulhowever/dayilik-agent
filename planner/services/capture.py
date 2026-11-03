@@ -259,8 +259,10 @@ async def _owned(ctx: AppContext, row: Any) -> list[Item]:
             and (i.source_chat_id, i.source_msg_id) == (row["chat_id"], row["src_msg_id"])]
 
 
-def _refusal(row: Any, action: str) -> str | None:
+def _refusal(row: Any, action: str, msg_id: int | None) -> str | None:
     if row is None or action not in ("add", "undo"):
+        return "Устарело"
+    if msg_id is not None and row["bot_msg_id"] != msg_id:
         return "Устарело"
     if action == "add" and row["state"] != "offered":
         return "Уже записано" if row["state"] == "recorded" else "Устарело"
@@ -273,9 +275,11 @@ async def _row(ctx: AppContext, capture_id: int) -> Any:
     return await ctx.db.fetchone("SELECT * FROM captures WHERE id = ?", (capture_id,))
 
 
-async def blocked(ctx: AppContext, capture_id: int, action: str) -> str | None:
+async def blocked(ctx: AppContext, capture_id: int, action: str, *, msg_id: int | None = None) -> str | None:
+    """The toast for a press that cannot act, else None: a quick look before the slow press(), so the handler
+    answers Telegram first and never edits from a stale snapshot. msg_id: the message the button is under."""
     row = await _row(ctx, capture_id)
-    toast = _refusal(row, action)
+    toast = _refusal(row, action, msg_id)
     if toast is None and action == "undo" and not await _owned(ctx, row):
         return await kept_toast(ctx)  # the receipt stays: its items live in the pinned plan now
     return toast
@@ -284,7 +288,7 @@ async def blocked(ctx: AppContext, capture_id: int, action: str) -> str | None:
 async def press(ctx: AppContext, capture_id: int, action: str, *, chat_id: int, msg_id: int, html: str) -> str:
     async with _lock(ctx):
         row = await _row(ctx, capture_id)
-        toast = _refusal(row, action)  # read again under the lock: a concurrent press may have decided it
+        toast = _refusal(row, action, msg_id)  # read again under the lock: a concurrent press may have decided it
         if toast is not None:
             return toast
         if action == "add":

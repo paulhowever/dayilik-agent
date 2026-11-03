@@ -20,6 +20,8 @@ log = logging.getLogger(__name__)
 
 KEEP = timedelta(days=90)
 WINDOW = 7  # days in the /status line
+PILOT = 14  # days in a guest's line of /users
+ACTIONS = ("capture", "command", "button", "assistant")  # the person's own doing; brief and error are jobs
 TOP = 5
 
 _WORD = re.compile(r"[^a-z0-9_]")
@@ -63,3 +65,17 @@ class Metrics:
                 else f"{wrong + undo} (записей нет)"
             lines.append(f"Исправления: {of} — «Не то» {wrong}, /undo {undo}")
         return lines
+
+    async def guest_line(self, days: int = PILOT) -> str:
+        since = (self.clock.now() - timedelta(days=days)).isoformat()
+        marks = ",".join("?" * len(ACTIONS))
+        row = await self.db.fetchone(
+            f"SELECT COUNT(DISTINCT substr(at, 1, 10)) AS n FROM usage_events WHERE at >= ? AND kind IN ({marks})",
+            (since, *ACTIONS))
+        active = int(row["n"]) if row else 0
+        if not active:
+            return ""
+        counts = await self.counts(days)
+        fixes = counts.get(("capture", "wrong"), 0) + counts.get(("command", "undo"), 0)
+        return (f"за {days} дн.: дней с делом {active}, записей {counts.get(('capture', 'recorded'), 0)}, "
+                f"…{fixes}…{counts.get(('assistant', 'question'), 0)}")

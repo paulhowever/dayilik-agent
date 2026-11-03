@@ -36,6 +36,9 @@ async def users_view(acc: Access) -> tuple[str, InlineKeyboardMarkup | None]:
                 tokens = f", {used // 1000}k токенов за месяц"
             state = "в планере" if user.consent_at else "ещё не согласился"
             lines.append(f"• {who(user)} — {state} {day}{tokens}")
+            usage = await ctx.metrics.guest_line() if ctx is not None else ""
+            if usage:
+                lines.append(f"   {usage}")
             rows.append([(f"Отозвать {label}", f"acc:rv:{user.user_id}"),
                          ("…и стереть", f"acc:wp:{user.user_id}")])
         elif user.status == "pending":

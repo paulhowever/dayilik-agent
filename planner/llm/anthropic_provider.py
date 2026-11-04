@@ -42,6 +42,17 @@ def _content(content: Any) -> Any:
     return out
 
 
+def _closed(node: Any) -> Any:
+    if isinstance(node, list):
+        return [_closed(x) for x in node]
+    if not isinstance(node, dict):
+        return node
+    out = {k: _closed(v) for k, v in node.items()}
+    if (out.get("type") == "object" or "properties" in out) and "additionalProperties" not in out:
+        out["additionalProperties"] = False
+    return out
+
+
 def _api_message(exc: anthropic.APIStatusError) -> str:
     """The API's own error text (body error.message, else the SDK message), cut: never headers, so never the key."""
     error = exc.body.get("error") if isinstance(exc.body, dict) else None
@@ -86,7 +97,7 @@ class AnthropicProvider:
         return self.model
 
     async def complete(self, req: LLMRequest) -> dict[str, Any]:
-        output_config: dict[str, Any] = {"format": {"type": "json_schema", "schema": req.schema}}
+        output_config: dict[str, Any] = {"format": {"type": "json_schema", "schema": _closed(req.schema)}}
         if req.effort:
             output_config["effort"] = req.effort
         response = await self._create(req, output_config)
@@ -119,6 +130,7 @@ class AnthropicProvider:
             if "credit balance" in str(exc).lower():
                 log.error("anthropic: no credits left: top up the balance in the console")
                 raise PoolExhausted("anthropic: credit balance is empty") from exc
+            log.warning("anthropic: %s request rejected (400): %s", req.task, _api_message(exc))
             raise LLMError(f"{req.task}: anthropic rejected the request (400)") from exc
         except (anthropic.RateLimitError, anthropic.APIConnectionError, anthropic.InternalServerError) as exc:
             raise ProviderUnavailable(type(exc).__name__) from exc  # APITimeoutError is a connection error

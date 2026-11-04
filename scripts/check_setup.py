@@ -96,6 +96,7 @@ async def _check_gigachat(s: Settings) -> Result:
 
 
 async def _check_anthropic(s: Settings) -> Result:
+    """One tiny structured request (it checks key, model, structured output and balance at once)."""
     import anthropic
 
     where = s.anthropic_base_url or "api.anthropic.com"

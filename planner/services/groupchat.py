@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from planner.services.notify import in_quiet_hours
@@ -15,6 +16,27 @@ log = logging.getLogger(__name__)
 
 SENT = "state:group_news"  # {day, n}: posts of today
 OUTBOX = "state:group_outbox"  # texts held by the quiet hours, oldest first
+
+
+# the model's work for the chat (the group feature says the same; a test holds them together): one cap
+CHAT_TASKS = ("group_ask", "group_capture", "group_record")
+
+
+def _n(n: int) -> str:
+    return f"{n:,}".replace(",", " ")
+
+
+async def spend_line(ctx: AppContext) -> str | None:
+    """/status: the chat's fresh tokens today against group_daily_tokens, and over 7 days. None without a chat."""
+    if ctx.group_chat is None:
+        return None
+    today = ctx.clock.today()
+    limit = int(await ctx.kv.get("group_daily_tokens") or 0)
+    week = 0
+    for n in range(7):
+        week += await ctx.usage.task_tokens(today - timedelta(days=n), *CHAT_TASKS, fresh=True)
+    day = await ctx.usage.task_tokens(today, *CHAT_TASKS, fresh=True)
+    return f"Беседа: {_n(day)} из {_n(limit)} токенов сегодня, за 7 дней {_n(week)}"
 
 
 async def _sent(ctx: AppContext) -> dict[str, Any]:

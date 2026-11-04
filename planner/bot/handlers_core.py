@@ -16,6 +16,7 @@ from aiogram.types import Message
 from planner.bot.convert import resolve_topic, thread_of
 from planner.context import AppContext
 from planner.packs import default_for
+from planner.services import groupchat
 from planner.services.access import who
 from planner.services.notify import ping_owner
 from planner.settings import REGISTRY, default_of, editable_keys, validate_setting
@@ -415,6 +416,9 @@ async def status_answer(ctx: AppContext) -> str:
         lines += [f"• {escape(model)}: {_tokens(p + c)} (вход {_tokens(p)}, выход {_tokens(c)}"
                   + (f", кэш {_tokens(cached[model])}" if cached.get(model) else "") + ")"
                   for model, (p, c) in tokens.items()]
+    chat = await groupchat.spend_line(ctx)
+    if chat:
+        lines.append(chat)
     empty = sorted({m for p in getattr(ctx.llm, "providers", {}).values() for m in getattr(p, "exhausted", ())})
     if empty:
         lines.append("⚠️ Пусты пулы: " + ", ".join(escape(m) for m in empty))

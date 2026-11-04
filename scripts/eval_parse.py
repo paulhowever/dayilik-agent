@@ -155,7 +155,7 @@ async def run(path: Path, names: list[str] | None, subjects_path: Path | None = 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("samples", type=Path)
-    parser.add_argument("--providers", help="comma-separated (default: all configured; only gigachat exists)")
+    parser.add_argument("--providers", help="comma-separated (gigachat, anthropic; default: all that have a key)")
     parser.add_argument("--subjects", type=Path, help="his subjects, {name: [words]} (the setting state:subjects)")
     args = parser.parse_args()
     names = [n.strip() for n in args.providers.split(",")] if args.providers else None

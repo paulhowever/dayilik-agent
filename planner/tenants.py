@@ -16,6 +16,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+# --- a guest: his features and jobs are the packs' (planner/packs.guest_features) ---
+# On GigaChat: then Pro when Max's pool is dry (the provider's fallbacks); never Ultra. Claude ignores this name.
 TENANT_MODEL = "GigaChat-2-Max"
 DAILY_TOKENS = 40_000
 MONTHLY_TOKENS = 1_000_000
@@ -30,7 +32,9 @@ CANCEL_GRACE = 5.0
 
 def tenant_llm(main: AppContext, usage: UsageRepo, user_id: int, *,
                group_today: Callable[[], Awaitable[int]] | None = None) -> LLM:
-    return LLM(providers=main.llm.providers, usage=usage, clock=main.clock,
+    """His LLM over the owner's providers in the owner's LLM_ORDER (one key, token and stream for the process), his
+    model on GigaChat, his cache sessions and ceilings; his tokens are counted in his own base."""
+    return LLM(providers=main.llm.providers, usage=usage, clock=main.clock, paid_order=main.llm.paid_order,
                paid_daily_limit=main.settings.paid_daily_limit, only_model=TENANT_MODEL, session_tag=log_tag(user_id),
                limits=TokenLimits(DAILY_TOKENS, MONTHLY_TOKENS, GROUP_DAILY_TOKENS, group_today,
                                   lock=main.extras.setdefault(LIMITS_LOCK, asyncio.Lock())))

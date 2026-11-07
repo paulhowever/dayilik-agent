@@ -479,7 +479,7 @@ def build_router() -> Router:
     """Commands first in the dispatcher, so features never swallow them.
     A fresh router per call: an aiogram router can be attached to one dispatcher only."""
     router = Router(name="core-commands")
-    router.message.register(his_day, Command("day", "день"), _not_main)
+    router.message.register(his_day, Command("day", "день"))
     router.message.register(his_week, Command("week", "неделя"), _not_main)
     router.message.register(his_bug, Command("bug"), _not_main)
     router.message.register(guest_settings_cmd, Command("settings"), _not_main)

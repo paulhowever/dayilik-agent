@@ -59,6 +59,10 @@ async def _not_main(_event: object, ctx: AppContext) -> bool:
     return not ctx.is_main
 
 
+async def _main(_event: object, ctx: AppContext) -> bool:
+    return ctx.is_main
+
+
 async def _owner_press(cb: CallbackQuery, ctx: AppContext) -> bool:
     """A button the owner himself pressed in his own context (his private chat or «бот»), never a guest's."""
     return ctx.is_main and ctx.owner.is_owner(cb.from_user.id)
@@ -301,8 +305,18 @@ class StudyFeature(Feature):
         router.callback_query.filter(_not_main)
         owner = Router(name="study.owner")
         owner.callback_query.filter(_owner_press)
+        owner.message.filter(_main)
         root.include_router(router)
         root.include_router(owner)
+
+        @owner.message(Command("pairs", "пары"))
+        async def _his_pairs(message: Message, command: CommandObject, ctx: AppContext) -> None:
+            await message.reply(await pairs.pairs_text(ctx, command.args or ""))
+
+        @owner.message(Command("dd", "дд"))
+        async def _his_dd(message: Message, command: CommandObject, ctx: AppContext) -> None:
+            asked = (command.args or "").strip()
+            await message.reply(await pairs.dd_text(ctx, asked) if asked else deeds.fit(await deeds.deeds_text(ctx)))
 
         @owner.callback_query(F.data.startswith("st:off:"))
         async def _off(cb: CallbackQuery, ctx: AppContext) -> None:

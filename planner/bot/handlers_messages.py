@@ -29,6 +29,13 @@ async def guest_private(message: Message, ctx: AppContext) -> bool:
     return not ctx.is_main and message.chat.type == "private"
 
 
+async def answers_unknown(message: Message, ctx: AppContext) -> bool:
+    """Where the last resort answers: another person's private chat, the owner's «бот», feed and private chat."""
+    if not ctx.is_main:
+        return message.chat.type == "private"
+    return await resolve_topic(ctx, message) in CHAT_ROLES
+
+
 async def topic_service(message: Message, ctx: AppContext) -> None:
     await resolve_topic(ctx, message)
 
@@ -172,7 +179,7 @@ def build_router() -> Router:
     router.message.register(on_text, F.text & ~F.text.startswith("/"))
     router.message.register(on_guest_media, F.voice | F.video_note | F.audio | F.video | F.photo | F.document)
     # after every router of the dispatcher: a command a core or feature handler answers never gets here
-    router.message.register(on_unknown_command, F.text.regexp(COMMAND_LIKE), guest_private)
+    router.message.register(on_unknown_command, F.text.regexp(COMMAND_LIKE), answers_unknown)
     router.edited_message.register(on_edit, F.text)
     router.callback_query.register(on_reminder_button, F.data.startswith("rm:"))
     router.callback_query.register(on_chat_action, F.data.startswith("ia:"))

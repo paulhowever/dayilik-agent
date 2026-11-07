@@ -165,7 +165,9 @@ _WORD_DATE_RE = re.compile(r"^(\d{1,2})\s+([а-яё]+)\.?(?:\s+(\d{4}))?$")
 _PLUS_RE = re.compile(r"^(?:\+|через\s+)(\d{1,3})(?:\s*(?:дн|день|дня|дней|d))?\.?$")
 
 
-def parse_date_input(text: str, today: date) -> date | None:
+def parse_date_input(text: str, today: date, *, ahead: bool = False) -> date | None:
+    """The day in a short answer. ahead: a date being set (a move, a reply to a card or a receipt) — today's weekday
+    is the next one («на пятницу» on a Friday is a week on); without it «пт» on a Friday is today (/day пт)."""
     t = re.sub(r"\s+", " ", text.strip().lower())
     t = t.removeprefix("в ").removeprefix("во ").removeprefix("на ")
     if t == "сегодня":
@@ -179,7 +181,7 @@ def parse_date_input(text: str, today: date) -> date | None:
         return today + timedelta(days=int(m[1]))
     wd = weekday_index(t)
     if wd is not None:
-        return today + timedelta(days=(wd - today.weekday()) % 7)
+        return today + timedelta(days=(wd - today.weekday()) % 7 or (7 if ahead else 0))
     m = _NUMERIC_DATE_RE.match(t)
     if m:
         day, month = int(m[1]), int(m[2])

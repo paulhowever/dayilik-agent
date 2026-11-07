@@ -113,7 +113,7 @@ def day_spans(text: str, today: date) -> list[tuple[date, int, int]]:
             found.append((day, m.start(), end))
     for m in re.finditer(r"[а-я]+", low):
         if m[0] in NAMED_DAYS or weekday_index(m[0]) is not None:
-            day = parse_date_input(m[0], today)
+            day = parse_date_input(m[0], today, ahead=True)  # a day moved to: «на пятницу» on a Friday is next
             if day is not None:
                 found.append((day, m.start(), m.end()))
     return sorted(found, key=lambda f: f[1])

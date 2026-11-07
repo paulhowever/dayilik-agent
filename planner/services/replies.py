@@ -35,7 +35,7 @@ async def handle_time_reply(ctx: AppContext, pending: PendingInput, msg: Incomin
 
 
 async def handle_date_reply(ctx: AppContext, pending: PendingInput, msg: IncomingMessage) -> None:
-    day = parse_date_input(msg.text, ctx.clock.today())
+    day = parse_date_input(msg.text, ctx.clock.today(), ahead=True)
     if day is None or pending.item_id is None:
         await ctx.tg.send(DATE_HINT, thread_id=msg.thread_id, reply_to=msg.msg_id, chat_id=msg.chat_id)
         return
@@ -55,7 +55,7 @@ async def reply_to_card(ctx: AppContext, item_id: int, msg: IncomingMessage) -> 
         note = "↩️ откатил" if restored else "Нечего откатывать."
         await ctx.tg.send(note, thread_id=msg.thread_id, reply_to=msg.msg_id, chat_id=msg.chat_id)
         return
-    day = parse_date_input(text, ctx.clock.today())
+    day = parse_date_input(text, ctx.clock.today(), ahead=True)  # «пт» on a Friday: the next one
     if day is not None:
         await ctx.actions.set_date(item_id, day)
         return

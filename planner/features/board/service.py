@@ -11,11 +11,12 @@ from html import escape, unescape
 from typing import TYPE_CHECKING, Any
 
 from planner.models import Item, ItemStatus, ItemType
-from planner.services import plan_input
+from planner.services import plan_input, subjects
 from planner.services.agenda import DAY_TYPES, GYM, active_between, hhmm, local_day
 from planner.text.dates import MONTH_SHORT, WEEKDAY_SHORT, fmt_day
 from planner.text.links import linked, message_link
 from planner.text.study import when as study_when, work_url
+from planner.text.subjects import named_in
 from planner.text.ru import plural
 from planner.topics import IGNORED_ROLES, NON_PLAN_TOPICS, plan_post
 
@@ -100,10 +101,31 @@ def affects(event: ItemEvent) -> bool:
                and i.topic not in NON_PLAN_TOPICS for i in (event.item, event.before))
 
 
-def study_line(ctx: AppContext, item: Item, *, link: bool = True) -> str:
+@dataclass(frozen=True)
+class Naming:
+
+    shorts: dict[str, str]
+    glossary: dict[str, str]
+    words: dict[str, list[str]]
+
+    def prefix(self, subject: str, title: str) -> str | None:
+        """The subject before the title, or None when the title already names it by any of its words."""
+        if subject.lower() in title.lower() or named_in(title, [subject], self.glossary, self.words) == subject:
+            return None
+        return self.shorts.get(subject, subject)
+
+
+async def naming(ctx: AppContext) -> Naming:
+    return Naming(await subjects.shorts(ctx), await subjects.glossary(ctx), await subjects.words(ctx))
+
+
+def study_line(ctx: AppContext, item: Item, *, link: bool = True, names: Naming | None = None) -> str:
     title = " ".join(item.title.split())
-    if item.subject and item.subject.lower() not in title.lower():
-        title = f"{item.subject}: {title}"
+    if item.subject:
+        said = names.prefix(item.subject, title) if names is not None else (
+            None if item.subject.lower() in title.lower() else item.subject)
+        if said:
+            title = f"{said}: {title}"
     label = linked(title, work_url(item) if link else None)
     said = study_when(ctx.clock, item)
     return f"{label} · {said}" if said else label
@@ -120,9 +142,9 @@ def _overdue(ctx: AppContext, item: Item) -> bool:
         and not _ongoing(ctx, item)
 
 
-def itmo_text(ctx: AppContext, study: list[Item]) -> str:
-    dated = [f"• {'⚠️ ' if _overdue(ctx, i) else ''}{study_line(ctx, i)}" for i in study if i.start_at]
-    undated = [f"• {study_line(ctx, i)}" for i in study if not i.start_at]
+def itmo_text(ctx: AppContext, study: list[Item], names: Naming | None = None) -> str:
+    dated = [f"• {'⚠️ ' if _overdue(ctx, i) else ''}{study_line(ctx, i, names=names)}" for i in study if i.start_at]
+    undated = [f"• {study_line(ctx, i, names=names)}" for i in study if not i.start_at]
     sections = [Section(None, dated, "открытого нет" if not study else None), Section("<b>Без даты</b>", undated)]
     return fit("🎓 <b>Учёба</b>", sections, None, cut=[1, 0])
 
@@ -144,7 +166,7 @@ def _on_day(ctx: AppContext, item: Item) -> str:
     return f"• {time} {_title(item)}" if time else f"• {_title(item)}"
 
 
-def _study_tail(ctx: AppContext, study: list[Item], link: str | None) -> str:
+def _study_tail(ctx: AppContext, study: list[Item], link: str | None, names: Naming | None = None) -> str:
     word = f'<a href="{escape(link, quote=True)}…' if link else "Учёба"
     if not study:
         return f"🎓 {word}…"
@@ -152,7 +174,7 @@ def _study_tail(ctx: AppContext, study: list[Item], link: str | None) -> str:
     dated = [i for i in study if i.start_at is not None]
     nearest = next((i for i in dated if not _overdue(ctx, i)), dated[0] if dated else None)
     text = f"🎓 {word}: {n} {plural(n, '…', '…', '…')}"
-    return f"{text}…{study_line(ctx, nearest, link=False)}" if nearest else text
+    return f"{text}…{study_line(ctx, nearest, link=False, names=names)}" if nearest else text
 
 
 async def training_days(ctx: AppContext) -> set[date]:
@@ -172,7 +194,7 @@ def _bare_training(ctx: AppContext, item: Item) -> bool:
 
 
 def summary_text(ctx: AppContext, plan: list[Item], study: list[Item], link: str | None,
-                 trainings: set[date] | None = None) -> str:
+                 trainings: set[date] | None = None, names: Naming | None = None) -> str:
     today = ctx.clock.today()
     days = [today + timedelta(days=n) for n in range(WEEK)]
     sections = [Section(_day_head(d, today, d in (trainings or set())), [], "—") for d in days]
@@ -196,7 +218,7 @@ def summary_text(ctx: AppContext, plan: list[Item], study: list[Item], link: str
         else:
             sections[later].lines.append(_dated(ctx, item))
     cut = [later, undated, *range(WEEK - 1, -1, -1)]
-    return fit("🗂 <b>План</b>", sections, _study_tail(ctx, study, link), cut=cut)
+    return fit("🗂 <b>План</b>", sections, _study_tail(ctx, study, link, names), cut=cut)
 
 
 # --- the messages --------------------------------------------------------------------------------------------
@@ -235,10 +257,11 @@ async def refresh(ctx: AppContext, *, force: bool = False) -> None:
         return
     state = dict(await ctx.kv.get(STATE) or {})
     study = await study_items(ctx)
-    await _put(ctx, state, "itmo", itmo_text(ctx, study), force)
+    names = await naming(ctx)
+    await _put(ctx, state, "itmo", itmo_text(ctx, study, names), force)
     itmo = state.get("itmo")
     link = message_link(ctx.owner.chat_id, int(itmo["id"]), itmo["thread"]) if itmo else None
-    text = summary_text(ctx, await plan_items(ctx), study, link, await training_days(ctx))
+    text = summary_text(ctx, await plan_items(ctx), study, link, await training_days(ctx), names)
     await _put(ctx, state, "summary", text, force)
 
 

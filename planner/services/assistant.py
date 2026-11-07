@@ -97,6 +97,7 @@ GUEST_DOWN = {"day": "На сегодня лимит модели всё", "mont
 # ...and when to try again: a limit lasts till tomorrow or the 1st, anything else a while
 GUEST_LATER = {"day": "завтра", "month": "в следующем месяце"}
 KEPT_AS_IS = "{why}: записал как есть, без даты и разбора."
+KEPT_AS_IS_OWNER = "{why}: записал как есть, без даты и без напоминаний."  # his receipt: what the deed lacks now
 # A reply to a receipt that is no date, topic or subject needs the model; a reply is no new deed to keep as is
 REPLY_DOWN = "Не разобрал ответ — {why}. Попробуй {later}."
 
@@ -116,17 +117,38 @@ class Down(str):
 
     reason: str
     provider_down: bool  # the provider itself did not answer (down or out of tokens): a second call fails the same
+    why: str  # the reason as a sentence start, for a receipt of a deed kept as is
 
-    def __new__(cls, text: str, reason: str, provider_down: bool = False) -> Down:
+    def __new__(cls, text: str, reason: str, provider_down: bool = False, why: str = "") -> Down:
         said = super().__new__(cls, text)
         said.reason = reason
         said.provider_down = provider_down
+        said.why = why or GUEST_DOWN[reason]
         return said
 
 
-def _down(ctx: AppContext, owner_text: str, reason: str, *, provider_down: bool = False) -> Down:
+# The owner's words, by reason; «pools» names the provider whose money or tokens ran out (_pools)
+OWNER_DOWN = {"day": "на сегодня лимит запросов к модели всё, завтра продолжим",
+              "month": "лимит модели на этот месяц всё, утро и напоминания приходят",
+              "error": "модель сейчас не отвечает, попробуй чуть позже"}
+
+
+def _pools(exc: LLMError) -> tuple[str, str]:
+    """(his answer, the receipt's reason) when the paid provider is out: Anthropic's balance or GigaChat's pools,
+    by the provider the error names (the facade lists them: «… no tokens left: ['anthropic']»)."""
+    if "anthropic" in str(exc).lower():
+        return ("на счёте Anthropic кончились деньги, отвечу после пополнения в консоли (расход — /status)",
+                "На счёте Anthropic кончились деньги")
+    return ("у GigaChat кончились токены во всех пулах, отвечу после пополнения (расход — /status)",
+            "У GigaChat кончились токены")
+
+
+def _down(ctx: AppContext, reason: str, *, provider_down: bool = False, exc: LLMError | None = None) -> Down:
     if ctx.is_main:
-        return Down(owner_text, reason, provider_down)
+        if reason == "pools":
+            text, why = _pools(exc or LLMError(""))
+            return Down(text, reason, provider_down, why)
+        return Down(OWNER_DOWN[reason], reason, provider_down)
     return Down(f"{GUEST_DOWN[reason]}: ответить сейчас не могу, спроси {later_of(reason)}.", reason, provider_down)
 # Only these are worth a second paid call; a refusal or a cut-off answer would come back the same.
 _BROKEN_OUTPUT_RE = re.compile(r"invalid JSON|not an object|output misses|unexpected .* response", re.I)
@@ -447,16 +469,15 @@ async def _complete(ctx: AppContext, question: str, turns: list[tuple[str, str]]
             return got if isinstance(got, dict) else {}
         except BudgetExceeded as exc:
             if "month" in str(exc):  # another person's monthly ceiling (planner/tenants.py)
-                return _down(ctx, "лимит модели на этот месяц всё, утро и напоминания приходят", "month")
-            return _down(ctx, "на сегодня лимит запросов к модели всё, завтра продолжим", "day")
-        except PoolExhausted:
-            return _down(ctx, "у GigaChat кончились токены во всех пулах, отвечу после пополнения (расход — /status)",
-                         "pools", provider_down=True)
+                return _down(ctx, "month")
+            return _down(ctx, "day")
+        except PoolExhausted as exc:
+            return _down(ctx, "pools", provider_down=True, exc=exc)
         except LLMError as exc:
             log.warning("assistant failed (attempt %d): %s: %s", attempt, type(exc).__name__, exc)
             down = isinstance(exc, ProviderUnavailable)
             if attempt == 2 or not (down or _BROKEN_OUTPUT_RE.search(str(exc))):
-                return _down(ctx, "модель сейчас не отвечает, попробуй чуть позже", "error", provider_down=down)
+                return _down(ctx, "error", provider_down=down)
             if down:
                 await asyncio.sleep(RETRY_PAUSE)
     return {}
@@ -540,7 +561,7 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
     capture_on = msg is not None and await capture.enabled(ctx)
     text, proposed, wanted = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id,
                                         quoted=quoted, ask_history=ask_history, capture_on=capture_on)
-    if isinstance(text, Down) and msg is not None and capture_on and not ctx.is_main:
+    if isinstance(text, Down) and msg is not None and capture_on:
         if msg.reply_to_msg_id is not None and await capture.receipt_row(ctx, msg.chat_id, msg.reply_to_msg_id):
             # an answer to the receipt is no new deed: kept as is it would be a stray item, so he is told instead
             said = REPLY_DOWN.format(why=why_down(text.reason), later=later_of(text.reason))
@@ -584,18 +605,25 @@ async def date_reply(ctx: AppContext, question: str, dated: tuple[str, chat_acti
 
 
 def down_of(ctx: AppContext, exc: LLMError) -> Down:
+    """What an error of any call of the model means: the chat meets the same ones in _complete; «напомни …»
+    meets them in the reminder's own call."""
     if isinstance(exc, BudgetExceeded):
-        return _down(ctx, "", "month" if "month" in str(exc) else "day")
+        return _down(ctx, "month" if "month" in str(exc) else "day")
     if isinstance(exc, PoolExhausted):
-        return _down(ctx, "", "pools", provider_down=True)
-    return _down(ctx, "", "error", provider_down=isinstance(exc, ProviderUnavailable))
+        return _down(ctx, "pools", provider_down=True, exc=exc)
+    return _down(ctx, "error", provider_down=isinstance(exc, ProviderUnavailable))
 
 
 async def keep_as_is(ctx: AppContext, msg: IncomingMessage, down: Down, *, head: str | None = None) -> int:
+    """A message while the model is out (his or another person's): kept as is, undated (the parse's fallback, as
+    in the owner's topics), with a receipt that says so (head, else the usual line) and «Не то»; nothing kept: what
+    the model's absence means. When the parse itself read it (a 400 of the chat call), the receipt is the usual one."""
     # a limit is refused by the facade before any request; a provider that is out would be asked once more by the parse
     with parse.model_down("pools" if down.reason == "pools" else "error") if down.provider_down else nullcontext():
         rec = await capture.record(ctx, msg, capture.DEFAULT_ROLE, msg.text)
-    head = head or KEPT_AS_IS.format(why=GUEST_DOWN[down.reason])
+    as_is = all(i.meta.get("fallback") for i in rec.created)
+    if head is None and as_is:
+        head = (KEPT_AS_IS_OWNER if ctx.is_main else KEPT_AS_IS).format(why=down.why)
     receipt_id = await capture.send_receipt(ctx, msg, rec, topic=capture.DEFAULT_ROLE, head=head)
     if receipt_id is not None:
         return receipt_id

@@ -40,6 +40,10 @@ POOLS_NOTICE = (
     "⚠️ У GigaChat кончились токены во всех пулах (402 на каждой модели). Строки сохраняю как есть, без разбора "
     "дат; разберу заново, когда поправишь сообщение после пополнения. Расход — /status."
 )
+ANTHROPIC_NOTICE = (  # the same on LLM_ORDER=anthropic: his balance there is what ran out
+    "⚠️ На счёте Anthropic кончились деньги. Строки сохраняю как есть, без разбора дат; разберу заново, когда "
+    "поправишь сообщение после пополнения в консоли. Расход — /status."
+)
 _MAX_LOCKS = 500
 
 
@@ -270,7 +274,9 @@ class Intake:
         if reason == "budget":
             await self.ctx.tg.send(BUDGET_NOTICE, thread_id=await self.ctx.topics.thread_for("summary"))
         else:
-            await self.ctx.tg.send(POOLS_NOTICE, thread_id=await self.ctx.bot_thread())
+            anthropic = "anthropic" in (getattr(self.ctx.llm, "paid_order", None) or [])
+            await self.ctx.tg.send(ANTHROPIC_NOTICE if anthropic else POOLS_NOTICE,
+                                   thread_id=await self.ctx.bot_thread())
 
     async def _silent(self) -> bool:
         return not await self.ctx.kv.get("confirm_cards")

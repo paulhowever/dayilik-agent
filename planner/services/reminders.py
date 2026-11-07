@@ -99,13 +99,13 @@ async def handle(ctx: AppContext, text: str, *, chat_id: int, thread_id: int | N
     try:
         is_reminder, due, what = await _parse(ctx, text)
     except BudgetExceeded as exc:
-        if msg is not None and not ctx.is_main:
+        if msg is not None:
             return await _without_model(ctx, text, msg, exc)
         await ctx.tg.send("на сегодня лимит запросов к модели всё, напоминание не поставил", thread_id=thread_id,
                           reply_to=reply_to, chat_id=chat_id)
         return True
     except LLMError as exc:
-        if msg is not None and not ctx.is_main:
+        if msg is not None:
             return await _without_model(ctx, text, msg, exc)
         log.warning("reminder parse failed: %s", exc)
         is_reminder, due, what = True, None, ""
@@ -122,6 +122,9 @@ async def handle(ctx: AppContext, text: str, *, chat_id: int, thread_id: int | N
 
 
 async def _without_model(ctx: AppContext, text: str, msg: IncomingMessage, exc: LLMError) -> bool:
+    """A «напомни …» (his or another person's) while the model cannot read it (the limit, the provider down): a
+    time said outright is read by code and the reminder set as usual; otherwise the whole message is kept as is, with a
+    receipt that says the time was not read (a question is not kept: it is said when to ask again)."""
     log.warning("reminder parse failed, read by code: %s", exc)
     where = {"thread_id": msg.thread_id, "reply_to": msg.msg_id, "chat_id": msg.chat_id}
     got = remind.read(text, ctx.clock.local(ctx.clock.now()))
@@ -133,8 +136,7 @@ async def _without_model(ctx: AppContext, text: str, msg: IncomingMessage, exc: 
     if text.rstrip().endswith("?") or not await capture.enabled(ctx):
         await ctx.tg.send(down, **where)
         return True
-    why = assistant.GUEST_DOWN[down.reason]
-    await assistant.keep_as_is(ctx, msg, down, head=NO_TIME.format(why=why[0].lower() + why[1:]))
+    await assistant.keep_as_is(ctx, msg, down, head=NO_TIME.format(why=down.why[0].lower() + down.why[1:]))
     return True
 
 

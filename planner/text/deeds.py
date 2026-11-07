@@ -60,8 +60,12 @@ _DAY_WORD_RE = re.compile(
     r"четверг\w*|пятниц\w*|суббот\w*|воскресень\w*)(?![а-яё])", re.IGNORECASE)
 
 
+_TODAY_SLANG_RE = re.compile(r"(?<![а-яё])(?:с[её]дня|щас|до\s+конца\s+дня)(?![а-яё])", re.IGNORECASE)
+
+
 def names_day(text: str) -> bool:
-    return has_explicit_date(text) or bool(_DAY_WORD_RE.search(text))
+    """A date or a day word in the text itself (a time or «собес» alone names no day); «сёдня», «щас» name today."""
+    return has_explicit_date(text) or bool(_DAY_WORD_RE.search(text)) or bool(_TODAY_SLANG_RE.search(text))
 
 
 def mentions_when(text: str) -> bool:

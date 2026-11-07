@@ -28,6 +28,8 @@ log = logging.getLogger(__name__)
 STATE = "state:plan_board"  # role -> {id, thread, hash}: the message and the hash of the text it shows
 LIMIT = 4096  # Telegram's message, in UTF-16 units of the text after the markup
 DEBOUNCE = 60.0
+RETRY = 120.0
+RETRIES = 5  # then the next change or the daily job
 WEEK = 7  # the days of the summary message, today first; later ones go to «Позже»
 BARE_TRAINING = frozenset({"тренировка", "тренировки", "трен", "зал", "…"})
 
@@ -256,22 +258,33 @@ class Board:
     def __init__(self, delay: float | None = DEBOUNCE) -> None:
         self.delay = delay
         self.dirty = False
+        self.failures = 0
         self._task: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
 
     def touch(self, ctx: AppContext) -> None:
         self.dirty = True
+        self.failures = 0  # a new change: a fresh set of retries
+        self._schedule(ctx, self.delay)
+
+    def _schedule(self, ctx: AppContext, wait: float | None) -> None:
         if self.delay is None or self._task is not None:
             return
-        self._task = asyncio.create_task(self._later(ctx))
+        self._task = asyncio.create_task(self._later(ctx, wait or 0))
 
-    async def _later(self, ctx: AppContext) -> None:
-        await asyncio.sleep(self.delay or 0)
+    async def _later(self, ctx: AppContext, wait: float) -> None:
+        await asyncio.sleep(wait)
         self._task = None
         try:
             await self.refresh(ctx)
-        except Exception:
-            log.exception("plan board refresh failed")
+        except Exception as exc:
+            self.failures += 1
+            if self.failures > RETRIES:
+                log.exception("plan board refresh failed %d times: left for the next change", self.failures)
+                return
+            log.warning("plan board refresh failed (%s): again later", type(exc).__name__)
+            later = max(RETRY, float(getattr(exc, "retry_after", 0) or 0)) if self.delay else 0
+            self._schedule(ctx, later)
 
     async def flush(self, ctx: AppContext) -> None:
         """Wait for a scheduled refresh, or run a pending one now."""
@@ -288,4 +301,9 @@ class Board:
     async def refresh(self, ctx: AppContext, *, force: bool = False) -> None:
         async with self._lock:
             self.dirty = False
-            await refresh(ctx, force=force)
+            try:
+                await refresh(ctx, force=force)
+            except Exception:
+                self.dirty = True  # not shown yet: the next flush or retry draws it again
+                raise
+            self.failures = 0

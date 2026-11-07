@@ -11,11 +11,12 @@ from typing import TYPE_CHECKING
 
 from planner.services.bus import ItemEvent, LinesClosed
 from planner.models import STAGE_LABELS, IncomingMessage, Item, ItemStatus, ItemType, PlanEventKind
-from planner.services.dedupe import find_twin
+from planner.services.dedupe import find_twin, fuller
 from planner.services.parse import Draft
 from planner.text.diff import diff_segments
 from planner.text.glossary import is_glossary_message, parse_glossary
 from planner.text.segment import Segment, segment_message
+from planner.text.similar import same_title
 from planner.topics import IGNORED_ROLES, NO_LLM_ROLES, NOTE_ROLES, reads
 
 if TYPE_CHECKING:
@@ -311,6 +312,8 @@ class Intake:
             source_chat_id=item.source_chat_id, source_msg_id=item.source_msg_id,
             source_thread_id=item.source_thread_id, source_line_hash=item.source_line_hash,
         )
+        if not same_title(twin.title, item.title) and fuller(twin, item) is item:
+            moved = moved.copy(title=item.title, subject=item.subject or twin.subject, type=item.type)
         if twin.all_day and not item.all_day and item.start_at is not None:  # the copy names the time
             moved = moved.copy(start_at=item.start_at, end_at=item.end_at, all_day=False, type=item.type)
         if silent and twin.status == ItemStatus.PROPOSED:  # his own line takes a waiting draft: it is his now

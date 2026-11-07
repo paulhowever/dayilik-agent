@@ -6,7 +6,7 @@ from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Iterable
 
 from planner.models import Item, ItemStatus
-from planner.text.similar import close_title, same_title
+from planner.text.similar import close_title, same_title, title_key
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -35,7 +35,25 @@ def twins(ctx: AppContext, a: Item, b: Item, *, same_day: bool = False) -> bool:
         return True
     if ta is not None and ta == tb and _class(a) and _class(b) and _class(a) != _class(b):
         return True
+    if ta is None and tb is None and a.start_at is not None and b.start_at is not None and one_deed(a, b):
+        return True
     return ta is not None and ta == tb and close_title(a.title, b.title)
+
+
+def fuller(a: Item, b: Item) -> Item:
+    """Of two lines of one deed, the one that says more («кр по матану» over «матан»)."""
+    return b if len(title_key(b.title)) > len(title_key(a.title)) else a
+
+
+def one_deed(a: Item, b: Item) -> bool:
+    """One title inside the other, and the same subject, or the short line is only its subject's name: «матан» is
+    «кр по матану» that day. Without a subject, «англ» and «английский (обяз.)» stay two."""
+    if not close_title(a.title, b.title):
+        return False
+    short = b if fuller(a, b) is a else a
+    if short.subject and same_title(short.title, short.subject):
+        return True
+    return bool(a.subject) and (a.subject or "").casefold() == (b.subject or "").casefold()
 
 
 def _class(item: Item) -> str | None:

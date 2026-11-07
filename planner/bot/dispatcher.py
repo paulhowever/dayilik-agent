@@ -9,6 +9,7 @@ from aiogram import Dispatcher
 from planner.bot import handlers_access, handlers_cards, handlers_core, handlers_messages
 from planner.bot.errors import build_error_handler
 from planner.bot.middleware import AccessMiddleware, InFlightMiddleware
+from planner.bot.plan_commands import PlanTopicCommands
 from planner.bot.quiet import GroupOutput, QuietTopics
 from planner.bot.usage import IgnoredTopics, UsageMiddleware
 
@@ -49,6 +50,7 @@ def build_dispatcher(ctx: AppContext, tenants: Tenants | None = None) -> Dispatc
     dp.update.outer_middleware(AccessMiddleware(ctx.settings, group_open=bool(gates), tenants=tenants))
     dp.update.outer_middleware(IgnoredTopics())  # docs and the like: no handler ever sees them
     dp.update.outer_middleware(UsageMiddleware())  # inside the access check: the person's own context is chosen
+    dp.update.outer_middleware(PlanTopicCommands())  # his command in summary/itmo: answered in «бот», then deleted
     for gate in gates:  # chats of a feature's own (the groupmates' chat) before any owner command
         dp.include_router(gate)
     dp.include_router(handlers_core.build_router())  # commands first, so features never swallow them

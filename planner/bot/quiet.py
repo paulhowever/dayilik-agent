@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 from aiogram.client.session.middlewares.base import BaseRequestMiddleware, NextRequestMiddlewareType
@@ -16,6 +17,9 @@ if TYPE_CHECKING:
     from planner.context import AppContext
 
 log = logging.getLogger(__name__)
+# Set while the owner's command typed in summary or itmo is handled (bot/plan_commands): its answer goes to «бот»,
+# like his message there is answered, not to the feed with the bot's own summaries.
+ANSWER_IN_BOT: ContextVar[bool] = ContextVar("answer_in_bot", default=False)
 
 
 class QuietTopics(BaseRequestMiddleware):
@@ -34,7 +38,7 @@ class QuietTopics(BaseRequestMiddleware):
         role = await self.ctx.topics.role_for(thread_id)
         if role not in quiet:
             return False, thread_id
-        return True, await self.ctx.feed_thread()
+        return True, await (self.ctx.bot_thread() if ANSWER_IN_BOT.get() else self.ctx.feed_thread())
 
     async def __call__(self, make_request: NextRequestMiddlewareType, bot: Bot, method: TelegramMethod[Any]) -> Any:
         name = type(method).__name__

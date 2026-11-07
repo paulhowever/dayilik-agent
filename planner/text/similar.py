@@ -17,6 +17,10 @@ _ENDING_RE = re.compile(r"(ами|ями|ого|его|ому|ему|ыми|им
                         r"а|я|у|ю|ы|и|е|ь)$")
 
 
+def is_ending(rest: str) -> bool:
+    return _ENDING_RE.fullmatch(rest) is not None
+
+
 def _word_key(title: str) -> frozenset[str]:
     found = set()
     for w in _WORD_RE.findall(title.lower().replace("ё", "е")):

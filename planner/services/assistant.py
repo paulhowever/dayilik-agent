@@ -449,7 +449,8 @@ async def build_content(ctx: AppContext, question: str, turns: list[tuple[str, s
     return "\n".join(lines)
 
 
-Asked = tuple[str, chat_actions.Proposed | None, capture.Wanted | None]
+Asked = tuple[str, chat_actions.Proposed | None, capture.Wanted | None, str | None]
+SECOND_NOT_RECORDED = "Второе не записал: «{lines}» — пришли его отдельным сообщением."
 
 
 async def _complete(ctx: AppContext, question: str, turns: list[tuple[str, str]], *,
@@ -506,7 +507,7 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
     picks: dict[int, Pick] = {}
     data = await _complete(ctx, asked, turns, quoted=quoted, capture_on=capture_on, picks=picks)
     if isinstance(data, str):
-        return data, None, None
+        return data, None, None, None
     text = str(data.get("text") or "").strip()
     got = data.get("refs")
     lines = Numbered((), picks)
@@ -518,14 +519,17 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
         html = await history.answer(ctx, question, query)
         await _remember(ctx, chat_id, thread_id, "user", question)
         await _remember(ctx, chat_id, thread_id, "assistant", re.sub(r"<[^>]+>", "", html))
-        return html, None, None
-    wanted = capture.from_answer(data, await ctx.plan_roles()) if capture_on and proposed is None else None
+        return html, None, None, None
+    wanted = capture.from_answer(data, await ctx.plan_roles()) if capture_on else None
+    dropped = None
+    if proposed is not None and wanted is not None:
+        dropped, wanted = wanted.lines or None, None
     if wanted is not None and (moved := await chat_actions.moved_news(ctx, question, wanted.lines)) is not None:
         proposed, wanted = moved, None
     if proposed is None and claims_deed(text):  # the receipt or nothing: never the model's word
         text = "" if wanted is not None else await not_done(ctx)
     if not text and not refs and proposed is None and wanted is None:
-        return "хм, модель промолчала. переформулируй?", None, None
+        return "хм, модель промолчала. переформулируй?", None, None, None
     cut = MAX_LEAD if refs else MAX_ANSWER
     if len(text) > cut:
         text = text[:cut].rsplit(" ", 1)[0] + "…"
@@ -535,7 +539,7 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
     await _remember(ctx, chat_id, thread_id, "user", question)
     if (html or wanted is None) and proposed is None:
         await _remember(ctx, chat_id, thread_id, "assistant", _plain(html) if refs else text)
-    return html, proposed, wanted
+    return html, proposed, wanted, dropped
 
 
 def _plain(html: str) -> str:
@@ -546,7 +550,7 @@ def _plain(html: str) -> str:
 async def answer(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None,
                  quoted: str | None = None) -> str:
     """Ask the model, remember the turn, return the reply (HTML-escaped)."""
-    text, proposed, _ = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id, quoted=quoted)
+    text, proposed, _, _ = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id, quoted=quoted)
     if proposed is not None:  # no buttons here: the answer as it was
         await _remember(ctx, chat_id, thread_id, "assistant", _plain(text))
     return text
@@ -559,7 +563,7 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
     message is noted by what came of it: assistant:capture, assistant:action (a proposal with «Да») or
     assistant:question (an answer). Without msg (/q) the caller notes it."""
     capture_on = msg is not None and await capture.enabled(ctx)
-    text, proposed, wanted = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id,
+    text, proposed, wanted, dropped = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id,
                                         quoted=quoted, ask_history=ask_history, capture_on=capture_on)
     if isinstance(text, Down) and msg is not None and capture_on:
         if msg.reply_to_msg_id is not None and await capture.receipt_row(ctx, msg.chat_id, msg.reply_to_msg_id):
@@ -589,6 +593,8 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
             text += "\nПопадут:\n" + "\n".join(f"• {escape(c)}" for c in caught[:3]) + more
     elif msg is not None and text and not isinstance(text, Down):  # «ответить не могу» is no answer to hint at
         text += await hints.once(ctx, hints.FIRST_ANSWER)
+    if dropped:
+        text = "\n".join(t for t in (text, SECOND_NOT_RECORDED.format(lines=escape(dropped))) if t)
     if asked_action:
         await _remember(ctx, chat_id, thread_id, "assistant", _plain(text))
     return await ctx.tg.send(text, thread_id=thread_id, reply_to=reply_to, chat_id=chat_id, kb=kb)

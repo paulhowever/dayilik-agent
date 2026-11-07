@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from planner.models import Item, ItemStatus, ItemType
 from planner.services import plan_input, subjects
+from planner.services.dedupe import unique
 from planner.services.agenda import DAY_TYPES, GYM, active_between, hhmm, local_day
 from planner.text.dates import MONTH_SHORT, WEEKDAY_SHORT, fmt_day
 from planner.text.links import linked, message_link
@@ -86,8 +87,9 @@ def _shown(ctx: AppContext, item: Item) -> bool:
 
 
 async def study_items(ctx: AppContext) -> list[Item]:
+    """Open study work of itmo, by date, undated last; one line per deed (twins: services/dedupe)."""
     items = await ctx.items.query(statuses=[ItemStatus.ACTIVE], topic="itmo", types=DAY_TYPES)
-    return [i for i in items if _shown(ctx, i)]
+    return unique(ctx, [i for i in items if _shown(ctx, i)])
 
 
 async def plan_items(ctx: AppContext) -> list[Item]:

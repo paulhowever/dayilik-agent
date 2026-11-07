@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 REMIND_RE = re.compile(r"^\s*(напомни|напомнить|поставь напоминание|напоминание)(?![а-яё])", re.IGNORECASE)
+REMIND_ANYWHERE_RE = re.compile(r"(?<![а-яё])(?:напомни|поставь\s+напоминание)(?![а-яё])", re.IGNORECASE)
 SNOOZES = (("+15 мин", 15), ("+1 ч", 60), ("Завтра", 24 * 60))
 MAX_AHEAD = timedelta(days=366)
 
@@ -55,7 +56,7 @@ NO_TIME = "Время не разобрал — {why}; записал как е�
 
 
 def wants_reminder(text: str) -> bool:
-    return bool(REMIND_RE.match(text or ""))
+    return bool(REMIND_RE.match(text or "") or REMIND_ANYWHERE_RE.search(text or ""))
 
 
 def _kb_cancel(rid: int) -> InlineKeyboardMarkup:

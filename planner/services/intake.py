@@ -312,8 +312,10 @@ class Intake:
             source_chat_id=item.source_chat_id, source_msg_id=item.source_msg_id,
             source_thread_id=item.source_thread_id, source_line_hash=item.source_line_hash,
         )
-        if not same_title(twin.title, item.title) and fuller(twin, item) is item:
-            moved = moved.copy(title=item.title, subject=item.subject or twin.subject, type=item.type)
+        if twin.start_at is not None and _untimed(twin) and _untimed(item) and not same_title(twin.title, item.title) \
+                and fuller(twin, item) is item:  # «кр по матану» takes «матан» that day; a deadline stays one
+            moved = moved.copy(title=item.title, subject=item.subject or twin.subject,
+                               type=twin.type if twin.type == ItemType.DEADLINE else item.type)
         if twin.all_day and not item.all_day and item.start_at is not None:  # the copy names the time
             moved = moved.copy(start_at=item.start_at, end_at=item.end_at, all_day=False, type=item.type)
         if silent and twin.status == ItemStatus.PROPOSED:  # his own line takes a waiting draft: it is his now
@@ -411,3 +413,7 @@ class Intake:
         for item in existing[len(drafts):]:
             await self._close(g, item, retract=retract)
         return created
+
+
+def _untimed(item: Item) -> bool:
+    return item.start_at is None or item.all_day

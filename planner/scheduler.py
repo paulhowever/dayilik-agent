@@ -31,6 +31,12 @@ async def _outbox_job(ctx: AppContext) -> None:
     await ctx.notifier.flush_outbox()
 
 
+async def _changes_job(ctx: AppContext) -> None:
+    from planner.services.changes import announce_changes
+
+    await announce_changes(ctx)
+
+
 async def _calendar_retry_job(ctx: AppContext) -> None:
     await ctx.calendar.retry_pending()
 
@@ -86,6 +92,7 @@ async def _access_job(ctx: AppContext) -> None:
 
 CORE_JOBS = [
     JobSpec("core.outbox", _outbox_job, interval_seconds=300),
+    JobSpec("core.changes", _changes_job, interval_seconds=300, after_start=_changes_job),  # the night's deploy line
     JobSpec("core.calendar_retry", _calendar_retry_job, interval_seconds=300),
     JobSpec("core.calendar_busy", _calendar_busy_job, interval_seconds=3600, after_start=_calendar_busy_job),
     JobSpec("core.pinned", _pinned_job, schedule="07:00"),

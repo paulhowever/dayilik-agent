@@ -15,7 +15,7 @@ from planner.repo.settings import KVSettings
 from planner.repo.small import MutesRepo
 from planner.repo.topics import TopicsRepo
 from planner.text.schedule import hhmm
-from planner.tg import Messenger
+from planner.tg import Messenger, send_silently
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -90,6 +90,13 @@ class Notifier:
         if await self._blocked(kind, mute_topic):
             return None
         msg_id = await self.tg.send_photo(photo, caption=caption, thread_id=await self._thread(topic))
+        await self._log(kind, True)
+        return msg_id
+
+    async def send_silent(self, kind: str, text: str, *, topic: str = "bot") -> int | None:
+        if in_quiet_hours(self.clock.now(), await self.kv.get("quiet_hours")):
+            return None
+        msg_id = await send_silently(self.tg, text, thread_id=await self._thread(topic))
         await self._log(kind, True)
         return msg_id
 

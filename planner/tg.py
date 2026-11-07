@@ -114,6 +114,12 @@ class BotMessenger:
         )
         return msg.message_id
 
+    async def send_silent(self, text: str, *, thread_id: int | None = None, chat_id: int | None = None) -> int:
+        """send without a sound (disable_notification): a line he reads when he looks, not a ping."""
+        msg = await self.bot.send_message(chat_id=self._chat(chat_id), text=text, message_thread_id=thread_id,
+                                          disable_notification=True)
+        return msg.message_id
+
     async def send_photo(
         self, photo: bytes, *, caption: str = "", thread_id: int | None = None, chat_id: int | None = None
     ) -> int:
@@ -207,3 +213,11 @@ class BotMessenger:
         if buffer is None:
             raise RuntimeError("download failed")
         return buffer.read()
+
+
+async def send_silently(tg: Messenger, text: str, *, thread_id: int | None = None) -> int:
+    """Without a sound where the port can (BotMessenger.send_silent); any other port (the tests' fake) sends it
+    plainly. Not a Messenger method: one caller (services/changes.py) does not justify a new port method."""
+    if isinstance(tg, BotMessenger):
+        return await tg.send_silent(text, thread_id=thread_id)
+    return await tg.send(text, thread_id=thread_id)

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from aiogram import Router
 
-from planner.features.base import Feature, JobFunc, JobSpec
+from planner.features.base import Feature, JobFunc, JobSpec, ctx_state
 from planner.settings import SettingSpec, documented
 from planner.features.proactive import routines, store
 from planner.features.proactive.deadlines import run_deadlines
@@ -63,6 +63,22 @@ async def vault_out_job(ctx: AppContext) -> None:
 CATCH_UP = timedelta(minutes=30)
 
 
+def _started(ctx: AppContext) -> dict[str, str]:
+    """kind -> the day (ISO) this process started that run: proactive_log gets its row only after the send."""
+    return ctx_state(ctx, "proactive:started", dict)
+
+
+def scheduled(kind: str, job: JobFunc) -> JobFunc:
+    """The cron run, marked before its long build (the model, tens of seconds): a catch-up that comes meanwhile
+    (a restart a minute before the time) sees it and does not build a second one."""
+
+    async def run(ctx: AppContext) -> None:
+        _started(ctx)[kind] = ctx.clock.today().isoformat()
+        await job(ctx)
+
+    return run
+
+
 def catch_up(kind: str, setting: str, job: JobFunc, *, first_of_month: bool = False) -> JobFunc:
     """A run missed by a restart: the jobstore lives in memory, so a deploy at 10:01 would silently eat the
     morning. Runs the job once when today's time passed less than CATCH_UP ago and proactive_log has no row of
@@ -84,6 +100,9 @@ def catch_up(kind: str, setting: str, job: JobFunc, *, first_of_month: bool = Fa
         if await ctx.db.fetchval("SELECT 1 FROM proactive_log WHERE day = ? AND kind = ?",
                                  (now.date().isoformat(), kind)):
             return
+        if _started(ctx).get(kind) == now.date().isoformat():
+            return  # the cron run of today is still building it
+        _started(ctx)[kind] = now.date().isoformat()
         log.info("catching up %s missed by a restart", kind)
         await job(ctx)
 
@@ -115,13 +134,13 @@ class ProactiveFeature(Feature):
 
     def jobs(self) -> list[JobSpec]:
         return [
-            JobSpec("proactive.morning", morning_job, schedule_setting="morning_time",
+            JobSpec("proactive.morning", scheduled("morning", morning_job), schedule_setting="morning_time",
                     after_start=catch_up("morning", "morning_time", morning_job)),
             JobSpec("proactive.deadlines", deadlines_job, schedule_setting="deadlines_time"),
-            JobSpec("proactive.evening", evening_job, schedule_setting="evening_time",
+            JobSpec("proactive.evening", scheduled("evening", evening_job), schedule_setting="evening_time",
                     after_start=catch_up("evening", "evening_time", evening_job)),
             JobSpec("proactive.weekly", weekly_job, schedule_setting="weekly_time"),
-            JobSpec("proactive.monthly", monthly_job, schedule_setting="monthly_time",
+            JobSpec("proactive.monthly", scheduled("monthly", monthly_job), schedule_setting="monthly_time",
                     after_start=catch_up("monthly", "monthly_time", monthly_job, first_of_month=True)),
             JobSpec("proactive.vault_out", vault_out_job, interval_seconds=3600, after_start=vault_out_job),
         ]

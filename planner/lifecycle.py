@@ -18,7 +18,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 T = TypeVar("T")
-GRACE = 95.0
+GRACE = 95.0  # seconds to finish handlers and jobs: a model call ends by llm.base.CALL_DEADLINE (75); docker
+# stop_grace_period is 120
 
 
 class InFlight:

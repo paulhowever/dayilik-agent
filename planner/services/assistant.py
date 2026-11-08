@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta
 from html import escape, unescape
 from typing import TYPE_CHECKING, Any
 
-from planner.llm.base import BudgetExceeded, LLMError, PoolExhausted, ProviderUnavailable
+from planner.llm.base import BudgetExceeded, CallDeadline, LLMError, PoolExhausted, ProviderUnavailable
 from planner.services import capture, chat_actions, hints, history, parse, plan_input, subjects
 from planner.models import IncomingMessage, Item, ItemStatus, ItemType
 from planner.text.answer import Numbered, Pick, picked, render
@@ -477,7 +477,7 @@ async def _complete(ctx: AppContext, question: str, turns: list[tuple[str, str]]
         except LLMError as exc:
             log.warning("assistant failed (attempt %d): %s: %s", attempt, type(exc).__name__, exc)
             down = isinstance(exc, ProviderUnavailable)
-            if attempt == 2 or not (down or _BROKEN_OUTPUT_RE.search(str(exc))):
+            if attempt == 2 or isinstance(exc, CallDeadline) or not (down or _BROKEN_OUTPUT_RE.search(str(exc))):
                 return _down(ctx, "error", provider_down=down)
             if down:
                 await asyncio.sleep(RETRY_PAUSE)

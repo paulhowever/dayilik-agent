@@ -44,6 +44,13 @@ class ProviderUnavailable(LLMError):
     """Rate limit, server error, network failure or unusable output: try the next provider."""
 
 
+class CallDeadline(ProviderUnavailable):
+    """The call with its retries and fallbacks outlived CALL_DEADLINE: no second try, the caller says it is down."""
+
+
+CALL_DEADLINE = 75.0
+
+
 class PoolExhausted(ProviderUnavailable):
     """402 from every GigaChat model: no tokens left in any pool until they are topped up."""
 
@@ -223,13 +230,19 @@ class LLM:
 
     async def _call(self, req: LLMRequest) -> dict[str, Any]:
         failed: list[tuple[str, ProviderUnavailable]] = []
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + CALL_DEADLINE
         for name in self.paid_order:
             if await self.budget_exhausted():
                 raise BudgetExceeded(f"{self.paid_daily_limit} paid calls used today")
             await self.usage.incr(self.clock.today(), name)
             req.usage = None
             try:
-                return await self.providers[name].complete(req)
+                async with asyncio.timeout_at(deadline):
+                    return await self.providers[name].complete(req)
+            except TimeoutError as exc:  # the next provider would only start past the deadline
+                log.warning("paid provider %s: %s past the %.0f s deadline", name, req.task, CALL_DEADLINE)
+                raise CallDeadline(f"{req.task}: no answer in {CALL_DEADLINE:.0f} s") from exc
             except ProviderUnavailable as exc:
                 log.warning("paid provider %s failed for %s: %s", name, req.task, type(exc).__name__)
                 failed.append((name, exc))

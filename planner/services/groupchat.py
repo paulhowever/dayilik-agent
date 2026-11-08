@@ -54,17 +54,26 @@ async def can_post(ctx: AppContext) -> bool:
     return (await _sent(ctx))["n"] < int(await ctx.kv.get("group_daily") or 0)
 
 
+def _lock(ctx: AppContext) -> asyncio.Lock:
+    """One lock for the counter and the outbox: read, send, count (or append) — parallel posts wait."""
+    return ctx.extras.setdefault("group_send_lock", asyncio.Lock())
+
+
 async def _send(ctx: AppContext, chat: int, text: str, reply_to: int | None = None) -> int | None:
-    async with ctx.extras.setdefault("group_send_lock", asyncio.Lock()):
-        state = await _sent(ctx)
-        if state["n"] >= int(await ctx.kv.get("group_daily") or 0):
-            log.info("group: daily limit, not posted")
-            return None
-        with group_post():  # raises when Telegram refuses (e.g. the bot left the chat)
-            msg_id = await ctx.tg.send(text, chat_id=chat, reply_to=reply_to)
-        state["n"] += 1
-        await ctx.kv.set(SENT, state)
-        return msg_id
+    async with _lock(ctx):
+        return await _send_locked(ctx, chat, text, reply_to)
+
+
+async def _send_locked(ctx: AppContext, chat: int, text: str, reply_to: int | None = None) -> int | None:
+    state = await _sent(ctx)
+    if state["n"] >= int(await ctx.kv.get("group_daily") or 0):
+        log.info("group: daily limit, not posted")
+        return None
+    with group_post():  # raises when Telegram refuses (e.g. the bot left the chat)
+        msg_id = await ctx.tg.send(text, chat_id=chat, reply_to=reply_to)
+    state["n"] += 1
+    await ctx.kv.set(SENT, state)
+    return msg_id
 
 
 async def post(ctx: AppContext, text: str, *, defer: bool = True) -> bool:
@@ -79,7 +88,8 @@ async def post_id(ctx: AppContext, text: str, *, defer: bool = True) -> int | No
         return None
     if await quiet(ctx):
         if defer:
-            await ctx.kv.set(OUTBOX, [*(await ctx.kv.get(OUTBOX) or []), text])
+            async with _lock(ctx):  # two night posts at once: both read the outbox, the second write kept one
+                await ctx.kv.set(OUTBOX, [*(await ctx.kv.get(OUTBOX) or []), text])
         return None
     try:
         return await _send(ctx, chat, text)
@@ -105,14 +115,16 @@ async def reply(ctx: AppContext, text: str, reply_to: int, *, kb: Any = None) ->
 async def flush(ctx: AppContext) -> None:
     """The night's news, once the quiet hours are over (within the daily limit; the rest is dropped)."""
     chat = ctx.group_chat
-    held = await ctx.kv.get(OUTBOX) or []
-    if not held or chat is None or await quiet(ctx):
+    if chat is None or await quiet(ctx):
         return
-    for n, text in enumerate(held):
-        try:
-            await _send(ctx, chat, str(text))
-        except Exception:  # what is not sent yet waits for the next run
-            log.exception("group: outbox post failed")
-            await ctx.kv.set(OUTBOX, held[n:])
-            return
-    await ctx.kv.set(OUTBOX, [])
+    while True:
+        async with _lock(ctx):  # each post leaves the outbox right after it went: a stop midway repeats none
+            held = await ctx.kv.get(OUTBOX) or []
+            if not held:
+                return
+            try:
+                await _send_locked(ctx, chat, str(held[0]))
+            except Exception:  # what is not sent yet waits for the next run
+                log.exception("group: outbox post failed")
+                return
+            await ctx.kv.set(OUTBOX, held[1:])

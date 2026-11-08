@@ -115,7 +115,7 @@ async def reply(ctx: AppContext, text: str, reply_to: int, *, kb: Any = None) ->
 async def flush(ctx: AppContext) -> None:
     """The night's news, once the quiet hours are over (within the daily limit; the rest is dropped)."""
     chat = ctx.group_chat
-    if chat is None or await quiet(ctx):
+    if chat is None or not await ctx.kv.get(OUTBOX) or await quiet(ctx):
         return
     while True:
         async with _lock(ctx):  # each post leaves the outbox right after it went: a stop midway repeats none

@@ -27,6 +27,10 @@ class ItemNotFound(LookupError):
     pass
 
 
+class StaleItem(RuntimeError):
+    """A save whose `before` is not the row any more: someone changed the item after the caller read it."""
+
+
 def _same(a: Item, b: Item) -> bool:
     sa, sb = a.snapshot(), b.snapshot()
     return {k: v for k, v in sa.items() if k not in _VOLATILE} == {k: v for k, v in sb.items() if k not in _VOLATILE}
@@ -46,15 +50,25 @@ class Group:
         self.id = group_id or ("job:" if background else "") + uuid4().hex
         self.action = action
         self.actor = actor
+        self.background = background
         self.changes: list[tuple[str, Item | None, Item]] = []
 
     async def save(self, before: Item | None, after: Item, action: str | None = None) -> Item:
+        """`after` is written only over the row `before` describes (checked inside the group's transaction): a sync
+        that read the plan before the owner's ✅ must not write the old status back. A background job skips the item
+        until its next round; anyone else gets StaleItem."""
         kind = action or self.action
         if before is None:
             saved = await self.ctx.items.insert(after)
         elif _same(before, after):
             return before
         else:
+            current = await self.ctx.items.get(before.id) if before.id is not None else None
+            if current is None or not _same(current, before):
+                if not self.background:
+                    raise StaleItem(before.id)
+                log.info("%s: item %s changed since it was read, skipped this round", self.action, before.id)
+                return current or before
             saved = await self.ctx.items.update(after)
         await self.ctx.journal.add(
             self.id, kind, saved.id, before.snapshot() if before else None, saved.snapshot(), self.actor

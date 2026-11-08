@@ -222,27 +222,37 @@ class LLM:
         """Primary paid provider, then the fallbacks when it is unavailable (429, 5xx, network)."""
         if not self.paid_order:
             raise LLMError("paid provider is not configured")
+        deadline = asyncio.get_running_loop().time() + CALL_DEADLINE  # the wait for the people's lock counts too
         if self.limits is None:
-            return await self._call(req)
-        async with self.limits.lock:
+            return await self._call(req, deadline)
+        try:
+            async with asyncio.timeout_at(deadline):
+                await self.limits.lock.acquire()
+        except TimeoutError as exc:  # another person's call held it: his would only start past the deadline
+            raise CallDeadline(f"{req.task}: the token limits stayed busy for {CALL_DEADLINE:.0f} s") from exc
+        try:
             await self._within_limits()
-            return await self._call(req)
+            return await self._call(req, deadline)
+        finally:
+            self.limits.lock.release()
 
-    async def _call(self, req: LLMRequest) -> dict[str, Any]:
+    async def _call(self, req: LLMRequest, deadline: float) -> dict[str, Any]:
         failed: list[tuple[str, ProviderUnavailable]] = []
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + CALL_DEADLINE
         for name in self.paid_order:
             if await self.budget_exhausted():
                 raise BudgetExceeded(f"{self.paid_daily_limit} paid calls used today")
             await self.usage.incr(self.clock.today(), name)
             req.usage = None
+            timer = asyncio.timeout_at(deadline)
             try:
-                async with asyncio.timeout_at(deadline):
+                async with timer:
                     return await self.providers[name].complete(req)
-            except TimeoutError as exc:  # the next provider would only start past the deadline
-                log.warning("paid provider %s: %s past the %.0f s deadline", name, req.task, CALL_DEADLINE)
-                raise CallDeadline(f"{req.task}: no answer in {CALL_DEADLINE:.0f} s") from exc
+            except TimeoutError as exc:
+                if timer.expired():  # the next provider would only start past the deadline
+                    log.warning("paid provider %s: %s past the %.0f s deadline", name, req.task, CALL_DEADLINE)
+                    raise CallDeadline(f"{req.task}: no answer in {CALL_DEADLINE:.0f} s") from exc
+                log.warning("paid provider %s failed for %s: TimeoutError", name, req.task)  # its own, not ours
+                failed.append((name, ProviderUnavailable("TimeoutError")))
             except ProviderUnavailable as exc:
                 log.warning("paid provider %s failed for %s: %s", name, req.task, type(exc).__name__)
                 failed.append((name, exc))

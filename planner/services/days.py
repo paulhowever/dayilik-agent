@@ -22,29 +22,38 @@ MAX_CHARS = 3900  # one Telegram message is 4096 characters; a busy week is cut 
 MORE = "…и ещё дела — не влезли в одно сообщение"
 
 
-def _line(ctx: AppContext, item: Item) -> str:
+def line(ctx: AppContext, item: Item, title: str | None = None) -> str:
     t = hhmm(ctx, item)
     mark = "⏳ " if item.type == ItemType.DEADLINE else ""
-    return f"• {t + ' ' if t else ''}{mark}{escape(' '.join(item.title.split()))}"
+    return f"• {t + ' ' if t else ''}{mark}{title or escape(' '.join(item.title.split()))}"
 
 
-async def day_lines(ctx: AppContext, day: date) -> list[str]:
-    found = [i for _, i in await active_between(ctx, day, day + timedelta(days=1)) if i.topic not in NON_PLAN_TOPICS]
-    items = unique(ctx, found, one_day=True)
-    items.sort(key=lambda i: (not i.all_day, hhmm(ctx, i) or ""))
-    lines = [_line(ctx, i) for i in items]
+async def by_day(ctx: AppContext, start: date, count: int) -> dict[date, list[Item]]:
+    found: dict[date, list[Item]] = {start + timedelta(days=n): [] for n in range(count)}
+    for day, item in await active_between(ctx, start, start + timedelta(days=count)):
+        found[day].append(item)
+    for day, items in found.items():
+        found[day] = sorted(unique(ctx, items, one_day=True), key=lambda i: (not i.all_day, hhmm(ctx, i) or ""))
+    return found
+
+
+async def _lines(ctx: AppContext, day: date, items: list[Item]) -> list[str]:
+    lines = [line(ctx, i) for i in items if i.topic not in NON_PLAN_TOPICS]
     for section in ctx.day_sections:
         lines += await section(ctx, day)
     return lines
+
+
+async def day_lines(ctx: AppContext, day: date) -> list[str]:
+    return await _lines(ctx, day, (await by_day(ctx, day, 1))[day])
 
 
 async def days_text(ctx: AppContext, count: int) -> str:
     today = ctx.clock.today()
     labels = {today: "Сегодня", today + timedelta(days=1): "Завтра"}
     blocks = []
-    for n in range(count):
-        day = today + timedelta(days=n)
-        lines = await day_lines(ctx, day)
+    for day, items in (await by_day(ctx, today, count)).items():
+        lines = await _lines(ctx, day, items)
         if not lines and count > DAY:  # the week: only the days with something, then one line if none has
             continue
         head = f"<b>{labels[day]}</b> · {fmt_day(day, today)}" if day in labels else f"<b>{fmt_day(day, today)}</b>"

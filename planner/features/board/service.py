@@ -7,15 +7,15 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import date, timedelta
-from html import escape, unescape
+from html import unescape
 from typing import TYPE_CHECKING, Any
 
 from planner.models import Item, ItemStatus, ItemType
-from planner.services import plan_input, subjects
+from planner.services import days, plan_input, subjects
 from planner.services.dedupe import unique
-from planner.services.agenda import DAY_TYPES, GYM, active_between, hhmm, local_day
+from planner.services.agenda import DAY_TYPES, hhmm, local_day
 from planner.text.dates import MONTH_SHORT, WEEKDAY_SHORT, fmt_day
-from planner.text.links import linked, message_link
+from planner.text.links import linked, source_link
 from planner.text.study import when as study_when, work_url
 from planner.text.subjects import named_in
 from planner.text.ru import plural
@@ -32,8 +32,7 @@ LIMIT = 4096  # Telegram's message, in UTF-16 units of the text after the markup
 DEBOUNCE = 60.0
 RETRY = 120.0
 RETRIES = 5  # then the next change or the daily job
-WEEK = 7  # the days of the summary message, today first; later ones go to «Позже»
-BARE_TRAINING = frozenset({"тренировка", "тренировки", "трен", "зал", "…"})
+DAYS = 14
 
 
 def visible_len(html: str) -> int:
@@ -56,7 +55,7 @@ class Section:
 def _render(head: str, sections: list[Section], tail: str | None = None) -> str:
     text = head
     for s in sections:
-        lines = s.lines + ([f"…ещё {s.hidden}"] if s.hidden else [])
+        lines = s.lines + ([f"…показано {len(s.lines)} из {len(s.lines) + s.hidden}"] if s.hidden else [])
         if not lines and s.empty is None:
             continue
         body = "\n".join(lines or [s.empty or ""])
@@ -92,15 +91,11 @@ async def study_items(ctx: AppContext) -> list[Item]:
     return unique(ctx, [i for i in items if _shown(ctx, i)])
 
 
-async def plan_items(ctx: AppContext) -> list[Item]:
-    items = await ctx.items.query(statuses=[ItemStatus.ACTIVE], types=DAY_TYPES)
-    return [i for i in items if i.topic != "itmo" and i.topic not in NON_PLAN_TOPICS
-            and i.topic not in IGNORED_ROLES and _shown(ctx, i)]
-
-
 def affects(event: ItemEvent) -> bool:
+    """The change can touch a message: an open dated-kind item before or after it (a match too: its day's count),
+    not a note."""
     return any(i is not None and i.status == ItemStatus.ACTIVE and i.type in DAY_TYPES
-               and i.topic not in NON_PLAN_TOPICS for i in (event.item, event.before))
+               for i in (event.item, event.before))
 
 
 @dataclass(frozen=True)
@@ -121,14 +116,18 @@ async def naming(ctx: AppContext) -> Naming:
     return Naming(await subjects.shorts(ctx), await subjects.glossary(ctx), await subjects.words(ctx))
 
 
-def study_line(ctx: AppContext, item: Item, *, link: bool = True, names: Naming | None = None) -> str:
+def study_title(item: Item, names: Naming | None = None) -> str:
     title = " ".join(item.title.split())
     if item.subject:
         said = names.prefix(item.subject, title) if names is not None else (
             None if item.subject.lower() in title.lower() else item.subject)
         if said:
             title = f"{said}: {title}"
-    label = linked(title, work_url(item) if link else None)
+    return title
+
+
+def study_line(ctx: AppContext, item: Item, *, link: bool = True, names: Naming | None = None) -> str:
+    label = linked(study_title(item, names), work_url(item) if link else None)
     said = study_when(ctx.clock, item)
     return f"{label} · {said}" if said else label
 
@@ -151,76 +150,70 @@ def itmo_text(ctx: AppContext, study: list[Item], names: Naming | None = None) -
     return fit("🎓 <b>Учёба</b>", sections, None, cut=[1, 0])
 
 
-def _title(item: Item) -> str:
-    icon = "⏰ " if item.type == ItemType.DEADLINE else ""
-    return icon + escape(" ".join(item.title.split()))
+def _url(item: Item) -> str | None:
+    link = item.meta.get("link")
+    if isinstance(link, str) and link.startswith(("https://", "http://")):
+        return link
+    return work_url(item) or source_link(item)
 
 
-def _dated(ctx: AppContext, item: Item, mark: str = "") -> str:
+def _label(item: Item, names: Naming | None) -> str:
+    title = study_title(item, names) if item.topic == "itmo" else " ".join(item.title.split())
+    return linked(title, _url(item))
+
+
+def _dated(ctx: AppContext, item: Item, names: Naming | None, mark: str = "") -> str:
+    """«• ⚠️ ср, 14 окт, 18:00 · ⏳ отчёт»: a line of «Позже» or of overdue work, its day said."""
     assert item.start_at is not None
     day = fmt_day(ctx.clock.local(item.start_at), ctx.clock.today())
     time = hhmm(ctx, item)
-    return f"• {mark}{day}, {time} · {_title(item)}" if time else f"• {mark}{day} · {_title(item)}"
+    deadline = "⏳ " if item.type == ItemType.DEADLINE else ""
+    return f"• {mark}{day}{f', {time}' if time else ''} · {deadline}{_label(item, names)}"
 
 
-def _on_day(ctx: AppContext, item: Item) -> str:
-    time = hhmm(ctx, item)
-    return f"• {time} {_title(item)}" if time else f"• {_title(item)}"
-
-
-def _study_tail(ctx: AppContext, study: list[Item], link: str | None, names: Naming | None = None) -> str:
-    word = f'<a href="{escape(link, quote=True)}…' if link else "Учёба"
-    if not study:
-        return f"🎓 {word}…"
-    n = len(study)
-    dated = [i for i in study if i.start_at is not None]
-    nearest = next((i for i in dated if not _overdue(ctx, i)), dated[0] if dated else None)
-    text = f"🎓 {word}: {n} {plural(n, '…', '…', '…')}"
-    return f"{text}…{study_line(ctx, nearest, link=False, names=names)}" if nearest else text
-
-
-async def training_days(ctx: AppContext) -> set[date]:
-    today = ctx.clock.today()
-    found = await active_between(ctx, today, today + timedelta(days=WEEK), types=(ItemType.EVENT, ItemType.TASK),
-                                 topic=GYM)
-    return {day for day, _ in found}
-
-
-def _day_head(day: date, today: date, training: bool) -> str:
+def _day_head(day: date, today: date) -> str:
+    """«<b>ВТ · 3 нояб</b> · сегодня»."""
     head = f"<b>{WEEKDAY_SHORT[day.weekday()].upper()} · {day.day} {MONTH_SHORT[day.month - 1]}</b>"
-    return head + ("…" if training else "") + (" · сегодня" if day == today else "")
+    return head + (" · сегодня" if day == today else "")
 
 
-def _bare_training(ctx: AppContext, item: Item) -> bool:
-    return item.topic == GYM and hhmm(ctx, item) is None and " ".join(item.title.lower().split()) in BARE_TRAINING
+def _shows(item: Item) -> bool:
+    """A line of the summary: not a match (counted instead), not a topic the bot ignores."""
+    return item.topic not in NON_PLAN_TOPICS and item.topic not in IGNORED_ROLES
 
 
-def summary_text(ctx: AppContext, plan: list[Item], study: list[Item], link: str | None,
-                 trainings: set[date] | None = None, names: Naming | None = None) -> str:
+async def summary_text(ctx: AppContext, names: Naming | None = None) -> str:
     today = ctx.clock.today()
-    days = [today + timedelta(days=n) for n in range(WEEK)]
-    sections = [Section(_day_head(d, today, d in (trainings or set())), [], "—") for d in days]
-    sections += [Section("<b>Позже</b>", []), Section("<b>Без даты</b>", [])]
-    later, undated = WEEK, WEEK + 1
-    for item in plan:
-        if item.start_at is None:
-            sections[undated].lines.append(f"• {_title(item)}")
+    by_day = await days.by_day(ctx, today, DAYS)
+    extra: dict[date, list[str]] = {day: [] for day in by_day}
+    later, undated = Section("<b>Позже</b>", []), Section("<b>Без даты</b>", [])
+    for item in await ctx.items.query(statuses=[ItemStatus.ACTIVE], types=DAY_TYPES, recurring=False):  # by date
+        if not _shows(item):
             continue
-        day = local_day(ctx, item.start_at)
-        if _ongoing(ctx, item):
-            assert item.end_at is not None
-            last = min((local_day(ctx, item.end_at) - today).days, WEEK - 1)
-            for n in range(last + 1):
-                sections[n].lines.append(f"• {_title(item)}")
-        elif day < today:
-            sections[0].lines.append(_dated(ctx, item, "⚠️ "))
-        elif day < today + timedelta(days=WEEK):
-            if not _bare_training(ctx, item):
-                sections[(day - today).days].lines.append(_on_day(ctx, item))
-        else:
-            sections[later].lines.append(_dated(ctx, item))
-    cut = [later, undated, *range(WEEK - 1, -1, -1)]
-    return fit("🗂 <b>План</b>", sections, _study_tail(ctx, study, link, names), cut=cut)
+        if item.start_at is None:
+            undated.lines.append(f"• {_label(item, names)}")
+            continue
+        start = local_day(ctx, item.start_at)
+        last = local_day(ctx, item.end_at) if item.type == ItemType.EVENT and item.end_at else start
+        for day in extra:  # its first day in view is by_day's, unless it began before today
+            if max(start + timedelta(days=1), today) <= day <= last:
+                extra[day].append(f"• {_label(item, names)}")
+        if item.meta.get("schedule_key"):
+            continue  # a class is on its day or nowhere
+        if start < today and item.type != ItemType.EVENT:
+            extra[today].insert(sum(1 for line in extra[today] if "⚠️" in line), _dated(ctx, item, names, "⚠️ "))
+        elif start >= today + timedelta(days=DAYS):
+            later.lines.append(_dated(ctx, item, names))
+    sections = []
+    for day, items in by_day.items():
+        lines = extra[day] + [days.line(ctx, i, _label(i, names)) for i in items if _shows(i)]
+        matches = sum(1 for i in items if i.topic in NON_PLAN_TOPICS)
+        if matches:
+            lines.append(f"• ⚽ {matches} {plural(matches, 'матч', 'матча', 'матчей')}")
+        sections.append(Section(_day_head(day, today), lines, "—"))
+    sections += [later, undated]
+    cut = [DAYS, DAYS + 1, *range(DAYS - 1, -1, -1)]
+    return fit("🗂 <b>План</b>", sections, None, cut=cut)
 
 
 # --- the messages --------------------------------------------------------------------------------------------
@@ -261,10 +254,7 @@ async def refresh(ctx: AppContext, *, force: bool = False) -> None:
     study = await study_items(ctx)
     names = await naming(ctx)
     await _put(ctx, state, "itmo", itmo_text(ctx, study, names), force)
-    itmo = state.get("itmo")
-    link = message_link(ctx.owner.chat_id, int(itmo["id"]), itmo["thread"]) if itmo else None
-    text = summary_text(ctx, await plan_items(ctx), study, link, await training_days(ctx), names)
-    await _put(ctx, state, "summary", text, force)
+    await _put(ctx, state, "summary", await summary_text(ctx, names), force)
 
 
 NOWHERE = ("⚠️ План сейчас не видно нигде: plan_source = board (закрепы — не план), а сообщения плана выключены. "

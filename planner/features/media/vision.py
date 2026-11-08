@@ -23,7 +23,7 @@ from planner.features.media.files import (
 )
 from planner.features.media.transcribe import media_state
 from planner.llm.base import BudgetExceeded, LLMError, ProviderUnavailable
-from planner.models import Item, ItemStatus, stage_label
+from planner.models import Item, ItemStatus, ItemType, stage_label
 from planner.services import capture, subjects
 from planner.services.parse import PARSE_SCHEMA
 from planner.text import deadlines
@@ -279,34 +279,40 @@ async def handle_files(ctx: AppContext, msg: IncomingMessage, files: list[FileRe
 
 
 async def study_format(ctx: AppContext, caption: str, drafts: list[Draft], raws: list[dict[str, Any]]) -> None:
-    names = await subjects.names(ctx)
-    glossary = await subjects.glossary(ctx)
-    known = await subjects.words(ctx)
     study = [d for d in drafts if d.item.topic == subjects.STUDY_ROLE or d.item.subject]
     if not study:
         return
+    names = await subjects.names(ctx)
+    glossary = await subjects.glossary(ctx)
+    known = await subjects.words(ctx)
     said = [k for k, full in glossary.items() if full in names]
     found: dict[int, tuple[str, str | None]] = {}  # draft → (its own name or '', its link)
     for d in study:
         raw = raws[d.segment.idx] if d.segment.idx < len(raws) else {}
         item = d.item
         subject = canonical(item.subject, names, known) if item.subject else None
-        item.subject = subject or named_in(f"{caption}\n{d.segment.text}", names, glossary, known) or item.subject
-        own = [deadlines.task_title(t) for t in (item.title, str(raw.get("title") or ""))]
+        item.subject = subject or named_in(f"{caption}\n{d.segment.text}", names, glossary, known)
+        own = [deadlines.task_title(item.title)]
+        if item.type == ItemType.DEADLINE:
+            own.append(deadlines.task_title(str(raw.get("title") or "")))
         name = next((n for n in own if deadlines.names_task(n, said)), "")
         url = str(raw.get("url") or "").strip()
         found[id(d)] = (name, url if url.startswith(("https://", "http://")) else None)
-    shared = next((n for n, _ in found.values() if n), "")
+    # one task on the file: its name and link go to every item of it; several: each keeps its own
+    tasks = {n for n, _ in found.values() if n}
+    links = {u for _, u in found.values() if u}
+    one = next(iter(tasks)) if len(tasks) == 1 else ""
+    link = next(iter(links)) if len(links) == 1 and len(tasks) <= 1 else None
     caption_url = deadlines.first_url(caption)
     for d in study:
         name, url = found[id(d)]
-        name = name or shared
+        # several tasks and this one unnamed: his words, never the card's raw deadline line
+        name = name or one or deadlines.task_title(d.item.title) or deadlines.task_title(caption)
         if not name:
             continue
         kind = deadlines.deadline_kind(f"{d.item.title} {d.segment.text}")
         d.item.title = deadlines.his_format(name, kind)[:200]
-        url = url or next((u for n, u in found.values() if u and (n or shared) == name), None) or caption_url
-        if url:
+        if url := url or link or caption_url:
             d.item.meta.setdefault("url", url)
 
 

@@ -4,11 +4,13 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
-_RAW_RE = re.compile(r"[;,.\s]*\b(?:(?:soft|hard)\s+)?deadline\b[^;]*", re.IGNORECASE)
-_SAID_RE = re.compile(r"…", re.IGNORECASE)
-_URL_RE = re.compile(r"https?://\S+")
-_SOFT_RE = re.compile(r"…", re.IGNORECASE)
-_HARD_RE = re.compile(r"…", re.IGNORECASE)
+from planner.text.deeds import _URL_RE
+
+_RAW_RE = re.compile(r"[;,.\s]*\b(?:(?:soft|hard)\s+)?deadline\s*:?\s*\d[^;]*", re.IGNORECASE)
+_SAID_RE = re.compile(r"[;,\s]*(?<![\wё])(?:(?:мягк|ж[её]стк)\w*\s+(?:дд|дедлайн\w*)|хард(?:\s+(?:дд|дедлайн\w*))?)"
+                      r"(?![\wё])", re.IGNORECASE)
+_SOFT_RE = re.compile(r"\bsoft\s+deadline\b|(?<![\wё])мягк\w*\s+(?:дд|дедлайн)", re.IGNORECASE)
+_HARD_RE = re.compile(r"\bhard\s+deadline\b|(?<![\wё])(?:ж[её]стк\w*\s+(?:дд|дедлайн)|хард(?![\wё]))", re.IGNORECASE)
 _FILLER = {"новый", "новое", "новая", "дд", "дедлайн", "срок", "по", "дз", "задание", "задача", "на", "к", "и"}
 
 
@@ -37,7 +39,7 @@ def his_format(name: str, kind: str | None) -> str:
 
 def first_url(text: str) -> str | None:
     m = _URL_RE.search(text)
-    return m[0].rstrip(".,;)") if m else None
+    return m[0] if m else None
 
 
 def raw_line(title: str) -> bool:

@@ -481,7 +481,8 @@ class Parser:
                 continue
             if msg.topic not in NOTE_ROLES:
                 self._named_type(seg, item, notes=self.roles is not None)
-            if deadlines.raw_line(item.title) and (name := deadlines.task_title(item.title)):
+            if (item.topic == "itmo" or item.subject) and deadlines.raw_line(item.title) \
+                    and (name := deadlines.task_title(item.title)):
                 item.title = deadlines.his_format(name, deadlines.deadline_kind(seg.text))[:200]
             key = (seg.idx, item.title.casefold(), item.start_at, item.end_at)
             if key not in seen:

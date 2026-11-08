@@ -40,6 +40,7 @@ from planner.text.deeds import (
     names_day,
     user_words_title,
 )
+from planner.text import deadlines
 from planner.text.glossary import glossary_prompt
 from planner.text.repeat import parse_repeat, strip_repeat
 from planner.text.segment import Segment
@@ -480,6 +481,8 @@ class Parser:
                 continue
             if msg.topic not in NOTE_ROLES:
                 self._named_type(seg, item, notes=self.roles is not None)
+            if deadlines.raw_line(item.title) and (name := deadlines.task_title(item.title)):
+                item.title = deadlines.his_format(name, deadlines.deadline_kind(seg.text))[:200]
             key = (seg.idx, item.title.casefold(), item.start_at, item.end_at)
             if key not in seen:
                 seen.add(key)

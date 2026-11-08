@@ -26,15 +26,18 @@ from planner.llm.base import BudgetExceeded, LLMError, ProviderUnavailable
 from planner.models import Item, ItemStatus, stage_label
 from planner.services import capture, subjects
 from planner.services.parse import PARSE_SCHEMA
+from planner.text import deadlines
 from planner.text.dates import calendar_block, fmt_when, message_stamp, week_monday
 from planner.text.glossary import glossary_prompt
 from planner.text.redact import redact
 from planner.text.segment import Segment, normalize
+from planner.text.subjects import canonical, named_in
 from planner.text.ru import clip
 
 if TYPE_CHECKING:
     from planner.context import AppContext
     from planner.models import IncomingMessage
+    from planner.services.parse import Draft
 
 log = logging.getLogger(__name__)
 
@@ -46,6 +49,7 @@ MAX_ALBUM_FILES = 3  # files of one album that go to the model together
 _parse_item = PARSE_SCHEMA["properties"]["items"]["items"]
 _ITEM_PROPS: dict[str, Any] = {k: v for k, v in _parse_item["properties"].items() if k != "segment"}
 _ITEM_PROPS["source"] = {"type": "string"}
+_ITEM_PROPS["url"] = {"anyOf": [{"type": "string"}, {"type": "null"}]}
 
 FILE_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -88,7 +92,11 @@ SYSTEM_PROMPT = """Ты разбираешь файл (фото, скриншо�
 - subject: полное название учебного предмета (для учёбы), иначе null;
 - stage: для учебных задач do (сделать), defend (защитить), upload (залить), иначе null;
 - confidence: от 0 до 1;
-…
+- source: короткая цитата из подписи или файла, из которой взят пункт;
+- url: ссылка на задание из подписи или файла, если она есть, иначе null.
+
+Учебное задание с карточки (дз, лаба, проект): title — название задания с карточки (с этапом), без предмета \
+и без слов о дедлайне; предмет — в subject. Мягкий (soft) и жёсткий (hard) дедлайн — два пункта с одним title.
 
 Если файлов несколько, это один альбом с одной подписью: разбери их вместе и не дублируй дела.
 
@@ -253,6 +261,7 @@ async def handle_files(ctx: AppContext, msg: IncomingMessage, files: list[FileRe
     for d in drafts:
         d.item.meta["via"] = "pdf" if media_type == PDF else "image"
         d.item.meta["doc_type"] = doc_type
+    await study_format(ctx, msg.text, drafts, raws)
     rec = await ctx.intake.track_external(msg, drafts)
     cards = bool(await ctx.kv.get("confirm_cards"))
 
@@ -267,6 +276,38 @@ async def handle_files(ctx: AppContext, msg: IncomingMessage, files: list[FileRe
         await capture.send_receipt(ctx, replace(msg, topic=chat_role), rec, topic=msg.topic or "summary", head=head)
     elif not rec.created:
         await reply(ctx, msg, f"{head}\n" + ("Это уже есть в плане." if rec.kept else "Дел не нашёл."))
+
+
+async def study_format(ctx: AppContext, caption: str, drafts: list[Draft], raws: list[dict[str, Any]]) -> None:
+    names = await subjects.names(ctx)
+    glossary = await subjects.glossary(ctx)
+    known = await subjects.words(ctx)
+    study = [d for d in drafts if d.item.topic == subjects.STUDY_ROLE or d.item.subject]
+    if not study:
+        return
+    said = [k for k, full in glossary.items() if full in names]
+    found: dict[int, tuple[str, str | None]] = {}  # draft → (its own name or '', its link)
+    for d in study:
+        raw = raws[d.segment.idx] if d.segment.idx < len(raws) else {}
+        item = d.item
+        subject = canonical(item.subject, names, known) if item.subject else None
+        item.subject = subject or named_in(f"{caption}\n{d.segment.text}", names, glossary, known) or item.subject
+        own = [deadlines.task_title(t) for t in (item.title, str(raw.get("title") or ""))]
+        name = next((n for n in own if deadlines.names_task(n, said)), "")
+        url = str(raw.get("url") or "").strip()
+        found[id(d)] = (name, url if url.startswith(("https://", "http://")) else None)
+    shared = next((n for n, _ in found.values() if n), "")
+    caption_url = deadlines.first_url(caption)
+    for d in study:
+        name, url = found[id(d)]
+        name = name or shared
+        if not name:
+            continue
+        kind = deadlines.deadline_kind(f"{d.item.title} {d.segment.text}")
+        d.item.title = deadlines.his_format(name, kind)[:200]
+        url = url or next((u for n, u in found.values() if u and (n or shared) == name), None) or caption_url
+        if url:
+            d.item.meta.setdefault("url", url)
 
 
 async def suggest_close(ctx: AppContext, msg: IncomingMessage, item: Item, head: str) -> int:

@@ -12,6 +12,7 @@ from aiogram import BaseMiddleware
 from aiogram.types import Message, TelegramObject
 
 from planner.bot.convert import thread_of
+from planner.services import plan_input
 from planner.services.metrics import word
 from planner.topics import IGNORED_ROLES, UNREAD_ROLES
 
@@ -49,8 +50,10 @@ class IgnoredTopics(BaseMiddleware):
         if message is None and query is not None and isinstance(query.message, Message):
             message = query.message
         if (ctx is not None and isinstance(message, Message) and ctx.owner.in_planner(message.chat.id)
-                and not _topic_service(message) and await ctx.topics.role_for(thread_of(message)) in SILENT_ROLES):
-            return None
+                and not _topic_service(message)):
+            role = await ctx.topics.role_for(thread_of(message))
+            if role in SILENT_ROLES or (role == "summary" and await plan_input.board(ctx)):
+                return None
         return await handler(event, data)
 
 

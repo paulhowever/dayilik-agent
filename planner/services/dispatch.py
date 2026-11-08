@@ -48,7 +48,7 @@ async def dispatch_text(ctx: AppContext, msg: IncomingMessage) -> None:
         return
     if await dispatch_reply(ctx, msg):
         return
-    if await plan_input.takes(ctx, msg):
+    if await plan_input.takes(ctx, msg):  # plan_source board: his message in itmo is input, as in «бот»
         await plan_input.on_new(ctx, msg)
         return
     await ctx.intake.handle_message(msg)

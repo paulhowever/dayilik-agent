@@ -185,6 +185,7 @@ def _shows(item: Item) -> bool:
 async def summary_text(ctx: AppContext, names: Naming | None = None) -> str:
     today = ctx.clock.today()
     by_day = await days.by_day(ctx, today, DAYS)
+    overdue: list[str] = []
     extra: dict[date, list[str]] = {day: [] for day in by_day}
     later, undated = Section("<b>Позже</b>", []), Section("<b>Без даты</b>", [])
     for item in await ctx.items.query(statuses=[ItemStatus.ACTIVE], types=DAY_TYPES, recurring=False):  # by date
@@ -201,12 +202,13 @@ async def summary_text(ctx: AppContext, names: Naming | None = None) -> str:
         if item.meta.get("schedule_key"):
             continue  # a class is on its day or nowhere
         if start < today and item.type != ItemType.EVENT:
-            extra[today].insert(sum(1 for line in extra[today] if "⚠️" in line), _dated(ctx, item, names, "⚠️ "))
+            overdue.append(_dated(ctx, item, names, "⚠️ "))
         elif start >= today + timedelta(days=DAYS):
             later.lines.append(_dated(ctx, item, names))
     sections = []
     for day, items in by_day.items():
-        lines = extra[day] + [days.line(ctx, i, _label(i, names)) for i in items if _shows(i)]
+        lines = (overdue if day == today else []) + extra[day] + [
+            days.line(ctx, i, _label(i, names)) for i in items if _shows(i)]
         matches = sum(1 for i in items if i.topic in NON_PLAN_TOPICS)
         if matches:
             lines.append(f"• ⚽ {matches} {plural(matches, 'матч', 'матча', 'матчей')}")

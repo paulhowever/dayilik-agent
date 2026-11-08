@@ -33,7 +33,9 @@ async def by_day(ctx: AppContext, start: date, count: int) -> dict[date, list[It
     for day, item in await active_between(ctx, start, start + timedelta(days=count)):
         found[day].append(item)
     for day, items in found.items():
-        found[day] = sorted(unique(ctx, items, one_day=True), key=lambda i: (not i.all_day, hhmm(ctx, i) or ""))
+        own = unique(ctx, [i for i in items if i.topic not in NON_PLAN_TOPICS], one_day=True)
+        matches = unique(ctx, [i for i in items if i.topic in NON_PLAN_TOPICS], one_day=True)
+        found[day] = sorted(own + matches, key=lambda i: (not i.all_day, hhmm(ctx, i) or ""))
     return found
 
 

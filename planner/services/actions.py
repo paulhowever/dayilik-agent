@@ -250,15 +250,17 @@ class Actions:
     # --- undo -----------------------------------------------------------------
 
     async def undo(self, *, group_id: str | None = None, item_id: int | None = None) -> list[Item]:
-        gid = group_id or await self.ctx.journal.last_group(item_id)
-        if gid is None:
-            return []
-        entries = [
-            e for e in await self.ctx.journal.entries(gid)
-            if not e.undone and e.item_id is not None and (item_id is None or e.item_id == item_id)
-        ]
         restored: dict[int, Item] = {}
         async with self.group("undo", "user") as g:
+            # The group and its entries are read inside the transaction: two /undo at once undo two actions (or one
+            # and nothing), never the same group twice.
+            gid = group_id or await self.ctx.journal.last_group(item_id)
+            if gid is None:
+                return []
+            entries = [
+                e for e in await self.ctx.journal.entries(gid)
+                if not e.undone and e.item_id is not None and (item_id is None or e.item_id == item_id)
+            ]
             for entry in reversed(entries):
                 assert entry.item_id is not None
                 current = await self.ctx.items.get(entry.item_id)

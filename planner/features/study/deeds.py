@@ -65,16 +65,17 @@ def _deadline_line(ctx: AppContext, day: date, item: Item) -> str:
 
 
 async def deeds_text(ctx: AppContext) -> str:
+    skip = _SKIP | {"me"} if ctx.is_main else _SKIP
     blocks = []
     deadlines = await _deadlines(ctx)
     if deadlines:
         blocks.append("…" + "\n".join(_deadline_line(ctx, d, i) for d, i in deadlines))
     undated = [i for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE], undated=True)
-               if i.type != ItemType.NOTE and i.topic not in _SKIP]
+               if i.type != ItemType.NOTE and i.topic not in skip]
     if undated:
         blocks.append("📝 <b>Без даты</b>\n" + "\n".join(f"• {_name(i)}" for i in unique(ctx, undated)))
     notes = [i for i in await ctx.items.query(statuses=[ItemStatus.PROPOSED, ItemStatus.ACTIVE],
-                                              types=[ItemType.NOTE]) if i.topic not in _SKIP]
+                                              types=[ItemType.NOTE]) if i.topic not in skip]
     if notes:
         latest = sorted(notes, key=lambda i: i.id or 0, reverse=True)[:NOTES]
         blocks.append("💡 <b>Заметки</b>\n" + "\n".join(f"• {_name(i, NOTE_CHARS)}" for i in latest))

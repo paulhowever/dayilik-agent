@@ -47,6 +47,7 @@ ASK_START = "напиши /start, чтобы попросить доступ"
 REJECTED = "{owner} пока не пустил"
 NO_PLACE = "мест нет: сначала кого-то отозвать в /users"
 BROKEN = "у тебя бот пока не запустился, {owner} уже знает"
+STARTING = "секунду, бот только что перезапустился и ещё поднимается: напиши ещё раз через минуту"
 NOT_LOADED = "таблица доступа не загрузилась: перезапусти бота"
 FORGETTING = "уже удаляю"
 FORGET_ASK = ("…"
@@ -120,6 +121,7 @@ class Access:
         self._places = asyncio.Lock()  # the places are a shared count: check and take them in one go
         self._forgetting: set[int] = set()  # a second «Да, удалить всё» answers at once instead of queueing
         self.loaded = False  # load() failed: nobody is let in or decided on (an empty table is no ban list)
+        self.starting: set[int] = set()  # active people whose contexts start_people() has not opened yet
 
     def _lock(self, uid: int) -> asyncio.Lock:
         return self._locks.setdefault(uid, asyncio.Lock())
@@ -140,6 +142,13 @@ class Access:
         return self.main.clock.now()
 
     async def load(self) -> None:
+        """The rows and every active person's context, in one go (the tests; app.py runs the two apart)."""
+        await self.load_rows()
+        await self.start_people()
+
+    async def load_rows(self) -> None:
+        """At start, after the owner's scheduler: the rows, ALLOWED_USERS turned into requests; the active people
+        are marked `starting` until start_people() opens their contexts."""
         await self.repo.setup()
         self.users = {u.user_id: u for u in await self.repo.all()}
         self.loaded = True
@@ -152,11 +161,20 @@ class Access:
                     except Exception:  # the row is there, /users shows it; the active people must still start
                         log.exception("the card of an old guest was not sent")
             await self.main.kv.set(OLD_GUESTS, True)
-        for user in list(self.users.values()):
-            if user.active and user.revoked_at is None:
-                ctx = await self._start_or_report(user.user_id)
-                if ctx is not None:
-                    await self._resume(ctx)
+        self.starting = {u.user_id for u in self.users.values() if u.active and u.revoked_at is None}
+
+    async def start_people(self) -> None:
+        for uid in sorted(self.starting):
+            try:
+                async with self._lock(uid):
+                    user = self.users.get(uid)
+                    if user is None or not user.active or user.revoked_at is not None or self.tenants.get(uid):
+                        continue  # decided on meanwhile
+                    ctx = await self._start_or_report(uid)
+                    if ctx is not None:
+                        await self._resume(ctx)
+            finally:
+                self.starting.discard(uid)
 
     async def in_group(self, uid: int) -> bool | None:
         """Is he in the groupmates' chat (getChatMember): None when it cannot be checked (no chat, an error)."""
@@ -216,6 +234,10 @@ class Access:
     async def outsider(self, user: Any, text: str | None) -> None:
         """A private message from someone who is not the owner and not an active person."""
         if getattr(user, "is_bot", False):
+            return
+        if user.id in self.starting:  # his context is opening (start_people holds his lock): no wait, one line
+            if not self._throttled(user.id):
+                await self._tell(user.id, STARTING)
             return
         async with self._lock(user.id):  # two quick /start are one request, not two cards
             await self._outsider(user, text)

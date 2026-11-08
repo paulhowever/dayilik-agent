@@ -67,8 +67,9 @@ async def main() -> None:
     for feature in ctx.features:
         jobs += feature.jobs()
     await scheduler.start(jobs)
+    people: asyncio.Task | None = None
     if not settings.setup_mode and settings.owner_id is not None:
-        await start_access(ctx, bot)
+        people = await start_access(ctx, bot)
     try:  # the owner's pinned plan may predate the bot: read it once at start (edits arrive live)
         from planner.services.pinned import sync_pinned
 
@@ -83,10 +84,13 @@ async def main() -> None:
         await dp.start_polling(bot, polling_timeout=50, close_bot_session=False,
                                allowed_updates=["message", "edited_message", "callback_query"])
     finally:
+        if people is not None and not people.done():  # stopped while the people still open: the rest stay closed
+            people.cancel()
+            await asyncio.gather(people, return_exceptions=True)
         await shutdown(ctx, close_session=bot.session.close())
 
 
-async def start_access(ctx: AppContext, bot: Bot) -> None:
+async def start_access(ctx: AppContext, bot: Bot) -> asyncio.Task | None:
     settings = ctx.settings
     common = Database(str(Path(settings.data_dir) / COMMON_DB), core=False)
     await common.connect()
@@ -102,11 +106,20 @@ async def start_access(ctx: AppContext, bot: Bot) -> None:
 
     ctx.access = Access(ctx, common, open_tenant=open_tenant, member=member)
     try:
-        await ctx.access.load()
+        await ctx.access.load_rows()
     except Exception:  # the owner's planner runs on: nobody else is let in until the next start
         log.exception("loading the access table failed")
-    active = len(ctx.tenants.contexts()) - 1 if ctx.tenants is not None else 0
-    log.info("access: %d rows, %d people active", len(ctx.access.users), active)
+        return None
+    log.info("access: %d rows, %d people to start", len(ctx.access.users), len(ctx.access.starting))
+    return asyncio.create_task(_start_people(ctx.access), name="access:start_people")
+
+
+async def _start_people(access: Access) -> None:
+    try:
+        await access.start_people()
+    except Exception:  # each person's failure is already his own line to the owner; this is the loop itself
+        log.exception("starting the people failed")
+    log.info("access: %d people active", len(access.tenants.contexts()) - 1)
 
 
 def run() -> None:

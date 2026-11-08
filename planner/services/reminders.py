@@ -177,17 +177,20 @@ async def send_due(ctx: AppContext) -> int:
 
 
 async def snooze(ctx: AppContext, rid: int, minutes: int) -> datetime | None:
-    row = await ctx.db.fetchone("SELECT * FROM reminders WHERE id = ?", (rid,))
-    if row is None:
-        return None
-    now = ctx.clock.now()
-    if minutes >= 24 * 60:  # «Завтра»: the same time of day as asked, the next day still ahead
-        due = datetime.fromisoformat(row["due_at"]) + timedelta(days=1)
-        while due <= now:
-            due += timedelta(days=1)
-    else:
-        due = now + timedelta(minutes=minutes)
-    await ctx.db.execute("UPDATE reminders SET due_at = ?, sent = 0 WHERE id = ?", (due.isoformat(), rid))
+    """Only a reminder that rang (sent = 1) moves, read and written in one transaction: a second press of the same
+    button (a double tap, a repeated callback) finds it waiting again and returns None instead of adding a day."""
+    async with ctx.db.transaction():
+        row = await ctx.db.fetchone("SELECT * FROM reminders WHERE id = ? AND sent = 1", (rid,))
+        if row is None:
+            return None
+        now = ctx.clock.now()
+        if minutes >= 24 * 60:  # «Завтра»: the same time of day as asked, the next day still ahead
+            due = datetime.fromisoformat(row["due_at"]) + timedelta(days=1)
+            while due <= now:
+                due += timedelta(days=1)
+        else:
+            due = now + timedelta(minutes=minutes)
+        await ctx.db.execute("UPDATE reminders SET due_at = ?, sent = 0 WHERE id = ?", (due.isoformat(), rid))
     return due
 
 

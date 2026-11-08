@@ -29,8 +29,8 @@ async def handle_time_reply(ctx: AppContext, pending: PendingInput, msg: Incomin
     if ti is None or pending.item_id is None:
         await ctx.tg.send(TIME_HINT, thread_id=msg.thread_id, reply_to=msg.msg_id, chat_id=msg.chat_id)
         return
-    await ctx.pending.delete(pending.id)
     await ctx.actions.set_time(pending.item_id, ti)
+    await ctx.pending.delete(pending.id)  # after the change: a failed one leaves the prompt for another answer
     await ctx.tg.edit(pending.prompt_msg_id, "🕒 время обновлено", chat_id=msg.chat_id)
 
 
@@ -39,8 +39,8 @@ async def handle_date_reply(ctx: AppContext, pending: PendingInput, msg: Incomin
     if day is None or pending.item_id is None:
         await ctx.tg.send(DATE_HINT, thread_id=msg.thread_id, reply_to=msg.msg_id, chat_id=msg.chat_id)
         return
-    await ctx.pending.delete(pending.id)
     await ctx.actions.set_date(pending.item_id, day)
+    await ctx.pending.delete(pending.id)
     await ctx.tg.edit(pending.prompt_msg_id, f"📅 дата: {fmt_day(day)}", chat_id=msg.chat_id)
 
 
@@ -75,18 +75,36 @@ async def mark_handled(ctx: AppContext, msg: IncomingMessage) -> None:
     )
 
 
+async def _handled(ctx: AppContext, msg: IncomingMessage) -> bool:
+    return await ctx.db.fetchone(
+        "SELECT 1 FROM handled_replies WHERE chat_id = ? AND msg_id = ?", (msg.chat_id, msg.msg_id)
+    ) is not None
+
+
+async def claim(ctx: AppContext, msg: IncomingMessage) -> bool:
+    """Mark the reply handled; False when it already was. A re-delivered update (aiogram hands an unconfirmed one
+    again after a restart) is then swallowed, not run twice or read as plan text once its prompt is gone."""
+    async with ctx.db.transaction():
+        if await _handled(ctx, msg):
+            return False
+        await ctx.db.execute("INSERT INTO handled_replies (chat_id, msg_id) VALUES (?, ?)", (msg.chat_id, msg.msg_id))
+    return True
+
+
 async def dispatch_reply(ctx: AppContext, msg: IncomingMessage, *, chat: bool = False) -> bool:
     """A reply to the bot's own prompt («Время», «Собес») or card goes to its handler, wherever it was asked
     (prompts aimed at quiet topics land in «бот»). True when handled. chat: in the «бот» chat a reply to a card
     is taken only when it is a date, a time or «отмена»; anything else is a question for the chat model."""
     if msg.reply_to_msg_id is None:
         return False
+    if await _handled(ctx, msg):
+        return True  # this very message was handled already: a re-delivered update
     pending = await ctx.pending.get(msg.chat_id, msg.reply_to_msg_id)
     if pending is not None:
         handler = ctx.pending_handlers.get(pending.kind)
         if handler is not None:
-            await mark_handled(ctx, msg)
-            await handler(ctx, pending, msg)
+            if await claim(ctx, msg):
+                await handler(ctx, pending, msg)
             return True
     card = await ctx.cards_repo.by_message(msg.chat_id, msg.reply_to_msg_id)
     if card is None:
@@ -95,7 +113,7 @@ async def dispatch_reply(ctx: AppContext, msg: IncomingMessage, *, chat: bool = 
     if chat and not (text in UNDO_WORDS or parse_date_input(text, ctx.clock.today()) is not None
                      or parse_time_input(text) is not None):
         return False
-    await mark_handled(ctx, msg)
-    await reply_to_card(ctx, card.item_id, msg)
+    if await claim(ctx, msg):
+        await reply_to_card(ctx, card.item_id, msg)
     return True
 

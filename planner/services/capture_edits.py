@@ -15,8 +15,8 @@ from typing import TYPE_CHECKING
 
 from planner.services import assistant, chat_actions, subjects
 from planner.services.capture import (
-    MANY_HINT, UNDONE, capture_row, edit_receipt, enabled, kept_toast, lock, owned_items, receipt_kb, receipt_row,
-    receipt_text, undo_capture,
+    MANY_HINT, UNDONE, capture_row, edit_receipt, enabled, is_plain_note, kept_toast, lock, owned_items,
+    receipt_kb, receipt_row, receipt_text, undo_capture,
 )
 from planner.services.replies import UNDO_WORDS, mark_handled, reply_to_card
 from planner.text.dates import parse_date_input, parse_time_input
@@ -79,7 +79,7 @@ async def _reparse(ctx: AppContext, msg: IncomingMessage, capture_id: int) -> bo
     if " ".join(msg.text.split()) == " ".join(str(row["text"]).split()):
         return True
     topic = row["topic"]
-    if topic in NOTE_ROLES:
+    if topic in NOTE_ROLES and is_plain_note(msg.text, msg.text):  # an edit that adds a date asks the model again
         lines = msg.text
     else:
         own = frozenset(i.id for i in await ctx.items.by_source(msg.chat_id, msg.msg_id) if i.id is not None)

@@ -28,6 +28,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from planner.models import IncomingMessage, Item, ItemType
 from planner.services import hints, parse_misses, plan_input, subjects
 from planner.text.dates import WEEKDAY_SHORT
+from planner.text.deeds import _ASK_TASK_RE, mentions_when
 from planner.text.ru import clip
 from planner.text.subjects import named_in
 from planner.topics import ALIASES, NOTE_ROLES, PLAN_ROLES
@@ -170,9 +171,13 @@ async def enabled(ctx: AppContext) -> bool:
     return bool(await ctx.kv.get("asks_capture"))
 
 
+def is_plain_note(src_text: str, lines: str) -> bool:
+    return not (mentions_when(lines) or _ASK_TASK_RE.search(src_text))
+
+
 async def record(ctx: AppContext, src: IncomingMessage, topic: str, lines: str, *, quiet: bool = False
                  ) -> Recorded:
-    if topic in NOTE_ROLES:
+    if topic in NOTE_ROLES and is_plain_note(src.text, lines):
         rec = await ctx.intake.capture(replace(src, topic=topic, reply_to_msg_id=None), quiet=quiet)
     else:
         rec = await ctx.intake.capture(replace(src, topic=topic, text=lines, struck=[], reply_to_msg_id=None),

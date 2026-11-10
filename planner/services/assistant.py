@@ -596,29 +596,33 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
             text += "\nПопадут:\n" + "\n".join(f"• {escape(c)}" for c in caught[:3]) + more
     elif msg is not None and text and not isinstance(text, Down):  # «ответить не могу» is no answer to hint at
         text += await hints.once(ctx, hints.FIRST_ANSWER)
+    news = ""
+    if wanted is not None and msg is not None:
+        item = (await ctx.items.get(int(proposed.arg.split()[0]))
+                if proposed is not None and proposed.kind in WITH_NEWS else None)
+        news, twins = _not_twins(wanted.lines, named, item.title if item is not None else "")
+        dropped = twins or dropped  # never lost without a word: a line taken for the deed itself is said
     if dropped:
         text = "\n".join(t for t in (text, SECOND_NOT_RECORDED.format(lines=escape(dropped))) if t)
     if asked_action:
         await _remember(ctx, chat_id, thread_id, "assistant", _plain(text))
     sent = await ctx.tg.send(text, thread_id=thread_id, reply_to=reply_to, chat_id=chat_id, kb=kb)
-    if wanted is not None and msg is not None:
-        item = (await ctx.items.get(int(proposed.arg.split()[0]))
-                if proposed is not None and proposed.kind in WITH_NEWS else None)
-        if news := _not_twins(wanted.lines, named, item.title if item is not None else ""):
-            await _record(ctx, msg, capture.Wanted(wanted.mode, wanted.topic, news), "")
+    if wanted is not None and msg is not None and news:
+        await _record(ctx, msg, capture.Wanted(wanted.mode, wanted.topic, news), "")
     return sent
 
 
 _DATE_RE = re.compile(r"\b\d{1,2}[.:/]\d{1,2}(?:[./]\d{2,4})?\b")
 
 
-def _not_twins(lines: str, named: str, title: str) -> str:
+def _not_twins(lines: str, named: str, title: str) -> tuple[str, str]:
     covers = chat_actions.drop.covers
 
     def twin(line: str) -> bool:
         bare = _DATE_RE.sub(" ", line)
-        return covers(bare, named) or covers(named, bare) or bool(title and covers(title, bare))
-    return "\n".join(line for line in lines.splitlines() if not twin(line))
+        return covers(bare, named) or bool(title and covers(bare, title) and covers(title, bare))
+    split = lines.splitlines()
+    return "\n".join(x for x in split if not twin(x)), "\n".join(x for x in split if twin(x))
 
 
 async def date_reply(ctx: AppContext, question: str, dated: tuple[str, chat_actions.Proposed | None], *,

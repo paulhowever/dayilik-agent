@@ -74,7 +74,8 @@ async def twins(ctx: AppContext, item: Item) -> list[Item]:
     if not task or not deadline_kind(item.title):
         return []
     return [i for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE])
-            if i.id != item.id and i.subject == item.subject and deadline_kind(i.title)
+            if i.id != item.id and i.subject == item.subject and i.topic == item.topic
+            and deadline_kind(i.title)
             and task_title(i.title).casefold() == task]
 
 

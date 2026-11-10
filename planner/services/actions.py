@@ -13,6 +13,7 @@ from planner.cal.sync import keep_sync_meta
 from planner.models import Item, ItemStatus, ItemType, PlanEventKind, Stage
 from planner.services.bus import ItemEvent
 from planner.text.dates import TimeInput
+from planner.text.deadlines import deadline_kind, task_title
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -151,8 +152,8 @@ class Actions:
         return await self._set_status(item_id, ItemStatus.ACTIVE, "reopen", actor)
 
     async def done(self, item_id: int, actor: str = "user", expected_stage: str | None = None, *,
-                   close: bool = False, group_id: str | None = None) -> Item:
-        async with self.group("done", actor, group_id=group_id) as g:
+                   close: bool = False) -> Item:
+        async with self.group("done", actor) as g:
             item = await self.get(item_id)
             if expected_stage is not None and (item.stage or "") != expected_stage:
                 return item
@@ -165,7 +166,19 @@ class Actions:
                 saved = await g.save(item, item.copy(status=ItemStatus.DONE))
                 if item.status == ItemStatus.ACTIVE:
                     await g.fact(PlanEventKind.DAY_CLOSED, item.id, _planned_for(item))
+                    for twin in await self.twins(item):
+                        await g.save(twin, twin.copy(status=ItemStatus.DONE))
+                        await g.fact(PlanEventKind.DAY_CLOSED, twin.id, _planned_for(twin))
         return saved
+
+    async def twins(self, item: Item) -> list[Item]:
+        """The other half of a «…, мягкий дд» / «…, хард дд» pair: open items of the same task, subject and topic."""
+        task = task_title(item.title).casefold()
+        if not task or not deadline_kind(item.title):
+            return []
+        return [i for i in await self.ctx.items.query(statuses=[ItemStatus.ACTIVE])
+                if i.id != item.id and i.subject == item.subject and i.topic == item.topic
+                and deadline_kind(i.title) and task_title(i.title).casefold() == task]
 
     async def drop(self, item_id: int, actor: str = "user") -> Item:
         async with self.group("drop", actor) as g:

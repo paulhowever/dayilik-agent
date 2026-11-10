@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import re
-from uuid import uuid4
 from html import escape
 from typing import TYPE_CHECKING
 
@@ -12,7 +11,7 @@ from planner.models import STAGE_LABELS, Item, ItemStatus, ItemType, Stage
 from planner.services import capture
 from planner.services.actions import NEXT_STAGE
 from planner.services.chat_actions.base import _WORD_RE, WORD_SYNONYMS, Prepared, Proposed
-from planner.text.deadlines import _FILLER, deadline_kind, task_title
+from planner.text.deadlines import _FILLER
 from planner.topics import NO_LLM_ROLES
 
 if TYPE_CHECKING:
@@ -69,24 +68,13 @@ def done_question(item: Item, line: str, *, close: bool = False) -> str:
     return f"<b>Закрыть?</b> {line}"
 
 
-async def twins(ctx: AppContext, item: Item) -> list[Item]:
-    task = task_title(item.title).casefold()
-    if not task or not deadline_kind(item.title):
-        return []
-    return [i for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE])
-            if i.id != item.id and i.subject == item.subject and i.topic == item.topic
-            and deadline_kind(i.title)
-            and task_title(i.title).casefold() == task]
-
-
-async def _close(ctx: AppContext, item_id: int, *, close: bool = False, group_id: str | None = None) -> str:
+async def _close(ctx: AppContext, item_id: int, *, close: bool = False) -> str:
     from planner.services.bus import LinesClosed
 
     item = await ctx.items.get(item_id)
     if item is None or item.status != ItemStatus.ACTIVE:
         return "<i>уже закрыто</i>"
-    saved = await ctx.actions.done(item_id, expected_stage=item.stage or "", close=close,
-                                  group_id=group_id)
+    saved = await ctx.actions.done(item_id, expected_stage=item.stage or "", close=close)
     if saved.status == ItemStatus.DONE:
         await ctx.bus.publish(LinesClosed(saved.topic, [(saved, True)]))
         return "✅ <i>закрыл</i>"
@@ -103,17 +91,11 @@ async def prepare(ctx: AppContext, p: Proposed, question: str) -> Prepared:
     close = bool(CLOSE_RE.search(question))
     item = found[0]
     closing = done_question(item, capture.line(ctx, item, topic=False), close=close)
-    pair = [] if closing.startswith("<b>Отметить") else await twins(ctx, item)
-    ids = ",".join(str(i.id) for i in [item, *pair])
+    pair = [] if closing.startswith("<b>Отметить") else await ctx.actions.twins(item)
     lines = "".join("\n" + capture.line(ctx, i, topic=False) for i in pair)
-    return Prepared(proposed=Proposed("done", f"{ids}{CLOSE_MARK if close else ''}"), closing=closing + lines)
+    return Prepared(proposed=Proposed("done", f"{item.id}{CLOSE_MARK if close else ''}"), closing=closing + lines)
 
 
 async def apply(ctx: AppContext, p: Proposed) -> str:
-    ids, mark, _ = p.arg.partition(CLOSE_MARK)
-    first, *rest = (int(i) for i in ids.split(","))
-    group_id = uuid4().hex
-    result = await _close(ctx, first, close=bool(mark), group_id=group_id)
-    for item_id in rest:
-        await _close(ctx, item_id, close=True, group_id=group_id)
-    return result
+    item_id, mark, _ = p.arg.partition(CLOSE_MARK)
+    return await _close(ctx, int(item_id), close=bool(mark))

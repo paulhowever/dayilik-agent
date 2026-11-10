@@ -144,10 +144,13 @@ def _overdue(ctx: AppContext, item: Item) -> bool:
 
 
 def itmo_text(ctx: AppContext, study: list[Item], names: Naming | None = None) -> str:
-    dated = [f"• {'⚠️ ' if _overdue(ctx, i) else ''}{study_line(ctx, i, names=names)}" for i in study if i.start_at]
+    def lines(deadline: bool) -> list[str]:
+        return [f"• {'⚠️ ' if _overdue(ctx, i) else ''}{study_line(ctx, i, names=names)}" for i in study
+                if i.start_at and (i.type == ItemType.DEADLINE) == deadline]
     undated = [f"• {study_line(ctx, i, names=names)}" for i in study if not i.start_at]
-    sections = [Section(None, dated, "открытого нет" if not study else None), Section("<b>Без даты</b>", undated)]
-    return fit("🎓 <b>Учёба</b>", sections, None, cut=[1, 0])
+    sections = [Section(None, [], "открытого нет" if not study else None), Section("<b>События</b>", lines(False)),
+                Section("<b>Дедлайны</b>", lines(True)), Section("<b>Без даты</b>", undated)]
+    return fit("🎓 <b>Учёба</b>", sections, None, cut=[3, 2, 1])
 
 
 def _url(item: Item) -> str | None:

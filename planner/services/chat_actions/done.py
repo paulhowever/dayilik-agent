@@ -38,10 +38,12 @@ def _same_word(a: str, b: str) -> bool:
 
 
 def _score(words: list[str], title: str) -> float:
-    words = [w for w in words if w not in _FILLER and not w.startswith("лаб")]
     have = _words(title)
-    hits = [w for w in words if any(_same_word(w, t) for t in have)]
-    return len(hits) / len(words) if hits else 0.0
+    found = [(w, any(_same_word(w, t) for t in have)) for w in words]
+    real = [hit for w, hit in found if w not in _FILLER and not w.startswith("лаб")]
+    if not any(real):
+        return 0.0
+    return sum(real) / len(real) + 0.01 * sum(hit for _, hit in found) / len(found)
 
 
 async def items_matched(ctx: AppContext, words: str) -> list[Item]:

@@ -11,6 +11,7 @@ from planner.models import STAGE_LABELS, Item, ItemStatus, ItemType, Stage
 from planner.services import capture
 from planner.services.actions import NEXT_STAGE
 from planner.services.chat_actions.base import _WORD_RE, WORD_SYNONYMS, Prepared, Proposed
+from planner.text.deadlines import _FILLER
 from planner.topics import NO_LLM_ROLES
 
 if TYPE_CHECKING:
@@ -37,11 +38,10 @@ def _same_word(a: str, b: str) -> bool:
 
 
 def _score(words: list[str], title: str) -> float:
+    words = [w for w in words if w not in _FILLER and not w.startswith("лаб")]
     have = _words(title)
     hits = [w for w in words if any(_same_word(w, t) for t in have)]
-    if not any(len(w) >= 3 for w in hits):
-        return 0.0
-    return len(hits) / len(words)
+    return len(hits) / len(words) if hits else 0.0
 
 
 async def items_matched(ctx: AppContext, words: str) -> list[Item]:

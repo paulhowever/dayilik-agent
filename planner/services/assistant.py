@@ -16,7 +16,7 @@ from planner.services import capture, chat_actions, hints, history, parse, plan_
 from planner.models import IncomingMessage, Item, ItemStatus, ItemType
 from planner.text.answer import Numbered, Pick, picked, render
 from planner.text.asked import no_deed
-from planner.text.dates import WEEKDAY_UPPER, fmt_day
+from planner.text.dates import WEEKDAY_UPPER, fmt_day, weekday_index
 from planner.text.html import to_html
 from planner.topics import IGNORED_ROLES, NO_LLM_ROLES
 
@@ -612,15 +612,20 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
     return sent
 
 
-_DATE_RE = re.compile(r"\b\d{1,2}[.:/]\d{1,2}(?:[./]\d{2,4})?\b")
+_DATE_RE = re.compile(r"…"
+                      r"…")
+
+
+def _undated(text: str) -> str:
+    return " ".join(w for w in _DATE_RE.sub(" ", text.lower()).split() if weekday_index(w.strip(",.;")) is None)
 
 
 def _not_twins(lines: str, named: str, title: str) -> tuple[str, str]:
-    covers = chat_actions.drop.covers
+    covers, plain = chat_actions.drop.covers, _undated(title)
 
     def twin(line: str) -> bool:
-        bare = _DATE_RE.sub(" ", line)
-        return covers(bare, named) or bool(title and covers(bare, title) and covers(title, bare))
+        bare = _undated(line)
+        return covers(bare, named) or bool(plain and covers(bare, plain) and covers(plain, bare))
     split = lines.splitlines()
     return "\n".join(x for x in split if not twin(x)), "\n".join(x for x in split if twin(x))
 

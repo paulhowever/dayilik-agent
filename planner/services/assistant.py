@@ -598,8 +598,8 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
         text += await hints.once(ctx, hints.FIRST_ANSWER)
     news = ""
     if wanted is not None and msg is not None:
-        item = (await ctx.items.get(int(proposed.arg.split()[0]))
-                if proposed is not None and proposed.kind in WITH_NEWS else None)
+        item_id = re.match(r"\d+", proposed.arg) if proposed is not None and proposed.kind in WITH_NEWS else None
+        item = await ctx.items.get(int(item_id[0])) if item_id else None  # «85:close», «85 2026-11-10 -»
         news, twins = _not_twins(wanted.lines, named, item.title if item is not None else "")
         dropped = twins or dropped  # never lost without a word: a line taken for the deed itself is said
     if dropped:

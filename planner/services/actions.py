@@ -151,8 +151,8 @@ class Actions:
         return await self._set_status(item_id, ItemStatus.ACTIVE, "reopen", actor)
 
     async def done(self, item_id: int, actor: str = "user", expected_stage: str | None = None, *,
-                   close: bool = False) -> Item:
-        async with self.group("done", actor) as g:
+                   close: bool = False, group_id: str | None = None) -> Item:
+        async with self.group("done", actor, group_id=group_id) as g:
             item = await self.get(item_id)
             if expected_stage is not None and (item.stage or "") != expected_stage:
                 return item

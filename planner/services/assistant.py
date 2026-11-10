@@ -662,18 +662,14 @@ async def keep_as_is(ctx: AppContext, msg: IncomingMessage, down: Down, *, head:
 
 
 DONE_WORD_RE = re.compile(r"\b(?:сделал|сделала|сдал|сдала|закрыл|закрыла|закрой|закрыть|готово|выполнил|выполнила)\b")
-_PART_RE = re.compile(r"…")
+# the parts of a message: lines, «, »/«. »/«; », and «и добавь …»; «24.11» stays whole
+_PART_RE = re.compile(r"\n+|[,.;](?:\s+|$)|\s+(?:и|а|ещё|еще)\s+(?=добав|запиш|внес|постав)")
 
 
 def said_done(text: str, item: Item) -> bool:
     title = item.title.lower().replace("ё", "е")
-    words = chat_actions.drop._tokens(title)
     for part in _PART_RE.split(text.lower().replace("ё", "е")):
-        if not DONE_WORD_RE.search(part):
-            continue
-        have = chat_actions.drop._tokens(part)
-        hits = [w for w in words if any(chat_actions.done._same_word(w, h) for h in have)]
-        if title in part or (any(len(w) >= 3 for w in hits) and 2 * len(hits) >= len(words)):
+        if DONE_WORD_RE.search(part) and (title in part or chat_actions.drop.covers(title, part)):
             return True
     return False
 

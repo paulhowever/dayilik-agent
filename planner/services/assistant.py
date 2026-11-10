@@ -636,6 +636,23 @@ async def keep_as_is(ctx: AppContext, msg: IncomingMessage, down: Down, *, head:
     return await ctx.tg.send(down, thread_id=msg.thread_id, reply_to=msg.msg_id, chat_id=msg.chat_id)
 
 
+DONE_WORD_RE = re.compile(r"\b(?:сделал|сделала|сдал|сдала|закрыл|закрыла|закрой|закрыть|готово|выполнил|выполнила)\b")
+_PART_RE = re.compile(r"…")
+
+
+def said_done(text: str, item: Item) -> bool:
+    title = item.title.lower().replace("ё", "е")
+    words = chat_actions.drop._tokens(title)
+    for part in _PART_RE.split(text.lower().replace("ё", "е")):
+        if not DONE_WORD_RE.search(part):
+            continue
+        have = chat_actions.drop._tokens(part)
+        hits = [w for w in words if any(chat_actions.done._same_word(w, h) for h in have)]
+        if title in part or (any(len(w) >= 3 for w in hits) and 2 * len(hits) >= len(words)):
+            return True
+    return False
+
+
 async def _record(ctx: AppContext, msg: IncomingMessage, wanted: capture.Wanted, html: str) -> int:
     where = {"thread_id": msg.thread_id, "reply_to": msg.msg_id, "chat_id": msg.chat_id}
     if wanted.mode == "maybe":
@@ -644,7 +661,7 @@ async def _record(ctx: AppContext, msg: IncomingMessage, wanted: capture.Wanted,
     answer_id = await ctx.tg.send(html, **where) if html else None
     moves = [await chat_actions.move_button(ctx, i, wanted.topic) for i in capture.strays(rec.kept, wanted.topic)]
     same = [await chat_actions.drop.same_button(ctx, new, old)
-            for new, old in await chat_actions.drop.same_items(ctx, rec.created)]
+            for new, old in await chat_actions.drop.same_items(ctx, rec.created) if not said_done(msg.text, old)]
     receipt_id = await capture.send_receipt(ctx, msg, rec, topic=wanted.topic, lines=wanted.lines,
                                             extra=[*moves, *same])
     if receipt_id is not None:

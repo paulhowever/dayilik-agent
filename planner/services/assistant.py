@@ -13,11 +13,13 @@ from typing import TYPE_CHECKING, Any
 
 from planner.llm.base import BudgetExceeded, CallDeadline, LLMError, PoolExhausted, ProviderUnavailable
 from planner.services import capture, chat_actions, hints, history, parse, plan_input, subjects
+from planner.services.dedupe import OPEN
 from planner.models import IncomingMessage, Item, ItemStatus, ItemType
 from planner.text.answer import Numbered, Pick, picked, render
 from planner.text.asked import no_deed
 from planner.text.dates import WEEKDAY_UPPER, fmt_day
 from planner.text.html import to_html
+from planner.text.study import when as study_when
 from planner.topics import IGNORED_ROLES, NO_LLM_ROLES
 
 if TYPE_CHECKING:
@@ -600,7 +602,9 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
     if wanted is not None and msg is not None:
         item_id = re.match(r"\d+", proposed.arg) if proposed is not None and proposed.kind in WITH_NEWS else None
         item = await ctx.items.get(int(item_id[0])) if item_id else None  # «85:close», «85 2026-11-10 -»
-        news, twins = _not_twins(wanted.lines, named, item.title if item is not None else "")
+        drawn = tuple(_words(f"{i.title} {study_when(ctx.clock, i)}") for i in await ctx.items.query(statuses=OPEN)
+                      if i.start_at is not None)
+        news, twins = _not_twins(wanted.lines, named, item.title if item is not None else "", drawn)
         dropped = twins or dropped  # never lost without a word: a line taken for the deed itself is said
     if dropped:
         text = "\n".join(t for t in (text, SECOND_NOT_RECORDED.format(lines=escape(dropped))) if t)
@@ -615,12 +619,17 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
 _DATE_RE = re.compile(r"\b\d{1,2}[.:/]\d{1,2}(?:[./]\d{2,4})?\b")
 
 
-def _not_twins(lines: str, named: str, title: str) -> tuple[str, str]:
+def _words(text: str) -> str:
+    return " ".join(re.findall(r"[0-9a-zа-я]+", text.lower().replace("ё", "е")))
+
+
+def _not_twins(lines: str, named: str, title: str, drawn: tuple[str, ...] = ()) -> tuple[str, str]:
     covers = chat_actions.drop.covers
 
     def twin(line: str) -> bool:
         bare = _DATE_RE.sub(" ", line)
-        return covers(bare, named) or bool(title and covers(bare, title) and covers(title, bare))
+        return (covers(bare, named) or bool(title and covers(bare, title) and covers(title, bare))
+                or any(f" {_words(line)}".endswith(f" {d}") for d in drawn))
     split = lines.splitlines()
     return "\n".join(x for x in split if not twin(x)), "\n".join(x for x in split if twin(x))
 

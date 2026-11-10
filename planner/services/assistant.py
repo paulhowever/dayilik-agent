@@ -450,6 +450,7 @@ async def build_content(ctx: AppContext, question: str, turns: list[tuple[str, s
 
 
 Asked = tuple[str, chat_actions.Proposed | None, capture.Wanted | None, str | None]
+WITH_NEWS = frozenset({"done", "drop", "skip"})
 SECOND_NOT_RECORDED = "Второе не записал: «{lines}» — пришли его отдельным сообщением."
 
 
@@ -522,9 +523,10 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
         return html, None, None, None
     wanted = capture.from_answer(data, await ctx.plan_roles()) if capture_on else None
     dropped = None
-    if proposed is not None and wanted is not None:
+    if proposed is not None and wanted is not None and proposed.kind not in WITH_NEWS:  # the news is not lost
         dropped, wanted = wanted.lines or None, None
-    if wanted is not None and (moved := await chat_actions.moved_news(ctx, question, wanted.lines)) is not None:
+    moved = await chat_actions.moved_news(ctx, question, wanted.lines) if proposed is None and wanted else None
+    if moved is not None:
         proposed, wanted = moved, None
     if proposed is None and claims_deed(text):  # the receipt or nothing: never the model's word
         text = "" if wanted is not None else await not_done(ctx)
@@ -572,9 +574,10 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
             return await ctx.tg.send(said, thread_id=thread_id, reply_to=reply_to, chat_id=chat_id)
         if not no_deed(question):  # «что у меня завтра», «спасибо»: the limit line, nothing kept
             return await keep_as_is(ctx, msg, text)
-    if wanted is not None and msg is not None:
+    if wanted is not None and msg is not None and proposed is None:
         await ctx.metrics.note("assistant", "capture")
         return await _record(ctx, msg, wanted, text)
+    named = proposed.arg if proposed is not None else ""
     kb = None
     asked_action = proposed is not None
     if proposed is not None and not ctx.is_main and not chat_actions.offered(proposed):
@@ -597,7 +600,25 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
         text = "\n".join(t for t in (text, SECOND_NOT_RECORDED.format(lines=escape(dropped))) if t)
     if asked_action:
         await _remember(ctx, chat_id, thread_id, "assistant", _plain(text))
-    return await ctx.tg.send(text, thread_id=thread_id, reply_to=reply_to, chat_id=chat_id, kb=kb)
+    sent = await ctx.tg.send(text, thread_id=thread_id, reply_to=reply_to, chat_id=chat_id, kb=kb)
+    if wanted is not None and msg is not None:
+        item = (await ctx.items.get(int(proposed.arg.split()[0]))
+                if proposed is not None and proposed.kind in WITH_NEWS else None)
+        if news := _not_twins(wanted.lines, named, item.title if item is not None else ""):
+            await _record(ctx, msg, capture.Wanted(wanted.mode, wanted.topic, news), "")
+    return sent
+
+
+_DATE_RE = re.compile(r"\b\d{1,2}[.:/]\d{1,2}(?:[./]\d{2,4})?\b")
+
+
+def _not_twins(lines: str, named: str, title: str) -> str:
+    covers = chat_actions.drop.covers
+
+    def twin(line: str) -> bool:
+        bare = _DATE_RE.sub(" ", line)
+        return covers(bare, named) or covers(named, bare) or bool(title and covers(title, bare))
+    return "\n".join(line for line in lines.splitlines() if not twin(line))
 
 
 async def date_reply(ctx: AppContext, question: str, dated: tuple[str, chat_actions.Proposed | None], *,

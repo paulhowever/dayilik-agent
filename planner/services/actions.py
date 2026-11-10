@@ -150,12 +150,13 @@ class Actions:
     async def reopen(self, item_id: int, actor: str = "user") -> Item:
         return await self._set_status(item_id, ItemStatus.ACTIVE, "reopen", actor)
 
-    async def done(self, item_id: int, actor: str = "user", expected_stage: str | None = None) -> Item:
+    async def done(self, item_id: int, actor: str = "user", expected_stage: str | None = None, *,
+                   close: bool = False) -> Item:
         async with self.group("done", actor) as g:
             item = await self.get(item_id)
             if expected_stage is not None and (item.stage or "") != expected_stage:
                 return item
-            if item.stage in NEXT_STAGE and item.status == ItemStatus.ACTIVE:
+            if not close and item.stage in NEXT_STAGE and item.status == ItemStatus.ACTIVE:
                 saved = await g.save(item, item.copy(stage=NEXT_STAGE[item.stage]), "stage")
                 await g.fact(
                     PlanEventKind.STAGE_CHANGED, item.id, _planned_for(item), {"from": item.stage, "to": saved.stage}

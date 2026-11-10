@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from html import escape
 from typing import TYPE_CHECKING
 
@@ -16,6 +17,8 @@ if TYPE_CHECKING:
     from planner.context import AppContext
 
 DONE_SCORE = 0.5
+CLOSE_RE = re.compile(r"(?<![\wё])(?:закр\w*|сдал\w*|залил\w*|полностью)", re.IGNORECASE)
+CLOSE_MARK = ":close"
 
 
 def _words(text: str) -> list[str]:
@@ -57,21 +60,21 @@ async def items_matched(ctx: AppContext, words: str) -> list[Item]:
     return [item for *_, item in sorted(scored, key=lambda s: s[:3])]
 
 
-def done_question(item: Item, line: str) -> str:
+def done_question(item: Item, line: str, *, close: bool = False) -> str:
     """«Закрыть? …», or the stage step a study item takes on «Сделано»."""
-    if item.stage in NEXT_STAGE and item.status == ItemStatus.ACTIVE:
+    if not close and item.stage in NEXT_STAGE and item.status == ItemStatus.ACTIVE:
         step = f"{STAGE_LABELS[Stage(item.stage)]} → {STAGE_LABELS[Stage(NEXT_STAGE[item.stage])]}"
         return f"<b>Отметить стадию?</b> {line} · {step}"
     return f"<b>Закрыть?</b> {line}"
 
 
-async def _close(ctx: AppContext, item_id: int) -> str:
+async def _close(ctx: AppContext, item_id: int, *, close: bool = False) -> str:
     from planner.services.bus import LinesClosed
 
     item = await ctx.items.get(item_id)
     if item is None or item.status != ItemStatus.ACTIVE:
         return "<i>уже закрыто</i>"
-    saved = await ctx.actions.done(item_id, expected_stage=item.stage or "")
+    saved = await ctx.actions.done(item_id, expected_stage=item.stage or "", close=close)
     if saved.status == ItemStatus.DONE:
         await ctx.bus.publish(LinesClosed(saved.topic, [(saved, True)]))
         return "✅ <i>закрыл</i>"
@@ -85,9 +88,11 @@ async def prepare(ctx: AppContext, p: Proposed, question: str) -> Prepared:
     if not found:
         return Prepared(f"Не нашёл в плане «{escape(p.arg)}». Напиши, как дело названо в плане, или "
                         "закрой его вечером кнопкой «Сделано».")
-    return Prepared(proposed=Proposed("done", str(found[0].id)),
-                    closing=done_question(found[0], capture.line(ctx, found[0], topic=False)))
+    close = bool(CLOSE_RE.search(question))
+    return Prepared(proposed=Proposed("done", f"{found[0].id}{CLOSE_MARK if close else ''}"),
+                    closing=done_question(found[0], capture.line(ctx, found[0], topic=False), close=close))
 
 
 async def apply(ctx: AppContext, p: Proposed) -> str:
-    return await _close(ctx, int(p.arg))
+    item_id, mark, _ = p.arg.partition(CLOSE_MARK)
+    return await _close(ctx, int(item_id), close=bool(mark))

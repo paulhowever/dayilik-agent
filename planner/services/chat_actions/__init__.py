@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from planner.services.chat_actions import done, drop, memory, skip, subjects_fix
+from planner.services.chat_actions import done, drop, memory, rename, skip, subjects_fix
 from planner.services.chat_actions import move as moving
 from planner.services.chat_actions.base import WEEKDAY_SYNONYMS, WORD_SYNONYMS, Prepared, Proposed
 from planner.services.chat_actions.done import _WORD_RE, DONE_SCORE, _words, done_question, items_matched
@@ -55,7 +55,7 @@ __all__ = [
     "prompt_part", "propose", "resolve", "routines_matched", "skip_question", "where",
 ]
 
-KINDS = ("hide_lessons", "remember", "setting", "done", "move", "drop", "skip")
+KINDS = ("hide_lessons", "remember", "setting", "done", "move", "drop", "rename", "skip")
 SETTINGS_ALLOWED = {
     "ping_stickers": "пак стикеров к пингам записи (имя пака или off)",
     "praise": "похвала за вычеркнутые пункты (true/false)",
@@ -107,6 +107,9 @@ def prompt_part(roles: tuple[str, ...] = PLAN_ROLES, *, own: bool = True) -> str
 
 
 
+
+
+
 """
 
 
@@ -137,6 +140,9 @@ def _person_part(roles: tuple[str, ...]) -> str:
 
 
 {move}…
+
+
+
 
 
 
@@ -175,6 +181,8 @@ def normalize(kind: str, arg: str) -> Proposed | None:
         if not sep or not (topic or undated or day) or not _words(words):
             return None
         return Proposed(kind, f"{topic or '-'} {int(undated)} {day or moving.NO_DAY} {words.strip()[:120]}")
+    if kind == "rename":  # «без даты: слова -> новое название»; prepare finds the item
+        return rename.normalize(arg)
     if kind == "skip":  # «тренировка: пт -> чт»: the day, the new day or «-», the words; reply() finds the item
         words, sep, days = arg.rpartition(":")
         said = [_day_word(d) for d in ARROW_RE.split(days.strip(), maxsplit=1)]
@@ -211,6 +219,8 @@ def describe(p: Proposed) -> str:
         return f"перенести: {where(topic, undated, date.fromisoformat(day) if day != moving.NO_DAY else None)}"
     if p.kind == "drop":
         return "убрать из плана"
+    if p.kind == "rename":
+        return "переименовать пункт"
     key, _, value = p.arg.partition(" ")
     return f"настройка {escape(key)} = {escape(value)}"
 
@@ -267,6 +277,7 @@ APPLY: dict[str, Apply] = {
     "done": done.apply,
     "move": moving.apply,
     "drop": drop.apply,
+    "rename": rename.apply,
     "same": drop.apply_same,
     "skip": skip.apply,
     "hide_lessons": memory.hide_lessons,
@@ -307,6 +318,7 @@ PREPARE: dict[str, Prepare] = {
     "skip": skip.prepare,
     "move": moving.prepare,
     "drop": drop.prepare,  # after move: «убери клк» comes from it as a drop
+    "rename": rename.prepare,
     "setting": _prepare_setting,
     "same": _as_is,
     "class_link": _as_is,

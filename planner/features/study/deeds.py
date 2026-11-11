@@ -12,10 +12,11 @@ from datetime import timedelta
 from html import escape
 from typing import TYPE_CHECKING
 
+from planner.features.group import relay
+from planner.features.group.pairs import week_blocks
 from planner.models import ItemStatus, ItemType
 from planner.services.agenda import hhmm, local_day, occurrences
 from planner.services.dedupe import unique
-from planner.text.dates import fmt_day
 from planner.topics import IGNORED_ROLES, NON_PLAN_TOPICS
 
 if TYPE_CHECKING:
@@ -57,19 +58,15 @@ async def _deadlines(ctx: AppContext) -> list[tuple[date, Item]]:
     return sorted([(d, i) for d, i in found if id(i) in kept], key=lambda r: (r[0], hhmm(ctx, r[1]) or ""))
 
 
-def _deadline_line(ctx: AppContext, day: date, item: Item) -> str:
-    today = ctx.clock.today()
-    time = hhmm(ctx, item)
-    late = "⚠️ " if day < today else ""
-    return f"• {late}{_name(item)}…{fmt_day(day, today)}{f', {time}' if time else ''}"
-
-
 async def deeds_text(ctx: AppContext) -> str:
     skip = _SKIP | {"me"} if ctx.is_main else _SKIP
     blocks = []
-    deadlines = await _deadlines(ctx)
-    if deadlines:
-        blocks.append("…" + "\n".join(_deadline_line(ctx, d, i) for d, i in deadlines))
+    dated = await _deadlines(ctx)
+    events = [(local_day(ctx, i.start_at), i) for i in await relay.open_items(ctx)
+              if i.type == ItemType.EVENT and i.start_at is not None]  # his study events (not my.itmo's classes)
+    dated = sorted([*dated, *events], key=lambda r: (r[0], hhmm(ctx, r[1]) or ""))
+    if dated:
+        blocks.append("\n\n".join([f"📚 <b>Твоё по неделям</b> · {len(dated)}", *week_blocks(ctx.clock, dated)]))
     undated = [i for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE], undated=True)
                if i.type != ItemType.NOTE and i.topic not in skip]
     if undated:

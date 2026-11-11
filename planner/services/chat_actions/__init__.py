@@ -97,6 +97,7 @@ def prompt_part(roles: tuple[str, ...] = PLAN_ROLES, *, own: bool = True) -> str
 
 
 
+
 {", ".join(PLAN_ROLES)}…
 
 
@@ -134,6 +135,7 @@ def _person_part(roles: tuple[str, ...]) -> str:
 {keys}…
 
 
+
 {move}…
 
 
@@ -161,8 +163,8 @@ def normalize(kind: str, arg: str) -> Proposed | None:
         return Proposed(kind, rule)
     if kind == "remember":
         return Proposed(kind, arg[:300]) if arg else None
-    if kind == "done":  # the words of a title; reply() swaps them for the id of the item they match
-        return Proposed(kind, arg[:120]) if _words(arg) else None
+    if kind == "done":  # the words of titles, «;» between deeds; prepare swaps them for the ids of the items
+        return Proposed(kind, arg[:360]) if _words(arg) else None
     if kind == "drop":  # the words of a title; reply() swaps them for the id of the item they match
         return Proposed(kind, arg[:120]) if _words(arg) else None
     if kind == "move":  # «тема на день без даты» before the colon, the words of a title after it; reply() finds it

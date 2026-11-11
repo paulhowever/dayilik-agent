@@ -6,6 +6,7 @@ import os
 import re
 from html import escape
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 from planner.models import STAGE_LABELS, Item, ItemStatus, ItemType, Stage
 from planner.services import capture
@@ -70,11 +71,12 @@ def done_question(item: Item, line: str, *, close: bool = False) -> str:
     return f"<b>Закрыть?</b> {line}"
 
 
-async def _close(ctx: AppContext, item_id: int, *, close: bool = False) -> tuple[str, Item | None]:
+async def _close(ctx: AppContext, item_id: int, *, close: bool = False,
+                 group_id: str | None = None) -> tuple[str, Item | None]:
     item = await ctx.items.get(item_id)
     if item is None or item.status != ItemStatus.ACTIVE:
         return "<i>уже закрыто</i>", None
-    saved = await ctx.actions.done(item_id, expected_stage=item.stage or "", close=close)
+    saved = await ctx.actions.done(item_id, expected_stage=item.stage or "", close=close, group_id=group_id)
     if saved.status == ItemStatus.DONE:
         return "✅ <i>закрыл</i>", saved
     return (f"✅ <i>стадия: {STAGE_LABELS[Stage(saved.stage)]}</i>" if saved.stage else "✅"), None
@@ -132,12 +134,14 @@ async def prepare(ctx: AppContext, p: Proposed, question: str) -> Prepared:
 
 
 async def apply(ctx: AppContext, p: Proposed) -> str:
+    """«12» or «12,14,15», «:close» after them: each closed or stepped in one journal group (one /undo), the closed
+    ones praised as one edit."""
     from planner.services.bus import LinesClosed
 
     ids, mark, _ = p.arg.partition(CLOSE_MARK)
-    said, closed = [], []
+    said, closed, group_id = [], [], uuid4().hex
     for item_id in ids.split(","):
-        text, saved = await _close(ctx, int(item_id), close=bool(mark))
+        text, saved = await _close(ctx, int(item_id), close=bool(mark), group_id=group_id)
         said.append(text)
         closed += [saved] if saved is not None else []
     for topic in dict.fromkeys(i.topic for i in closed):

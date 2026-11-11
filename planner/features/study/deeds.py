@@ -13,7 +13,7 @@ from html import escape
 from typing import TYPE_CHECKING
 
 from planner.features.group import relay
-from planner.features.group.pairs import week_blocks
+from planner.features.group.pairs import current, week_blocks
 from planner.models import ItemStatus, ItemType
 from planner.services.agenda import hhmm, local_day, occurrences
 from planner.services.dedupe import unique
@@ -64,7 +64,7 @@ async def deeds_text(ctx: AppContext) -> str:
     dated = await _deadlines(ctx)
     events = [(local_day(ctx, i.start_at), i) for i in await relay.open_items(ctx)
               if i.type == ItemType.EVENT and i.start_at is not None]  # his study events (not my.itmo's classes)
-    dated = sorted([*dated, *events], key=lambda r: (r[0], hhmm(ctx, r[1]) or ""))
+    dated = current(ctx.clock, sorted([*dated, *events], key=lambda r: (r[0], hhmm(ctx, r[1]) or "")))
     if dated:
         blocks.append("\n\n".join([f"📚 <b>Твоё по неделям</b> · {len(dated)}", *week_blocks(ctx.clock, dated)]))
     undated = [i for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE], undated=True)

@@ -304,12 +304,13 @@ async def study_format(ctx: AppContext, caption: str, drafts: list[Draft], raws:
     one = next(iter(tasks)) if len(tasks) == 1 else ""
     link = next(iter(links)) if len(links) == 1 and len(tasks) <= 1 else None
     caption_url = deadlines.first_url(caption)
+    # a sibling's name on the same file, the last resort before the plain «дз»
+    sibling = next((n for d in study if (n := deadlines.task_title(d.item.title))), "")
     for d in study:
         name, url = found[id(d)]
         # several tasks and this one unnamed: his words, never the card's raw deadline line
-        name = name or one or deadlines.task_title(d.item.title) or deadlines.task_title(caption)
-        if not name:
-            continue
+        name = (name or one or deadlines.task_title(d.item.title) or deadlines.task_title(caption)
+                or sibling or "дз")
         kind = deadlines.deadline_kind(f"{d.item.title} {d.segment.text}")
         d.item.title = deadlines.his_format(name, kind)[:200]
         if url := url or link or caption_url:

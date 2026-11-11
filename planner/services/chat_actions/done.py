@@ -88,6 +88,11 @@ async def _close(ctx: AppContext, item_id: int, *, close: bool = False,
 QUOTED_RE = re.compile(r"^\s*•\s*(?P<title>.+?)\s+·\s")
 
 
+def pasted_close(question: str) -> bool:
+    """He pasted a plan line («• title · day») and said «закрой»: closing by code needs no word from the model."""
+    return bool(CLOSE_RE.search(question)) and any(QUOTED_RE.match(line) for line in question.splitlines())
+
+
 async def quoted_items(ctx: AppContext, text: str) -> list[Item]:
     from planner.services.chat_actions.drop import _tokens, covers
 

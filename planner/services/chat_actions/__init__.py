@@ -343,6 +343,10 @@ async def prepare(ctx: AppContext, proposed: Proposed | None, question: str) -> 
     text: str | None = None
     closing: str | None = None
     caught: list[str] = []
+    if proposed is None and done.pasted_close(question):  # the model sees 14 days of plan only
+        got = await done.prepare(ctx, Proposed("done", ""), question)
+        if got.proposed is not None:  # found nothing: the model's own answer stands
+            return got
     for kind, step in PREPARE.items():
         if proposed is None or proposed.kind != kind:
             continue

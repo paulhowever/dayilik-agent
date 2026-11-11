@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 
 ARROW = re.compile(r"\s*(?:->|→)\s*")
 UNDATED_SAID_RE = re.compile(r"\bбез\s+(?:дд|дат\w*|дедлайн\w*|срок\w*)")
+TAIL_RE = re.compile(r",?\s*" + UNDATED_SAID_RE.pattern + r"\s*$")
 
 
 def normalize(arg: str) -> Proposed | None:
@@ -27,6 +28,8 @@ def normalize(arg: str) -> Proposed | None:
     head, colon, words = old.partition(":")
     undated = bool(colon and UNDATED_RE.search(head.lower()))
     words = words.strip() if undated else old
+    if tail := TAIL_RE.search(new.lower()):
+        new, undated = new[:tail.start()].strip(), True
     if not _words(words) or not _words(new):
         return None
     return Proposed("rename", f"{int(undated)} {words[:120]} -> {new[:120]}")

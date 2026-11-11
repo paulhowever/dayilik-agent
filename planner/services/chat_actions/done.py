@@ -73,13 +73,16 @@ def done_question(item: Item, line: str, *, close: bool = False) -> str:
 
 async def _close(ctx: AppContext, item_id: int, *, close: bool = False,
                  group_id: str | None = None) -> tuple[str, Item | None]:
+    """«Да» on «Закрыть?»: the evening «Сделано» — a study item takes its next stage, the rest is done (and is
+    praised as a struck-out line by apply, not as the evening's «Сделано»: that one brings the evening clip).
+    The item as saved, None when it was closed already."""
     item = await ctx.items.get(item_id)
     if item is None or item.status != ItemStatus.ACTIVE:
         return "<i>уже закрыто</i>", None
     saved = await ctx.actions.done(item_id, expected_stage=item.stage or "", close=close, group_id=group_id)
     if saved.status == ItemStatus.DONE:
         return "✅ <i>закрыл</i>", saved
-    return (f"✅ <i>стадия: {STAGE_LABELS[Stage(saved.stage)]}</i>" if saved.stage else "✅"), None
+    return (f"✅ <i>стадия: {STAGE_LABELS[Stage(saved.stage)]}</i>" if saved.stage else "✅"), saved
 
 
 QUOTED_RE = re.compile(r"^\s*•\s*(?P<title>.+?)\s+·\s")
@@ -138,14 +141,26 @@ async def apply(ctx: AppContext, p: Proposed) -> str:
     ones praised as one edit."""
     from planner.services.bus import LinesClosed
 
-    ids, mark, _ = p.arg.partition(CLOSE_MARK)
-    said, closed, group_id = [], [], uuid4().hex
-    for item_id in ids.split(","):
-        text, saved = await _close(ctx, int(item_id), close=bool(mark), group_id=group_id)
+    marked, mark, _ = p.arg.partition(CLOSE_MARK)
+    ids = [int(x) for x in marked.split(",")]
+    open_ids = [i for i in ids if (item := await ctx.items.get(i)) is not None and item.status == ItemStatus.ACTIVE]
+    said, stepped, group_id = [], 0, uuid4().hex
+    for item_id in ids:
+        text, saved = await _close(ctx, item_id, close=bool(mark), group_id=group_id)
         said.append(text)
-        closed += [saved] if saved is not None else []
+        stepped += saved is not None and saved.status != ItemStatus.DONE
+    # closed by this «Да»: by its own step or as the twin of another line of it (soft and hard both pasted)
+    closed = [i for i in [await ctx.items.get(x) for x in open_ids] if i is not None and i.status == ItemStatus.DONE]
     for topic in dict.fromkeys(i.topic for i in closed):
         await ctx.bus.publish(LinesClosed(topic, [(i, True) for i in closed if i.topic == topic]))
-    if len(said) == 1:
+    if len(ids) == 1:
         return said[0]
-    return f"…{len(closed)} из {len(said)}</i>" if len(closed) < len(said) else "✅ <i>закрыл все</i>"
+    if len(closed) == len(ids):
+        return "✅ <i>закрыл все</i>"
+    if not closed and not stepped:
+        return "<i>уже закрыто</i>"
+    parts = [f"закрыл {len(closed)}"] if closed else []
+    parts += [f"стадия сдвинута: {stepped}"] if stepped else []
+    if missed := len(ids) - len(closed) - stepped:
+        parts.append(f"уже закрыты: {missed}")
+    return f"✅ <i>{', '.join(parts)}</i>"

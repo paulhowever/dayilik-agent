@@ -20,6 +20,9 @@ log = logging.getLogger(__name__)
 # The p:<action>:... callbacks an item button may carry; buttons.press() accepts exactly these.
 ITEM_ACTIONS = ("done", "tmr", "drop", "snz", "rdone", "rskip")
 
+ANSWER_NOTES = {"article": {"done": "✔️ прочитал", "drop": "✖️ мимо"}}
+SPACED = ("ai_radar",)  # prompts whose lines are blocks of several lines: a blank line between them
+
 MAX_OFFERS = 20  # Telegram allows 100 buttons per message; 3 per item plus the mood row
 STUCK_TITLE = "<b>Висит второй день, что делаем?</b>"
 MOOD_QUESTION = "Как прошёл день? Оценка от 1 до 5, можно пропустить."
@@ -39,6 +42,8 @@ def offer_buttons(offer: Offer, prefix: str = "", day: date | None = None) -> li
     on = f":{day:%Y%m%d}" if day else ""
     if offer.kind == "routine":  # one day of a series: done or skipped, the series stays
         spec = [("Сделано", _data("rdone", f"{iid}{on}")), ("Пропустить", _data("rskip", f"{iid}{on}"))]
+    elif offer.kind == "article":
+        spec = [("Прочитал", _data("done", iid)), ("Мимо", _data("drop", iid))]
     elif offer.kind == "check":  # the owner's plan is the truth: only mark done, never move or drop
         spec = [("Сделано", _data("done", iid))]
     elif offer.kind == "deadline":
@@ -70,10 +75,10 @@ def render(prompt: Prompt) -> tuple[str, InlineKeyboardMarkup | None]:
             n += 1
             text = (f"{n}. " if numbered else "• ") + offer.line
             if offer.answer:
-                text += f" — {offer.note or 'ок'}"
+                text += f" — {ANSWER_NOTES.get(offer.kind, {}).get(offer.answer) or offer.note or 'ок'}"
             else:
                 rows.append(offer_buttons(offer, f"{n}: " if numbered else "", prompt.day))
-            lines.append(text)
+            lines += ["", text] if prompt.kind in SPACED else [text]
     if prompt.footer:
         lines.append(prompt.footer)
     if prompt.mood is not None:

@@ -119,6 +119,8 @@ class AppContext:
     day_sections: list[Callable[[AppContext, date], Awaitable[list[str]]]]
     onboarding: list[Callable[[AppContext], Awaitable[object]]]
     resume: list[Callable[[AppContext], Awaitable[object]]]
+    # setting_hooks[key]: async (ctx) -> Any, run after save_setting stored that key (classes: the plan follows now);
+    # a str it returns is added to the answer (a warning); an exception reaches the command as before
     setting_hooks: dict[str, list[Callable[[AppContext], Awaitable[object]]]]
     # capture_roles: async (ctx) -> list[str], the plan topics a feature adds to another person's summary (study:
     # itmo once he joined the group's layer); see plan_roles. The owner's forum has its own (topics.PLAN_ROLES).

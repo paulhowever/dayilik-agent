@@ -38,6 +38,7 @@ from planner.services.chat_actions.move import (
     where,
 )
 from planner.services.chat_actions.skip import ARROW_RE, _day_word, routines_matched, skip_question
+from planner.services.setting_save import save_setting
 from planner.settings import validate_setting
 from planner.text import guest_settings
 from planner.text.dates import WEEKDAY_SHORT
@@ -257,16 +258,12 @@ async def _setting(ctx: AppContext, p: Proposed) -> str:
     if not ctx.is_main and key in guest_settings.DOCS:  # another person: in his words (text/guest_settings)
         if await ctx.kv.get(key) == value:
             return f"<i>{escape(guest_settings.unchanged(key, str(value), inline=True))}</i>"
-        await ctx.kv.set(key, value)
-        if ctx.scheduler is not None:
-            await ctx.scheduler.reschedule()
+        await save_setting(ctx, key, value)
         return f"✅ <i>{escape(guest_settings.changed(key, str(value), inline=True))}</i>"
     if await ctx.kv.get(key) == value:
         return f"<i>и так {escape(key)} = {escape(json.dumps(value, ensure_ascii=False))}</i>"
-    await ctx.kv.set(key, value)
-    if ctx.scheduler is not None:
-        await ctx.scheduler.reschedule()
-    return f"✅ <i>{escape(key)} = {escape(json.dumps(value, ensure_ascii=False))}</i>"
+    notes = await save_setting(ctx, key, value)
+    return "\n".join([f"✅ <i>{escape(key)} = {escape(json.dumps(value, ensure_ascii=False))}</i>", *notes])
 
 
 Apply = Callable[["AppContext", Proposed], Awaitable[str]]

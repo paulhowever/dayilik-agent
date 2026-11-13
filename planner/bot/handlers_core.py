@@ -19,6 +19,7 @@ from planner.packs import default_for
 from planner.services import groupchat
 from planner.services.access import who
 from planner.services.notify import ping_owner
+from planner.services.setting_save import save_setting
 from planner.settings import REGISTRY, default_of, editable_keys, validate_setting
 from planner.text import guest_settings
 from planner.text.glossary import parse_glossary
@@ -301,20 +302,8 @@ async def settings_answer(ctx: AppContext, args: str) -> str:
         value = validate_setting(key, value)
     except ValueError as exc:
         return f"Не сохранил {escape(key)}: {escape(str(exc))}"
-    notes = await _save(ctx, key, value)
+    notes = await save_setting(ctx, key, value)
     return "\n".join([f"{escape(key)} = {escape(json.dumps(value, ensure_ascii=False))}", *notes])
-
-
-async def _save(ctx: AppContext, key: str, value: object) -> list[str]:
-    await ctx.kv.set(key, value)
-    if ctx.scheduler is not None:
-        await ctx.scheduler.reschedule()
-    notes = []
-    for hook in ctx.setting_hooks.get(key, []):
-        note = await hook(ctx)  # e.g. classes: the plan follows now, not on the next restart or Sunday
-        if isinstance(note, str) and note:  # a warning about what the new value means
-            notes.append(note)
-    return notes
 
 
 async def settings_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
@@ -351,7 +340,7 @@ async def guest_settings_answer(ctx: AppContext, args: str) -> str:
             return f"Не сохранил: {escape(str(exc))}."
         if await ctx.kv.get(key) == value:
             return guest_settings.unchanged(key, escape(value))
-        notes = await _save(ctx, key, value)
+        notes = await save_setting(ctx, key, value)
         return "\n".join([guest_settings.changed(key, escape(value)), *notes])
     lines = [f"{k} = {escape(str(await ctx.kv.get(k)))} — {doc}" for k, doc in GUEST_SETTINGS.items()]
     return ("<b>Твои настройки</b>\n" + "\n".join(lines)

@@ -26,8 +26,11 @@ if TYPE_CHECKING:
     from planner.models import Item
 
 EMPTY_DD = "⏳ Дедлайнов и дел без даты нет"
-NOTES = 10
+NOTES = 5
 NOTE_CHARS = 100
+ARTICLE_CHARS = 140  # an article's title and gist
+FRESH = timedelta(days=14)  # older notes stay in /q and the model's prompt, not here
+ARTICLE = "article"  # meta["kind"] of an AI-radar article (the markets feature writes it)
 SERIES_DAYS = 366  # a recurring deadline shows its next day within a year
 LIMIT = 3900  # one Telegram message is 4096 characters; a long list is cut at whole lines below that
 MORE = "…и ещё — не влезло в одно сообщение"
@@ -39,6 +42,14 @@ def _name(item: Item, chars: int | None = None) -> str:
     if chars is not None and len(text) > chars:
         text = text[:chars].rsplit(" ", 1)[0] + "…"
     return escape(text)
+
+
+def _article(item: Item) -> str:
+    link = item.meta.get("link")
+    name = _name(item, ARTICLE_CHARS)
+    if isinstance(link, str) and link.startswith(("https://", "http://")):
+        return f'<a href="{escape(link)}">{name}</a>'
+    return name
 
 
 async def _deadlines(ctx: AppContext) -> list[tuple[date, Item]]:
@@ -71,10 +82,17 @@ async def deeds_text(ctx: AppContext) -> str:
                if i.type != ItemType.NOTE and i.topic not in skip]
     if undated:
         blocks.append("📝 <b>Без даты</b>\n" + "\n".join(f"• {_name(i)}" for i in unique(ctx, undated)))
-    notes = [i for i in await ctx.items.query(statuses=[ItemStatus.PROPOSED, ItemStatus.ACTIVE],
-                                              types=[ItemType.NOTE]) if i.topic not in skip]
-    if notes:
-        latest = sorted(notes, key=lambda i: i.id or 0, reverse=True)[:NOTES]
+    now = ctx.clock.now()
+    since = now - FRESH
+    notes = sorted([i for i in await ctx.items.query(statuses=[ItemStatus.PROPOSED, ItemStatus.ACTIVE],
+                                                     types=[ItemType.NOTE])
+                    if i.topic not in skip and (i.created_at is None or i.created_at >= since)],
+                   key=lambda i: (i.created_at or now, i.id or 0), reverse=True)
+    articles = [i for i in notes if i.meta.get("kind") == ARTICLE][:NOTES]
+    if articles:
+        blocks.append("📰 <b>Почитать</b>\n" + "\n".join(f"• {_article(i)}" for i in articles))
+    latest = [i for i in notes if i.meta.get("kind") != ARTICLE][:NOTES]
+    if latest:
         blocks.append("💡 <b>Заметки</b>\n" + "\n".join(f"• {_name(i, NOTE_CHARS)}" for i in latest))
     return "\n\n".join(blocks) or EMPTY_DD
 

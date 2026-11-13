@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 PENDING = ".changes_pending"
-_told: dict[str, str] = {}
+SENDING = ".changes_sending"  # the file taken for sending: what is left of it after a crash was already told
 
 
 def pending_path(ctx: AppContext) -> Path:
@@ -54,6 +54,9 @@ def render(text: str) -> str | None:
 
 async def announce_changes(ctx: AppContext) -> bool:
     path = pending_path(ctx)
+    sending = path.with_name(SENDING)
+    if sending.exists():
+        _remove(sending)
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -62,20 +65,42 @@ async def announce_changes(ctx: AppContext) -> bool:
         log.warning("changes: %s not read: %s", PENDING, type(exc).__name__)
         return False
     message = render(text)
-    sent = False
-    if message is not None and _told.get(str(path)) != text:
-        try:
-            msg_id = await ctx.notifier.send_silent("deploy", message, topic="bot")
-        except (TelegramBadRequest, TelegramForbiddenError) as exc:  # a broken line must not come back every 5 min
-            log.warning("changes: the line was refused: %s", type(exc).__name__)
-            msg_id = 0
-        if msg_id is None:
-            return False  # the quiet hours: the file waits for the morning
-        sent = bool(msg_id)
+    if message is None:
+        _remove(path)
+        return False
+    try:
+        path.replace(sending)
+    except OSError as exc:
+        log.warning("changes: %s not taken for sending: %s", PENDING, type(exc).__name__)
+        return False
+    try:
+        msg_id = await ctx.notifier.send_silent("deploy", message, topic="bot")
+    except (TelegramBadRequest, TelegramForbiddenError) as exc:  # a broken line must not come back every 5 min
+        log.warning("changes: the line was refused: %s", type(exc).__name__)
+        msg_id = 0
+    except BaseException:
+        _give_back(sending, path)  # not sent (a network error): the next run tries again
+        raise
+    if msg_id is None:
+        _give_back(sending, path)  # the quiet hours: the file waits for the morning
+        return False
+    _remove(sending)
+    return bool(msg_id)
+
+
+def _give_back(sending: Path, path: Path) -> None:
+    try:
+        if path.exists():  # a deploy appended a new file meanwhile: keep both, the older goes first
+            path.write_text(sending.read_text(encoding="utf-8") + path.read_text(encoding="utf-8"), encoding="utf-8")
+            sending.unlink(missing_ok=True)
+        else:
+            sending.replace(path)
+    except OSError as exc:
+        log.warning("changes: %s not given back: %s", PENDING, type(exc).__name__)
+
+
+def _remove(path: Path) -> None:
     try:
         path.unlink(missing_ok=True)
-        _told.pop(str(path), None)
     except OSError as exc:
-        log.warning("changes: %s not removed: %s", PENDING, type(exc).__name__)
-        _told[str(path)] = text
-    return sent
+        log.warning("changes: %s not removed: %s", path.name, type(exc).__name__)

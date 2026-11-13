@@ -25,10 +25,6 @@ UNKNOWN_COMMAND = "Нет такой команды. Что умею — /help."
 COMMAND_LIKE = r"^/\w+(@\w+)?(\s|$)"  # «/foo», «/foo@bot bar»; not «/usr/bin», not a lone «/»
 
 
-async def guest_private(message: Message, ctx: AppContext) -> bool:
-    return not ctx.is_main and message.chat.type == "private"
-
-
 async def answers_unknown(message: Message, ctx: AppContext) -> bool:
     """Where the last resort answers: another person's private chat, the owner's «бот», feed and private chat."""
     if not ctx.is_main:

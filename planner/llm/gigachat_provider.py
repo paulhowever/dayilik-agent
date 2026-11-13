@@ -109,10 +109,6 @@ class GigaChatProvider:
         if self._client is not None:
             await self._client.aclose()
 
-    async def list_models(self) -> list[str]:
-        data = (await self._call("GET", "/models")).json().get("data", [])
-        return [m["id"] for m in data if isinstance(m, dict) and m.get("id")]
-
     # --- auth ---
 
     async def _access_token(self, force: bool = False) -> str:

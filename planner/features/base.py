@@ -42,6 +42,8 @@ class JobSpec:
 
 @dataclass(frozen=True)
 class Route:
+    """What a feature's pre_intake decided: consumed (the core parser never sees it) and/or the topic the message
+    really belongs to. The intake applies it; nobody edits the shared message."""
 
     consumed: bool = False
     topic: str | None = None
@@ -52,6 +54,8 @@ TAKEN = Route(consumed=True)
 
 class Feature:
     name = "feature"
+    # Order of routers and pre_intake, lower first (explicit, not the order of FEATURE_NAMES): the praise sees an
+    # audio before media takes it as a file.
     priority = 100
 
     def router(self) -> Router | None:

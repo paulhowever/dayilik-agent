@@ -28,7 +28,7 @@ async def sync_pinned(ctx: AppContext) -> bool:
     msg = pin.message
     topic = await ctx.topics.role_for(msg.thread_id)
     if topic not in ("summary", "itmo"):
-        return False
+        return False  # a pin elsewhere (General, a glossary) is not the plan: never re-run the plan intake on it
     tz = ctx.clock.tz
     await ctx.intake.handle_edit(replace(
         msg, topic=topic, date=msg.date.astimezone(tz),

@@ -48,8 +48,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "quiet_hours": "23:30-08:00",
     "push_limit": 6,
     "itmo_day": None,
-    "inbox_thread_id": 0,
-    "inbox": False,
     "ask_mood": True,
     "evening_check": True,
     "glossary_msg_id": None,
@@ -60,7 +58,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "lab_day": None,  # the day labs are done (else the ITMO day); Rhythm may change it
     "confirm_cards": False,
     "classes_question_time": "sun 17:30",
-    "classes_ask": False,
     # Fixed classes. every: "week" = weekly recurring event; "irregular" = every 2-3 weeks, asked on Sunday.
     "classes": [],
     "weekly_rhythm_time": "sun 18:30",
@@ -111,7 +108,7 @@ _NOT_EDITABLE = {
     "glossary_msg_id": None,
     "memory_facts": [],  # /memory and «запомни: …»
 }
-_FLAGS = {"inbox", "ask_mood", "market_morning", "confirm_cards", "classes_ask",
+_FLAGS = {"ask_mood", "market_morning", "confirm_cards",
           "evening_check", "sport", "sport_ucl", "rhythm", "busy_calendar", "asks_capture",
           "vault_out", "mail_watch"}
 _RU_WEEKDAYS: dict[str, str] = dict(zip(WEEKDAY_SHORT, WEEKDAY_KEYS, strict=True))
@@ -329,13 +326,6 @@ def _plan_source_value(value: Any) -> str:
     return source
 
 
-def _inbox_thread_value(value: Any) -> int:
-    try:
-        return max(0, int(value))
-    except (TypeError, ValueError) as exc:
-        raise ValueError("…") from exc
-
-
 # The rule of each core key (the registry's parse): normalized value or ValueError with a Russian reason.
 _RULES: dict[str, Callable[[Any], Any]] = {
     **dict.fromkeys(_SCHEDULE_KEYS, _schedule_value),
@@ -366,7 +356,6 @@ _RULES: dict[str, Callable[[Any], Any]] = {
     "gym_goal_date": _iso_date_or_none,
     "sport_days": _int_in(1, 30, "нужно число дней от 1 до 30"),
     "sport_teams": _sport_teams_value,
-    "inbox_thread_id": _inbox_thread_value,
     "plan_source": _plan_source_value,
 }
 

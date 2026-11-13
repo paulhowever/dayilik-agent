@@ -1,3 +1,4 @@
+"""Class timetable: weekly classes as recurring events."""
 
 from __future__ import annotations
 
@@ -15,8 +16,6 @@ if TYPE_CHECKING:
 
 async def ask_job(ctx: AppContext) -> None:
     await service.sync_weekly(ctx)
-    if await ctx.kv.get("classes_ask"):
-        await service.ask(ctx)
 
 
 class ScheduleFeature(Feature):
@@ -25,7 +24,6 @@ class ScheduleFeature(Feature):
     def settings(self) -> list[SettingSpec]:
         return [
             documented("classes", "постоянные пары: JSON-список {key, title, day, start, end, every}"),
-            documented("classes_ask", "…"),
             documented("classes_question_time", "когда задавать этот вопрос, например sun 17:30"),
         ]
 
@@ -38,7 +36,7 @@ class ScheduleFeature(Feature):
         return [JobSpec("schedule.ask", ask_job, schedule_setting="classes_question_time")]
 
     def help(self) -> list[str]:
-        return ["…"]
+        return ["/classes — расписание пар"]
 
     async def on_startup(self, ctx: AppContext) -> None:
         await ctx.db.apply_schema(service.SCHEMA)

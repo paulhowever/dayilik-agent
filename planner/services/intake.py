@@ -71,18 +71,8 @@ class Intake:
 
     # --- entry points ---------------------------------------------------------
 
-    async def reads(self, msg: IncomingMessage) -> bool:
-        if reads(msg.topic):
-            return True
-        if not await self.ctx.kv.get("inbox"):
-            return False
-        if self.ctx.owner.chat_id is not None and msg.chat_id != self.ctx.owner.chat_id:
-            return False
-        inbox = int(await self.ctx.kv.get("inbox_thread_id") or 0)
-        return msg.thread_id is None if inbox == 0 else msg.thread_id == inbox
-
     async def handle_message(self, msg: IncomingMessage) -> list[Item]:
-        if not await self.reads(msg):
+        if not reads(msg.topic):  # it, work, me, gym, fam, General, an unknown topic
             return []
         async with self._lock(msg):
             return await self._new(msg)
@@ -109,7 +99,7 @@ class Intake:
             return await self._sync(msg, new_message=False, keep_twins=True, retract=True, chat=True)
 
     async def handle_edit(self, msg: IncomingMessage) -> None:
-        if not await self.reads(msg):
+        if not reads(msg.topic):
             return
         async with self._lock(msg):
             if await self.ctx.messages.get(msg.chat_id, msg.msg_id) is None:
@@ -222,6 +212,8 @@ class Intake:
 
     async def _store_and_consume(self, msg: IncomingMessage, *, chat: bool = False
                                  ) -> tuple[IncomingMessage, bool]:
+        """Routed first, stored after: the assistant reads notes by their real topic (docs: no text). A message
+        in a topic the bot does not read is not stored, not parsed."""
         if msg.topic in IGNORED_ROLES:
             await self._store(msg)
             return msg, True

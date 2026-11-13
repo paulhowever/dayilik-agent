@@ -78,6 +78,8 @@ def _reply_target(message: Message) -> int | None:
 
 
 async def resolve_topic(ctx: AppContext, message: Message) -> str | None:
+    """Learn topic names from forum service data, then map the thread to a role. Any chat other than the planner
+    group (his private chat with the bot; a person without a planner group has only that one) is «private»: a chat."""
     if message.chat.type == "private" or (ctx.owner.chat_id is not None and message.chat.id != ctx.owner.chat_id):
         return "private"
     thread_id = thread_of(message)

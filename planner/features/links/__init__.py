@@ -10,7 +10,7 @@ from aiogram import Router
 
 from planner.features.base import TAKEN, Feature, Route
 from planner.settings import SettingSpec, documented
-from planner.features.links import fam, gym, inbox, work
+from planner.features.links import fam, gym, work
 from planner.features.schedule import itmo
 from planner.features.links.schema import SCHEMA
 from planner.services.bus import ItemEvent
@@ -35,8 +35,6 @@ class LinksFeature(Feature):
             documented("gym_days", "дни зала, например tue,thu"),
             documented("gym_goal_date", "дата цели по залу, ГГГГ-ММ-ДД"),
             documented("itmo_day", "день ИТМО (mon..sun) для списка лаб"),
-            documented("inbox", "…"),
-            documented("inbox_thread_id", "…"),
         ]
 
     def router(self) -> Router | None:
@@ -57,9 +55,6 @@ class LinksFeature(Feature):
         ctx.reminder_rules.append(itmo.reminder_rule)
 
     async def pre_intake(self, ctx: AppContext, msg: IncomingMessage) -> Route | None:
-        routed = await inbox.route(ctx, msg)
-        if routed is not None:
-            return routed
         if msg.topic in work.WORK_ROLES:
             return TAKEN if await work.handle_links(ctx, msg, self.http) else None
         if msg.topic == fam.ROLE:

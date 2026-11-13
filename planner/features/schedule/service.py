@@ -1,13 +1,12 @@
+"""Class timetable (setting `classes`): weekly classes are recurring events."""
 
 from __future__ import annotations
 
-import json
 import logging
 from datetime import date, datetime, time, timedelta
 from html import escape
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from planner.models import Item, ItemStatus, ItemType
 from planner.text.dates import fmt_day, plan_week_monday
@@ -92,82 +91,6 @@ async def sync_weekly(ctx: AppContext) -> int:
 # --- irregular classes: the Sunday question -------------------------------------------------------
 
 
-def _render(slots: list[ClassSlot], week: date, selected: list[str]) -> tuple[str, InlineKeyboardMarkup]:
-    text = (f"…{fmt_day(week)} – {fmt_day(week + timedelta(days=6))}</b>\n"
-            "…")
-    rows = [[InlineKeyboardButton(text=("✅ " if s.key in selected else "☐ ") + s.label(),
-                                  callback_data=f"s:t:{s.key}")] for s in slots]
-    rows.append([InlineKeyboardButton(text="…", callback_data="s:ok"),
-                 InlineKeyboardButton(text="…", callback_data="s:none")])
-    return text, InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-async def ask(ctx: AppContext, *, thread_id: int | None = None, direct: bool = False) -> int | None:
-    slots = [s for s in await classes(ctx) if not s.weekly]
-    if not slots:
-        return None
-    week = plan_week_monday(ctx.clock.today())
-    if not direct and await ctx.db.fetchone("SELECT 1 FROM schedule_asks WHERE week = ?", (week.isoformat(),)):
-        return None
-    text, kb = _render(slots, week, [])
-    if direct:
-        msg_id = await ctx.tg.send(text, thread_id=thread_id, kb=kb)
-    else:
-        msg_id = await ctx.notifier.send("classes", text, topic="itmo", kb=kb, mute_topic="itmo")
-    if msg_id is not None:
-        await ctx.db.execute(
-            "INSERT OR REPLACE INTO schedule_asks (msg_id, chat_id, week, created_at) VALUES (?, ?, ?, ?)",
-            (msg_id, ctx.chat_id, week.isoformat(), ctx.clock.now().isoformat()),
-        )
-    return msg_id
-
-
-async def _row(ctx: AppContext, msg_id: int) -> dict[str, Any] | None:
-    row = await ctx.db.fetchone("SELECT * FROM schedule_asks WHERE msg_id = ?", (msg_id,))
-    return dict(row) if row else None
-
-
-async def toggle(ctx: AppContext, msg_id: int, key: str) -> str:
-    row = await _row(ctx, msg_id)
-    if row is None or row["done"]:
-        return "…"
-    selected = json.loads(row["selected"])
-    selected = [k for k in selected if k != key] if key in selected else [*selected, key]
-    await ctx.db.execute("UPDATE schedule_asks SET selected = ? WHERE msg_id = ?", (json.dumps(selected), msg_id))
-    slots = [s for s in await classes(ctx) if not s.weekly]
-    text, kb = _render(slots, date.fromisoformat(row["week"]), selected)
-    await ctx.tg.edit(msg_id, text, kb=kb)
-    return "Отмечено" if key in selected else "Снято"
-
-
-async def finish(ctx: AppContext, msg_id: int, *, none: bool = False) -> str:
-    row = await _row(ctx, msg_id)
-    if row is None or row["done"]:
-        return "…"
-    week = date.fromisoformat(row["week"])
-    chosen = [] if none else json.loads(row["selected"])
-    slots = {s.key: s for s in await classes(ctx) if not s.weekly}
-    have = {(i.meta.get("schedule_key"), i.meta.get("week")) for i in await _class_items(ctx)}
-    added: list[ClassSlot] = []
-    async with ctx.actions.group("schedule", actor="user") as g:
-        for key in chosen:
-            slot = slots.get(key)
-            if slot is None or (key, week.isoformat()) in have:
-                continue
-            day = week + timedelta(days=slot.day)
-            await g.save(None, Item(
-                type=ItemType.EVENT, title=slot.title, status=ItemStatus.ACTIVE, topic="itmo",
-                start_at=_at(ctx, day, slot.start), end_at=_at(ctx, day, slot.end),
-                meta={"schedule_key": key, "week": week.isoformat()},
-            ))
-            added.append(slot)
-    await ctx.db.execute("UPDATE schedule_asks SET done = 1 WHERE msg_id = ?", (msg_id,))
-    head = f"…{fmt_day(week)} – {fmt_day(week + timedelta(days=6))}</b>\n"
-    body = "\n".join(f"• {escape(s.label())}" for s in added) if added else "…"
-    await ctx.tg.edit(msg_id, head + body)
-    return "…" if added else "…"
-
-
 async def overview(ctx: AppContext) -> str:
     slots = await classes(ctx)
     weekly = [s for s in slots if s.weekly]
@@ -181,5 +104,4 @@ async def overview(ctx: AppContext) -> str:
     if this_week:
         lines.append("\nна этой неделе: " + ", ".join(f"{escape(i.title)} ({fmt_day(i.start_at)})"
                                                      for i in this_week if i.start_at))
-    lines.append("…")
     return "\n".join(lines)

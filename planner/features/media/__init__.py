@@ -61,7 +61,7 @@ class MediaFeature(Feature):
 
     async def handle(self, ctx: AppContext, msg: IncomingMessage, file: FileRef) -> None:
         """One media message. msg.text is the caption; msg.kind is voice, video_note, photo or doc."""
-        if msg.topic in IGNORED_ROLES or msg.topic in NO_LLM_ROLES or not await ctx.intake.reads(msg):
+        if msg.topic in IGNORED_ROLES or msg.topic in NO_LLM_ROLES or not reads(msg.topic):
             return  # docs: the bot has no access at all (no download, no LLM, no index); it, work...: not read
         if msg.topic in CHAT_ROLES and longform.wants(file):
             await longform.start(ctx, msg, file, self.transcriber)  # .txt with [mm:ss] + a summary, in the background
@@ -80,6 +80,7 @@ class MediaFeature(Feature):
         if file.is_xlsx:
             await sheets.handle_xlsx(ctx, msg, file)  # the table goes through the text intake
         elif file.is_pdf or file.is_image:
+            # Photos and PDFs skip the text intake: the other features see them here.
             msg, taken = await ctx.intake.route(msg, skip=self)
             if not taken and msg.topic not in NO_LLM_ROLES and reads(msg.topic):
                 await vision.handle_file(ctx, msg, file)
@@ -91,7 +92,7 @@ class MediaFeature(Feature):
         album's one caption and get one answer; anything else is handled part by part."""
         parts = sorted(parts, key=lambda p: p[0].msg_id)
         first = parts[0][0]
-        if first.topic in IGNORED_ROLES or first.topic in NO_LLM_ROLES or not await ctx.intake.reads(first):
+        if first.topic in IGNORED_ROLES or first.topic in NO_LLM_ROLES or not reads(first.topic):
             return
         if len(parts) > 1 and all((f.is_image or f.is_pdf) and not f.too_big for _, f in parts):
             caption = next((m.text for m, _ in parts if m.text.strip()), "")

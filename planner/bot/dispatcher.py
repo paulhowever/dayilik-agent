@@ -45,8 +45,8 @@ def build_dispatcher(ctx: AppContext, tenants: Tenants | None = None) -> Dispatc
     dp = Dispatcher()
     dp["ctx"] = ctx  # the owner's; an approved person's update gets his own from AccessMiddleware
     dp.errors.register(build_error_handler(ctx))  # a failed handler: the log and one line to the owner in «бот»
-    dp.update.outer_middleware(SeenUpdates())
     dp.update.outer_middleware(InFlightMiddleware())
+    dp.update.outer_middleware(SeenUpdates())  # a copy delivered again: dropped; in flight first, so a shutdown waits
     gates = [only_where_on(g, f) for f in ctx.features if (g := f.gate_router()) is not None]
     dp.update.outer_middleware(AccessMiddleware(ctx.settings, group_open=bool(gates), tenants=tenants))
     dp.update.outer_middleware(IgnoredTopics())  # docs and the like: no handler ever sees them

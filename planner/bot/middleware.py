@@ -132,6 +132,27 @@ class AccessMiddleware(BaseMiddleware):
             await access.outsider(user, message.text)
 
 
+class SeenUpdates(BaseMiddleware):
+
+    async def __call__(
+        self,
+        handler: Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]],
+        event: TelegramObject,
+        data: dict[str, Any],
+    ) -> Any:
+        ctx, update_id = data.get("ctx"), getattr(event, "update_id", None)
+        if ctx is None or update_id is None:
+            return await handler(event, data)
+        async with ctx.db.transaction():
+            await ctx.db.execute("INSERT OR IGNORE INTO seen_updates (update_id, at) VALUES (?, ?)",
+                                 (update_id, ctx.clock.now().isoformat()))
+            fresh = await ctx.db.fetchval("SELECT changes()")
+        if not fresh:
+            log.info("update %s delivered again: skipped", update_id)
+            return None
+        return await handler(event, data)
+
+
 class InFlightMiddleware(BaseMiddleware):
     """Registers each update's handling, so a deploy waits for a message being parsed instead of cutting it."""
 

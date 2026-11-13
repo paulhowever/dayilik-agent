@@ -21,6 +21,7 @@ PENDING_INPUTS = timedelta(days=14)
 PROACTIVE_LOG = timedelta(days=90)
 HANDLED_REPLIES = timedelta(days=90)  # judged by the date of the message itself
 USAGE_EVENTS = KEEP  # the metrics' own retention (services/metrics)
+SEEN_UPDATES = timedelta(days=1)  # a copy comes again within minutes of the first (bot/middleware.SeenUpdates)
 CAPTURES = timedelta(days=90)  # receipts of «бот» news: «Не то» and replies to one this old no longer matter
 
 
@@ -44,6 +45,7 @@ async def housekeeping(ctx: AppContext) -> dict[str, int]:
         await run("proactive_log", "proactive_log WHERE day < ?", ((now - PROACTIVE_LOG).date().isoformat(),))
         await run("usage_events", "usage_events WHERE at < ?", ((now - USAGE_EVENTS).isoformat(),))
         await run("captures", "captures WHERE created_at < ?", ((now - CAPTURES).isoformat(),))
+        await run("seen_updates", "seen_updates WHERE at < ?", ((now - SEEN_UPDATES).isoformat(),))
         await run("handled_replies",
                   "handled_replies WHERE EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = handled_replies.chat_id"
                   " AND m.msg_id = handled_replies.msg_id AND m.date < ?)", ((now - HANDLED_REPLIES).isoformat(),))

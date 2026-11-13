@@ -175,6 +175,13 @@ CREATE TABLE IF NOT EXISTS day_scores (
     ts TEXT NOT NULL
 );
 
+-- Telegram updates already handled (update_id is the bot's own counter): a copy delivered again after a restart
+-- or a failed getUpdates is dropped (bot/middleware.SeenUpdates); a day is kept (services/housekeeping).
+CREATE TABLE IF NOT EXISTS seen_updates (
+    update_id INTEGER PRIMARY KEY,
+    at TEXT NOT NULL
+);
+
 -- User messages consumed as replies (to prompts or cards): their later edits are not planner content.
 CREATE TABLE IF NOT EXISTS handled_replies (
     chat_id INTEGER NOT NULL,

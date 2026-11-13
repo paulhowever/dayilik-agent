@@ -8,7 +8,7 @@ from aiogram import Dispatcher
 
 from planner.bot import handlers_access, handlers_cards, handlers_core, handlers_messages
 from planner.bot.errors import build_error_handler
-from planner.bot.middleware import AccessMiddleware, InFlightMiddleware
+from planner.bot.middleware import AccessMiddleware, InFlightMiddleware, SeenUpdates
 from planner.bot.plan_commands import PlanTopicCommands
 from planner.bot.quiet import GroupOutput, QuietTopics
 from planner.bot.usage import IgnoredTopics, UsageMiddleware
@@ -45,6 +45,7 @@ def build_dispatcher(ctx: AppContext, tenants: Tenants | None = None) -> Dispatc
     dp = Dispatcher()
     dp["ctx"] = ctx  # the owner's; an approved person's update gets his own from AccessMiddleware
     dp.errors.register(build_error_handler(ctx))  # a failed handler: the log and one line to the owner in «бот»
+    dp.update.outer_middleware(SeenUpdates())
     dp.update.outer_middleware(InFlightMiddleware())
     gates = [only_where_on(g, f) for f in ctx.features if (g := f.gate_router()) is not None]
     dp.update.outer_middleware(AccessMiddleware(ctx.settings, group_open=bool(gates), tenants=tenants))

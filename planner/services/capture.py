@@ -54,7 +54,7 @@ OFFER_TEXT = "Похоже на дело. Записать в план?"
 MANY_HINT = ("В этой квитанции несколько пунктов: дату, время или тему ответом не поправить. «Не то» уберёт все — "
              "тогда напиши дела по одному.")
 UNDONE = "↩️ убрал"
-WHICH = "Какой предмет?"
+WHICH = "Какой предмет?"  # under a study item without one
 SUBJECT_ACTION = re.compile(r"s([0-9a-f]{10}|-)")  # «s<key>»: his subject (subjects.key), «s-»: none
 NOTHING = "<i>записать нечего</i>"  # the press is answered before the work: the outcome goes in the message
 KEPT_TOAST = "Уже в закрепе — не трогаю"
@@ -313,11 +313,9 @@ async def send_receipt(ctx: AppContext, src: IncomingMessage, rec: Recorded, *, 
         return await ctx.tg.send(text, kb=InlineKeyboardMarkup(inline_keyboard=rows) if rows else None, **where)
     capture_id = await _insert(ctx, src, "recorded", topic, lines, rec)
     kb = receipt_kb(capture_id, "undo")
-    offered = await _offered(ctx, src, rec.created)
-    if offered is not None:
+    if await asks(ctx, rec.created):
         text += f"\n{WHICH}"
-        rows = [*await question_rows(ctx, offered, data=lambda a: f"cap:{capture_id}:{a}"), *kb.inline_keyboard,
-                *rows]
+        rows = [*await question_rows(ctx, data=lambda a: f"cap:{capture_id}:{a}"), *kb.inline_keyboard, *rows]
     else:
         rows = [*kb.inline_keyboard, *rows]
     text += await hints.once(ctx, hints.FIRST_RECEIPT)
@@ -330,22 +328,14 @@ def unclear(items: list[Item]) -> list[Item]:
     return [i for i in items if i.topic == subjects.STUDY_ROLE and not i.subject and i.type != ItemType.NOTE]
 
 
-async def _offered(ctx: AppContext, src: IncomingMessage, created: list[Item]) -> list[str] | None:
-    asked = unclear(created)
-    if ctx.is_main or not asked or not await subjects.names(ctx):
-        return None
-    first = asked[0].start_at
-    day = ctx.clock.local(first).date() if first is not None else None
-    return (await subjects.guess(ctx, src.text, origin=src.forward_from, day=day)).candidates
+async def asks(ctx: AppContext, created: list[Item]) -> bool:
+    return bool(unclear(created)) and bool(await subjects.names(ctx))
 
 
-async def question_rows(ctx: AppContext, offered: list[str], *, data: Callable[[str], str], every: bool = False
-                        ) -> list[list[InlineKeyboardButton]]:
-    names, shorts = await subjects.names(ctx), await subjects.shorts(ctx)
-    shown = names if every else [n for n in offered if n in names]
-    rows = [[InlineKeyboardButton(text=shorts.get(n, n), callback_data=data(f"s{subjects.key(n)}"))] for n in shown]
-    if not every:
-        rows.append([InlineKeyboardButton(text="другое", callback_data=data("all"))])
+async def question_rows(ctx: AppContext, *, data: Callable[[str], str]) -> list[list[InlineKeyboardButton]]:
+    shorts = await subjects.shorts(ctx)
+    rows = [[InlineKeyboardButton(text=shorts.get(n, n), callback_data=data(f"s{subjects.key(n)}"))]
+            for n in await subjects.names(ctx)]
     rows.append([InlineKeyboardButton(text="без предмета", callback_data=data("s-"))])
     return rows
 
@@ -375,7 +365,7 @@ async def _asked_press(ctx: AppContext, row: Any, action: str, *, chat_id: int, 
     if not owned:
         return "Устарело"
     if action == "all":
-        rows = await question_rows(ctx, [], data=lambda a: f"cap:{capture_id}:{a}", every=True)
+        rows = await question_rows(ctx, data=lambda a: f"cap:{capture_id}:{a}")
         rows += receipt_kb(capture_id, "undo").inline_keyboard
         await edit_receipt(ctx, msg_id, f"{await _receipt_now(ctx, row)}\n{WHICH}", chat_id=chat_id,
                            kb=InlineKeyboardMarkup(inline_keyboard=rows))

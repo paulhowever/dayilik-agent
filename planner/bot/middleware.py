@@ -111,7 +111,8 @@ class AccessMiddleware(BaseMiddleware):
             return None
         if chat.type != "private" or chat.id != user.id:
             return None
-        return self.tenants.get(user.id)
+        ctx = self.tenants.person(user.id)
+        return None if ctx is self.tenants.main else ctx  # the owner is no "person": his own branch below
 
     async def _outsider(self, event: Any, message: Any, user: Any, ctx: Any) -> None:
         """A private update from someone who is neither the owner nor an active person."""

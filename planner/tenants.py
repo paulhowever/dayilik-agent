@@ -50,6 +50,16 @@ class Tenants:
         """An approved person's context (never the owner's: he is `main`)."""
         return self._people.get(user_id) if user_id is not None else None
 
+    def person(self, user_id: int | None) -> AppContext | None:
+        """The context of whoever this Telegram id is: the owner's `main`, an approved person's own, and None for a
+        stranger or for him while he is being removed (revoke, /forget: `remove` takes him out of the registry first,
+        so a message arriving during it never gets a context whose base is closing)."""
+        if user_id is None:
+            return None
+        if self.main.owner.is_owner(user_id):
+            return self.main
+        return self._people.get(user_id)
+
     def contexts(self) -> list[AppContext]:
         return [self.main, *self._people.values()]
 

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 
 from planner.models import Item, ItemStatus, ItemType
+from planner.services import subjects
 from planner.text.dates import fmt_day, plan_week_monday
 from planner.text.repeat import BYDAY
 from planner.text.schedule import ClassSlot, parse_classes
@@ -61,9 +62,10 @@ async def sync_weekly(ctx: AppContext) -> int:
             first = today + timedelta(days=(slot.day - today.weekday()) % 7)
             rrule = f"FREQ=WEEKLY;BYDAY={BYDAY[slot.day]}"
             current = existing.get(slot.key)
+            subject = await subjects.named(ctx, slot.title)  # «английский (обяз.)» is his subject's when it names it
             if current is None:
                 await g.save(None, Item(
-                    type=ItemType.EVENT, title=slot.title, status=ItemStatus.ACTIVE, topic="itmo",
+                    type=ItemType.EVENT, title=slot.title, status=ItemStatus.ACTIVE, topic="itmo", subject=subject,
                     start_at=_at(ctx, first, slot.start), end_at=_at(ctx, first, slot.end),
                     meta={"schedule_key": slot.key, "rrule": rrule},
                 ))
@@ -71,12 +73,14 @@ async def sync_weekly(ctx: AppContext) -> int:
                 continue
             start = ctx.clock.local(current.start_at) if current.start_at else None
             end = ctx.clock.local(current.end_at) if current.end_at else None
-            same = (current.title == slot.title and current.meta.get("rrule") == rrule and start is not None
+            same = (current.title == slot.title and current.subject == subject and current.meta.get("rrule") == rrule
+                    and start is not None
                     and start.timetz().replace(tzinfo=None) == slot.start and end is not None
                     and end.timetz().replace(tzinfo=None) == slot.end)
             if not same:
                 await g.save(current, current.copy(
-                    title=slot.title, start_at=_at(ctx, first, slot.start), end_at=_at(ctx, first, slot.end),
+                    title=slot.title, subject=subject, start_at=_at(ctx, first, slot.start),
+                    end_at=_at(ctx, first, slot.end),
                     meta={**current.meta, "rrule": rrule},
                 ))
                 changes += 1

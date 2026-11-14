@@ -149,7 +149,7 @@ async def fixes(ctx: AppContext) -> Fixes:
     out = Fixes()
     for item in await ctx.items.query(statuses=OPEN, topic=STUDY_ROLE):
         old = (item.subject or "").strip()
-        if is_myitmo(item) or old in his:
+        if is_myitmo(item) or item.meta.get("schedule_key") or old in his:  # a class is no work to name
             continue
         nulled = old.lower() in NULLS
         exact = [n for n in his if n.lower() == old.lower()]

@@ -66,6 +66,7 @@ class Source:
     words: dict[str, list[str]]  # every one of the names, with its words or none
     teachers: dict[str, list[str]]  # a teacher → the subjects he teaches
     days: dict[date, list[str]]  # the subjects with a class that day, the first class first
+    still: frozenset[str] = frozenset()  # slang of a source's other names: it names, it moves nothing into itmo
 
 
 async def source(ctx: AppContext) -> Source | None:
@@ -83,7 +84,8 @@ async def glossary(ctx: AppContext, *, moving: bool = False) -> dict[str, str]:
     """The abbreviations subjects are read by: his own glossary over the group's abbreviations (a source's).
     moving: without a source's other names, which never move an item into itmo (GlossaryRepo.moving)."""
     found = await source(ctx)
-    return {**(found.slang if found else {}), **await (ctx.glossary.moving() if moving else ctx.glossary.all())}
+    slang = {k: v for k, v in found.slang.items() if not (moving and k in found.still)} if found else {}
+    return {**slang, **await (ctx.glossary.moving() if moving else ctx.glossary.all())}
 
 
 async def terms(ctx: AppContext) -> tuple[dict[str, str], dict[str, list[str]]]:

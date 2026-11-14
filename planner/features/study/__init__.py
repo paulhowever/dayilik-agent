@@ -102,7 +102,8 @@ async def subject_source(ctx: AppContext) -> Source | None:
     teachers = {t: [n for n in taught if n in kept] for t, taught in source.teachers().items()}
     return Source(names=names, slang={k: n for k, n in source.slang().items() if n in kept},
                   words={n: words.get(n, []) for n in names}, teachers={t: ns for t, ns in teachers.items() if ns},
-                  days={d: [n for n in found if n in kept] for d, found in source.classes().items()})
+                  days={d: [n for n in found if n in kept] for d, found in source.classes().items()},
+                  still=source.still())
 
 
 async def his_layer(ctx: AppContext) -> StudyLayer | None:

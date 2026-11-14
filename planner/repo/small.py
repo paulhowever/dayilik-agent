@@ -21,6 +21,22 @@ class GlossaryRepo:
         rows = await self.db.fetchall("SELECT short, full FROM glossary ORDER BY short")
         return {r[0]: r[1] for r in rows}
 
+    async def moving(self) -> dict[str, str]:
+        rows = await self.db.fetchall("SELECT short, full FROM glossary WHERE source != 'source' ORDER BY short")
+        return {r[0]: r[1] for r in rows}
+
+    async def upsert_source(self, entries: dict[str, str]) -> None:
+        """The other names his sources give his subjects (source = 'source'), all of them: those gone are dropped;
+        a row he wrote, pinned or that was seeded is never taken over."""
+        kept = sorted(k.lower() for k in entries)
+        where = f" AND short NOT IN ({', '.join('?' * len(kept))})" if kept else ""
+        await self.db.execute(f"DELETE FROM glossary WHERE source = 'source'{where}", tuple(kept))
+        await self.db.executemany(
+            "INSERT INTO glossary (short, full, source) VALUES (?, ?, 'source')"
+            " ON CONFLICT (short) DO UPDATE SET full = excluded.full WHERE glossary.source = 'source'",
+            [(k.lower(), v) for k, v in entries.items()],
+        )
+
     async def upsert_many(self, entries: dict[str, str], source: str) -> None:
         await self.db.executemany(
             "INSERT INTO glossary (short, full, source) VALUES (?, ?, ?)"

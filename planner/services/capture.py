@@ -192,7 +192,7 @@ async def _subjects_from_text(ctx: AppContext, rec: Recorded, text: str, origin:
     his = await subjects.names(ctx)
     if not his:
         return
-    glossary = await subjects.glossary(ctx)
+    glossary = await subjects.glossary(ctx, moving=True)
     subject = (await subjects.guess(ctx, text, origin=origin)).subject
     study = subjects.STUDY_ROLE in await ctx.plan_roles()
     for i, item in enumerate(rec.created):

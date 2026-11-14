@@ -79,9 +79,11 @@ async def source(ctx: AppContext) -> Source | None:
     return None
 
 
-async def glossary(ctx: AppContext) -> dict[str, str]:
+async def glossary(ctx: AppContext, *, moving: bool = False) -> dict[str, str]:
+    """The abbreviations subjects are read by: his own glossary over the group's abbreviations (a source's).
+    moving: without a source's other names, which never move an item into itmo (GlossaryRepo.moving)."""
     found = await source(ctx)
-    return {**(found.slang if found else {}), **await ctx.glossary.all()}
+    return {**(found.slang if found else {}), **await (ctx.glossary.moving() if moving else ctx.glossary.all())}
 
 
 async def terms(ctx: AppContext) -> tuple[dict[str, str], dict[str, list[str]]]:

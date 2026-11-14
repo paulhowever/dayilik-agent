@@ -16,11 +16,11 @@ from aiogram.types import Message
 from planner.bot.convert import resolve_topic, thread_of
 from planner.context import AppContext
 from planner.packs import default_for
-from planner.services import groupchat
+from planner.services import groupchat, rights
 from planner.services.access import who
 from planner.services.notify import ping_owner
 from planner.services.setting_save import save_setting
-from planner.settings import REGISTRY, default_of, editable_keys, validate_setting
+from planner.settings import REGISTRY, default_of, validate_setting
 from planner.text import guest_settings
 from planner.text.glossary import parse_glossary
 from planner.models import ItemStatus
@@ -280,11 +280,11 @@ async def settings_answer(ctx: AppContext, args: str) -> str:
     args = args.strip()
     if not args:
         current = await ctx.kv.all()
-        lines = [f"{k} = {json.dumps(current[k], ensure_ascii=False)}" for k in editable_keys()]
+        lines = [f"{k} = {json.dumps(current[k], ensure_ascii=False)}" for k in rights.visible_keys(ctx)]
         return "<pre>" + escape("\n".join(lines)) + "</pre>"
     key, raw = _SETTING_ARGS.match(args).groups()  # type: ignore[union-attr]  # it matches any non-empty text
     if not raw:
-        if key not in editable_keys():
+        if not rights.can_edit(ctx, key):
             return f"Нет такой настройки: {escape(key)}"
         now = json.dumps(await ctx.kv.get(key), ensure_ascii=False)
         default = json.dumps(default_for(ctx, key), ensure_ascii=False)
@@ -329,11 +329,11 @@ def _guest_value(key: str, raw: str) -> str:
 async def guest_settings_answer(ctx: AppContext, args: str) -> str:
     key, _, raw = args.strip().partition(" ")
     raw = raw.strip()
-    if key in GUEST_SETTINGS and not raw:  # one of his: what it is, its default and how to change it
+    if rights.can_edit(ctx, key) and not raw:  # one of his: what it is, its default and how to change it
         return (f"{key} = {escape(str(await ctx.kv.get(key)))} — {GUEST_SETTINGS[key]}\n"
                 f"<i>по умолчанию {escape(str(default_for(ctx, key)))}; поменять: /settings {key} "
                 f"{guest_settings.EXAMPLES[key]}</i>")
-    if key in GUEST_SETTINGS:
+    if rights.can_edit(ctx, key):
         try:
             value = _guest_value(key, raw)
         except ValueError as exc:

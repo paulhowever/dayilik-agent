@@ -1,0 +1,56 @@
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from planner.settings import REGISTRY, editable_keys
+from planner.text import guest_settings
+
+if TYPE_CHECKING:
+    from planner.context import AppContext
+
+# The settings the owner's chat may change: key → what it is, as the model is told
+SETTINGS_ALLOWED = {
+    "ping_stickers": "пак стикеров к пингам записи (имя пака или off)",
+    "praise": "похвала за вычеркнутые пункты (true/false)",
+    "praise_sound": "звук после похвалы (true/false)",
+    "market_morning": "рынки в утреннем плане (true/false)",
+    "market_alert_pct": "порог алерта по акциям в процентах",
+    "market_alert_crypto_pct": "порог алерта по крипте в процентах",
+    "sport": "футбол в плане (true/false)",
+    "sport_ucl": "вся Лига чемпионов, а не только его команды (true/false)",
+    "ask_mood": "вопрос «оценка дня» вечером (true/false)",
+    "morning_time": "время утреннего плана, ЧЧ:ММ",
+    "evening_time": "время вечерней проверки, ЧЧ:ММ",
+    "quiet_hours": "тихие часы, например 23:30-08:00",
+    "training_time": "время тренировки по умолчанию, ЧЧ:ММ",
+    "gym_days": "дни зала, например вт,чт",
+}
+
+PERSON_CHAT = ("morning_time", "quiet_hours")
+
+
+def is_person(ctx: AppContext) -> bool:
+    """Another person's context, not the owner's: the one place the rule «who is the owner» is read for settings."""
+    return not ctx.is_main
+
+
+def visible_keys(ctx: AppContext, *, chat: bool = False) -> list[str]:
+    """The keys this context's person may change on that surface, as it lists them."""
+    if is_person(ctx):
+        return list(PERSON_CHAT if chat else guest_settings.DOCS)
+    return list(SETTINGS_ALLOWED) if chat else editable_keys()
+
+
+def can_edit(ctx: AppContext, key: str, *, chat: bool = False) -> bool:
+    return key in REGISTRY and key in visible_keys(ctx, chat=chat)
+
+
+def chat_offers_person(key: str) -> bool:
+    """A setting the chat model may name for another person (chat_actions.offered asks it before any context)."""
+    return key in PERSON_CHAT
+
+
+def in_his_words(ctx: AppContext, key: str) -> bool:
+    """Another person's setting: said in his words (text/guest_settings), a time of day only."""
+    return key in guest_settings.DOCS and is_person(ctx)

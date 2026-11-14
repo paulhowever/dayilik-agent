@@ -38,6 +38,9 @@ from planner.services.chat_actions.move import (
     where,
 )
 from planner.services.chat_actions.skip import ARROW_RE, _day_word, routines_matched, skip_question
+from planner.services import rights
+from planner.services.rights import PERSON_CHAT as PERSON_SETTINGS
+from planner.services.rights import SETTINGS_ALLOWED
 from planner.services.setting_save import save_setting
 from planner.settings import validate_setting
 from planner.text import guest_settings
@@ -57,25 +60,6 @@ __all__ = [
 ]
 
 KINDS = ("hide_lessons", "remember", "setting", "done", "move", "drop", "rename", "skip")
-SETTINGS_ALLOWED = {
-    "ping_stickers": "пак стикеров к пингам записи (имя пака или off)",
-    "praise": "похвала за вычеркнутые пункты (true/false)",
-    "praise_sound": "звук после похвалы (true/false)",
-    "market_morning": "рынки в утреннем плане (true/false)",
-    "market_alert_pct": "порог алерта по акциям в процентах",
-    "market_alert_crypto_pct": "порог алерта по крипте в процентах",
-    "sport": "футбол в плане (true/false)",
-    "sport_ucl": "вся Лига чемпионов, а не только его команды (true/false)",
-    "ask_mood": "вопрос «оценка дня» вечером (true/false)",
-    "morning_time": "время утреннего плана, ЧЧ:ММ",
-    "evening_time": "время вечерней проверки, ЧЧ:ММ",
-    "quiet_hours": "тихие часы, например 23:30-08:00",
-    "training_time": "время тренировки по умолчанию, ЧЧ:ММ",
-    "gym_days": "дни зала, например вт,чт",
-}
-
-
-PERSON_SETTINGS = ("morning_time", "quiet_hours")
 NOT_OFFERED = "Так здесь не умею."  # an action of the owner's the model named for another person anyway
 
 
@@ -255,7 +239,7 @@ async def resolve(ctx: AppContext, action_id: int, accept: bool) -> str:
 async def _setting(ctx: AppContext, p: Proposed) -> str:
     key, _, raw = p.arg.partition(" ")
     value = validate_setting(key, _setting_value(raw))  # checked again: the list or the rules may have changed
-    if not ctx.is_main and key in guest_settings.DOCS:  # another person: in his words (text/guest_settings)
+    if rights.in_his_words(ctx, key):  # another person: in his words (text/guest_settings)
         if await ctx.kv.get(key) == value:
             return f"<i>{escape(guest_settings.unchanged(key, str(value), inline=True))}</i>"
         await save_setting(ctx, key, value)
@@ -294,7 +278,7 @@ async def _prepare_setting(ctx: AppContext, p: Proposed, question: str) -> Prepa
     """The owner's setting as it is; another person's in his words («Поменять? утро — в 08:30»), a time of day only
     («sun 18:00» would make his morning weekly)."""
     key, _, raw = p.arg.partition(" ")
-    if key not in guest_settings.DOCS or ctx.is_main:
+    if not rights.in_his_words(ctx, key):
         return Prepared(proposed=p)
     value = str(_setting_value(raw))
     if key in guest_settings.TIMES:
@@ -331,7 +315,7 @@ async def _apply(ctx: AppContext, p: Proposed) -> str:
 def offered(p: Proposed) -> bool:
     if p.kind == "hide_lessons":
         return False
-    return p.kind != "setting" or p.arg.partition(" ")[0] in PERSON_SETTINGS
+    return p.kind != "setting" or rights.chat_offers_person(p.arg.partition(" ")[0])
 
 
 async def prepare(ctx: AppContext, proposed: Proposed | None, question: str) -> Prepared:

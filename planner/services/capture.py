@@ -324,8 +324,13 @@ async def send_receipt(ctx: AppContext, src: IncomingMessage, rec: Recorded, *, 
     return msg_id
 
 
+NO_SUBJECT = "no_subject"  # meta: «без предмета» answered the question; it is not asked about again
+
+
 def unclear(items: list[Item]) -> list[Item]:
-    return [i for i in items if i.topic == subjects.STUDY_ROLE and not i.subject and i.type != ItemType.NOTE]
+    """The study items without a subject nobody said «без предмета» of: what «какой предмет?» asks about."""
+    return [i for i in items if i.topic == subjects.STUDY_ROLE and not i.subject and i.type != ItemType.NOTE
+            and not i.meta.get(NO_SUBJECT)]
 
 
 async def asks(ctx: AppContext, created: list[Item]) -> bool:
@@ -349,14 +354,16 @@ async def answer_subject(ctx: AppContext, row: Any, action: str) -> str | None:
     name = next((n for n in await subjects.names(ctx) if subjects.key(n) == pick), None)
     if not owned or (pick != "-" and name is None):
         return None
-    if name is None:
-        return "Без предмета"
     for item in unclear(owned):
         assert item.id is not None
+        if name is None:  # the question is answered: a reply under the receipt is the chat's again
+            await ctx.actions.update(item.id, actor="user", group_id=row["group_id"],
+                                     meta={**item.meta, NO_SUBJECT: True})
+            continue
         await ctx.actions.update(item.id, actor="user", group_id=row["group_id"], subject=name)
         if origin := item.meta.get("forward_from"):
             await subjects.remember_sender(ctx, str(origin), name)
-    return "Записал"
+    return "Без предмета" if name is None else "Записал"
 
 
 async def _asked_press(ctx: AppContext, row: Any, action: str, *, chat_id: int, msg_id: int) -> str:

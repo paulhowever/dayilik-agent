@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from dataclasses import replace
 from html import escape
 from typing import TYPE_CHECKING
@@ -30,6 +31,9 @@ log = logging.getLogger(__name__)
 
 SUBJECT_WORDS = 20
 ASK_AGAIN = f"🤔 Не понял предмет. {WHICH} Нажми под квитанцией или напиши по-другому: «это по …»."
+# Only a reply in a subject's form is asked again when the code cannot read it; «готово», «спасибо» are the chat's
+SUBJECT_FORM = re.compile(r"^(?:это\s+)?(?:по|про)\b|^предмет")
+NO_SUBJECT_WORDS = frozenset({"без предмета", "нет предмета", "никакой"})
 EDIT_LOCKS = 100  # «Не то» on items a pinned line took over (or already closed)
 # Another person's edit of a recorded message while the model cannot read it: said once for that message, with the
 # reason and when to try again (assistant.GUEST_DOWN); a date or a time under the receipt is read by code meanwhile
@@ -135,15 +139,16 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
     plain = short and not (undo or dated or moved or stray)
     # «а это сложное?» under the question is a question for the model, not the subject
     asking = plain and "?" not in text and await asks(ctx, await owned_items(ctx, first))
-    subject = None if not plain else (await subjects.guess(ctx, text)).subject if asking \
+    none = asking and text.strip(" .!") in NO_SUBJECT_WORDS  # typed as the button says
+    subject = None if not plain or none else (await subjects.guess(ctx, text)).subject if asking \
         else await subjects.named(ctx, text)
     where = {"thread_id": msg.thread_id, "reply_to": msg.msg_id, "chat_id": msg.chat_id}
     if stray and not moved:  # «в работу» from him: what he has instead, by code (no model, nothing changes)
         await mark_handled(ctx, msg)
         await ctx.tg.send(await chat_actions.no_topic(ctx), **where)
         return True
-    if not (undo or moved or dated or subject):
-        if asking:
+    if not (undo or moved or dated or subject or none):
+        if asking and SUBJECT_FORM.search(text):
             await mark_handled(ctx, msg)
             await ctx.tg.send(ASK_AGAIN, **where)
             return True
@@ -155,10 +160,10 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
             await ctx.tg.send("Уже убрал.", **where)
             return True
         owned = await owned_items(ctx, row)
-        if asking and subject is not None and await asks(ctx, owned):  # the question's answer: its items only
-            await answer_subject(ctx, row, f"s{subjects.key(subject)}")
+        if asking and (subject or none) and await asks(ctx, owned):  # the question's answer: its items only
+            await answer_subject(ctx, row, f"s{subjects.key(subject)}" if subject else "s-")
             await ctx.metrics.note("capture", "reply")
-            await ctx.tg.send(f"📚 предмет: {escape(subject)}", **where)
+            await ctx.tg.send(f"📚 предмет: {escape(subject)}" if subject else "Без предмета", **where)
             owned = await owned_items(ctx, row)
             kept = [k for k in [await ctx.items.get(int(i)) for i in json.loads(row["kept_ids"] or "[]")] if k]
             text = receipt_text(ctx, owned, kept, shorts=await subjects.shorts(ctx))

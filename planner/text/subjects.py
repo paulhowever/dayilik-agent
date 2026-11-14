@@ -143,4 +143,5 @@ def resolve(text: str, subjects: Sequence[str], glossary: Mapping[str, str], wor
 def prompt_part(words: Mapping[str, Sequence[str]]) -> str:
     lines = [f"- {name}: {', '.join(ws)}" if ws else f"- {name}" for name, ws in words.items()]
     return "\n".join(["Предметы семестра (subject — только одно из этих названий, как написано, или null; после "
-                      "двоеточия — слова, по которым предмет узнать):", *lines])
+                      "двоеточия — слова, по которым предмет узнать):", *lines,
+                      "Сегмент про дела двух предметов — два пункта, у каждого свой subject."])

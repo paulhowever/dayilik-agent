@@ -12,7 +12,7 @@ from html import escape, unescape
 from typing import TYPE_CHECKING, Any
 
 from planner.llm.base import BudgetExceeded, CallDeadline, LLMError, PoolExhausted, ProviderUnavailable
-from planner.services import capture, chat_actions, hints, history, parse, plan_input, subjects
+from planner.services import capture, chat_actions, hints, history, parse, plan_input, rights, subjects
 from planner.services.dedupe import OPEN
 from planner.models import IncomingMessage, Item, ItemStatus, ItemType
 from planner.text.answer import Numbered, Pick, picked, render
@@ -146,7 +146,7 @@ def _pools(exc: LLMError) -> tuple[str, str]:
 
 
 def _down(ctx: AppContext, reason: str, *, provider_down: bool = False, exc: LLMError | None = None) -> Down:
-    if ctx.is_main:
+    if ctx.runs_instance:  # the host's words: his model, his limits, his /status and console to top up
         if reason == "pools":
             text, why = _pools(exc or LLMError(""))
             return Down(text, reason, provider_down, why)
@@ -255,7 +255,7 @@ def role_of(ctx: AppContext, *, capture_on: bool, board: bool = False, roles: tu
     """The rules of the chat model: the owner's as they are (board: no pin); another person's with his intro, no pin,
     and none of the owner's topics, profile or hobbies. roles: his plan topics (ctx.plan_roles)."""
     role = ROLE_CAPTURE if capture_on else ROLE
-    if ctx.is_main:
+    if ctx.forum:  # his topics, pin and hobbies; a private chat (a guest, the solo owner) has none
         for old, new in BOARD_SWAPS if board else ():
             role = role.replace(old, new)
         return role
@@ -303,7 +303,7 @@ def _pick(item: Item, day: date | None) -> Pick:
 
 async def facts(ctx: AppContext) -> str:
     kv = await ctx.kv.all()
-    lines = [f"- тренировки обычно в {kv.get('training_time')}"] if ctx.is_main else []
+    lines = [f"- тренировки обычно в {kv.get('training_time')}"] if kv.get("gym_days") else []
     if kv.get("lab_day"):
         lines.append(f"- лабы делает по дню: {kv['lab_day']}")
     for c in kv.get("classes") or []:
@@ -337,7 +337,7 @@ async def plan_text(ctx: AppContext, *, sport: bool = True, exclude: frozenset[i
     first: dict[int | None, date] = {}
     for d, i in dated:
         first.setdefault(i.id, d)  # a repeated item is drawn on its first day here
-    roles = None if ctx.is_main else await ctx.plan_roles()
+    roles = None if ctx.forum else await ctx.plan_roles()  # a private chat has no forum topics
     numbered = Numbered.of([(_line(ctx, i, roles), _pick(i, first.get(i.id))) for i in items[:LIST_LIMIT]]
                            + [(_line(ctx, i, roles), _pick(i, None)) for i in undated[:LIST_LIMIT]])
     shown = [f"- {line}" for line in numbered.lines]
@@ -357,7 +357,7 @@ async def notes_text(ctx: AppContext, *, full: bool = False) -> str | None:
     limit, chars = (NOTES_LIMIT_FULL, NOTE_CHARS_FULL) if full else (NOTES_LIMIT, NOTE_CHARS)
     since = (ctx.clock.now() - timedelta(days=NOTES_DAYS)).isoformat()
     marks = ", ".join("?" for _ in NOTE_ROLES_SHOWN)
-    if ctx.is_main:
+    if ctx.forum:  # notes are messages of the note topics
         rows = await ctx.db.fetchall(
             f"SELECT topic, date, text FROM messages WHERE topic IN ({marks}) AND text IS NOT NULL AND text != ''"
             " AND date >= ? ORDER BY date DESC LIMIT ?", (*NOTE_ROLES_SHOWN, since, limit),
@@ -379,7 +379,7 @@ async def notes_text(ctx: AppContext, *, full: bool = False) -> str | None:
 async def not_done(ctx: AppContext) -> str:
     """What is said instead of a deed the model claims: with plan_source board there is no pin to edit; another
     person has no pin at all, and only his own topics to move a deed to."""
-    if not ctx.is_main:
+    if not ctx.forum:
         others = [r for r in await ctx.plan_roles() if r != capture.DEFAULT_ROLE]
         if others:
             return NOT_DONE_PERSON.format(how="Перенести пункт", reply=f"«в {others[0]}» или «без даты»")
@@ -392,11 +392,13 @@ async def system_prompt(ctx: AppContext, *, capture_on: bool = False) -> str:
     # (X-Session-ID), so a /memory fact or a hidden class must not move the role and the rules out of the cache.
     roles = await ctx.plan_roles()
     parts = [role_of(ctx, capture_on=capture_on, board=await plan_input.board(ctx), roles=roles)]
-    about = about_text(ctx) if ctx.is_main else ""
+    about = about_text(ctx)  # his profile file, if his folder has one (nothing writes a guest's)
     if about:
         parts.append("О владельце:\n" + about)
-    parts.append(chat_actions.prompt_part(roles, own=ctx.is_main))
-    if ctx.is_main:
+    own = not rights.is_person(ctx)  # his chat may hide my.itmo classes and change the owner's settings
+    parts.append(chat_actions.prompt_part(roles, own=own))
+    tools = bool(await ctx.kv.get("history_tools"))  # paid second calls: on in the owner's seed, off for a guest
+    if tools:
         parts.append(history.prompt_part(await history.history_topics(ctx), await ctx.vault.titles()))
     if capture_on:
         parts.append(capture.prompt_part(roles))
@@ -404,7 +406,9 @@ async def system_prompt(ctx: AppContext, *, capture_on: bool = False) -> str:
     remembered = await chat_actions.facts_text(ctx)
     if remembered:
         parts.append(remembered)
-    hidden = [str(r) for r in await ctx.kv.get("myitmo_hide") or []] if ctx.is_main else []
+    # only a chat that may hide my.itmo classes is told the hidden ones (a guest's study layer has /hide): an old rule
+    # in his base is not said
+    hidden = [str(r) for r in await ctx.kv.get("myitmo_hide") or []] if own else []
     if hidden:  # hidden classes are not in the plan below: without this the model offers to hide what is left
         parts.append("Уже скрытые пары my.itmo (их нет в плане, не предлагай скрыть другие вместо них): "
                      + "; ".join(hidden))
@@ -490,7 +494,7 @@ async def capture_again(ctx: AppContext, msg: IncomingMessage, exclude: frozense
     model could not answer; another person's edit it could not read at all is that Down (he is told)."""
     turns = await _history(ctx, msg.chat_id, msg.thread_id)
     data = await _complete(ctx, msg.text, turns, quoted=None, capture_on=True, exclude=exclude)
-    if isinstance(data, Down) and not ctx.is_main:
+    if isinstance(data, Down) and not ctx.runs_instance:  # the host learns of his model's state from /status
         return data
     if isinstance(data, str) or chat_actions.normalize(str(data.get("action") or ""),
                                                        str(data.get("action_arg") or "")) is not None:
@@ -512,7 +516,7 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
     lines = Numbered((), picks)
     refs: list[Any] = got if isinstance(got, list) and picked(got, lines) else []
     proposed = chat_actions.normalize(str(data.get("action") or ""), str(data.get("action_arg") or ""))
-    tools = ctx.is_main and proposed is None
+    tools = bool(await ctx.kv.get("history_tools")) and proposed is None  # on in the owner's seed
     query = history.from_answer(data, await history.history_topics(ctx)) if tools else None
     if query is not None:  # the model asked for a tool: the answer comes from the found lines
         html = await history.answer(ctx, question, query)
@@ -578,7 +582,7 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
     named = proposed.arg if proposed is not None else ""
     kb = None
     asked_action = proposed is not None
-    if proposed is not None and not ctx.is_main and not chat_actions.offered(proposed):
+    if proposed is not None and rights.is_person(ctx) and not chat_actions.offered(proposed):  # not his: no «Да»
         prep = chat_actions.Prepared(chat_actions.NOT_OFFERED)
     else:  # the item, the classes or the rule the model's words name, or what to say instead (then proposed is None)
         prep = await chat_actions.prepare(ctx, proposed, question)
@@ -659,7 +663,7 @@ async def keep_as_is(ctx: AppContext, msg: IncomingMessage, down: Down, *, head:
         rec = await capture.record(ctx, msg, capture.DEFAULT_ROLE, msg.text)
     as_is = all(i.meta.get("fallback") for i in rec.created)
     if head is None and as_is:
-        head = (KEPT_AS_IS_OWNER if ctx.is_main else KEPT_AS_IS).format(why=down.why)
+        head = (KEPT_AS_IS_OWNER if ctx.forum else KEPT_AS_IS).format(why=down.why)
     receipt_id = await capture.send_receipt(ctx, msg, rec, topic=capture.DEFAULT_ROLE, head=head)
     if receipt_id is not None:
         return receipt_id
@@ -695,5 +699,5 @@ async def _record(ctx: AppContext, msg: IncomingMessage, wanted: capture.Wanted,
                                        shorts=await subjects.shorts(ctx))
         await _remember(ctx, msg.chat_id, msg.thread_id, "assistant", re.sub(r"<[^>]+>", "", receipt))
     if receipt_id is None and answer_id is None and not rec.created and not rec.consumed:
-        return await ctx.tg.send(NOTHING_RECORDED if ctx.is_main else NOTHING_RECORDED_PERSON, **where)
+        return await ctx.tg.send(NOTHING_RECORDED if ctx.forum else NOTHING_RECORDED_PERSON, **where)
     return receipt_id or answer_id or msg.msg_id

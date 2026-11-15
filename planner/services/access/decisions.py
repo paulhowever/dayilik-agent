@@ -70,6 +70,9 @@ async def revoke(acc: Access, uid: int, *, wipe: bool) -> str:
     await acc.tenants.remove(uid)
     acc.users[uid] = await acc.repo.revoke(uid, acc.owner_id, acc.now())
     log.info("access revoked for %s (wipe=%s)", log_tag(uid), wipe)
+    menu = acc.main.extras.get("webapp:menu")  # planner/webapp/menu.MENU: the Mini App button goes
+    if menu is not None:
+        await menu.reset(uid)
     if wipe:
         if not await acc._wipe(uid):
             await acc._tell(uid, REVOKED)

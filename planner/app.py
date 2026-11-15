@@ -63,7 +63,9 @@ async def main() -> None:
 
     scheduler = Scheduler(ctx)
     ctx.scheduler = scheduler
-    jobs = list(CORE_JOBS)
+    from planner.webapp.menu import install as install_menu
+
+    jobs = [*CORE_JOBS, install_menu(ctx, bot)]  # the Mini App's menu button: a no-op while WEBAPP_PORT=0
     for feature in ctx.features:
         jobs += feature.jobs()
     await scheduler.start(jobs)

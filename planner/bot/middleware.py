@@ -20,8 +20,10 @@ log = logging.getLogger(__name__)
 
 def is_allowed(
     settings: Settings, *, user_id: int | None, chat_id: int | None, chat_type: str | None, text: str | None,
-    group_open: bool = False,
+    group_open: bool = False, tenants: Tenants | None = None,
 ) -> bool:
+    """The owner's update in his chats (and the groupmates' chat while its gate is open). Who the id is comes from
+    the registry when there is one (Tenants.person: the owner is `main`), as in AccessMiddleware._person."""
     is_whoami = bool(text) and text.strip().split("@")[0].split(" ")[0] == "/whoami"  # type: ignore[union-attr]
     if settings.setup_mode:
         return is_whoami  # first run: only /whoami so the owner can learn the ids
@@ -30,7 +32,8 @@ def is_allowed(
         # without it (the feature failed to start) the core handlers would serve the owner's plan to them
         return group_open
     owner = settings.owner
-    if not owner.is_owner(user_id):
+    known = tenants.person(user_id) is tenants.main if tenants is not None else owner.is_owner(user_id)
+    if not known:
         return False
     if is_whoami:
         return True  # /whoami anywhere: the owner learns a new chat's id (the groupmates' chat)
@@ -68,6 +71,7 @@ class AccessMiddleware(BaseMiddleware):
             chat_type=chat.type if chat else None,
             text=text,
             group_open=self.group_open,
+            tenants=self.tenants,
         ):
             return await handler(event, data)
         if chat is not None and chat.type == "private" and user is not None and chat.id == user.id \

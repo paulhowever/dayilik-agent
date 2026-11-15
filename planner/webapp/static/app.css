@@ -51,6 +51,11 @@ select { border-radius: 8px; padding: 2px 6px; background: var(--bg); appearance
 .stepper button { width: 36px; height: 30px; font-size: 20px; cursor: pointer; }
 .stepper span { min-width: 28px; text-align: center; color: var(--text); }
 
+.row.meter { flex-wrap: wrap; }
+.row.meter .label { flex: 1 1 0; }
+.bar { flex-basis: 100%; height: 6px; border-radius: 3px; background: var(--bg); overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--button); }
+
 .chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 14px; }
 .chip { border-radius: 10px; padding: 6px 14px; border: 1px solid var(--line); color: var(--text); cursor: pointer; }
 .chip.on { background: var(--button); color: var(--button-text); border-color: var(--button); }

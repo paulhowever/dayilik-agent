@@ -99,6 +99,10 @@ async def _settings(request: web.Request) -> web.Response:
     return web.json_response({"values": await schema.values_of(request[CTX])})
 
 
+async def _access(request: web.Request) -> web.Response:
+    return web.json_response(await schema.access_view(request[CTX]))
+
+
 async def _change(request: web.Request) -> web.Response:
     ctx = request[CTX]
     try:
@@ -150,6 +154,7 @@ def build_app(main: AppContext, *, now: Callable[[], float] = time.time) -> web.
     app.router.add_get("/api/me", _me)
     app.router.add_get("/api/schema", _schema)
     app.router.add_get("/api/settings", _settings)
+    app.router.add_get("/api/access", _access)
     app.router.add_post("/api/settings", _change)
     app.router.add_post("/api/undo", _undo)
     app.router.add_post("/api/intro", _intro)

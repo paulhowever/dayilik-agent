@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from planner.services import rights
 from planner.settings import REGISTRY, kind_of
+from planner.tenants import DAILY_TOKENS, GROUP_DAILY_TOKENS, MONTHLY_TOKENS
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -33,3 +34,36 @@ def fields_of(ctx: AppContext, values: dict[str, Any] | None = None) -> list[dic
 async def values_of(ctx: AppContext) -> dict[str, Any]:
     """His own values from his own base, for his keys only."""
     return {key: await ctx.kv.get(key) for key in keys_of(ctx)}
+
+
+def model_name(ctx: AppContext, provider: str) -> str:
+    """A provider's model as a person reads it («Claude Haiku»), from the provider and not a constant. On GigaChat a
+    person's LLM asks for his own model (planner/tenants.TENANT_MODEL), Claude ignores that name."""
+    llm = ctx.llm
+    raw = str(getattr(llm.providers[provider], "model", "") or provider)
+    if provider == "gigachat" and llm.only_model:
+        raw = llm.only_model
+    found = re.search(r"claude-([a-z]+)", raw.lower())
+    return f"Claude {found[1].capitalize()}" if found else raw
+
+
+def _tokens(usage: dict[str, tuple[int, int]]) -> int:
+    return sum(p + c for p, c in usage.values())
+
+
+async def access_view(ctx: AppContext) -> dict[str, Any]:
+    order = ctx.llm.paid_order
+    model = model_name(ctx, order[0]) if order else None
+    today = ctx.clock.today()
+    day = _tokens(await ctx.usage.tokens_between(today, today))
+    month = _tokens(await ctx.usage.tokens_between(today.replace(day=1), today))
+    if rights.is_person(ctx):
+        return {"kind": "beta", "model": model, "today_pct": min(100, round(100 * day / DAILY_TOKENS)),
+                "month_pct": min(100, round(100 * month / MONTHLY_TOKENS))}
+    places = int(await ctx.kv.get("max_users") or 0)
+    left = await ctx.access.places_left() if ctx.access is not None else places - 1
+    guests = await ctx.tenants.tokens_today() if ctx.tenants is not None else 0
+    return {"kind": "owner", "model": model, "fallbacks": [model_name(ctx, n) for n in order[1:]],
+            "calls_today": await ctx.llm.paid_calls_today(), "calls_limit": ctx.settings.paid_daily_limit,
+            "tokens_today": day, "tokens_month": month, "places_used": places - left, "places": places,
+            "guests_tokens_today": guests, "guests_tokens_limit": GROUP_DAILY_TOKENS}

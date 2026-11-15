@@ -4,7 +4,7 @@
   var initData = (tg && tg.initData) || new URLSearchParams(location.hash.slice(1)).get("tgWebAppData") || "";
   var app = document.getElementById("app");
   var toast = document.getElementById("toast");
-  var state = { me: null, fields: [], values: {} };
+  var state = { me: null, fields: [], values: {}, access: null };
   var toastTimer = null;
 
   var TIME = {
@@ -83,7 +83,12 @@
     var time = row("⏰ Время", null, add(el("div", "value"), el("span", null,
       "утро " + v.morning_time + " · …" + hours(v.quiet_hours)), el("span", "arrow", " ›")), "go");
     time.addEventListener("click", timeScreen);
-    page.push(el("div", "head", "Основное"), add(el("div", "section"), time, row("🔑 …", null, null, "soon")));
+    var a = state.access;
+    var access = row("🔑 …", null, add(el("div", "value"), el("span", null, a.kind === "owner" ?
+      "сегодня " + a.calls_today + " из " + a.calls_limit + " вызовов" : "…" + a.today_pct + "%"),
+      el("span", "arrow", " ›")), "go");
+    access.addEventListener("click", accessScreen);
+    page.push(el("div", "head", "Основное"), add(el("div", "section"), time, access));
     if (me.owner) {
       page.push(el("div", "head", "…"),
         add(el("div", "section"), row("⚙️ Все настройки", null, el("div", "value", state.fields.length +
@@ -118,6 +123,48 @@
       });
     });
     return card;
+  }
+
+
+  function amount(n) {  // 182000 → «182 тыс.», 2100000 → «2,1 млн»
+    if (n >= 1000000) return (n / 1000000).toFixed(1).replace(".", ",").replace(",0", "") + " млн";
+    return n >= 1000 ? Math.round(n / 1000) + " тыс." : String(n);
+  }
+
+  function meter(title, value, pct) {  // a row with its bar under it; the width is set by CSSOM (the CSP allows it)
+    var fill = el("i");
+    fill.style.width = Math.max(0, Math.min(100, pct)) + "%";
+    var r = row(title, null, el("div", "value", value), "meter");
+    return add(r, add(el("div", "bar"), fill));
+  }
+
+  function accessScreen() {
+    if (tg) tg.BackButton.show();
+    var a = state.access, page = [el("h1", null, "…")];
+    if (a.kind === "owner") {
+      var sec = function (head, rows) { page.push(el("div", "head", head), add.apply(null, [el("div", "section")].concat(rows))); };
+      page.push(add(el("div", "card"), el("div", "title", "👑 …")));
+      sec("Модель", [row("Основная", null, el("div", "value", a.model || "нет")),
+        row("…", null, el("div", "value", a.fallbacks.length ? a.fallbacks.join(", ") : "нет"))]);
+      sec("Сегодня", [meter("…", a.calls_today + " из " + a.calls_limit, 100 * a.calls_today / a.calls_limit),
+        row("Токены", null, el("div", "value", amount(a.tokens_today)))]);
+      sec("…", [row("Токены", null, el("div", "value", amount(a.tokens_month)))]);
+      var ofLimit = a.guests_tokens_limit >= 1000 && a.guests_tokens_limit < 1000000 && a.guests_tokens_today < 1000000 ?
+        Math.round(a.guests_tokens_today / 1000) + " из " + amount(a.guests_tokens_limit) :
+        amount(a.guests_tokens_today) + " из " + amount(a.guests_tokens_limit);
+      sec("…", [row("Мест занято", null, el("div", "value", a.places_used + " из " + a.places)),
+        meter("…", ofLimit, 100 * a.guests_tokens_today / a.guests_tokens_limit)]);
+      page.push(el("p", "under", "…"));
+    } else {
+      page.push(add(el("div", "card"), el("div", "title", "🎟 …")),
+        el("div", "head", "Модель"), add(el("div", "section"), row(a.model || "нет", null, null)),
+        el("div", "head", "…"), add(el("div", "section"), meter("Сегодня", a.today_pct + "%", a.today_pct),
+          meter("…", a.month_pct + "%", a.month_pct)),
+        el("p", "under", "Кончился лимит — бот работает без модели: план, напоминания, утро и команды остаются, " +
+          "новость сохраняется пунктом как есть."));
+    }
+    app.replaceChildren.apply(app, page);
+    window.scrollTo(0, 0);
   }
 
   // --- «Время» ----------------------------------------------------------------------------------------------------
@@ -249,9 +296,10 @@
   }
 
   function reload() {
-    return Promise.all([api("/api/schema"), api("/api/settings")]).then(function (r) {
+    return Promise.all([api("/api/schema"), api("/api/settings"), api("/api/access")]).then(function (r) {
       state.fields = r[0].data.fields || [];
       state.values = r[1].data.values || {};
+      state.access = r[2].data;
     });
   }
 

@@ -75,6 +75,9 @@ class InFlight:
 
 async def shutdown(ctx: AppContext, *, close_session: Awaitable[None] | None = None) -> None:
     """After polling has stopped: scheduler, in-flight work, features, database, the bot's HTTP session."""
+    from planner.webapp.server import stop_webapp
+
+    await stop_webapp(ctx)  # no new Mini App request; the running ones are in inflight below
     if ctx.scheduler is not None:
         ctx.scheduler.shutdown()
     await ctx.inflight.wait()

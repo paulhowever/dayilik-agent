@@ -76,6 +76,9 @@ async def main() -> None:
         await sync_pinned(ctx)
     except Exception:
         log.exception("reading the pinned message failed")
+    from planner.webapp.server import start_webapp
+
+    await start_webapp(ctx)  # the Mini App: WEBAPP_PORT=0 (the default) starts nothing
     log.info("planner bot started: %d features, %d jobs, setup_mode=%s",
              len(ctx.features), len(jobs), settings.setup_mode)
     try:

@@ -92,6 +92,11 @@ class Settings(BaseSettings):
     mail_app_passwords: str = ""
     imap_host: str = "imap.gmail.com"
 
+    webapp_host: str = "127.0.0.1"
+    webapp_port: int = 0
+    webapp_url: str = ""
+    webapp_tunnel: str = ""  # cloudflared's metrics address for GET /quicktunnel
+
     # Speech to text on the server
     whisper_model: str = "small"
     whisper_compute_type: str = "int8"

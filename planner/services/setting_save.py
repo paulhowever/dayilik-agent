@@ -7,8 +7,18 @@ if TYPE_CHECKING:
     from planner.context import AppContext
 
 
-async def save_setting(ctx: AppContext, key: str, value: object) -> list[str]:
-    await ctx.kv.set(key, value)
+async def save_setting(ctx: AppContext, key: str, value: object, *, background: bool = False) -> list[str]:
+    before = await ctx.kv.get(key)
+    async with ctx.actions.group("setting", "bot" if background else "user", background=background) as g:
+        await ctx.kv.set(key, value)
+        if before != value:  # the same value again changes nothing /undo could take back
+            await ctx.journal.add(g.id, "setting", None, {"key": key, "value": before}, {"key": key, "value": value},
+                                  g.actor)
+    return await apply_setting(ctx, key)
+
+
+async def apply_setting(ctx: AppContext, key: str) -> list[str]:
+    """After a setting's value changed (a save or its /undo): the jobs re-armed, the hooks of its key run."""
     if ctx.scheduler is not None:
         await ctx.scheduler.reschedule()
     notes = []

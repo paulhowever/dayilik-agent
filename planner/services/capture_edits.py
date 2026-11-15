@@ -124,7 +124,10 @@ async def _reparse(ctx: AppContext, msg: IncomingMessage, capture_id: int) -> bo
 
 
 async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
-    first = None if msg.reply_to_msg_id is None else await receipt_row(ctx, msg.chat_id, msg.reply_to_msg_id)
+    reply_id = msg.reply_to_msg_id
+    if reply_id is None:
+        return False
+    first = await receipt_row(ctx, msg.chat_id, reply_id)
     if first is None:
         return False
     text = msg.text.strip().lower()
@@ -155,7 +158,7 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
         return False
     await mark_handled(ctx, msg)
     async with lock(ctx):  # read again: «Не то» may have been pressed meanwhile
-        row = await receipt_row(ctx, msg.chat_id, msg.reply_to_msg_id)
+        row = await receipt_row(ctx, msg.chat_id, reply_id)
         if row is None:
             await ctx.tg.send("Уже убрал.", **where)
             return True

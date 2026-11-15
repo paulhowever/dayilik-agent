@@ -27,7 +27,7 @@ COMMAND_LIKE = r"^/\w+(@\w+)?(\s|$)"  # «/foo», «/foo@bot bar»; not «/usr/b
 
 async def answers_unknown(message: Message, ctx: AppContext) -> bool:
     """Where the last resort answers: another person's private chat, the owner's «бот», feed and private chat."""
-    if not ctx.is_main:
+    if not ctx.forum:  # no topics: his private chat is his «бот»
         return message.chat.type == "private"
     return await resolve_topic(ctx, message) in CHAT_ROLES
 
@@ -67,7 +67,7 @@ def _album_of(ctx: AppContext, message: Message) -> _Album | None:
 
 
 async def on_guest_media(message: Message, ctx: AppContext) -> None:
-    if ctx.is_main or message.chat.type != "private":
+    if ctx.runs_instance or message.chat.type != "private":
         return
     album = _album_of(ctx, message)
     if (message.caption or "").strip():

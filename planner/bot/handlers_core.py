@@ -68,7 +68,8 @@ def _command_of(line: str) -> str:
 
 
 async def _not_main(_event: object, ctx: AppContext) -> bool:
-    return not ctx.is_main
+    """Not the process's host: MAIN_ONLY is his (the process status, access, his settings and history)."""
+    return not ctx.runs_instance
 
 
 async def not_yours(message: Message) -> None:
@@ -145,7 +146,7 @@ async def whoami(message: Message, ctx: AppContext) -> None:
     # In setup mode anyone may call /whoami, so nothing is learned or stored then.
     configured = not ctx.settings.setup_mode and ctx.owner.chat_id is not None
     # another person's private chat has no topic roles: «роль топика: private» would mean nothing to him
-    topic = await resolve_topic(ctx, message) if configured and ctx.is_main else None
+    topic = await resolve_topic(ctx, message) if configured and ctx.forum else None
     user = message.from_user
     lines = [
         f"chat_id: <code>{message.chat.id}</code>",
@@ -179,7 +180,7 @@ async def calendar_help(ctx: AppContext) -> list[str]:
 
 
 async def help_(message: Message, ctx: AppContext) -> None:
-    if ctx.is_main:
+    if ctx.runs_instance:
         lines = list(CORE_HELP)
         for feature in ctx.features:
             lines += feature.help()
@@ -259,11 +260,11 @@ async def glossary(message: Message, ctx: AppContext) -> None:
     if source is not None and (source.text or source.caption) and source.forum_topic_created is None:
         entries = parse_glossary(source.text or source.caption or "")
         if not entries:
-            await message.reply(GLOSSARY_NONE if ctx.is_main else GLOSSARY_NONE_PERSON)
+            await message.reply(GLOSSARY_NONE if ctx.forum else GLOSSARY_NONE_PERSON)
             return
         await ctx.glossary.upsert_many(entries, source="pinned")
         await ctx.kv.set("glossary_msg_id", source.message_id)
-        saved = GLOSSARY_SAVED if ctx.is_main else GLOSSARY_SAVED_PERSON
+        saved = GLOSSARY_SAVED if ctx.forum else GLOSSARY_SAVED_PERSON
         await message.reply(saved.format(n=len(entries)))
         return
     entries = await ctx.glossary.all()

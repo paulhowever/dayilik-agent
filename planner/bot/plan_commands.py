@@ -27,7 +27,7 @@ class PlanTopicCommands(BaseMiddleware):
     ) -> Any:
         ctx = data.get("ctx")
         message = getattr(event, "message", None)
-        if ctx is None or not ctx.is_main or not isinstance(message, Message) \
+        if ctx is None or not ctx.forum or not isinstance(message, Message) \
                 or not ctx.owner.in_planner(message.chat.id) or not re.match(COMMAND_LIKE, message.text or "") \
                 or await ctx.topics.role_for(thread_of(message)) not in HARD_QUIET:
             return await handler(event, data)

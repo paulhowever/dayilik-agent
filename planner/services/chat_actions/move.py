@@ -282,7 +282,7 @@ async def moved_news(ctx: AppContext, question: str, lines: str) -> Proposed | N
 def _lies(ctx: AppContext, item: Item, roles: tuple[str, ...]) -> str:
     """« · itmo» after a title: the topic the item lies in. Another person's is said only among his own roles, and
     only when he has more than summary (his chat has no topics to speak of)."""
-    if ctx.is_main:
+    if ctx.forum:
         return f" · {escape(item.topic or '')}"
     return f" · {escape(item.topic)}" if len(roles) > 1 and item.topic in roles else ""
 

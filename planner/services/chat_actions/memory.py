@@ -86,7 +86,7 @@ async def memory_command(ctx: AppContext, args: str) -> str:
         await ctx.kv.set("memory_facts", facts)
         return f"Забыл: «{escape(str(gone.get('text', '')))}»"
     if not facts and not links:
-        return NOTHING_KEPT if ctx.is_main else NOTHING_KEPT_PERSON
+        return NOTHING_KEPT if ctx.forum else NOTHING_KEPT_PERSON
     parts = []
     if facts:
         lines = [f"{n}. {escape(str(f.get('text', '')))}" for n, f in enumerate(facts, 1)]

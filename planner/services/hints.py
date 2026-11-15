@@ -14,7 +14,7 @@ KEYS = {FIRST_RECEIPT: "state:hint_receipt", FIRST_ANSWER: "state:hint_answer"}
 
 
 async def once(ctx: AppContext, hint: str) -> str:
-    if ctx.is_main:
+    if ctx.runs_instance:
         return ""
     key = KEYS[hint]
     if await ctx.kv.get(key):

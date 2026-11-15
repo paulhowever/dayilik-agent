@@ -115,7 +115,8 @@ async def prepare(ctx: AppContext, p: Proposed, question: str) -> Prepared:
             found.setdefault(hit[0].id or 0, hit[0])
     for item in await quoted_items(ctx, question):
         found.setdefault(item.id or 0, item)
-    if not found and not ctx.is_main:
+    # packs.guest_jobs: another person gets no evening message to press «Сделано» in
+    if not found and not ctx.runs_instance:
         return Prepared(f"Не нашёл в плане «{escape(p.arg)}». Напиши, как дело названо в плане.")
     if not found:
         return Prepared(f"Не нашёл в плане «{escape(p.arg)}». Напиши, как дело названо в плане, или "

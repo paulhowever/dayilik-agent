@@ -8,10 +8,10 @@ import re
 from datetime import datetime, timedelta
 from html import escape
 
-from aiogram import Router
+from aiogram import Bot, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandObject
-from aiogram.types import Message
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
 
 from planner.bot.convert import resolve_topic, thread_of
 from planner.context import AppContext
@@ -27,6 +27,7 @@ from planner.models import ItemStatus
 from planner.text.dates import fmt_day, fmt_when, parse_date_input
 from planner.text.redact import redact
 from planner.text.ru import clip, with_count
+from planner.webapp.menu import current_url
 from planner.topics import NO_LLM_ROLES, topic_role
 
 log = logging.getLogger(__name__)
@@ -179,7 +180,10 @@ async def calendar_help(ctx: AppContext) -> list[str]:
     return lines
 
 
-async def help_(message: Message, ctx: AppContext) -> None:
+async def help_(message: Message, command: CommandObject, ctx: AppContext, bot: Bot) -> None:
+    if command.command == "start" and (command.args or "").strip() == "settings" and message.chat.type == "private":
+        await reply_with_entry(message, ctx, bot, "Настройки")
+        return
     if ctx.runs_instance:
         lines = list(CORE_HELP)
         for feature in ctx.features:
@@ -309,8 +313,35 @@ async def settings_answer(ctx: AppContext, args: str) -> str:
     return "\n".join([f"{escape(key)} = {escape(json.dumps(value, ensure_ascii=False))}", *notes])
 
 
-async def settings_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
-    await message.reply(await settings_answer(ctx, command.args or ""))
+OPEN_SETTINGS = "…"
+APP_UNAVAILABLE = "приложение сейчас недоступно"
+
+
+async def app_entry(message: Message, ctx: AppContext, bot: Bot) -> InlineKeyboardMarkup | None:
+    url = await current_url(ctx.settings)
+    if url is None:
+        return None
+    if message.chat.type == "private":
+        button = InlineKeyboardButton(text=OPEN_SETTINGS, web_app=WebAppInfo(url=url))
+    else:
+        name = (await bot.me()).username
+        if not name:
+            return None
+        button = InlineKeyboardButton(text=OPEN_SETTINGS, url=f"https://t.me/{name}?start=settings")
+    return InlineKeyboardMarkup(inline_keyboard=[[button]])
+
+
+async def reply_with_entry(message: Message, ctx: AppContext, bot: Bot, text: str) -> None:
+    markup = await app_entry(message, ctx, bot)
+    await message.reply(text if markup else f"{text}\n\n<i>{APP_UNAVAILABLE}</i>", reply_markup=markup)
+
+
+async def settings_cmd(message: Message, command: CommandObject, ctx: AppContext, bot: Bot) -> None:
+    text = await settings_answer(ctx, command.args or "")
+    if command.args:
+        await message.reply(text)
+    else:
+        await reply_with_entry(message, ctx, bot, text)
 
 
 # Another person's /settings: these keys of his own base only, in his words (text/guest_settings). The

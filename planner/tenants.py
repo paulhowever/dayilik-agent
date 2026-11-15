@@ -72,7 +72,7 @@ class Tenants:
 
     def add(self, ctx: AppContext) -> None:
         user_id = ctx.owner.id
-        if user_id is None or ctx.is_main or user_id in self._people:
+        if user_id is None or ctx.runs_instance or user_id in self._people:
             raise ValueError("a tenant needs an id of his own")
         self._people[user_id] = ctx
 

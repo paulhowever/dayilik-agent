@@ -31,14 +31,14 @@ def card(ctx: AppContext, item: Item) -> dict[str, Any]:
 
 async def recorded_capture(ctx: AppContext, group_id: str | None) -> Any:
     """The recorded capture whose journal group /undo is about to take back, else None (and None for a guest)."""
-    if not ctx.is_main or group_id is None:
+    if not ctx.runs_instance or group_id is None:
         return None
     return await ctx.db.fetchone("SELECT * FROM captures WHERE group_id = ? AND state = 'recorded'", (group_id,))
 
 
 async def keep(ctx: AppContext, row: Any, via: str) -> None:
     """Append the capture row (captures table) as one line; only for the owner. Never raises."""
-    if not ctx.is_main or row is None:
+    if not ctx.runs_instance or row is None:
         return
     try:
         items = [await ctx.items.get(int(i)) for i in json.loads(row["item_ids"] or "[]")]

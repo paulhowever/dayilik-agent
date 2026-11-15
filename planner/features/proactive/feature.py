@@ -25,7 +25,7 @@ log = logging.getLogger(__name__)
 
 
 async def morning_job(ctx: AppContext) -> None:
-    if not ctx.is_main and await ctx.kv.get(MORNING_DAY) == ctx.clock.today().isoformat():
+    if not ctx.runs_instance and await ctx.kv.get(MORNING_DAY) == ctx.clock.today().isoformat():
         return  # this day's morning went out or waits in the outbox (a guest's first one after «Согласен»)
     if await run_morning(ctx) is not None:
         await ctx.metrics.note("brief", "morning")

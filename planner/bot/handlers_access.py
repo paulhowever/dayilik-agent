@@ -21,11 +21,11 @@ CARD_ACTIONS = ("ok", "no", "ban", "full")
 
 
 async def _main(_event: object, ctx: AppContext) -> bool:
-    return ctx.is_main and ctx.access is not None
+    return ctx.runs_instance and ctx.access is not None
 
 
 async def _person(_event: object, ctx: AppContext) -> bool:
-    return not ctx.is_main and ctx.access is not None
+    return not ctx.runs_instance and ctx.access is not None
 
 
 def _target(data: str) -> tuple[str, int] | None:

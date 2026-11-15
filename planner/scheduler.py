@@ -86,7 +86,7 @@ async def _vault_job(ctx: AppContext) -> None:
 
 
 async def _access_job(ctx: AppContext) -> None:
-    if ctx.access is not None and ctx.is_main:  # revoked and inactive folders, turned-away requests
+    if ctx.access is not None and ctx.runs_instance:  # revoked and inactive folders, turned-away requests
         await ctx.access.daily()
 
 

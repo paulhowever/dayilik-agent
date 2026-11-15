@@ -106,7 +106,7 @@ def owner_glossary() -> dict[str, str]:
 
 
 def _is_owner_pack(ctx: AppContext) -> bool:
-    return ctx.is_main and has_pack(ctx.settings, OWNER)
+    return ctx.runs_instance and has_pack(ctx.settings, OWNER)
 
 
 def _seeded(ctx: AppContext) -> dict[str, Any]:

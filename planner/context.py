@@ -135,7 +135,17 @@ class AppContext:
 
     @property
     def is_main(self) -> bool:
+        return self.runs_instance
+
+    @property
+    def runs_instance(self) -> bool:
+        """The process's host, the owner (OWNER_ID): the process jobs, the groupmates' chat, the access service and
+        parse_misses are his; another person's context never has them."""
         return self.person == self.settings.owner
+
+    @property
+    def forum(self) -> bool:
+        return self.person.chat_id is not None
 
     @property
     def chat_id(self) -> int:
@@ -151,7 +161,7 @@ class AppContext:
     def group_chat(self) -> int | None:
         """The groupmates' chat (GROUP_CHAT_ID, the group feature), only in the owner's context: read it here, not from
         settings."""
-        return self.settings.group_chat_id if self.is_main else None
+        return self.settings.group_chat_id if self.runs_instance else None
 
     def path(self, name: str) -> Path:
         """A data file of this context's person (tokens, sessions, about.md) in his folder data/users/<id>/: read
@@ -171,7 +181,10 @@ class AppContext:
         return await self.topics.feed_thread(await self.kv.get("bot_topic"))
 
     async def plan_roles(self) -> tuple[str, ...]:
-        if self.is_main:
+        """The plan topics this person's news, moves and parsed lines may go to: a forum's topics (topics.PLAN_ROLES)
+        as they are; a private chat (a guest, the solo owner) has no forum: summary and what his features add
+        (capture_roles), never a note topic — in his chat a note is one by its meaning."""
+        if self.forum:
             return PLAN_ROLES
         added: set[str] = set()
         for hook in self.capture_roles:
@@ -213,7 +226,7 @@ async def build_context(
     ctx.messages = MessagesRepo(db)
     ctx.glossary = GlossaryRepo(db)
     ctx.kv = KVSettings(db)
-    if ctx.is_main:  # before the features start: they read their settings on startup
+    if ctx.runs_instance:  # before the features start: they read their settings on startup
         from planner.packs import seed_owner
 
         await seed_owner(ctx)
@@ -250,7 +263,7 @@ async def build_context(
     ctx.cards = CardService(ctx)
     ctx.actions = Actions(ctx)
     ctx.parser = Parser(llm=llm, glossary=ctx.glossary, clock=ctx.clock, kv=ctx.kv,
-                        roles=None if ctx.is_main else ctx.plan_roles, terms=partial(subjects.terms, ctx))
+                        roles=None if ctx.forum else ctx.plan_roles, terms=partial(subjects.terms, ctx))
     await ctx.kv.get("training_time")  # the parser reads it synchronously (kv.seen)
     ctx.intake = Intake(ctx)
     ctx.pending_handlers = dict(CORE_PENDING)
@@ -277,7 +290,7 @@ async def build_context(
         features = load_features(instance_feature_names(settings))
     ctx.features = []
 
-    if not ctx.is_main:
+    if not ctx.runs_instance:
         await ctx.glossary.drop_seed(keep=COMMON)
     await ctx.glossary.seed(COMMON)
     failed: list[str] = []
@@ -301,7 +314,7 @@ async def build_context(
                 await f.on_event(ctx, event)
 
         ctx.bus.subscribe(forward)
-    if failed and ctx.is_main:  # someone else's context: never a line in his chat (build_tenant tells the owner)
+    if failed and ctx.runs_instance:  # someone else's context: never a line in his chat (build_tenant tells the owner)
         try:
             await tg.send(f"⚠️ не запустилось: {', '.join(failed)} — работаю без этого, подробности в логах",
                           thread_id=await ctx.bot_thread())

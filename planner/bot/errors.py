@@ -26,7 +26,7 @@ GUEST_ERROR = "Что-то сломалось — попробуй ещё раз
 
 def _removed(main: AppContext, person: AppContext) -> bool:
     """A person's context no longer in the registry (planner/tenants.py): removed while his update ran."""
-    if person is main or person.is_main or main.tenants is None:
+    if person is main or person.runs_instance or main.tenants is None:
         return False
     return main.tenants.get(person.owner.id) is not person
 
@@ -57,7 +57,7 @@ def build_error_handler(ctx: AppContext) -> Callable[[ErrorEvent], Awaitable[boo
         """His own line into his own private chat, never where the update came from (the groupmates' chat is the
         owner's context, not his): no type and no text of his, one an hour per (person, type)."""
         uid, chat = person.owner.id, person.owner.dm_chat
-        if person.is_main or uid is None or chat is None or chat == person.group_chat:
+        if person.runs_instance or uid is None or chat is None or chat == person.group_chat:
             return
         if (uid, name) in told and now - told[uid, name] < EVERY:
             return

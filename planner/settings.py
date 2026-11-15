@@ -87,8 +87,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "history_daily_tokens": 40000,
     # The vault tool (the owner's Obsidian pages from his Mac): daily tokens of its second, answering model call
     "vault_daily_tokens": 60000,
-    # The history and vault tools in his chat (paid second calls): on in the owner's seed, off for a guest
-    "history_tools": False,
     "asks_capture": True,
     # Closed days, weeks and months as markdown in data/vault_out, pulled by the owner's Mac into his vault
     "vault_out": False,
@@ -109,10 +107,12 @@ _SCHEDULE_KEYS = {
 _NOT_EDITABLE = {
     "glossary_msg_id": None,
     "memory_facts": [],  # /memory and «запомни: …»
+    # The history and vault tools in his chat (paid second calls): on in the owner's seed, off for a guest
+    "history_tools": False,
 }
 _FLAGS = {"ask_mood", "market_morning", "confirm_cards",
           "evening_check", "sport", "sport_ucl", "rhythm", "busy_calendar", "asks_capture",
-          "vault_out", "mail_watch", "history_tools"}
+          "vault_out", "mail_watch"}
 _RU_WEEKDAYS: dict[str, str] = dict(zip(WEEKDAY_SHORT, WEEKDAY_KEYS, strict=True))
 
 

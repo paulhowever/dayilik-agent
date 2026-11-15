@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from aiohttp import web
 
 from planner.storage import log_tag
+from planner.webapp import schema
 from planner.webapp.auth import AuthError, verify_init_data
 
 if TYPE_CHECKING:
@@ -86,6 +87,14 @@ async def _me(request: web.Request) -> web.Response:
                               "intro": not await ctx.kv.get(INTRO)})
 
 
+async def _schema(request: web.Request) -> web.Response:
+    return web.json_response({"fields": schema.fields_of(request[CTX])})
+
+
+async def _settings(request: web.Request) -> web.Response:
+    return web.json_response({"values": await schema.values_of(request[CTX])})
+
+
 async def _index(_: web.Request) -> web.FileResponse:
     return web.FileResponse(STATIC / "index.html")
 
@@ -98,6 +107,8 @@ def build_app(main: AppContext, *, now: Callable[[], float] = time.time) -> web.
     app.router.add_get("/", _index)
     app.router.add_static("/static/", STATIC)
     app.router.add_get("/api/me", _me)
+    app.router.add_get("/api/schema", _schema)
+    app.router.add_get("/api/settings", _settings)
     return app
 
 

@@ -289,7 +289,17 @@
     return plain(value, save);
   }
 
-  function plain(value, save) { return input("text", Array.isArray(value) ? value.join(", ") : value, save); }
+  function plain(value, save) {
+    if (!Array.isArray(value)) return input("text", value, save);
+    // A list is shown joined and sent back as a list, never as text: a rule that splits a string on …
+    // would keep …
+    var semi = value.some(function (x) { return String(x).indexOf(",") >= 0; });
+    var box = input("text", value.join(semi ? "; " : ", "), function (text, from) {
+      var sep = text.indexOf(";") >= 0 ? ";" : ",";
+      save(text.split(sep).map(function (x) { return x.trim(); }).filter(Boolean), from);
+    });
+    return box;
+  }
 
   function jsonBox(f, value, err) {  // a record list or object, as in /settings: text in, the server's rule decides
     var area = el("textarea", "json");

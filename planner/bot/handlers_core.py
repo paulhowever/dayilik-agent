@@ -217,14 +217,16 @@ async def undo(message: Message, ctx: AppContext) -> None:
     from planner.services import parse_misses
 
     capture_row = await parse_misses.recorded_capture(ctx, await ctx.journal.last_group())  # the owner's only
-    restored, settings = await ctx.actions.undo_last()
+    restored, settings, stale = await ctx.actions.undo_last()
     if restored and capture_row is not None:
         await parse_misses.keep(ctx, capture_row, "undo")
-    if not restored and not settings:
+    if not restored and not settings and not stale:
         await message.reply("Нечего откатывать.")
         return
     what = [f"«{escape(i.title)}»" for i in restored[:5]] + [f"настройка {escape(k)}" for k in settings]
-    await message.reply(f"↩️ Откатил: {', '.join(what)}")
+    lines = [f"↩️ Откатил: {', '.join(what)}"] if what else []
+    lines += [f"…{escape(k)}…" for k in stale]
+    await message.reply("\n".join(lines))
 
 
 async def what(message: Message, ctx: AppContext) -> None:

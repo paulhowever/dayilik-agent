@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any
 
 from planner.services import rights
@@ -14,11 +15,17 @@ def keys_of(ctx: AppContext) -> list[str]:
     return [k for k in rights.visible_keys(ctx) if k in REGISTRY]
 
 
-def fields_of(ctx: AppContext) -> list[dict[str, str]]:
+HH_MM = re.compile(r"\d{1,2}:\d{2}")
+
+
+def fields_of(ctx: AppContext, values: dict[str, Any] | None = None) -> list[dict[str, str]]:
     out = []
     for key in keys_of(ctx):
         spec = REGISTRY[key]
-        out.append({"key": key, "title": spec.title, "kind": kind_of(spec), "screen": spec.screen,
+        kind = kind_of(spec)
+        if kind == "time" and values is not None and not HH_MM.fullmatch(str(values.get(key, ""))):
+            kind = "text"
+        out.append({"key": key, "title": spec.title, "kind": kind, "screen": spec.screen,
                     "group": spec.group, "doc": spec.doc})
     return out
 

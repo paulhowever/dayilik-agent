@@ -11,6 +11,9 @@ from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
 
+from planner.services import rights
+from planner.services.setting_save import save_setting
+from planner.settings import default_of, validate_setting
 from planner.storage import log_tag
 from planner.webapp import schema
 from planner.webapp.auth import AuthError, verify_init_data
@@ -88,11 +91,49 @@ async def _me(request: web.Request) -> web.Response:
 
 
 async def _schema(request: web.Request) -> web.Response:
-    return web.json_response({"fields": schema.fields_of(request[CTX])})
+    ctx = request[CTX]
+    return web.json_response({"fields": schema.fields_of(ctx, await schema.values_of(ctx))})
 
 
 async def _settings(request: web.Request) -> web.Response:
     return web.json_response({"values": await schema.values_of(request[CTX])})
+
+
+async def _change(request: web.Request) -> web.Response:
+    ctx = request[CTX]
+    try:
+        body = await request.json()
+    except ValueError:
+        return _error(400, "не JSON")
+    if not isinstance(body, dict) or not isinstance(body.get("key"), str) or "value" not in body:
+        return _error(400, "нужны key и value")
+    key, value = body["key"], body["value"]
+    if not rights.can_edit(ctx, key):
+        log.info("webapp: %s may not change %s", log_tag(ctx.owner.id), key)
+        return _error(403, "эту настройку здесь не поменять")
+    if value == "off" and isinstance(default_of(key), list):
+        value = []
+    try:
+        value = validate_setting(key, value)
+    except ValueError as exc:
+        log.info("webapp: %s %s refused by its rule", log_tag(ctx.owner.id), key)
+        return _error(400, str(exc))
+    notes = await save_setting(ctx, key, value)
+    log.info("webapp: %s changed %s", log_tag(ctx.owner.id), key)
+    return web.json_response({"key": key, "value": value, "notes": notes})
+
+
+async def _undo(request: web.Request) -> web.Response:
+    ctx = request[CTX]
+    restored, settings, stale = await ctx.actions.undo_last()
+    log.info("webapp: %s undo (%d items, keys %s, stale %s)", log_tag(ctx.owner.id), len(restored), settings, stale)
+    return web.json_response({"settings": {k: await ctx.kv.get(k) for k in settings}, "stale": stale,
+                              "items": [i.title for i in restored]})
+
+
+async def _intro(request: web.Request) -> web.Response:
+    await request[CTX].kv.set(INTRO, True)
+    return web.json_response({"intro": False})
 
 
 async def _index(_: web.Request) -> web.FileResponse:
@@ -109,6 +150,9 @@ def build_app(main: AppContext, *, now: Callable[[], float] = time.time) -> web.
     app.router.add_get("/api/me", _me)
     app.router.add_get("/api/schema", _schema)
     app.router.add_get("/api/settings", _settings)
+    app.router.add_post("/api/settings", _change)
+    app.router.add_post("/api/undo", _undo)
+    app.router.add_post("/api/intro", _intro)
     return app
 
 

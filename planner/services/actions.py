@@ -274,19 +274,20 @@ class Actions:
         """The items restored by _undo (a setting it puts back is not one of them)."""
         return (await self._undo(group_id=group_id, item_id=item_id))[0]
 
-    async def undo_last(self) -> tuple[list[Item], list[str]]:
+    async def undo_last(self) -> tuple[list[Item], list[str], list[str]]:
         return await self._undo()
 
     async def _undo(self, *, group_id: str | None = None,
-                    item_id: int | None = None) -> tuple[list[Item], list[str]]:
+                    item_id: int | None = None) -> tuple[list[Item], list[str], list[str]]:
         restored: dict[int, Item] = {}
         settings: list[str] = []
+        stale: list[str] = []
         async with self.group("undo", "user") as g:
             # The group and its entries are read inside the transaction: two /undo at once undo two actions (or one
             # and nothing), never the same group twice.
             gid = group_id or await self.ctx.journal.last_group(item_id)
             if gid is None:
-                return [], []
+                return [], [], []
             entries = [
                 e for e in await self.ctx.journal.entries(gid)
                 if not e.undone and (e.item_id is not None or e.action == "setting")
@@ -294,7 +295,10 @@ class Actions:
             ]
             for entry in reversed(entries):
                 if entry.action == "setting":
-                    assert entry.before is not None
+                    assert entry.before is not None and entry.after is not None
+                    if await self.ctx.kv.get(entry.after["key"]) != entry.after["value"]:
+                        stale.append(entry.after["key"])
+                        continue
                     await self.ctx.kv.set(entry.before["key"], entry.before["value"])
                     await self.ctx.journal.add(g.id, "undo", None, None, entry.before, g.actor)
                     settings.append(entry.before["key"])
@@ -321,4 +325,4 @@ class Actions:
             await self.ctx.plan_events.forget_group(gid, item_id)  # the week's numbers must not keep them
         for key in dict.fromkeys(settings):
             await apply_setting(self.ctx, key)  # the jobs and the hooks follow the old value, as on a save
-        return list(restored.values()), list(dict.fromkeys(settings))
+        return list(restored.values()), list(dict.fromkeys(settings)), list(dict.fromkeys(stale))

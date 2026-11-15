@@ -32,7 +32,7 @@ PERSON_CHAT = ("morning_time", "quiet_hours")
 
 def is_person(ctx: AppContext) -> bool:
     """Another person's context, not the owner's: the one place the rule «who is the owner» is read for settings."""
-    return not ctx.is_main
+    return not ctx.runs_instance
 
 
 def visible_keys(ctx: AppContext, *, chat: bool = False) -> list[str]:

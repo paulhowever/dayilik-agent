@@ -134,10 +134,6 @@ class AppContext:
         return self.person
 
     @property
-    def is_main(self) -> bool:
-        return self.runs_instance
-
-    @property
     def runs_instance(self) -> bool:
         """The process's host, the owner (OWNER_ID): the process jobs, the groupmates' chat, the access service and
         parse_misses are his; another person's context never has them."""

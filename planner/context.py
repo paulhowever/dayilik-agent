@@ -292,7 +292,7 @@ async def build_context(
     failed: list[str] = []
     ctx.failed_features = failed
     for feature in sorted(features, key=lambda f: f.priority):  # routers and pre_intake run in this order
-        register(*feature.settings())
+        register(*feature.settings(), group=feature.title)
         await migrate(db, feature.name, feature.migrations())  # a broken migration stops the start: data first
         try:
             await feature.on_startup(ctx)

@@ -33,6 +33,16 @@ class SettingSpec:
     parse: Callable[[Any], Any] | None = None  # None: no rule, so /settings cannot change it
     editable: bool = True  # False: kept by the bot or another command (/watch, /memory), hidden from /settings
     doc: str = ""
+    # Form meta for the Mini App
+    title: str = ""  # a label; blank: the first part of doc, else the key
+    kind: str = ""  # one of KINDS; blank: kind_of() works it out from the default and the rule
+    screen: str = ""
+    group: str = ""  # the feature's title, the core's «Основное»; set by register()
+
+    def __post_init__(self) -> None:
+        if not self.title:
+            first = re.split(r"\s+[—–-]\s+|:\s|;|\s\(", self.doc, maxsplit=1)[0].strip()
+            object.__setattr__(self, "title", first or self.key)
 
 
 DEFAULT_SETTINGS: dict[str, Any] = {
@@ -374,17 +384,22 @@ REGISTRY: dict[str, SettingSpec] = {}
 FALLBACK: dict[str, SettingSpec] = {}  # the core's own spec of a key, kept when a feature takes the key over
 
 
-def register(*specs: SettingSpec) -> None:
+def register(*specs: SettingSpec, group: str = "") -> None:
     for spec in specs:
+        if group and not spec.group:
+            spec = replace(spec, group=group)
         core = FALLBACK.get(spec.key)
         if core is not None:
             if spec.default != core.default or spec.editable != core.editable:
                 raise ValueError(f"setting {spec.key} differs from the core fallback")
-            REGISTRY[spec.key] = spec if spec.parse is not None else replace(spec, parse=core.parse)
+            REGISTRY[spec.key] = replace(spec, parse=spec.parse or core.parse, kind=spec.kind or core.kind,
+                                         screen=spec.screen or core.screen, group=spec.group or core.group)
             continue
         known = REGISTRY.get(spec.key)
-        if known is not None and known != spec:
-            raise ValueError(f"setting {spec.key} registered twice with different specs")
+        if known is not None:
+            if replace(spec, group=known.group) != known:  # the group is a label, not a different setting
+                raise ValueError(f"setting {spec.key} registered twice with different specs")
+            spec = replace(spec, group=spec.group or known.group)
         REGISTRY[spec.key] = spec
         DEFAULT_SETTINGS.setdefault(spec.key, spec.default)
 
@@ -392,16 +407,56 @@ def register(*specs: SettingSpec) -> None:
 def documented(key: str, doc: str) -> SettingSpec:
     """A feature's declaration of a key the core keeps a fallback for: the default and rule stay the core's."""
     core = FALLBACK[key]
-    return SettingSpec(key, core.default, None, core.editable, doc)
+    return SettingSpec(key, core.default, None, core.editable, doc, core.title if core.title != key else "")
 
 
 def _rule(key: str) -> Callable[[Any], Any]:
     return lambda value: _check(key, value)
 
 
-register(*(SettingSpec(k, v, _rule(k)) for k, v in DEFAULT_SETTINGS.items() if k not in _NOT_EDITABLE))
-register(*(SettingSpec(k, v, None, editable=False) for k, v in _NOT_EDITABLE.items()))
+# The «Время» screen: key → Russian title
+_TIME_SCREEN = {
+    "morning_time": "Утренний план",
+    "deadlines_time": "Дедлайны",
+    "evening_time": "Вечерний итог",
+    "weekly_time": "Недельный итог",
+    "monthly_time": "Месячный итог",
+    "quiet_hours": "Тихие часы",
+    "push_limit": "Пингов в день",
+    "deadline_offsets": "За сколько дней напоминать о дедлайне",
+}
+CORE_GROUP = "Основное"
+
+register(*(SettingSpec(k, v, _rule(k), title=_TIME_SCREEN.get(k, ""), screen="time" if k in _TIME_SCREEN else "",
+                       group=CORE_GROUP) for k, v in DEFAULT_SETTINGS.items() if k not in _NOT_EDITABLE))
+register(*(SettingSpec(k, v, None, editable=False, group=CORE_GROUP) for k, v in _NOT_EDITABLE.items()))
 FALLBACK.update(REGISTRY)
+
+KINDS = ("flag", "time", "schedule", "hours", "int", "days", "list", "text", "json")
+_JSON_KEYS = {"classes", "class_links", "sport_teams"}
+
+
+def kind_of(spec: SettingSpec) -> str:
+    if spec.kind:
+        return spec.kind
+    default = spec.default
+    if spec.key == "quiet_hours":
+        return "hours"
+    if spec.key == "deadline_offsets":
+        return "days"
+    if spec.key in _JSON_KEYS or isinstance(default, dict):
+        return "json"
+    if isinstance(default, bool):
+        return "flag"
+    if isinstance(default, int):
+        return "int"
+    if isinstance(default, list):
+        return "list"
+    if isinstance(default, str) and re.fullmatch(r"\d{2}:\d{2}", default):
+        return "time"
+    if spec.key in _SCHEDULE_KEYS:
+        return "schedule"
+    return "text"
 
 
 def editable_keys() -> list[str]:

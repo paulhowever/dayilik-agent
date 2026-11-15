@@ -58,6 +58,11 @@ class Feature:
     # audio before media takes it as a file.
     priority = 100
 
+    @property
+    def title(self) -> str:
+        """The feature's name for people (the group of its settings in the Mini App); by default `name`."""
+        return self.name
+
     def router(self) -> Router | None:
         """aiogram router; included after the core commands and before the card and plain-message routers (features
         in `priority` order), so a too broad handler swallows plain messages: use specific filters."""

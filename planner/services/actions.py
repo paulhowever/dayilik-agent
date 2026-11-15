@@ -271,6 +271,14 @@ class Actions:
     # --- undo -----------------------------------------------------------------
 
     async def undo(self, *, group_id: str | None = None, item_id: int | None = None) -> list[Item]:
+        """The items restored by _undo (a setting it puts back is not one of them)."""
+        return (await self._undo(group_id=group_id, item_id=item_id))[0]
+
+    async def undo_last(self) -> tuple[list[Item], list[str]]:
+        return await self._undo()
+
+    async def _undo(self, *, group_id: str | None = None,
+                    item_id: int | None = None) -> tuple[list[Item], list[str]]:
         restored: dict[int, Item] = {}
         settings: list[str] = []
         async with self.group("undo", "user") as g:
@@ -278,7 +286,7 @@ class Actions:
             # and nothing), never the same group twice.
             gid = group_id or await self.ctx.journal.last_group(item_id)
             if gid is None:
-                return []
+                return [], []
             entries = [
                 e for e in await self.ctx.journal.entries(gid)
                 if not e.undone and (e.item_id is not None or e.action == "setting")
@@ -313,4 +321,4 @@ class Actions:
             await self.ctx.plan_events.forget_group(gid, item_id)  # the week's numbers must not keep them
         for key in dict.fromkeys(settings):
             await apply_setting(self.ctx, key)  # the jobs and the hooks follow the old value, as on a save
-        return list(restored.values())
+        return list(restored.values()), list(dict.fromkeys(settings))

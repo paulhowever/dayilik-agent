@@ -4,7 +4,7 @@
   var initData = (tg && tg.initData) || new URLSearchParams(location.hash.slice(1)).get("tgWebAppData") || "";
   var app = document.getElementById("app");
   var toast = document.getElementById("toast");
-  var state = { me: null, fields: [], values: {}, access: null };
+  var state = { me: null, fields: [], values: {}, access: null, screen: "main", query: "", notes: {} };
   var toastTimer = null;
 
   var TIME = {
@@ -69,6 +69,8 @@
   function hours(v) { return String(v || "").replace("-", "–"); }
 
   function shown(key, v) {
+    if (typeof v === "boolean") return v ? "вкл" : "выкл";
+    if (v !== null && typeof v === "object" && !(Array.isArray(v) && typeof v[0] !== "object")) return "обновлено";
     if (Array.isArray(v)) return v.map(function (d) { return d === 0 ? "в день" : d; }).join(", ");
     if (key === "quiet_hours") return hours(v).replace("–", " – ");
     return String(v);
@@ -76,6 +78,7 @@
 
 
   function main() {
+    state.screen = "main";
     if (tg) tg.BackButton.hide();
     var me = state.me, v = state.values;
     var page = [el("p", "note", "…")];
@@ -91,8 +94,7 @@
     page.push(el("div", "head", "Основное"), add(el("div", "section"), time, access));
     if (me.owner) {
       page.push(el("div", "head", "…"),
-        add(el("div", "section"), row("⚙️ Все настройки", null, el("div", "value", state.fields.length +
-          " " + plural(state.fields.length) + ", …"), "soon")));
+        add(el("div", "section"), allRow()));
     }
     var soon = el("div", "section");
     SOON.forEach(function (s) {
@@ -104,11 +106,19 @@
     app.replaceChildren.apply(app, page);
   }
 
-  function plural(n) {
+  function many(n, words) {  // [one, few, many]: 1 настройка, 2 настройки, 5 настроек
     var d = n % 10, h = n % 100;
-    if (d === 1 && h !== 11) return "настройка";
-    if (d >= 2 && d <= 4 && (h < 12 || h > 14)) return "…";
-    return "…";
+    if (d === 1 && h !== 11) return words[0];
+    if (d >= 2 && d <= 4 && (h < 12 || h > 14)) return words[1];
+    return words[2];
+  }
+
+  function allRow() {
+    var n = state.fields.length;
+    var r = row("⚙️ Все настройки", null, add(el("div", "value"), el("span", null,
+      n + " " + many(n, ["настройка", "…", "…"]) + ", …"), el("span", "arrow", " ›")), "go");
+    r.addEventListener("click", allScreen);
+    return r;
   }
 
   function intro() {
@@ -139,6 +149,7 @@
   }
 
   function accessScreen() {
+    state.screen = "access";
     if (tg) tg.BackButton.show();
     var a = state.access, page = [el("h1", null, "…")];
     if (a.kind === "owner") {
@@ -170,6 +181,7 @@
   // --- «Время» ----------------------------------------------------------------------------------------------------
 
   function timeScreen() {
+    state.screen = "time";
     if (tg) tg.BackButton.show();
     var mine = {};
     state.fields.forEach(function (f) { if (f.screen === "time") mine[f.key] = f; });
@@ -192,39 +204,73 @@
   }
 
   function field(f) {
-    var words = TIME[f.key] || [f.title, ""];
+    var all = state.screen === "all";
+    var words = all ? [f.title, ""] : TIME[f.key] || [f.title, ""];
     var value = state.values[f.key];
     var err = el("div", "err");
+    if (state.notes[f.key]) { err.textContent = state.notes[f.key]; err.classList.add("warn"); }  // the key's hook
     var control = controlOf(f, value, function (v, input) { save(f.key, v, input, err); });
-    var r = row(words[0], words[1], control);
-    r.querySelector(".label").appendChild(err);
+    var r = row(words[0], all ? null : words[1], control, f.kind === "json" || f.kind === "days" ? "wrap" : "");
+    var label = r.querySelector(".label");
+    if (all && f.title !== f.key) label.appendChild(el("div", "sub key", f.key));
+    label.appendChild(err);
+    if (f.kind === "days") add(r, el("div", "full", null));
+    if (f.kind === "days") r.lastChild.appendChild(chipsOf(f.key, function (v) { save(f.key, v, null, err); }));
+    if (f.kind === "json") {  // folded: the row's «N пар ›» opens the text
+      var box = jsonBox(f, value, err);
+      box.hidden = true;
+      r.classList.add("go");
+      r.addEventListener("click", function (e) { if (!box.contains(e.target)) box.hidden = !box.hidden; });
+      add(r, box);
+    }
     return r;
   }
 
   function input(type, value, onChange) {
     var i = el("input");
     i.type = type;
-    i.value = value;
+    i.value = value === null || value === undefined ? "" : value;
     i.addEventListener("change", function () { onChange(i.value, i); });
     return i;
   }
 
   function controlOf(f, value, save) {
     var m;
+    if (f.kind === "flag") {
+      var box = el("input", "toggle");
+      box.type = "checkbox";
+      box.checked = !!value;
+      box.addEventListener("change", function () { save(box.checked, box); });
+      return box;
+    }
     if (f.kind === "time") return input("time", value, save);
     if (f.kind === "hours" && (m = /^(\d{1,2}:\d{2})-(\d{1,2}:\d{2})$/.exec(value || ""))) {
       var a = input("time", m[1], both), b = input("time", m[2], both);
       function both(_, from) { save(a.value + "-" + b.value, from); }
       return add(el("div"), a, el("span", "dash", "–"), b);
     }
-    if (f.kind === "schedule" && (m = /^([a-z]{3}) (\d{1,2}:\d{2})$/.exec(value || ""))) {
-      var day = el("select");
-      DAYS.forEach(function (d) { var o = el("option", null, d[1]); o.value = d[0]; add(day, o); });
-      day.value = m[1];
-      var at = input("time", m[2], whole);
-      day.addEventListener("change", function () { whole(null, day); });
-      function whole(_, from) { save(day.value + " " + at.value, from); }
-      return add(el("div"), day, el("span", null, " "), at);
+    if (f.kind === "schedule" && (m = /^([a-z]{3}(?:,[a-z]{3})*) (\d{1,2}:\d{2})$/.exec(value || ""))) {
+      var on = m[1].split(","), at = input("time", m[2], whole);
+      function whole(_, from) { save(on.join(",") + " " + at.value, from); }
+      if (on.length === 1) {
+        var day = el("select");
+        DAYS.forEach(function (d) { var o = el("option", null, d[1]); o.value = d[0]; add(day, o); });
+        day.value = on[0];
+        day.addEventListener("change", function () { on = [day.value]; whole(null, day); });
+        return add(el("div"), day, el("span", null, " "), at);
+      }
+      var picks = el("div", "days");  // several days (…'s order
+      DAYS.forEach(function (d) {
+        var chip = el("button", "chip" + (on.indexOf(d[0]) >= 0 ? " on" : ""), d[1]);
+        chip.addEventListener("click", function () {
+          var next = DAYS.map(function (x) { return x[0]; }).filter(function (x) {
+            return x === d[0] ? on.indexOf(x) < 0 : on.indexOf(x) >= 0;
+          });
+          if (next.length) { on = next; whole(null, chip); }
+        });
+        add(picks, chip);
+      });
+      return add(el("div", "days"), picks, at);
     }
     if (f.kind === "int") {
       var n = el("span", null, value);
@@ -234,11 +280,29 @@
       plus.addEventListener("click", step(1));
       return add(el("div", "stepper"), minus, n, plus);
     }
-    return input("text", Array.isArray(value) ? value.join(", ") : value, save);
+    if (f.kind === "json") {
+      var size = Array.isArray(value) ? value.length : Object.keys(value || {}).length;
+      return el("span", "value", size + " " + (f.key === "classes" ? many(size, ["пара", "пары", "пар"]) : "шт.") + " ›");
+    }
+    if (f.kind === "days") return el("span");  // its chips come under the row (field)
+    if (f.kind === "list" || f.kind === "text") return plain(value, save);
+    return plain(value, save);
   }
 
-  function offsets() {
-    var on = state.values.deadline_offsets || [];
+  function plain(value, save) { return input("text", Array.isArray(value) ? value.join(", ") : value, save); }
+
+  function jsonBox(f, value, err) {  // a record list or object, as in /settings: text in, the server's rule decides
+    var area = el("textarea", "json");
+    area.value = JSON.stringify(value, null, 2);
+    area.rows = Math.min(14, area.value.split("\n").length + 1);
+    area.spellcheck = false;
+    area.addEventListener("change", function () { save(f.key, area.value, area, err); });
+    var hint = f.key === "classes" ? "JSON-список: key, title, day, start, end, every" : "JSON";
+    return add(el("div", "full"), area, el("div", "sub", hint));
+  }
+
+  function chipsOf(key, onPick) {  // days before a deadline: a chip each, on or off
+    var on = state.values[key] || [];
     var all = OFFSETS.concat(on.filter(function (d) { return OFFSETS.indexOf(d) < 0; }));
     all.sort(function (a, b) { return b - a; });
     var box = el("div", "chips");
@@ -247,11 +311,55 @@
       chip.addEventListener("click", function () {
         var next = on.indexOf(d) >= 0 ? on.filter(function (x) { return x !== d; }) : on.concat([d]);
         next.sort(function (a, b) { return b - a; });
-        save("deadline_offsets", next.length ? next : "off", null, null);
+        onPick(next.length ? next : "off");
       });
       add(box, chip);
     });
-    return add(el("div", "section"), box);
+    return box;
+  }
+
+  function offsets() {
+    return add(el("div", "section"), chipsOf("deadline_offsets", function (v) { save("deadline_offsets", v, null, null); }));
+  }
+
+  // --- «Все настройки» (the owner's): every editable key by its form, grouped by feature -----------------------------
+
+  function allScreen() {
+    state.screen = "all";
+    if (tg) tg.BackButton.show();
+    var search = el("input", "search");
+    search.type = "search";
+    search.placeholder = "Поиск: ключ или слово";
+    search.value = state.query;
+    search.addEventListener("input", function () { state.query = search.value; renderList(); });
+    app.replaceChildren(el("h1", null, "Все настройки"), search,
+      el("p", "under", "Как /settings: проверка та же, /undo отменяет."), el("div", null, null));
+    window.scrollTo(0, 0);
+    renderList();
+  }
+
+  function renderList() {
+    var list = app.lastChild, q = state.query.trim().toLowerCase(), groups = {};
+    state.fields.forEach(function (f) {
+      var hay = [f.key, f.title, f.doc, f.group, (TIME[f.key] || []).join(" ")].join(" ").toLowerCase();
+      if (!q || hay.indexOf(q) >= 0) (groups[f.group] = groups[f.group] || []).push(f);
+    });
+    var names = Object.keys(groups).sort(function (a, b) {
+      return (a === "Основное" ? "" : a).localeCompare(b === "Основное" ? "" : b, "ru");
+    });
+    var parts = [];
+    names.forEach(function (name) {
+      var section = el("div", "section");
+      groups[name].forEach(function (f) { add(section, field(f)); });
+      parts.push(el("div", "head", name), section);
+    });
+    if (!parts.length) parts.push(el("p", "under", "ничего не нашёл"));
+    list.replaceChildren.apply(list, parts);
+  }
+
+  function rerender() {
+    if (state.screen === "all") renderList();
+    else if (state.screen === "time") timeScreen();
   }
 
   // --- saving, the toast and «Отменить» ---------------------------------------------------------------------------
@@ -259,23 +367,29 @@
   function save(key, value, inputEl, err) {
     api("/api/settings", { key: key, value: value }).then(function (res) {
       if (!res.ok) {
-        if (err) err.textContent = res.data.error || "…";
-        if (inputEl) inputEl.classList.add("bad");
+        if (err) { err.textContent = res.data.error || "…"; err.classList.remove("warn"); }
+        if (inputEl) {
+          inputEl.classList.add("bad");
+          if (inputEl.type === "checkbox") inputEl.checked = !inputEl.checked;
+        }
         if (!err) say(res.data.error || "…");
         return;
       }
       state.values[key] = res.data.value;
-      timeScreen();
-      var words = TIME[key] || [key];
-      say(words[0] + " → " + shown(key, res.data.value) + ", сохранено", undo, res.data.notes);
+      state.notes[key] = (res.data.notes || []).join(" · ");
+      rerender();
+      var f = state.fields.filter(function (x) { return x.key === key; })[0];
+      var words = (state.screen === "time" && TIME[key]) || [f ? f.title : key];
+      say(words[0] + " → " + shown(key, res.data.value) + ", сохранено", undo);
     }).catch(function () {});
   }
 
   function undo() {
     api("/api/undo", {}).then(function (res) {
       if (!res.ok) return;
+      state.notes = {};
       return reload().then(function () {
-        timeScreen();
+        rerender();
         var stale = res.data.stale || [];
         say(stale.length ? "Не откатил: ключ уже поменяли" : "Отменено");
       });

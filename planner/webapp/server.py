@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -13,7 +14,7 @@ from aiohttp import web
 
 from planner.services import rights
 from planner.services.setting_save import save_setting
-from planner.settings import default_of, validate_setting
+from planner.settings import REGISTRY, default_of, kind_of, validate_setting
 from planner.storage import log_tag
 from planner.webapp import schema
 from planner.webapp.auth import AuthError, verify_init_data
@@ -92,6 +93,8 @@ async def _me(request: web.Request) -> web.Response:
 
 async def _schema(request: web.Request) -> web.Response:
     ctx = request[CTX]
+    if request.query.get("screen") == "all" and rights.is_person(ctx):
+        return _error(403, "нет доступа")
     return web.json_response({"fields": schema.fields_of(ctx, await schema.values_of(ctx))})
 
 
@@ -117,6 +120,11 @@ async def _change(request: web.Request) -> web.Response:
         return _error(403, "эту настройку здесь не поменять")
     if value == "off" and isinstance(default_of(key), list):
         value = []
+    if kind_of(REGISTRY[key]) == "json" and isinstance(value, str) and value.strip() not in ("", "off"):
+        try:  # a JSON field comes as its text; the rule then judges what it holds
+            value = json.loads(value)
+        except ValueError:
+            return _error(400, "не JSON: проверь скобки и кавычки")
     try:
         value = validate_setting(key, value)
     except ValueError as exc:

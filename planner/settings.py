@@ -425,15 +425,36 @@ _TIME_SCREEN = {
     "push_limit": "Пингов в день",
     "deadline_offsets": "За сколько дней напоминать о дедлайне",
 }
+# Core keys no feature declares: key → (title, a short hint) for the Mini App's form (/settings shows the hint too)
+_CORE_TEXTS = {
+    "max_users": ("Мест в боте", "людей в планере, с тобой; чтобы пустить ещё одного, нужно свободное место"),
+    "owner_name": ("Имя владельца в текстах", "как тебя зовут в сообщениях другим людям; пусто — «владелец»"),
+    "plan_source": ("Где план", "board — посты бота в summary и itmo; pin — твои закрепы, как раньше"),
+    "asks_capture": ("Новости из «бот» в план", "новость уходит в план с квитанцией; выкл — бот только отвечает"),
+    "bot_topic": ("Топик «бот»", "в каком топике бот ведёт диалог"),
+    "busy_calendar": ("Занятость в календаре", "блоки «Занят» для пар, фокуса, тренировок и собесов, без названий"),
+    "class_links": ("Ссылки на пары", "предмет (вид) → ссылка на онлайн-пару, JSON-объект"),
+    "confirm_cards": ("…", "…"),
+    "history_daily_tokens": ("Токены на историю в день", "второй вызов модели в ответах по истории и /q"),
+    "history_topics": ("Топики для вопросов по истории", "где бот ищет сообщения и пункты, docs — никогда"),
+    "lab_day": ("День лаб", "день недели, когда делаешь лабы; пусто — день ИТМО"),
+    "ping_stickers": ("Стикеры к пингам записи", "имя публичного пака или off"),
+    "quiet_topics": ("Тихие топики", "роли топиков, где бот молчит: его сообщения уходят в ленту"),
+    "training_time": ("Время тренировки", "для тренировок без времени, ЧЧ:ММ"),
+    "vault_daily_tokens": ("Токены на заметки в день", "второй вызов модели при поиске по Obsidian"),
+}
 CORE_GROUP = "Основное"
 
-register(*(SettingSpec(k, v, _rule(k), title=_TIME_SCREEN.get(k, ""), screen="time" if k in _TIME_SCREEN else "",
-                       group=CORE_GROUP) for k, v in DEFAULT_SETTINGS.items() if k not in _NOT_EDITABLE))
+register(*(SettingSpec(k, v, _rule(k), doc=_CORE_TEXTS.get(k, ("", ""))[1],
+                       title=_TIME_SCREEN.get(k) or _CORE_TEXTS.get(k, ("", ""))[0],
+                       screen="time" if k in _TIME_SCREEN else "", group=CORE_GROUP)
+               for k, v in DEFAULT_SETTINGS.items() if k not in _NOT_EDITABLE))
 register(*(SettingSpec(k, v, None, editable=False, group=CORE_GROUP) for k, v in _NOT_EDITABLE.items()))
 FALLBACK.update(REGISTRY)
 
 KINDS = ("flag", "time", "schedule", "hours", "int", "days", "list", "text", "json")
 _JSON_KEYS = {"classes", "class_links", "sport_teams"}
+_TEXT_KEYS = {"market_alert_pct", "market_alert_crypto_pct"}
 
 
 def kind_of(spec: SettingSpec) -> str:
@@ -446,6 +467,8 @@ def kind_of(spec: SettingSpec) -> str:
         return "days"
     if spec.key in _JSON_KEYS or isinstance(default, dict):
         return "json"
+    if spec.key in _TEXT_KEYS:
+        return "text"
     if isinstance(default, bool):
         return "flag"
     if isinstance(default, int):

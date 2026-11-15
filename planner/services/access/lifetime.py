@@ -32,6 +32,7 @@ from planner.services.access import (
     _iso,
     kb,
 )
+from planner.repo.items import export_rows
 from planner.storage import DB_NAME, log_tag
 
 if TYPE_CHECKING:
@@ -47,8 +48,7 @@ _SECTIONS = (("Открытое", ("active", "proposed")), ("Сделано", ("
 def plan_markdown(base: Path, tz: ZoneInfo) -> str:
     """His items as text: the open ones with their dates first, then the done ones; dropped: none."""
     with closing(sqlite3.connect(base)) as con:
-        rows = con.execute("SELECT title, topic, start_at, all_day, status FROM items WHERE status != 'dropped' "
-                           "ORDER BY start_at IS NULL, start_at, id").fetchall()
+        rows = export_rows(con)
     out = ["# Мой план", ""]
     for head, statuses in _SECTIONS:
         lines = []

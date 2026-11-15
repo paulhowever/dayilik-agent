@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
@@ -189,3 +190,63 @@ class ItemsRepo:
 
     async def open_items(self, topic: str | None = None) -> list[Item]:
         return await self.query(statuses=[ItemStatus.PROPOSED, ItemStatus.ACTIVE], topic=topic)
+
+    async def day_plan_count(self, day: str) -> int:
+        """Items planned for an ISO day: those the day's plan events point at (closed, rolled, dropped) plus the
+        live non-note items starting that day, each counted once."""
+        rows = await self.db.fetchall(
+            "SELECT item_id FROM plan_events WHERE planned_for = ? AND item_id IS NOT NULL"
+            " AND kind IN ('day_closed', 'rolled_over', 'dropped')"
+            " UNION SELECT id FROM items WHERE status IN ('active', 'done') AND type != 'note'"
+            " AND substr(start_at, 1, 10) = ?",
+            (day, day),
+        )
+        return len(rows)
+
+    async def rolled_over_topics(self, since: str, *, at_least: int = 3) -> list[tuple[str | None, int]]:
+        """(topic, rollovers) since a timestamp, topics rolled at_least times or more, the most rolled first."""
+        rows = await self.db.fetchall(
+            "SELECT i.topic, COUNT(*) AS n FROM plan_events e JOIN items i ON i.id = e.item_id"
+            " WHERE e.kind = 'rolled_over' AND e.ts >= ? GROUP BY i.topic HAVING COUNT(*) >= ? ORDER BY n DESC",
+            (since, at_least),
+        )
+        return [(r[0], int(r[1])) for r in rows]
+
+    async def gym_planned_count(self, start: str, end: str) -> int:
+        """Live gym events and tasks starting in [start, end)."""
+        return int(await self.db.fetchval(
+            "SELECT COUNT(*) FROM items WHERE topic = 'gym' AND status IN ('active', 'done')"
+            " AND type IN ('event', 'task') AND start_at >= ? AND start_at < ?",
+            (start, end),
+        ) or 0)
+
+    async def event_rows(self, start: str, end: str) -> list[Any]:
+        """Plan events with their item's topic and start, [start, end) by event time, oldest first."""
+        return await self.db.fetchall(
+            "SELECT e.ts, e.kind, e.item_id, e.planned_for, i.topic, i.start_at AS item_start"
+            " FROM plan_events e LEFT JOIN items i ON i.id = e.item_id WHERE e.ts >= ? AND e.ts < ? ORDER BY e.ts",
+            (start, end),
+        )
+
+    async def live_rows(self, start: str, end: str) -> list[Any]:
+        """Live (active or done) items starting in [start, end): the columns the rhythm frames need."""
+        return await self.db.fetchall(
+            "SELECT id, type, topic, start_at, end_at, all_day FROM items"
+            " WHERE status IN ('active', 'done') AND start_at >= ? AND start_at < ?",
+            (start, end),
+        )
+
+    async def recent_note_rows(self, since: str, limit: int) -> list[Any]:
+        """Note items created since a timestamp, newest first, as (NULL topic, date, text)."""
+        return await self.db.fetchall(
+            "SELECT NULL AS topic, created_at AS date, title AS text FROM items WHERE type = 'note'"
+            " AND status IN ('proposed', 'active') AND created_at >= ? ORDER BY created_at DESC, id DESC LIMIT ?",
+            (since, limit),
+        )
+
+
+def export_rows(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
+    """Every item but the dropped, dated first: (title, topic, start_at, all_day, status). For a plain connection
+    to a base that is not open as a Database (a person's export)."""
+    return con.execute("SELECT title, topic, start_at, all_day, status FROM items WHERE status != 'dropped' "
+                       "ORDER BY start_at IS NULL, start_at, id").fetchall()

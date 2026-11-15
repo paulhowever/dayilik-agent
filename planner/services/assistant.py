@@ -363,11 +363,7 @@ async def notes_text(ctx: AppContext, *, full: bool = False) -> str | None:
             " AND date >= ? ORDER BY date DESC LIMIT ?", (*NOTE_ROLES_SHOWN, since, limit),
         )
     else:  # another person's notes are notes by their meaning (parse), in no topic of his: the items themselves
-        rows = await ctx.db.fetchall(
-            "SELECT NULL AS topic, created_at AS date, title AS text FROM items WHERE type = 'note'"
-            " AND status IN ('proposed', 'active') AND created_at >= ? ORDER BY created_at DESC, id DESC LIMIT ?",
-            (since, limit),
-        )
+        rows = await ctx.items.recent_note_rows(since, limit)
     if not rows:
         return None
     lines = []

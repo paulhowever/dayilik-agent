@@ -70,7 +70,7 @@ async def _deadlines(ctx: AppContext) -> list[tuple[date, Item]]:
 
 
 async def deeds_text(ctx: AppContext) -> str:
-    skip = _SKIP | {"me"} if ctx.is_main else _SKIP
+    skip = _SKIP | {"me"} if ctx.forum else _SKIP  # the forum's «me» topic
     blocks = []
     dated = await _deadlines(ctx)
     events = [(local_day(ctx, i.start_at), i) for i in await relay.open_items(ctx)

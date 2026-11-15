@@ -162,7 +162,7 @@ def caption_topic(caption: str) -> str | None:
 
 async def kept_toast(ctx: AppContext) -> str:
     """«Не то» on items another message took over (a pinned line, a later twin), or closed meanwhile."""
-    if not ctx.is_main:
+    if not ctx.forum:  # a private chat has no pin and no board
         return KEPT_TOAST_PERSON
     return KEPT_TOAST_BOARD if await plan_input.board(ctx) else KEPT_TOAST
 
@@ -233,7 +233,7 @@ def line(ctx: AppContext, item: Item, *, topic: bool = True, topic_name: bool = 
     if item.type == ItemType.NOTE:
         return f"📝 в {role}: «{title}»" if role else f"📝 заметка: «{title}»"
     if item.meta.get("fallback"):  # another person's dated by his reply: the day shows (the owner's as it was)
-        dated = [when] if when and not ctx.is_main else []
+        dated = [when] if when and not ctx.forum else []
         return f"📌 как есть: «{title}»" + "".join(f" · {x}" for x in [*dated, *([role] if role else [])])
     said = (shorts or {}).get(item.subject or "")
     subject = [escape(said)] if said and said.lower() not in item.title.lower() else []  # «📌 яз · дз 2 · …»
@@ -253,7 +253,7 @@ def receipt_text(ctx: AppContext, created: list[Item], kept: list[Item], head: s
     caller's). Another person's stray lies in a topic that is none of his (an older version filed it): «в плане»."""
     rows = [line(ctx, i, shorts=shorts) for i in created]
     away = {i.id for i in strays(kept, topic)} if topic else set()
-    rows += [f"☑️ уже есть в {escape(i.topic or '') if ctx.is_main else 'плане'}: "
+    rows += [f"☑️ уже есть в {escape(i.topic or '') if ctx.forum else 'плане'}: "
              f"«{escape(clip(i.title, TITLE_CHARS, squash=True))}» — перенести в {escape(topic or '')}?" if i.id in away
              else f"☑️ уже в плане: «{escape(clip(i.title, TITLE_CHARS, squash=True))}»" for i in kept]
     shown = rows[:RECEIPT_LINES]

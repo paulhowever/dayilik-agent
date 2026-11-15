@@ -55,22 +55,23 @@ def _squeeze(text: str) -> str:
     return " ".join(text.lower().split())
 
 
+# The group's layer is the process host's (his my.itmo, his group feature): he publishes it, guests read it.
 async def _not_main(_event: object, ctx: AppContext) -> bool:
-    return not ctx.is_main
+    return not ctx.runs_instance
 
 
 async def _main(_event: object, ctx: AppContext) -> bool:
-    return ctx.is_main
+    return ctx.runs_instance
 
 
 async def _owner_press(cb: CallbackQuery, ctx: AppContext) -> bool:
     """A button the owner himself pressed in his own context (his private chat or «бот»), never a guest's."""
-    return ctx.is_main and ctx.owner.is_owner(cb.from_user.id)
+    return ctx.runs_instance and ctx.owner.is_owner(cb.from_user.id)
 
 
 def layer(ctx: AppContext) -> StudyLayer | None:
     found = ctx.extras.get(STUDY_LAYER)
-    if not isinstance(found, StudyLayer) or ctx.is_main or not found.ready(ctx.clock.today()):
+    if not isinstance(found, StudyLayer) or ctx.runs_instance or not found.ready(ctx.clock.today()):
         return None
     return found
 
@@ -78,7 +79,7 @@ def layer(ctx: AppContext) -> StudyLayer | None:
 def offered(ctx: AppContext) -> bool:
     """The owner's instance has the group's layer (its group feature), ready today or not: the question and /study
     are his then; the first minute after midnight or a failed refresh is no reason to skip them."""
-    return isinstance(ctx.extras.get(STUDY_LAYER), StudyLayer) and not ctx.is_main
+    return isinstance(ctx.extras.get(STUDY_LAYER), StudyLayer) and not ctx.runs_instance
 
 
 async def joined(ctx: AppContext) -> bool:
@@ -403,7 +404,7 @@ class StudyFeature(Feature):
         return root
 
     async def on_startup(self, ctx: AppContext) -> None:
-        if not ctx.is_main:
+        if not ctx.runs_instance:  # the host's own pairs come from his my.itmo, once
             ctx.morning_sections.append(morning_section)
             ctx.day_sections.append(day_section)
             ctx.assistant_sections.append(assistant_section)

@@ -295,6 +295,7 @@
     // would keep …
     var semi = value.some(function (x) { return String(x).indexOf(",") >= 0; });
     var box = input("text", value.join(semi ? "; " : ", "), function (text, from) {
+      if (text.trim().toLowerCase() === "off") return save("off", from);  // …
       var sep = text.indexOf(";") >= 0 ? ";" : ",";
       save(text.split(sep).map(function (x) { return x.trim(); }).filter(Boolean), from);
     });

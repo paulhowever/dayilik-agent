@@ -392,7 +392,15 @@
       var f = state.fields.filter(function (x) { return x.key === key; })[0];
       var words = (state.screen === "time" && TIME[key]) || [f ? f.title : key];
       say(words[0] + " → " + shown(key, res.data.value) + ", сохранено", undo);
-    }).catch(function () {});
+    }).catch(function () {
+      // no answer: the server kept the old value, so the control goes back to it (rerender would wipe the message)
+      if (err) { err.textContent = "…"; err.classList.remove("warn"); } else say("…");
+      if (!inputEl) return;
+      var old = state.values[key];
+      inputEl.classList.add("bad");
+      if (inputEl.type === "checkbox") inputEl.checked = !!old;
+      else inputEl.value = Array.isArray(old) ? old.join(", ") : (old == null ? "" : String(old));
+    });
   }
 
   function undo() {
@@ -404,7 +412,7 @@
         var stale = res.data.stale || [];
         say(stale.length ? "Не откатил: ключ уже поменяли" : "Отменено");
       });
-    }).catch(function () {});
+    }).catch(function () { say("…"); });
   }
 
   function say(text, onUndo, notes) {

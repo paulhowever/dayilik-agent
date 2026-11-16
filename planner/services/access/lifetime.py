@@ -89,6 +89,9 @@ def export_bytes(folder: Path, tz: ZoneInfo | None = None) -> bytes:
 
 async def forget(acc: Access, uid: int) -> None:
     await acc.tenants.remove(uid)
+    menu = acc.main.extras.get("webapp:menu")  # planner/webapp/menu.MENU: the Mini App button goes, as in revoke
+    if menu is not None:
+        await menu.reset(uid)
     if not await acc._wipe(uid):
         if uid in acc.users:  # out now; the daily job retries the folder tomorrow (revoked KEEP_DAYS ago),
             # decided by himself: once the folder is gone the row goes too, /start works again

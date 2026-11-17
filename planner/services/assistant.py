@@ -172,6 +172,7 @@ ROLE = """Ты — ассистент внутри личного Telegram-бо�
 - если он просто сообщает новость («выложили дз до 24.11») и этого ещё нет в плане ниже — коротко \
 подтверди и дай готовую строку для его закреплённого сообщения в summary внутри <code>…</code>, короткую, \
 в его стиле, с датой: <code>дз вычгем до 24.11</code>; он скопирует её тапом;
+- «Позже (дальше 14 дней)» в плане ниже — тоже его план: эти дела можно переносить, закрывать и показывать;
 - про его дела, сроки и загрузку — только по данным ниже, ничего не придумывай; если данных нет, так и скажи;
 - сколько дней до срока, уже посчитано в скобках («через 4 дн.»): бери оттуда и не пересчитывай;
 - «сегодня», «завтра», «через N дн.» в скобках — единственная правда о днях: если на завтра в плане ничего нет, \
@@ -317,7 +318,7 @@ async def plan_text(ctx: AppContext, *, sport: bool = True, exclude: frozenset[i
     """Active items for the next two weeks, undated tasks and overdue deadlines; docs never leave the server.
     exclude: items left out (an edited news message's own: the model would call the news «already planned»).
     The lines are numbered («#3 …»): the model answers a list with the numbers, `picks` gets number → item."""
-    from planner.services.agenda import active_between
+    from planner.services.agenda import active_between, day_start
     from planner.services.dedupe import unique
 
     today = ctx.clock.today()
@@ -325,6 +326,11 @@ async def plan_text(ctx: AppContext, *, sport: bool = True, exclude: frozenset[i
              if i.topic not in HIDDEN and (d >= today or i.type == ItemType.DEADLINE)
              and (sport or i.topic != "sport") and i.id not in exclude]
     items = unique(ctx, [i for _, i in dated])
+    later = [i for i in await ctx.items.query(
+        statuses=[ItemStatus.ACTIVE], types=(ItemType.DEADLINE, ItemType.TASK), recurring=False,
+        start_from=day_start(ctx, today + timedelta(days=PLAN_DAYS)))
+        if i.topic not in HIDDEN and not i.meta.get("schedule_key") and (sport or i.topic != "sport")
+        and i.id not in exclude]
     undated = [i for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE], undated=True)
                if i.topic not in HIDDEN and i.type != ItemType.NOTE and i.id not in exclude]
     by_day: dict[Any, list[str]] = {}
@@ -339,6 +345,7 @@ async def plan_text(ctx: AppContext, *, sport: bool = True, exclude: frozenset[i
         first.setdefault(i.id, d)  # a repeated item is drawn on its first day here
     roles = None if ctx.forum else await ctx.plan_roles()  # a private chat has no forum topics
     numbered = Numbered.of([(_line(ctx, i, roles), _pick(i, first.get(i.id))) for i in items[:LIST_LIMIT]]
+                           + [(_line(ctx, i, roles), _pick(i, None)) for i in later[:LIST_LIMIT]]
                            + [(_line(ctx, i, roles), _pick(i, None)) for i in undated[:LIST_LIMIT]])
     shown = [f"- {line}" for line in numbered.lines]
     if picks is not None:
@@ -347,9 +354,12 @@ async def plan_text(ctx: AppContext, *, sport: bool = True, exclude: frozenset[i
         lines += ["", f"План на {PLAN_DAYS} дней (после «·» — топик, где лежит дело):"]
     else:
         lines += ["", f"План на {PLAN_DAYS} дней" + (" (после «·» — тема, где лежит дело):" if len(roles) > 1 else ":")]
-    lines += shown[:min(len(items), LIST_LIMIT)] or ["- пусто"]
+    n_items, n_later = min(len(items), LIST_LIMIT), min(len(later), LIST_LIMIT)
+    lines += shown[:n_items] or ["- пусто"]
+    if later:
+        lines += ["", f"Позже (дальше {PLAN_DAYS} дней), тоже план:"] + shown[n_items:n_items + n_later]
     if undated:
-        lines += ["", "Задачи без даты:"] + shown[min(len(items), LIST_LIMIT):]
+        lines += ["", "Задачи без даты:"] + shown[n_items + n_later:]
     return "\n".join(lines)
 
 

@@ -14,26 +14,36 @@ if TYPE_CHECKING:
     from planner.services.access import Access
 
 
+def since_day(user: User) -> str:
+    """«dd.mm» of his latest step (agreed, decided on, asked), or "" without one: /users and the Mini App's «Люди»."""
+    since = _iso(user.consent_at or user.decided_at or user.requested_at)
+    return f"{since:%d.%m}" if since else ""
+
+
+async def month_tokens(acc: Access, uid: int) -> int | None:
+    """His tokens since the 1st, from his own base; None while his context is not up."""
+    ctx = acc.tenants.get(uid)
+    if ctx is None:
+        return None
+    today = acc.main.clock.today()
+    return sum(p + c for p, c in (await ctx.usage.tokens_between(today.replace(day=1), today)).values())
+
+
 async def users_view(acc: Access) -> tuple[str, InlineKeyboardMarkup | None]:
     head = [] if acc.loaded else [NOT_LOADED]
     if not acc.users:
         return "\n".join([*head, "Кроме тебя в планере никого. Заявки приходят сюда карточками."]), None
-    today = acc.main.clock.today()
-    month = today.replace(day=1)
     lines = [f"{USERS_HEAD}: {await acc.places_left()} из {await acc.main.kv.get('max_users')} (с тобой)", *head]
     rows: list[list[tuple[str, str]]] = []
     room = await acc.places_left() > 0
     blocked = 0
     for user in list(acc.users.values()):  # a stranger's /start may add a row while one line awaits
-        since = _iso(user.consent_at or user.decided_at or user.requested_at)
-        day = f"с {since:%d.%m}" if since else ""
+        day = f"с {since}" if (since := since_day(user)) else ""
         label = user.name[:12] or str(user.user_id)
         if user.status == "approved":
-            tokens = ""
+            used = await month_tokens(acc, user.user_id)
+            tokens = "" if used is None else f", {used // 1000}k токенов за месяц"
             ctx = acc.tenants.get(user.user_id)
-            if ctx is not None:
-                used = sum(p + c for p, c in (await ctx.usage.tokens_between(month, today)).values())
-                tokens = f", {used // 1000}k токенов за месяц"
             state = "в планере" if user.consent_at else "ещё не согласился"
             lines.append(f"• {who(user)} — {state} {day}{tokens}")
             usage = await ctx.metrics.guest_line() if ctx is not None else ""

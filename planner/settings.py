@@ -36,7 +36,8 @@ class SettingSpec:
     # Form meta for the Mini App
     title: str = ""  # a label; blank: the first part of doc, else the key
     kind: str = ""  # one of KINDS; blank: kind_of() works it out from the default and the rule
-    screen: str = ""
+    screen: str = ""  # a screen of its own («time», «study», «sport», «money»); blank: only «all settings»
+    row: str = ""  # a `rows` key's record: text (a string), link («пара → URL» of an object), team («Имя: id»)
     group: str = ""  # the feature's title, the core's «Основное»; set by register()
 
     def __post_init__(self) -> None:
@@ -173,22 +174,26 @@ def _classes_value(value: Any) -> list[dict[str, Any]]:
     return value
 
 
+def _team_of(text: str) -> dict[str, Any]:
+    name, _, team_id = text.rpartition(":")
+    if not name.strip() or not team_id.strip().isdigit():
+        raise ValueError("…")
+    return {"name": name.strip(), "id": int(team_id)}
+
+
 def _sport_teams_value(value: Any) -> list[dict[str, Any]]:
-    if isinstance(value, list):
+    if isinstance(value, list):  # records, and a row the Mini App adds as its text «Арсенал: 101»
         teams = []
         for entry in value:
+            if isinstance(entry, str):
+                teams.append(_team_of(entry))
+                continue
             if not (isinstance(entry, dict) and str(entry.get("name") or "").strip()
                     and str(entry.get("id")).isdigit()):
                 raise ValueError("каждая команда — {\"name\": \"Севилья\", \"id\": 102}")
             teams.append({"name": str(entry["name"]).strip(), "id": int(entry["id"])})
         return teams
-    teams = []
-    for part in str(value).split(","):
-        name, _, team_id = part.rpartition(":")
-        if not name.strip() or not team_id.strip().isdigit():
-            raise ValueError("…")
-        teams.append({"name": name.strip(), "id": int(team_id)})
-    return teams
+    return [_team_of(part) for part in str(value).split(",")]
 
 
 def _schedule_value(value: Any) -> str:
@@ -385,6 +390,9 @@ FALLBACK: dict[str, SettingSpec] = {}  # the core's own spec of a key, kept when
 
 
 def register(*specs: SettingSpec, group: str = "") -> None:
+    """Add keys (core here, features from Feature.settings(), with the feature's group); the same key twice must
+    mean the same thing. A feature may take over a key with a core fallback: same default and editability, its doc,
+    the core's rule (and kind, screen and row) unless it brings its own."""
     for spec in specs:
         if group and not spec.group:
             spec = replace(spec, group=group)
@@ -393,7 +401,8 @@ def register(*specs: SettingSpec, group: str = "") -> None:
             if spec.default != core.default or spec.editable != core.editable:
                 raise ValueError(f"setting {spec.key} differs from the core fallback")
             REGISTRY[spec.key] = replace(spec, parse=spec.parse or core.parse, kind=spec.kind or core.kind,
-                                         screen=spec.screen or core.screen, group=spec.group or core.group)
+                                         screen=spec.screen or core.screen, row=spec.row or core.row,
+                                         group=spec.group or core.group)
             continue
         known = REGISTRY.get(spec.key)
         if known is not None:
@@ -444,20 +453,34 @@ _CORE_TEXTS = {
     "vault_daily_tokens": ("Токены на заметки в день", "второй вызов модели при поиске по Obsidian"),
 }
 CORE_GROUP = "Основное"
+_SCREENS = {
+    **dict.fromkeys(_TIME_SCREEN, "time"),
+    **dict.fromkeys(("class_links", "myitmo_hide", "lab_day"), "study"),
+    **dict.fromkeys(("gym_days", "training_time", "gym_goal_date", "sport", "sport_ucl", "sport_teams", "sport_days",
+                     "sport_time"), "sport"),
+    **dict.fromkeys(("market_morning", "market_crypto", "market_currencies", "market_shares", "market_alert_pct",
+                     "market_alert_crypto_pct"), "money"),
+}
+_ROWS = {"class_links": "link", "sport_teams": "team",
+         **dict.fromkeys(("myitmo_hide", "market_crypto", "market_currencies", "market_shares", "history_topics",
+                          "quiet_topics"), "text")}
+_KIND = {**dict.fromkeys(_ROWS, "rows"), "gym_days": "weekdays"}
 
 register(*(SettingSpec(k, v, _rule(k), doc=_CORE_TEXTS.get(k, ("", ""))[1],
                        title=_TIME_SCREEN.get(k) or _CORE_TEXTS.get(k, ("", ""))[0],
-                       screen="time" if k in _TIME_SCREEN else "", group=CORE_GROUP)
+                       kind=_KIND.get(k, ""), screen=_SCREENS.get(k, ""), row=_ROWS.get(k, ""), group=CORE_GROUP)
                for k, v in DEFAULT_SETTINGS.items() if k not in _NOT_EDITABLE))
 register(*(SettingSpec(k, v, None, editable=False, group=CORE_GROUP) for k, v in _NOT_EDITABLE.items()))
 FALLBACK.update(REGISTRY)
 
-KINDS = ("flag", "time", "schedule", "hours", "int", "days", "list", "text", "json")
-_JSON_KEYS = {"classes", "class_links", "sport_teams"}
+KINDS = ("flag", "time", "schedule", "hours", "int", "days", "list", "text", "json", "rows", "weekdays")
+_JSON_KEYS = {"classes"}
 _TEXT_KEYS = {"market_alert_pct", "market_alert_crypto_pct"}
 
 
 def kind_of(spec: SettingSpec) -> str:
+    """The form control of a key: its own kind (rows, weekdays), else from the rule (hours, days, JSON) and the
+    default's type."""
     if spec.kind:
         return spec.kind
     default = spec.default

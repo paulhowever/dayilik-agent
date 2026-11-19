@@ -350,12 +350,15 @@ async def settings_cmd(message: Message, command: CommandObject, ctx: AppContext
 GUEST_SETTINGS = guest_settings.DOCS
 
 
-def _guest_value(key: str, raw: str) -> str:
+def _guest_value(key: str, raw: str) -> object:
+    """His value as it is stored (a list stays a list: study_hide); ValueError with what he should write instead."""
     value = guest_settings.time_of_day(raw) if key in guest_settings.TIMES else raw
+    if value == "off" and isinstance(default_of(key), list):
+        return []
     try:
         if value is None:
             raise ValueError(key)
-        return str(validate_setting(key, value))
+        return validate_setting(key, value)
     except ValueError as exc:
         raise ValueError(guest_settings.FORMATS[key]) from exc
 
@@ -363,9 +366,10 @@ def _guest_value(key: str, raw: str) -> str:
 async def guest_settings_answer(ctx: AppContext, args: str) -> str:
     key, _, raw = args.strip().partition(" ")
     raw = raw.strip()
+    shown = guest_settings.shown
     if rights.can_edit(ctx, key) and not raw:  # one of his: what it is, its default and how to change it
-        return (f"{key} = {escape(str(await ctx.kv.get(key)))} — {GUEST_SETTINGS[key]}\n"
-                f"<i>по умолчанию {escape(str(default_for(ctx, key)))}; поменять: /settings {key} "
+        return (f"{key} = {escape(shown(await ctx.kv.get(key)))} — {GUEST_SETTINGS[key]}\n"
+                f"<i>по умолчанию {escape(shown(default_for(ctx, key)))}; поменять: /settings {key} "
                 f"{guest_settings.EXAMPLES[key]}</i>")
     if rights.can_edit(ctx, key):
         try:
@@ -373,10 +377,11 @@ async def guest_settings_answer(ctx: AppContext, args: str) -> str:
         except ValueError as exc:
             return f"Не сохранил: {escape(str(exc))}."
         if await ctx.kv.get(key) == value:
-            return guest_settings.unchanged(key, escape(value))
+            return guest_settings.unchanged(key, escape(shown(value)))
         notes = await save_setting(ctx, key, value)
-        return "\n".join([guest_settings.changed(key, escape(value)), *notes])
-    lines = [f"{k} = {escape(str(await ctx.kv.get(k)))} — {doc}" for k, doc in GUEST_SETTINGS.items()]
+        return "\n".join([guest_settings.changed(key, escape(shown(value))), *notes])
+    keys = await guest_settings.open_keys(ctx.kv, [k for k in GUEST_SETTINGS if k in REGISTRY])  # study_hide: joined
+    lines = [f"{k} = {escape(shown(await ctx.kv.get(k)))} — {GUEST_SETTINGS[k]}" for k in keys]
     return ("<b>Твои настройки</b>\n" + "\n".join(lines)
             + "\n\n<i>Поменять: /settings morning_time 08:30, /settings quiet_hours 00:00-08:00. Время московское.</i>")
 

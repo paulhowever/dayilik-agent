@@ -6,34 +6,40 @@ from typing import TYPE_CHECKING, Any
 
 from planner.services import rights
 from planner.settings import REGISTRY, kind_of
+from planner.text import guest_settings
 from planner.tenants import DAILY_TOKENS, GROUP_DAILY_TOKENS, MONTHLY_TOKENS
 
 if TYPE_CHECKING:
     from planner.context import AppContext
 
 
-def keys_of(ctx: AppContext) -> list[str]:
-    return [k for k in rights.visible_keys(ctx) if k in REGISTRY]
+async def keys_of(ctx: AppContext) -> list[str]:
+    """The keys this person's form lists: those he may change (services/rights) that his base opens (study_hide once
+    he joined the group's study: text/guest_settings.NEEDS)."""
+    keys = [k for k in rights.visible_keys(ctx) if k in REGISTRY]
+    return await guest_settings.open_keys(ctx.kv, keys) if rights.is_person(ctx) else keys
 
 
 HH_MM = re.compile(r"\d{1,2}:\d{2}")
 
 
-def fields_of(ctx: AppContext, values: dict[str, Any] | None = None) -> list[dict[str, str]]:
+def fields_of(values: dict[str, Any], screen: str = "") -> list[dict[str, str]]:
     out = []
-    for key in keys_of(ctx):
+    for key in values:
         spec = REGISTRY[key]
+        if screen and spec.screen != screen:
+            continue
         kind = kind_of(spec)
-        if kind == "time" and values is not None and not HH_MM.fullmatch(str(values.get(key, ""))):
+        if kind == "time" and not HH_MM.fullmatch(str(values.get(key, ""))):
             kind = "text"
         out.append({"key": key, "title": spec.title, "kind": kind, "screen": spec.screen,
-                    "group": spec.group, "doc": spec.doc})
+                    "group": spec.group, "doc": spec.doc, "row": spec.row})
     return out
 
 
 async def values_of(ctx: AppContext) -> dict[str, Any]:
     """His own values from his own base, for his keys only."""
-    return {key: await ctx.kv.get(key) for key in keys_of(ctx)}
+    return {key: await ctx.kv.get(key) for key in await keys_of(ctx)}
 
 
 def model_name(ctx: AppContext, provider: str) -> str:

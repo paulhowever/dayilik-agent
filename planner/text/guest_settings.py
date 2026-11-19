@@ -8,17 +8,21 @@ The deadlines have a time of their own (the job proactive.deadlines): moving the
 from __future__ import annotations
 
 import re
+from typing import Any
 
 # key → what it is, as his /settings lists it
 DOCS = {"morning_time": "утренний план",
         "deadlines_time": "напоминания о сроках, в своё время: утро его не сдвигает",
-        "quiet_hours": "тихие часы: в них бот молчит, сообщения придут после"}
-EXAMPLES = {"morning_time": "09:00", "deadlines_time": "09:05", "quiet_hours": "00:00-08:00"}
+        "quiet_hours": "тихие часы: в них бот молчит, сообщения придут после",
+        "study_hide": "пары с этими словами не показывать, как /hide; off — показывать все"}
+EXAMPLES = {"morning_time": "09:00", "deadlines_time": "09:05", "quiet_hours": "00:00-08:00",
+            "study_hide": "английский физра"}
 FORMATS = {"morning_time": "время в формате 08:30", "deadlines_time": "время в формате 08:30",
-           "quiet_hours": "тихие часы в формате 23:30-08:00"}
+           "quiet_hours": "тихие часы в формате 23:30-08:00", "study_hide": "слова через пробел, например физра"}
 # key → (its name at the start of a sentence, the word before its value)
 _NAMES = {"morning_time": ("Утро", "в "), "deadlines_time": ("Напоминания о сроках", "в "),
-          "quiet_hours": ("Тихие часы", "")}
+          "quiet_hours": ("Тихие часы", ""), "study_hide": ("Скрытые слова", "")}
+NEEDS = {"study_hide": "study_group"}
 _HHMM_RE = re.compile(r"(\d{1,2}):(\d{2})")
 TIMES = ("morning_time", "deadlines_time")
 
@@ -29,6 +33,17 @@ def time_of_day(raw: str) -> str | None:
     if not m or int(m[1]) > 23 or int(m[2]) > 59:
         return None
     return f"{int(m[1]):02d}:{m[2]}"
+
+
+async def open_keys(kv: Any, keys: list[str]) -> list[str]:
+    """Those of his keys his own base opens (NEEDS): kv is his ctx.kv."""
+    return [k for k in keys if k not in NEEDS or await kv.get(NEEDS[k])]
+
+
+def shown(value: object) -> str:
+    if isinstance(value, list):
+        return ", ".join(str(v) for v in value) or "нет"
+    return str(value)
 
 
 def _said(key: str, value: str) -> tuple[str, str]:

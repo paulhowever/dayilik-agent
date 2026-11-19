@@ -285,7 +285,8 @@ class StudyFeature(Feature):
     name = "study"
 
     def settings(self) -> list[SettingSpec]:
-        return [SettingSpec("study_hide", [], _words, doc="пары с этими словами не показывать (свои предметы)"),
+        return [SettingSpec("study_hide", [], _words, doc="пары с этими словами не показывать (свои предметы)",
+                            kind="rows", screen="study", row="text"),
                 SettingSpec(JOINED, False, parse_flag, doc="…",
                             editable=False)]
 

@@ -93,9 +93,11 @@ async def _me(request: web.Request) -> web.Response:
 
 async def _schema(request: web.Request) -> web.Response:
     ctx = request[CTX]
-    if request.query.get("screen") == "all" and rights.is_person(ctx):
+    screen = request.query.get("screen", "")
+    if screen == "all" and rights.is_person(ctx):
         return _error(403, "нет доступа")
-    return web.json_response({"fields": schema.fields_of(ctx, await schema.values_of(ctx))})
+    fields = schema.fields_of(await schema.values_of(ctx), "" if screen == "all" else screen)
+    return web.json_response({"fields": fields})
 
 
 async def _settings(request: web.Request) -> web.Response:

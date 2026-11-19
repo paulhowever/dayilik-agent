@@ -20,8 +20,13 @@
   var SILENCE = ["quiet_hours", "push_limit"];
   var DAYS = [["mon", "пн"], ["tue", "вт"], ["wed", "ср"], ["thu", "чт"], ["fri", "пт"], ["sat", "сб"], ["sun", "вс"]];
   var OFFSETS = [14, 7, 3, 1, 0];
+  var STUDY = {
+    myitmo_hide: ["Скрыть пары my.itmo", "все слова в названии, день недели"],
+    class_links: ["Ссылки на пары", "пара (вид) → ссылка"],
+    study_hide: ["Скрыть по слову", "как /hide"]
+  };
+  var STUDY_SECTIONS = [["my.itmo", ["myitmo_hide"]], ["Ссылки", ["class_links"]], ["Своё", ["study_hide", "lab_day"]]];
   var SOON = [
-    ["📚", "…", false],
     ["🏋️", "…", false],
     ["👥", "…", true]
   ];
@@ -92,7 +97,7 @@
       "сегодня " + a.calls_today + " из " + a.calls_limit + " вызовов" : "…" + a.today_pct + "%"),
       el("span", "arrow", " ›")), "go");
     access.addEventListener("click", accessScreen);
-    page.push(el("div", "head", "Основное"), add(el("div", "section"), time, access, memoryRow()));
+    page.push(el("div", "head", "Основное"), add(el("div", "section"), time, access, memoryRow(), studyRow()));
     if (me.owner) {
       page.push(el("div", "head", "…"),
         add(el("div", "section"), allRow()));
@@ -105,6 +110,35 @@
     page.push(el("div", "head", "…"), soon,
       el("p", "under", "…"));
     app.replaceChildren.apply(app, page);
+  }
+
+
+  function studyRow() {
+    if (!state.fields.some(function (f) { return f.screen === "study"; })) return null;
+    var r = row("📚 Учёба", null, add(el("div", "value"), el("span", null, "…"),
+      el("span", "arrow", " ›")), "go");
+    r.addEventListener("click", studyScreen);
+    return r;
+  }
+
+  function studyScreen() {
+    state.screen = "study";
+    if (tg) tg.BackButton.show();
+    return api("/api/schema?screen=study").then(function (res) {
+      if (state.screen !== "study") return;
+      if (!res.ok) return say(res.data.error || "…");
+      var mine = {}, page = [el("h1", null, "Учёба")];
+      (res.data.fields || []).forEach(function (f) { mine[f.key] = f; });
+      STUDY_SECTIONS.forEach(function (part) {
+        var keys = part[1].filter(function (k) { return mine[k]; });
+        if (!keys.length) return;
+        var section = el("div", "section");
+        keys.forEach(function (k) { add(section, field(mine[k])); });
+        page.push(el("div", "head", part[0]), section);
+      });
+      app.replaceChildren.apply(app, page);
+      window.scrollTo(0, 0);
+    }).catch(function () { say("…"); });
   }
 
 
@@ -140,7 +174,9 @@
       page.push(el("div", "head", "…"), facts, wipe());
     }
     if (m.links) {
-      page.push(add(el("div", "section"), row("Ссылки на пары", null, el("div", "value", "…"))));
+      var links = row("Ссылки на пары", null, el("div", "value", "…"), "go");
+      links.addEventListener("click", studyScreen);
+      page.push(add(el("div", "section"), links));
     }
     page.push(el("p", "under", "…"));
     app.replaceChildren.apply(app, page);
@@ -276,7 +312,7 @@
 
   function field(f) {
     var all = state.screen === "all";
-    var words = all ? [f.title, ""] : TIME[f.key] || [f.title, ""];
+    var words = all ? [f.title, ""] : state.screen === "study" ? STUDY[f.key] || [f.title, ""] : TIME[f.key] || [f.title, ""];
     var value = state.values[f.key];
     var err = el("div", "err");
     if (state.notes[f.key]) { err.textContent = state.notes[f.key]; err.classList.add("warn"); }  // the key's hook
@@ -503,6 +539,7 @@
     if (state.screen === "all") renderList();
     else if (state.screen === "time") timeScreen();
     else if (state.screen === "memory") memoryScreen();
+    else if (state.screen === "study") studyScreen();
   }
 
   // --- saving, the toast and «Отменить» ---------------------------------------------------------------------------
@@ -519,7 +556,8 @@
       state.notes[key] = (res.data.notes || []).join(" · ");
       rerender();
       var f = state.fields.filter(function (x) { return x.key === key; })[0];
-      var words = (state.screen === "time" && TIME[key]) || [f ? f.title : key];
+      var words = (state.screen === "time" && TIME[key]) || (state.screen === "study" && STUDY[key]) ||
+        [f ? f.title : key];
       say(words[0] + " → " + shown(key, res.data.value) + ", сохранено", undo);
     }).catch(function () {
       // no answer: the server kept the old value, so the control goes back to it (rerender would wipe the message)

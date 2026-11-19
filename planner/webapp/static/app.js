@@ -71,7 +71,9 @@
   function shown(key, v) {
     if (typeof v === "boolean") return v ? "вкл" : "выкл";
     if (v !== null && typeof v === "object" && !(Array.isArray(v) && typeof v[0] !== "object")) return "обновлено";
-    if (Array.isArray(v)) return v.map(function (d) { return d === 0 ? "в день" : d; }).join(", ");
+    var day = {};
+    DAYS.forEach(function (d) { day[d[0]] = d[1]; });
+    if (Array.isArray(v)) return v.map(function (d) { return d === 0 ? "в день" : day[d] || d; }).join(", ") || "нет";
     if (key === "quiet_hours") return hours(v).replace("–", " – ");
     return String(v);
   }
@@ -211,12 +213,15 @@
     if (state.notes[f.key]) { err.textContent = state.notes[f.key]; err.classList.add("warn"); }  // the key's hook
     var control = controlOf(f, value, function (v, input) { save(f.key, v, input, err); });
     var pair = control.querySelectorAll && control.querySelectorAll('input[type="time"]').length === 2;
-    var r = row(words[0], all ? null : words[1], control, f.kind === "json" || f.kind === "days" ? "wrap" : pair ? "pair" : "");
+    var under = f.kind === "json" || f.kind === "days" || f.kind === "rows" || f.kind === "weekdays";
+    var r = row(words[0], all ? null : words[1], control, under ? "wrap" : pair ? "pair" : "");
     var label = r.querySelector(".label");
     if (all && f.title !== f.key) label.appendChild(el("div", "sub key", f.key));
     label.appendChild(err);
     if (f.kind === "days") add(r, el("div", "full", null));
     if (f.kind === "days") r.lastChild.appendChild(chipsOf(f.key, function (v) { save(f.key, v, null, err); }));
+    if (f.kind === "rows") add(r, rowsOf(f, value, err));
+    if (f.kind === "weekdays") add(r, weekdaysOf(f, value, err));
     if (f.kind === "json") {  // folded: the row's «N пар ›» opens the text
       var box = jsonBox(f, value, err);
       box.hidden = true;
@@ -285,7 +290,8 @@
       var size = Array.isArray(value) ? value.length : Object.keys(value || {}).length;
       return el("span", "value", size + " " + (f.key === "classes" ? many(size, ["пара", "пары", "пар"]) : "шт.") + " ›");
     }
-    if (f.kind === "days") return el("span");  // its chips come under the row (field)
+    if (f.kind === "days" || f.kind === "weekdays") return el("span");  // its chips come under the row (field)
+    if (f.kind === "rows") return el("span");  // its entries and «добавить» come under the row (rowsOf)
     if (f.kind === "list" || f.kind === "text") return plain(value, save);
     return plain(value, save);
   }
@@ -311,6 +317,61 @@
     area.addEventListener("change", function () { save(f.key, area.value, area, err); });
     var hint = f.key === "classes" ? "JSON-список: key, title, day, start, end, every" : "JSON";
     return add(el("div", "full"), area, el("div", "sub", hint));
+  }
+
+  function rowsOf(f, value, err) {
+    var link = f.row === "link";
+    var items = link ? Object.keys(value || {}) : (Array.isArray(value) ? value : []);
+    var text = function (x) {
+      if (link) return x + " → " + value[x];
+      if (f.row === "team" && x && typeof x === "object") return x.name + ": " + x.id;
+      return String(x);
+    };
+    var box = el("div", "full rows");
+    items.forEach(function (x, i) {
+      var cross = el("button", "x", "✕");
+      cross.setAttribute("aria-label", "убрать");
+      cross.addEventListener("click", function () {
+        if (link) {
+          var rest = {};
+          items.forEach(function (k) { if (k !== x) rest[k] = value[k]; });
+          return save(f.key, rest, null, err);
+        }
+        save(f.key, items.filter(function (_, j) { return j !== i; }), null, err);
+      });
+      add(box, add(el("div", "entry"), el("span", null, text(x)), cross));
+    });
+    var first = input("text", "", put), second = link ? input("text", "", put) : null;
+    first.placeholder = link ? "пара (вид)" : f.row === "team" ? "…" : "добавить";
+    first.dataset.keep = "1";  // refused: what he typed stays (restore)
+    if (second) { second.placeholder = "ссылка"; second.dataset.keep = "1"; }
+    function put(_, from) {
+      var typed = first.value.trim();
+      if (!typed || (second && !second.value.trim())) return;
+      if (link) {
+        var next = {};
+        items.forEach(function (k) { next[k] = value[k]; });
+        next[typed] = second.value.trim();
+        return save(f.key, next, from, err);
+      }
+      save(f.key, items.concat([typed]), from, err);
+    }
+    return add(box, add(el("div", "entry add"), first, second));
+  }
+
+  function weekdaysOf(f, value, err) {
+    var on = Array.isArray(value) ? value : [];
+    var box = el("div", "full chips");
+    DAYS.forEach(function (d) {
+      var chip = el("button", "chip" + (on.indexOf(d[0]) >= 0 ? " on" : ""), d[1]);
+      chip.addEventListener("click", function () {
+        save(f.key, DAYS.map(function (x) { return x[0]; }).filter(function (x) {
+          return x === d[0] ? on.indexOf(x) < 0 : on.indexOf(x) >= 0;
+        }), null, err);
+      });
+      add(box, chip);
+    });
+    return box;
   }
 
   function chipsOf(key, onPick) {  // days before a deadline: a chip each, on or off
@@ -401,6 +462,7 @@
     if (!inputEl) return;
     var old = state.values[key];
     inputEl.classList.add("bad");
+    if (inputEl.dataset.keep) return;  // a row's «добавить»: what he typed stays, the error under it says why
     if (inputEl.type === "checkbox") { inputEl.checked = !!old; return; }
     var text = Array.isArray(old) ? old.join(", ") : (old == null ? "" : String(old));
     var times = inputEl.type === "time" && inputEl.parentNode ? inputEl.parentNode.querySelectorAll('input[type="time"]') : [];

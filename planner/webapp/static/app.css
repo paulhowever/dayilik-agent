@@ -95,3 +95,10 @@ input.toggle:checked::after { left: 22px; }
 .row.pair { flex-wrap: wrap; }
 .row.pair .label { flex: 1 1 9em; }
 .row.pair > :last-child { margin-left: auto; }
+
+.row > .full.rows { min-width: 0; white-space: normal; flex-shrink: 1; }
+.rows .entry { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 0.5px solid var(--line); }
+.rows .entry span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rows .x { color: var(--hint); cursor: pointer; padding: 2px 6px; }
+.rows .add input[type="text"] { flex: 1; min-width: 0; width: 0; text-align: left; background: var(--bg); padding: 4px 8px; }
+.row .full.chips { padding: 8px 0 4px; }

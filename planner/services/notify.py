@@ -48,7 +48,8 @@ class Notifier:
 
     async def sent_today(self) -> int:
         day = self.clock.today().isoformat()
-        return int(await self.db.fetchval("SELECT COUNT(*) FROM proactive_log WHERE day = ? AND sent = 1", (day,)) or 0)
+        sql = "SELECT COUNT(*) FROM proactive_log WHERE day = ? AND sent = 1 AND kind NOT LIKE 'ping:%'"
+        return int(await self.db.fetchval(sql, (day,)) or 0)
 
     async def _log(self, kind: str, sent: bool, reason: str | None = None) -> None:
         now = self.clock.now()
@@ -187,6 +188,7 @@ async def ping_owner(ctx: AppContext, text: str, *, who: str,
     if owner:
         try:
             msg_id = await ctx.tg.send(text, chat_id=owner, kb=kb)
+            await ctx.notifier._log(f"ping:{who}", True, "dm")
             if then is not None:
                 await then(owner, None)
             return msg_id
@@ -194,6 +196,7 @@ async def ping_owner(ctx: AppContext, text: str, *, who: str,
             log.warning("%s: DM failed (%s), using the bot topic", who, type(exc).__name__)
     thread = await ctx.bot_thread()
     msg_id = await ctx.tg.send(text, thread_id=thread, kb=kb)
+    await ctx.notifier._log(f"ping:{who}", True, "bot")
     if then is not None:
         await then(None, thread)
     return msg_id

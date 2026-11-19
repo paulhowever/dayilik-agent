@@ -23,7 +23,6 @@
   var SOON = [
     ["📚", "…", false],
     ["🏋️", "…", false],
-    ["🧠", "…", false],
     ["👥", "…", true]
   ];
 
@@ -93,7 +92,7 @@
       "сегодня " + a.calls_today + " из " + a.calls_limit + " вызовов" : "…" + a.today_pct + "%"),
       el("span", "arrow", " ›")), "go");
     access.addEventListener("click", accessScreen);
-    page.push(el("div", "head", "Основное"), add(el("div", "section"), time, access));
+    page.push(el("div", "head", "Основное"), add(el("div", "section"), time, access, memoryRow()));
     if (me.owner) {
       page.push(el("div", "head", "…"),
         add(el("div", "section"), allRow()));
@@ -106,6 +105,76 @@
     page.push(el("div", "head", "…"), soon,
       el("p", "under", "…"));
     app.replaceChildren.apply(app, page);
+  }
+
+
+  function memoryRow() {
+    var r = row("🧠 Память", null, add(el("div", "value"), el("span", null, "…"),
+      el("span", "arrow", " ›")), "go");
+    r.addEventListener("click", memoryScreen);
+    return r;
+  }
+
+  function memoryScreen() {
+    state.screen = "memory";
+    if (tg) tg.BackButton.show();
+    return api("/api/memory").then(function (res) {
+      if (state.screen !== "memory") return;
+      if (!res.ok) return say(res.data.error || "…");
+      state.memory = res.data;
+      drawMemory();
+    }).catch(function () { say("…"); });
+  }
+
+  function drawMemory() {
+    var m = state.memory, page = [el("h1", null, "Память")];
+    if (!m.facts.length) {
+      page.push(el("p", "note", "…"));
+    } else {
+      var facts = el("div", "section rows");
+      m.facts.forEach(function (f) {
+        var cross = el("button", "x", "✕");
+        cross.addEventListener("click", function () { forget(f.n, f.text); });
+        add(facts, row(f.n + ". " + f.text, f.at, cross));
+      });
+      page.push(el("div", "head", "…"), facts, wipe());
+    }
+    if (m.links) {
+      page.push(add(el("div", "section"), row("Ссылки на пары", null, el("div", "value", "…"))));
+    }
+    page.push(el("p", "under", "…"));
+    app.replaceChildren.apply(app, page);
+    window.scrollTo(0, 0);
+  }
+
+  function wipe() {  // «Забыть всё» is two steps: the question, then the deed
+    var ask = el("button", "danger", "Забыть всё");
+    var box = add(el("div", "section gap"), add(el("div", "row"), ask));
+    ask.addEventListener("click", function () {
+      var yes = el("button", "danger", "Да, забыть"), no = el("button", null, "Не надо");
+      yes.addEventListener("click", forgetAll);
+      no.addEventListener("click", drawMemory);
+      box.replaceChildren(add(el("div", "row wrap"), el("div", "label", "Забыть всё, что просил запомнить?"),
+        add(el("div", "acts"), yes, no)));
+    });
+    return box;
+  }
+
+  function short(text) { return text.length > 40 ? text.slice(0, 40) + "…" : text; }
+
+  function forget(n, text) {
+    api("/api/memory", { forget: n, text: text }).then(function (res) {
+      if (res.status === 409) return memoryScreen().then(function () { say(res.data.error); });
+      if (!res.ok) return say(res.data.error || "…");
+      return memoryScreen().then(function () { say("Забыл: «" + short(text) + "»", undo); });
+    }).catch(function () { say("…"); });
+  }
+
+  function forgetAll() {
+    api("/api/memory", { forget: "all" }).then(function (res) {
+      if (!res.ok) return say(res.data.error || "…");
+      return memoryScreen().then(function () { say("Забыл всё", undo); });
+    }).catch(function () { say("…"); });
   }
 
   function many(n, words) {  // [one, few, many]: 1 настройка, 2 настройки, 5 настроек
@@ -433,6 +502,7 @@
   function rerender() {
     if (state.screen === "all") renderList();
     else if (state.screen === "time") timeScreen();
+    else if (state.screen === "memory") memoryScreen();
   }
 
   // --- saving, the toast and «Отменить» ---------------------------------------------------------------------------

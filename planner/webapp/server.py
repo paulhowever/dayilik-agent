@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from aiohttp import web
 
 from planner.services import rights
+from planner.services.chat_actions import memory
 from planner.services.setting_save import save_setting
 from planner.settings import REGISTRY, default_of, kind_of, validate_setting
 from planner.storage import log_tag
@@ -145,6 +146,36 @@ async def _undo(request: web.Request) -> web.Response:
                               "items": [i.title for i in restored]})
 
 
+async def _memory(request: web.Request) -> web.Response:
+    ctx = request[CTX]
+    facts = [f for f in await ctx.kv.get("memory_facts") or [] if isinstance(f, dict)]
+    return web.json_response({"facts": [{"n": n, "text": str(f.get("text", "")), "at": str(f.get("at", ""))}
+                                        for n, f in enumerate(facts, 1)],
+                              "links": len(await ctx.kv.get("class_links") or {})})
+
+
+async def _forget(request: web.Request) -> web.Response:
+    ctx = request[CTX]
+    try:
+        body = await request.json()
+    except ValueError:
+        return _error(400, "не JSON")
+    which = body.get("forget") if isinstance(body, dict) else None
+    if which == "all":
+        count = await memory.forget_all(ctx)
+        log.info("webapp: %s forgot all %d facts", log_tag(ctx.owner.id), count)
+        return web.json_response({"forgot": count})
+    if isinstance(which, bool) or not isinstance(which, int) or which < 1 \
+            or not isinstance(body.get("text"), str):
+        return _error(400, "нужны forget (номер или all) и text")
+    try:
+        text = await memory.forget(ctx, which, body["text"])
+    except memory.ListChanged:
+        return _error(409, "список поменялся, обнови")
+    log.info("webapp: %s forgot fact %d", log_tag(ctx.owner.id), which)
+    return web.json_response({"forgot": text})
+
+
 async def _intro(request: web.Request) -> web.Response:
     await request[CTX].kv.set(INTRO, True)
     return web.json_response({"intro": False})
@@ -166,6 +197,8 @@ def build_app(main: AppContext, *, now: Callable[[], float] = time.time) -> web.
     app.router.add_get("/api/settings", _settings)
     app.router.add_get("/api/access", _access)
     app.router.add_post("/api/settings", _change)
+    app.router.add_get("/api/memory", _memory)
+    app.router.add_post("/api/memory", _forget)
     app.router.add_post("/api/undo", _undo)
     app.router.add_post("/api/intro", _intro)
     return app

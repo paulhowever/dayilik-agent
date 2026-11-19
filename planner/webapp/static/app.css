@@ -102,3 +102,8 @@ input.toggle:checked::after { left: 22px; }
 .rows .x { color: var(--hint); cursor: pointer; padding: 2px 6px; }
 .rows .add input[type="text"] { flex: 1; min-width: 0; width: 0; text-align: left; background: var(--bg); padding: 4px 8px; }
 .row .full.chips { padding: 8px 0 4px; }
+
+.row button.danger { color: var(--error); font-weight: 600; cursor: pointer; padding: 6px 0; }
+.row .acts { display: flex; gap: 16px; flex-basis: 100%; }
+.row .acts button { cursor: pointer; padding: 6px 0; }
+.section.gap { margin-top: 8px; }

@@ -36,8 +36,6 @@ h1 { font-size: 30px; margin: 8px 0 12px; }
 .row .err { color: var(--error); font-size: 13px; }
 .row .value { color: var(--hint); text-align: right; font-size: 15px; }
 .row .arrow { color: var(--hint); }
-.row.soon .title, .row.soon .icon { opacity: 0.55; }
-.badge { color: var(--hint); font-size: 13px; padding: 2px 8px; border-radius: 10px; border: 0.5px solid var(--line); }
 
 input, select, button { font: inherit; color: var(--accent); background: transparent; border: 1px solid transparent; }
 input[type="time"], input[type="text"] { text-align: right; border-radius: 8px; padding: 2px 4px; }

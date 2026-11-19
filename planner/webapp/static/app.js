@@ -48,9 +48,7 @@
     ["Рынки", ["market_morning", "market_crypto", "market_currencies", "market_shares", "market_alert_pct",
       "market_alert_crypto_pct", "dividends"]]];
   var FOOTBALL = ["sport_ucl", "sport_teams", "sport_days", "sport_time"];  // grey while «Матчи в сводке» is off
-  var SOON = [
-    ["👥", "…", true]
-  ];
+  var PEOPLE = { in: "в планере", agreeing: "ещё не согласился", pending: "ждёт решения" };  // as /users says them
 
   function el(tag, cls, text) {
     var node = document.createElement(tag);
@@ -121,14 +119,8 @@
     page.push(el("div", "head", "Основное"), add(el("div", "section"), time, access, memoryRow(), studyRow(), sportRow()));
     if (me.owner) {
       page.push(el("div", "head", "…"),
-        add(el("div", "section"), allRow()));
+        add(el("div", "section"), allRow(), peopleRow()));
     }
-    var soon = el("div", "section");
-    SOON.forEach(function (s) {
-      var parts = s[1].split(" — ");
-      if (!s[2] || me.owner) add(soon, row(s[0] + " " + parts[0] + " —", parts[1], el("span", "badge", "…"), "soon"));
-    });
-    if (soon.childNodes.length) page.push(el("div", "head", "…"), soon);
     page.push(el("p", "under", "…"));
     app.replaceChildren.apply(app, page);
   }
@@ -196,6 +188,70 @@
       });
       app.replaceChildren.apply(app, page);
       window.scrollTo(0, 0);
+    }).catch(function () { say("…"); });
+  }
+
+
+  function peopleRow() {
+    var a = state.access;
+    var r = row("👥 Люди", null, add(el("div", "value"), el("span", null,
+      "…" + a.places_used + " из " + a.places), el("span", "arrow", " ›")), "go");
+    r.addEventListener("click", peopleScreen);
+    return r;
+  }
+
+  function peopleScreen() {
+    state.screen = "people";
+    if (tg) tg.BackButton.show();
+    return api("/api/people").then(function (res) {
+      if (state.screen !== "people") return;
+      if (!res.ok) return say(res.data.error || "…");
+      state.people = res.data;
+      drawPeople();
+    }).catch(function () { say("…"); });
+  }
+
+  function guestTokens(a) {
+    return a.guests_tokens_limit >= 1000 && a.guests_tokens_limit < 1000000 && a.guests_tokens_today < 1000000 ?
+      Math.round(a.guests_tokens_today / 1000) + " из " + amount(a.guests_tokens_limit) :
+      amount(a.guests_tokens_today) + " из " + amount(a.guests_tokens_limit);
+  }
+
+  function drawPeople() {
+    var p = state.people, page = [el("h1", null, "Люди")];
+    if (!p.loaded) page.push(el("p", "note", "таблица доступа не загрузилась: перезапусти бота"));
+    page.push(el("div", "head", "Места"), add(el("div", "section"),
+      row("Мест занято", null, el("div", "value", p.places_used + " из " + p.places)),
+      meter("…", guestTokens(p), 100 * p.guests_tokens_today / p.guests_tokens_limit)));
+    var list = el("div", "section");
+    p.people.forEach(function (one) {
+      var sub = [PEOPLE[one.status] || one.status];
+      if (one.since) sub.push("с " + one.since);
+      if (one.tokens_month !== null && one.tokens_month !== undefined) sub.push(amount(one.tokens_month) + " токенов за месяц");
+      var acts = null;
+      if (one.status === "pending") {
+        var yes = el("button", null, "Пустить"), no = el("button", "danger", "Отклонить");
+        yes.addEventListener("click", function () { decide(one, "ok"); });
+        no.addEventListener("click", function () { decide(one, "no"); });
+        acts = add(el("div", "acts"), yes, no);
+      }
+      add(list, row(one.name, sub.join(" · "), acts, acts ? "wrap" : ""));
+    });
+    [["Отозваны: ", p.revoked], ["Заблокированы: ", p.blocked]].forEach(function (c) {
+      if (c[1]) add(list, row(c[0] + c[1] + " — /users", null, null));
+    });
+    if (list.childNodes.length) page.push(el("div", "head", "Люди"), list);
+    else page.push(el("p", "note", "…"));
+    page.push(el("p", "under", "…"));
+    app.replaceChildren.apply(app, page);
+    window.scrollTo(0, 0);
+  }
+
+  function decide(p, action) {  // the card's own decide on the server: a second tap anywhere is «заявки уже нет»
+    api("/api/people", { uid: p.uid, action: action }).then(function (res) {
+      return reload().then(peopleScreen).then(function () {
+        say(res.ok ? (action === "ok" ? "Пустил: " : "Отклонил: ") + p.name : res.data.error || "…");
+      });
     }).catch(function () { say("…"); });
   }
 
@@ -325,11 +381,8 @@
       sec("Сегодня", [meter("…", a.calls_today + " из " + a.calls_limit, 100 * a.calls_today / a.calls_limit),
         row("Токены", null, el("div", "value", amount(a.tokens_today)))]);
       sec("…", [row("Токены", null, el("div", "value", amount(a.tokens_month)))]);
-      var ofLimit = a.guests_tokens_limit >= 1000 && a.guests_tokens_limit < 1000000 && a.guests_tokens_today < 1000000 ?
-        Math.round(a.guests_tokens_today / 1000) + " из " + amount(a.guests_tokens_limit) :
-        amount(a.guests_tokens_today) + " из " + amount(a.guests_tokens_limit);
       sec("…", [row("Мест занято", null, el("div", "value", a.places_used + " из " + a.places)),
-        meter("…", ofLimit, 100 * a.guests_tokens_today / a.guests_tokens_limit)]);
+        meter("…", guestTokens(a), 100 * a.guests_tokens_today / a.guests_tokens_limit)]);
       page.push(el("p", "under", "…"));
     } else {
       page.push(add(el("div", "card"), el("div", "title", "🎟 …")),
@@ -600,6 +653,7 @@
     else if (state.screen === "memory") memoryScreen();
     else if (state.screen === "study") studyScreen();
     else if (state.screen === "sport") sportScreen();
+    else if (state.screen === "people") peopleScreen();
   }
 
   // --- saving, the toast and «Отменить» ---------------------------------------------------------------------------

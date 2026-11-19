@@ -5,6 +5,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from planner.services import rights
+from planner.services.access import views
 from planner.settings import REGISTRY, kind_of
 from planner.text import guest_settings
 from planner.tenants import DAILY_TOKENS, GROUP_DAILY_TOKENS, MONTHLY_TOKENS
@@ -73,3 +74,26 @@ async def access_view(ctx: AppContext) -> dict[str, Any]:
             "calls_today": await ctx.llm.paid_calls_today(), "calls_limit": ctx.settings.paid_daily_limit,
             "tokens_today": day, "tokens_month": month, "places_used": places - left, "places": places,
             "guests_tokens_today": guests, "guests_tokens_limit": GROUP_DAILY_TOKENS}
+
+
+async def people_view(ctx: AppContext) -> dict[str, Any]:
+    places = int(await ctx.kv.get("max_users") or 0)
+    view: dict[str, Any] = {"loaded": False, "places_used": 1, "places": places, "room": places > 1,
+                            "guests_tokens_today": await ctx.tenants.tokens_today() if ctx.tenants else 0,
+                            "guests_tokens_limit": GROUP_DAILY_TOKENS, "people": [], "revoked": 0, "blocked": 0}
+    acc = ctx.access
+    if acc is None:
+        return view
+    for user in list(acc.users.values()):  # a stranger's /start may add a row while one line awaits
+        if user.status == "approved":
+            status, tokens = "in" if user.consent_at else "agreeing", await views.month_tokens(acc, user.user_id)
+        elif user.status == "pending":
+            status, tokens = "pending", None
+        else:
+            view["revoked" if user.revoked_at else "blocked"] += 1
+            continue
+        view["people"].append({"uid": user.user_id, "name": user.name[:12] or "без имени", "status": status,
+                               "since": views.since_day(user), "tokens_month": tokens})
+    left = await acc.places_left()
+    view.update(loaded=acc.loaded, places_used=places - left, room=left > 0)
+    return view

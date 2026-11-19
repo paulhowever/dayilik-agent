@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from aiohttp import web
 
 from planner.services import rights
+from planner.services.access import NO_PLACE, NOT_LOADED
 from planner.services.chat_actions import memory
 from planner.services.setting_save import save_setting
 from planner.settings import REGISTRY, default_of, kind_of, validate_setting
@@ -176,6 +177,35 @@ async def _forget(request: web.Request) -> web.Response:
     return web.json_response({"forgot": text})
 
 
+async def _people(request: web.Request) -> web.Response:
+    ctx = request[CTX]
+    if rights.is_person(ctx):
+        return _error(403, "нет доступа")
+    return web.json_response(await schema.people_view(ctx))
+
+
+async def _decide(request: web.Request) -> web.Response:
+    ctx = request[CTX]
+    if rights.is_person(ctx):
+        return _error(403, "нет доступа")
+    try:
+        body = await request.json()
+    except ValueError:
+        return _error(400, "не JSON")
+    uid = body.get("uid") if isinstance(body, dict) else None
+    action = body.get("action") if isinstance(body, dict) else None
+    if isinstance(uid, bool) or not isinstance(uid, int) or action not in ("ok", "no"):
+        return _error(400, "…")
+    if ctx.access is None:
+        return _error(503, NOT_LOADED)
+    line, answer = await ctx.access.decide(uid, action)
+    if line is None:
+        log.info("webapp: %s %s on %s refused", log_tag(ctx.owner.id), action, log_tag(uid))
+        return _error(503 if answer == NOT_LOADED else 400 if answer == NO_PLACE else 409, answer)
+    log.info("webapp: %s %s on %s", log_tag(ctx.owner.id), action, log_tag(uid))
+    return web.json_response({"done": answer})
+
+
 async def _intro(request: web.Request) -> web.Response:
     await request[CTX].kv.set(INTRO, True)
     return web.json_response({"intro": False})
@@ -199,6 +229,8 @@ def build_app(main: AppContext, *, now: Callable[[], float] = time.time) -> web.
     app.router.add_post("/api/settings", _change)
     app.router.add_get("/api/memory", _memory)
     app.router.add_post("/api/memory", _forget)
+    app.router.add_get("/api/people", _people)
+    app.router.add_post("/api/people", _decide)
     app.router.add_post("/api/undo", _undo)
     app.router.add_post("/api/intro", _intro)
     return app

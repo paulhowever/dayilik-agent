@@ -12,6 +12,7 @@ from planner.models import ItemStatus
 from planner.services.chat_actions.base import Prepared, Proposed
 from planner.services.chat_actions.done import _same_word, _words
 from planner.services import subjects
+from planner.services.setting_save import save_setting
 from planner.settings import validate_setting
 from planner.text.glossary import COMMON
 from planner.text.study import is_myitmo, link_label
@@ -72,19 +73,38 @@ async def facts_text(ctx: AppContext) -> str | None:
     return "Он просил запомнить:\n" + "\n".join(lines) if lines else None
 
 
+class ListChanged(Exception):
+    """The list is not the one he saw (changed from the chat or another tab): nothing was forgotten."""
+
+
+async def forget(ctx: AppContext, n: int, text: str | None = None) -> str:
+    """Fact n (from 1) out of the list, one journal group /undo takes back. `text` (what he saw at n) must still be
+    there, else ListChanged and nothing is touched. Returns the forgotten text; the log never holds it."""
+    facts = list(await ctx.kv.get("memory_facts") or [])
+    if not 1 <= n <= len(facts) or (text is not None and str(facts[n - 1].get("text", "")) != text):
+        raise ListChanged
+    gone = facts.pop(n - 1)
+    await save_setting(ctx, "memory_facts", facts)
+    return str(gone.get("text", ""))
+
+
+async def forget_all(ctx: AppContext) -> int:
+    count = len(await ctx.kv.get("memory_facts") or [])
+    await save_setting(ctx, "memory_facts", [])
+    return count
+
+
 async def memory_command(ctx: AppContext, args: str) -> str:
     """/memory — what the bot remembers about him; /memory -2 — forget fact 2; /memory clear — forget all."""
     facts = list(await ctx.kv.get("memory_facts") or [])
     arg = args.strip()
     links = dict(await ctx.kv.get("class_links") or {})
     if arg == "clear":
-        await ctx.kv.set("memory_facts", [])
+        await forget_all(ctx)
         return "Забыл всё, что ты просил запомнить." + ("\nСсылки на пары остались: /settings class_links off"
                                                        if links else "")
     if arg.startswith("-") and arg[1:].isdigit() and 1 <= int(arg[1:]) <= len(facts):
-        gone = facts.pop(int(arg[1:]) - 1)
-        await ctx.kv.set("memory_facts", facts)
-        return f"Забыл: «{escape(str(gone.get('text', '')))}»"
+        return f"Забыл: «{escape(await forget(ctx, int(arg[1:])))}»"
     if not facts and not links:
         return NOTHING_KEPT if ctx.forum else NOTHING_KEPT_PERSON
     parts = []

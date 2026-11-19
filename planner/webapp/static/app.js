@@ -210,7 +210,8 @@
     var err = el("div", "err");
     if (state.notes[f.key]) { err.textContent = state.notes[f.key]; err.classList.add("warn"); }  // the key's hook
     var control = controlOf(f, value, function (v, input) { save(f.key, v, input, err); });
-    var r = row(words[0], all ? null : words[1], control, f.kind === "json" || f.kind === "days" ? "wrap" : "");
+    var pair = control.querySelectorAll && control.querySelectorAll('input[type="time"]').length === 2;
+    var r = row(words[0], all ? null : words[1], control, f.kind === "json" || f.kind === "days" ? "wrap" : pair ? "pair" : "");
     var label = r.querySelector(".label");
     if (all && f.title !== f.key) label.appendChild(el("div", "sub key", f.key));
     label.appendChild(err);
@@ -379,10 +380,7 @@
     api("/api/settings", { key: key, value: value }).then(function (res) {
       if (!res.ok) {
         if (err) { err.textContent = res.data.error || "…"; err.classList.remove("warn"); }
-        if (inputEl) {
-          inputEl.classList.add("bad");
-          if (inputEl.type === "checkbox") inputEl.checked = !inputEl.checked;
-        }
+        restore(inputEl, key);
         if (!err) say(res.data.error || "…");
         return;
       }
@@ -395,12 +393,20 @@
     }).catch(function () {
       // no answer: the server kept the old value, so the control goes back to it (rerender would wipe the message)
       if (err) { err.textContent = "…"; err.classList.remove("warn"); } else say("…");
-      if (!inputEl) return;
-      var old = state.values[key];
-      inputEl.classList.add("bad");
-      if (inputEl.type === "checkbox") inputEl.checked = !!old;
-      else inputEl.value = Array.isArray(old) ? old.join(", ") : (old == null ? "" : String(old));
+      restore(inputEl, key);
     });
+  }
+
+  function restore(inputEl, key) {
+    if (!inputEl) return;
+    var old = state.values[key];
+    inputEl.classList.add("bad");
+    if (inputEl.type === "checkbox") { inputEl.checked = !!old; return; }
+    var text = Array.isArray(old) ? old.join(", ") : (old == null ? "" : String(old));
+    var times = inputEl.type === "time" && inputEl.parentNode ? inputEl.parentNode.querySelectorAll('input[type="time"]') : [];
+    var pair = /^(\d{1,2}:\d{2})-(\d{1,2}:\d{2})$/.exec(text);
+    if (times.length === 2 && pair) { times[0].value = pair[1]; times[1].value = pair[2]; return; }
+    inputEl.value = inputEl.type === "time" ? text.split(" ").pop() : text;
   }
 
   function undo() {

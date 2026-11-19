@@ -85,3 +85,13 @@ input.toggle:checked::after { left: 22px; }
 .toast[hidden] { display: none; }
 .toast span { flex: 1; }
 .toast button { color: var(--accent); cursor: pointer; padding: 0; }
+
+.boot .dots, .boot .late { display: block; overflow: hidden; }
+.boot .dots { max-height: 3em; animation: boot-off 0s 5s forwards; }
+.boot .late { max-height: 0; opacity: 0; animation: boot-on 0s 5s forwards; }
+@keyframes boot-off { to { max-height: 0; opacity: 0; } }
+@keyframes boot-on { to { max-height: 6em; opacity: 1; } }
+
+.row.pair { flex-wrap: wrap; }
+.row.pair .label { flex: 1 1 9em; }
+.row.pair > :last-child { margin-left: auto; }

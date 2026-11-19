@@ -107,3 +107,5 @@ input.toggle:checked::after { left: 22px; }
 .row .acts { display: flex; gap: 16px; flex-basis: 100%; }
 .row .acts button { cursor: pointer; padding: 6px 0; }
 .section.gap { margin-top: 8px; }
+
+.row.off .title, .row.off .rows, .row.off > :last-child { opacity: 0.45; }

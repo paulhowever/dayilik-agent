@@ -26,8 +26,29 @@
     study_hide: ["Скрыть по слову", "как /hide"]
   };
   var STUDY_SECTIONS = [["my.itmo", ["myitmo_hide"]], ["Ссылки", ["class_links"]], ["Своё", ["study_hide", "lab_day"]]];
+  var SPORT = {
+    gym_days: ["Дни", "по каким дням тренировки", "Зал"],
+    training_time: ["Время тренировки", "для тренировок без времени"],
+    gym_goal_date: ["К дате", "цель, дата"],
+    sport: ["Матчи в сводке", "футбол в утре и сводках"],
+    sport_ucl: ["Лига чемпионов", "её матчи тоже"],
+    sport_teams: ["Команды", "…"],
+    sport_days: ["Горизонт, дней", "на сколько дней вперёд"],
+    sport_time: ["Время сводки матчей", "когда бот пишет про матчи"],
+    market_morning: ["Рынки в утре", "курсы строкой в утреннем плане"],
+    market_crypto: ["Крипта", "что показывать"],
+    market_currencies: ["Валюты", "что показывать"],
+    market_shares: ["Акции", "тикеры"],
+    market_alert_pct: ["Порог, %", "пинг, если акция сдвинулась на столько"],
+    market_alert_crypto_pct: ["Порог крипты, %", "то же для крипты"],
+    dividends: ["Дивиденды", "ближайшие по твоим акциям"]
+  };
+  var SPORT_SECTIONS = [["Зал", ["gym_days", "training_time", "gym_goal_date"]],
+    ["Футбол", ["sport", "sport_ucl", "sport_teams", "sport_days", "sport_time"]],
+    ["Рынки", ["market_morning", "market_crypto", "market_currencies", "market_shares", "market_alert_pct",
+      "market_alert_crypto_pct", "dividends"]]];
+  var FOOTBALL = ["sport_ucl", "sport_teams", "sport_days", "sport_time"];  // grey while «Матчи в сводке» is off
   var SOON = [
-    ["🏋️", "…", false],
     ["👥", "…", true]
   ];
 
@@ -97,7 +118,7 @@
       "сегодня " + a.calls_today + " из " + a.calls_limit + " вызовов" : "…" + a.today_pct + "%"),
       el("span", "arrow", " ›")), "go");
     access.addEventListener("click", accessScreen);
-    page.push(el("div", "head", "Основное"), add(el("div", "section"), time, access, memoryRow(), studyRow()));
+    page.push(el("div", "head", "Основное"), add(el("div", "section"), time, access, memoryRow(), studyRow(), sportRow()));
     if (me.owner) {
       page.push(el("div", "head", "…"),
         add(el("div", "section"), allRow()));
@@ -107,8 +128,8 @@
       var parts = s[1].split(" — ");
       if (!s[2] || me.owner) add(soon, row(s[0] + " " + parts[0] + " —", parts[1], el("span", "badge", "…"), "soon"));
     });
-    page.push(el("div", "head", "…"), soon,
-      el("p", "under", "…"));
+    if (soon.childNodes.length) page.push(el("div", "head", "…"), soon);
+    page.push(el("p", "under", "…"));
     app.replaceChildren.apply(app, page);
   }
 
@@ -134,6 +155,43 @@
         if (!keys.length) return;
         var section = el("div", "section");
         keys.forEach(function (k) { add(section, field(mine[k])); });
+        page.push(el("div", "head", part[0]), section);
+      });
+      app.replaceChildren.apply(app, page);
+      window.scrollTo(0, 0);
+    }).catch(function () { say("…"); });
+  }
+
+
+  function sportRow() {
+    if (!state.fields.some(function (f) { return f.screen === "sport" || f.screen === "money"; })) return null;
+    var r = row("🏋️ …", null, add(el("div", "value"), el("span", null, "…"),
+      el("span", "arrow", " ›")), "go");
+    r.addEventListener("click", sportScreen);
+    return r;
+  }
+
+  function sportScreen() {
+    state.screen = "sport";
+    if (tg) tg.BackButton.show();
+    return Promise.all([api("/api/schema?screen=sport"), api("/api/schema?screen=money")]).then(function (both) {
+      if (state.screen !== "sport") return;
+      var bad = both.filter(function (res) { return !res.ok; })[0];
+      if (bad) return say(bad.data.error || "…");
+      var mine = {}, page = [el("h1", null, "…")];
+      both.forEach(function (res) { (res.data.fields || []).forEach(function (f) { mine[f.key] = f; }); });
+      SPORT_SECTIONS.forEach(function (part) {
+        var keys = part[1].filter(function (k) { return mine[k]; });
+        if (!keys.length) return;
+        var section = el("div", "section");
+        keys.forEach(function (k) {
+          var r = field(mine[k]);
+          if (state.values.sport === false && FOOTBALL.indexOf(k) >= 0) {  // football is off: its rows say so
+            r.classList.add("off");
+            r.querySelector(".sub").textContent = "футбол выключен";
+          }
+          add(section, r);
+        });
         page.push(el("div", "head", part[0]), section);
       });
       app.replaceChildren.apply(app, page);
@@ -312,7 +370,8 @@
 
   function field(f) {
     var all = state.screen === "all";
-    var words = all ? [f.title, ""] : state.screen === "study" ? STUDY[f.key] || [f.title, ""] : TIME[f.key] || [f.title, ""];
+    var words = all ? [f.title, ""] : state.screen === "study" ? STUDY[f.key] || [f.title, ""] :
+      state.screen === "sport" ? SPORT[f.key] || [f.title, ""] : TIME[f.key] || [f.title, ""];
     var value = state.values[f.key];
     var err = el("div", "err");
     if (state.notes[f.key]) { err.textContent = state.notes[f.key]; err.classList.add("warn"); }  // the key's hook
@@ -540,6 +599,7 @@
     else if (state.screen === "time") timeScreen();
     else if (state.screen === "memory") memoryScreen();
     else if (state.screen === "study") studyScreen();
+    else if (state.screen === "sport") sportScreen();
   }
 
   // --- saving, the toast and «Отменить» ---------------------------------------------------------------------------
@@ -557,8 +617,8 @@
       rerender();
       var f = state.fields.filter(function (x) { return x.key === key; })[0];
       var words = (state.screen === "time" && TIME[key]) || (state.screen === "study" && STUDY[key]) ||
-        [f ? f.title : key];
-      say(words[0] + " → " + shown(key, res.data.value) + ", сохранено", undo);
+        (state.screen === "sport" && SPORT[key]) || [f ? f.title : key];
+      say((words[2] || words[0]) + " → " + shown(key, res.data.value) + ", сохранено", undo);
     }).catch(function () {
       // no answer: the server kept the old value, so the control goes back to it (rerender would wipe the message)
       if (err) { err.textContent = "…"; err.classList.remove("warn"); } else say("…");

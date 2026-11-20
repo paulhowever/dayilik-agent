@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from aiogram import BaseMiddleware
 from aiogram.types import TelegramObject
 
+from planner import logtag
 from planner.config import Settings
 from planner.storage import log_tag
 
@@ -63,7 +64,8 @@ class AccessMiddleware(BaseMiddleware):
                 return None
             data["ctx"] = person  # every handler below works on his base, his chat and his features only
             # in his own registry too: removing him (revoke, the 90-day cleanup) waits for it before his base closes
-            return await person.inflight.run(self._his(person, handler, event, data))
+            with logtag.tagged(log_tag(person.owner.id) if person.owner.id is not None else None):
+                return await person.inflight.run(self._his(person, handler, event, data))
         if is_allowed(
             self.settings,
             user_id=user.id if user else None,

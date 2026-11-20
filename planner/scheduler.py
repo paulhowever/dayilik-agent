@@ -12,6 +12,7 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
+from planner import logtag
 from planner.features.base import JobFunc, JobSpec
 from planner.settings import DEFAULT_SETTINGS
 from planner.storage import log_tag
@@ -124,12 +125,13 @@ class Scheduler:
         self.sched = shared.sched if shared is not None else AsyncIOScheduler(timezone=ctx.clock.tz)
         self.owns = shared is None
         self.prefix = "" if self.owns else f"{ctx.owner.id}:"
-        self.log_prefix = "" if self.owns else f"{log_tag(ctx.owner.id)}:"
+        self.tag = "" if self.owns else log_tag(ctx.owner.id)  # in every line of his jobs (planner/logtag.py)
+        self.log_prefix = f"{self.tag}:" if self.tag else ""
         self.jobs: list[JobSpec] = []
         self.report_to = ctx if shared is None else shared.ctx  # a tenant's failing job is the owner's to see
 
     def _runner(self, job: JobSpec, func: JobFunc | None = None, *, record: bool = False):
-        async def run() -> None:
+        async def run_job() -> None:
             key = f"state:job_fail:{job.id}"
             if record:  # before the run: one killed halfway is lost rather than sent twice
                 try:
@@ -145,6 +147,10 @@ class Scheduler:
             if await self.ctx.kv.get(key):
                 await self.ctx.kv.set(key, None)
                 await self._report(None, f"…{self.prefix}{job.id}…")
+
+        async def run() -> None:
+            with logtag.tagged(self.tag):
+                await run_job()
 
         return run
 

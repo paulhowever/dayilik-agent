@@ -5,6 +5,10 @@ import logging
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from planner import logtag
+from planner.services.metrics import word
+from planner.storage import log_tag
+
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
@@ -22,6 +26,22 @@ def error_text(name: str) -> str:
 
 
 GUEST_ERROR = "Что-то сломалось — попробуй ещё раз, владелец уже знает."  # another person's line: no type, no text
+
+
+def error_key(name: str, update: Any) -> str:
+    """`<type>_<what was pressed>` for usage_events: the update's kind (message, command, a button's `callback_data`
+    up to the first colon), never a text. At most 32 characters; the type gives way to the kind."""
+    try:
+        kind = update.event_type
+    except Exception:  # noqa: BLE001 - an update of no known kind
+        kind = "update"
+    if kind == "callback_query":
+        kind = (update.callback_query.data or "button").split(":")[0]
+    elif kind == "message":
+        text = getattr(update.message, "text", None) or ""
+        kind = "command" if text.startswith("/") else "message"
+    kind = word(kind)[:16]
+    return f"{word(name)[:31 - len(kind)]}_{kind}"
 
 
 def _removed(main: AppContext, person: AppContext) -> bool:
@@ -76,8 +96,10 @@ def build_error_handler(ctx: AppContext) -> Callable[[ErrorEvent], Awaitable[boo
             log.info("update %s of a removed person failed: %s", event.update.update_id, name)
             await _answer(query)
             return True
-        await person.metrics.note("error", name)  # the person's own base
-        log.error("update %s failed: %s", event.update.update_id, name, exc_info=exc)
+        await person.metrics.note("error", error_key(name, event.update))  # the person's own base
+        # his tag on the line even when this handler runs outside his update's middleware
+        with logtag.tagged(None if person is ctx or person.owner.id is None else log_tag(person.owner.id)):
+            log.error("update %s failed: %s", event.update.update_id, name, exc_info=exc)
         await _answer(query)
         now = ctx.clock.now()
         await tell_owner(name, now)

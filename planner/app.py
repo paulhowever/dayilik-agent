@@ -11,7 +11,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.types import LinkPreviewOptions
 
-from planner import liveness
+from planner import liveness, logtag
 from planner.bot.dispatcher import build_dispatcher, install_session_middlewares
 from planner.clock import Clock
 from planner.config import Settings
@@ -30,7 +30,8 @@ log = logging.getLogger("planner")
 
 def setup_logging() -> None:
     # Only ids and event kinds are ever logged, never message text.
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.basicConfig(level=logging.INFO, format=logtag.LOG_FORMAT)
+    logtag.install()
     logging.getLogger("aiogram.event").setLevel(logging.WARNING)
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("apscheduler").setLevel(logging.WARNING)

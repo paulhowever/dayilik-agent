@@ -359,7 +359,12 @@ class Access:
         await lifetime.seen(self, uid)
 
     async def daily(self) -> None:
+        """Revoked folders past 30 days, the inactivity warning and cleanup, yesterday's turned-away requests; the
+        ticket cards the owner's quiet hours held back, if their timer was lost (services/tickets)."""
         await lifetime.daily(self)
+        from planner.services import tickets
+
+        await tickets.flush(self.main)
 
     async def _daily_one(self, uid: int, now: datetime) -> None:
         await lifetime.daily_one(self, uid, now)

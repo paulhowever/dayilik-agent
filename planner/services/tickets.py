@@ -7,27 +7,46 @@ import logging
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from html import escape
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from planner import logtag
+from planner.services.notify import in_quiet_hours, ping_owner
 from planner.settings import STATE, default_of
 from planner.storage import log_tag
 from planner.text.redact import redact
 from planner.text.ru import clip
+from planner.text.schedule import hhmm
 
 if TYPE_CHECKING:
     from planner.context import AppContext
+    from planner.models import IncomingMessage
+    from planner.repo.small import PendingInput
 
 log = logging.getLogger(__name__)
 
 FOLDER = "tickets"
 DAILY = 5  # tickets a day for a person; the owner has no cap
 CHARS = 2000  # the complaint kept; past it cut with a mark
+CARD_CHARS = 300  # the complaint as the card shows it: one line
 NEXT = f"{STATE}tickets:next"  # the process's counter, in the owner's base
+WAITING = f"{STATE}tickets:waiting"  # cards held back by the owner's quiet hours: [{"path", "card", "n"}]
 LOCK = "tickets:lock"  # process extras: numbering and the daily count, one /bug at a time
+TIMER = "tickets.waiting"  # the scheduler job that sends the held cards when his quiet hours end
 SECRET_KEY = re.compile(r"(^|_)(token|password|pass|secret|cookie|session|caldav|ical|calendar|url|links?)($|_)")
 MASK = "•••"
+
+ASK = "…"
+ENOUGH = "На сегодня хватит, владелец уже читает пять. Завтра — снова можно."
+SENT = "Передал владельцу (тикет {n})."
+HELD = "Записал (тикет {n}): у владельца тихие часы, передам утром."
+LATER = "Записал (тикет {n}), владельцу передам чуть позже."
+IS_IT = "Это жалоба на сообщение бота?"
+NOT_IT = "Понял, не жалоба."
+PENDING = "ticket"  # pending_inputs kind: the answer to ASK
+NO_TEXT = "(без текста)"
+
 
 @dataclass
 class Complaint:
@@ -171,6 +190,25 @@ async def render(ctx: AppContext, n: int, complaint: Complaint, now: datetime) -
     return "\n".join(lines)
 
 
+def _author(ctx: AppContext) -> str:
+    if ctx.runs_instance:
+        return "владелец"
+    from planner.services.access import who
+
+    row = ctx.access.users.get(ctx.owner.id) if ctx.access is not None and ctx.owner.id is not None else None
+    return who(row) if row is not None else "гость"
+
+
+def card(ctx: AppContext, n: int, complaint: Complaint, now: datetime) -> str:
+    """At most 10 lines: who (his id only here), when, the version and the start of the complaint."""
+    lines = [f"🐞 <b>Тикет {n}</b> · {_author(ctx)} · id {ctx.owner.id} · {log_tag(ctx.owner.id)}",
+             f"{now.strftime('%d.%m %H:%M')} · {escape(_version(ctx))}",
+             escape(clip(complaint.text, CARD_CHARS, squash=True))]
+    if complaint.quoted:
+        lines.append("↩️ на сообщение бота: " + escape(clip(complaint.quoted, 120, squash=True)))
+    return "\n".join(lines)
+
+
 async def write(ctx: AppContext, complaint: Complaint) -> tuple[int, Path] | None:
     complaint.text = redact(complaint.text)  # cards and codes, as before the model
     main = _main(ctx)
@@ -187,3 +225,93 @@ async def write(ctx: AppContext, complaint: Complaint) -> tuple[int, Path] | Non
         path.write_text(await render(ctx, n, complaint, now), encoding="utf-8")
     log.info("%s: ticket %d filed", log_tag(ctx.owner.id), n)
     return n, path
+
+
+async def file(ctx: AppContext, complaint: Complaint) -> str:
+    """His complaint as a ticket: the file in his folder, the card to the owner (now, or after his quiet hours).
+    Returns the line he is answered with."""
+    written = await write(ctx, complaint)
+    if written is None:
+        return ENOUGH
+    n, path = written
+    main = _main(ctx)
+    entry = {"path": str(path), "card": card(ctx, n, complaint, ctx.clock.now()), "n": n}
+    if await _quiet(main):
+        await _hold(main, entry)
+        return HELD.format(n=n)
+    await flush(main)  # an earlier held one first
+    if not await _deliver(main, entry):
+        await _hold(main, entry)
+        return LATER.format(n=n)
+    return SENT.format(n=n)
+
+
+async def _quiet(main: AppContext) -> bool:
+    return in_quiet_hours(main.clock.now(), await main.kv.get("quiet_hours"))
+
+
+async def _deliver(main: AppContext, entry: dict[str, Any]) -> bool:
+    """The card and its file to the owner (ping_owner: his private chat, else «бот»). False when it did not go."""
+    path = Path(entry["path"])
+    try:
+        data = await asyncio.to_thread(path.read_bytes)
+    except OSError:
+        return True  # the file is gone (he forgot himself): nothing to send, nothing to keep
+    n = entry["n"]
+
+    async def attach(chat_id: int | None, thread_id: int | None) -> None:
+        await main.tg.send_document(data, f"ticket-{n}.md", chat_id=chat_id, thread_id=thread_id)
+
+    try:
+        await ping_owner(main, entry["card"], who="ticket", then=attach)
+    except Exception as exc:  # noqa: BLE001 - held for the next try; the text is logged nowhere
+        log.warning("ticket %d: the card did not reach the owner (%s)", n, type(exc).__name__)
+        return False
+    return True
+
+
+async def _hold(main: AppContext, entry: dict[str, Any]) -> None:
+    async with _lock(main):  # not while flush rewrites the list
+        waiting = list(await main.kv.get(WAITING) or [])
+        waiting.append(entry)
+        await main.kv.set(WAITING, waiting)
+    _arm(main)
+
+
+def _arm(main: AppContext) -> None:
+    sched = getattr(main.scheduler, "sched", None) if main.scheduler is not None else None
+    spec = main.kv.seen.get("quiet_hours")
+    if sched is None or not isinstance(spec, str):
+        return
+    now, until = main.clock.now(), hhmm(spec.split("-")[1])
+    end = now.replace(hour=until.hour, minute=until.minute, second=5, microsecond=0)
+    if end <= now:
+        end += timedelta(days=1)
+    try:
+        sched.add_job(flush, "date", run_date=end, args=[main], id=TIMER, replace_existing=True)
+    except Exception as exc:  # noqa: BLE001 - the 10:00 backstop still sends them
+        log.warning("tickets: the timer was not set (%s)", type(exc).__name__)
+
+
+async def flush(main: AppContext) -> int:
+    """The held cards, oldest first, unless his quiet hours still run; a card that fails again stays. Returns how
+    many went."""
+    async with _lock(main):
+        waiting = list(await main.kv.get(WAITING) or [])
+        if not waiting or await _quiet(main):
+            return 0
+        left, sent = [], 0
+        for entry in waiting:
+            if await _deliver(main, entry):
+                sent += 1
+            else:
+                left.append(entry)
+        await main.kv.set(WAITING, left or None)
+    return sent
+
+
+async def handle_pending(ctx: AppContext, pending: PendingInput, msg: IncomingMessage) -> None:
+    """His answer to ASK (a bare /bug): that text is the complaint."""
+    await ctx.pending.delete(pending.id)
+    answer = await file(ctx, Complaint(msg.text or NO_TEXT))
+    await ctx.tg.send(answer, chat_id=msg.chat_id, thread_id=msg.thread_id, reply_to=msg.msg_id)

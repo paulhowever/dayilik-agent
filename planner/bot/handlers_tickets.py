@@ -1,0 +1,80 @@
+
+from __future__ import annotations
+
+from aiogram import Bot
+from aiogram.filters import CommandObject
+from aiogram.types import (
+    CallbackQuery,
+    ForceReply,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+    MessageOriginUser,
+)
+
+from planner.bot.convert import thread_of
+from planner.context import AppContext
+from planner.services import tickets
+
+YES, NO = "tk:y", "tk:n"
+
+
+def _here(message: Message, ctx: AppContext) -> bool:
+    """A private chat, or the owner's planner group; never the groupmates' chat."""
+    if message.chat.type == "private":
+        return True
+    return ctx.runs_instance and ctx.owner.chat_id is not None and message.chat.id == ctx.owner.chat_id
+
+
+def _from_bot(message: Message | None, bot: Bot) -> str | None:
+    """The text of the bot's own message (replied to or forwarded), else None."""
+    if message is None:
+        return None
+    origin = message.forward_origin
+    if isinstance(origin, MessageOriginUser):
+        mine = origin.sender_user.id == bot.id
+    else:
+        # in a private chat a message is his or this bot's: any bot's (from_user.is_bot) is ours
+        mine = origin is None and message.from_user is not None and message.from_user.is_bot
+    return (message.text or message.caption or "") if mine else None
+
+
+async def on_bug(message: Message, command: CommandObject, ctx: AppContext, bot: Bot) -> None:
+    if not _here(message, ctx):
+        return
+    text = (command.args or "").strip()
+    quoted = _from_bot(message.reply_to_message, bot)
+    photos = [message.photo[-1].file_id] if message.photo else []
+    if not text and quoted is None and not photos:
+        ctx.pending_handlers.setdefault(tickets.PENDING, tickets.handle_pending)
+        prompt = await ctx.tg.send(tickets.ASK, chat_id=message.chat.id, thread_id=thread_of(message),
+                                   reply_to=message.message_id, kb=ForceReply(selective=True))
+        await ctx.pending.add(message.chat.id, prompt, tickets.PENDING)
+        return
+    answer = await tickets.file(ctx, tickets.Complaint(text or tickets.NO_TEXT, quoted, photos))
+    await message.reply(answer)
+
+
+async def is_bot_forward(message: Message, bot: Bot) -> bool:
+    return message.chat.type == "private" and isinstance(message.forward_origin, MessageOriginUser) \
+        and message.forward_origin.sender_user.id == bot.id
+
+
+async def on_bot_forward(message: Message) -> None:
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="В тикет", callback_data=YES),
+                                                InlineKeyboardButton(text="Нет", callback_data=NO)]])
+    await message.reply(tickets.IS_IT, reply_markup=kb)
+
+
+async def on_forward_button(query: CallbackQuery, ctx: AppContext, bot: Bot) -> None:
+    """«В тикет»: the forwarded message (the one the question replies to) is the ticket; «Нет»: nothing."""
+    question = query.message if isinstance(query.message, Message) else None
+    quoted = _from_bot(question.reply_to_message, bot) if question is not None else None
+    if question is None or query.data == NO or quoted is None:
+        await query.answer()
+        if question is not None:
+            await ctx.tg.edit(question.message_id, tickets.NOT_IT, chat_id=question.chat.id)
+        return
+    await query.answer()
+    answer = await tickets.file(ctx, tickets.Complaint(tickets.NO_TEXT, quoted))
+    await ctx.tg.edit(question.message_id, answer, chat_id=question.chat.id)

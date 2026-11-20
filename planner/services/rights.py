@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from planner.packs import guest_setting_keys
 from planner.settings import REGISTRY, editable_keys
 from planner.text import guest_settings
 
@@ -27,7 +28,8 @@ SETTINGS_ALLOWED = {
     "gym_days": "дни зала, например вт,чт",
 }
 
-PERSON_CHAT = ("morning_time", "quiet_hours")
+
+PERSON_CHAT = tuple(k for k in guest_setting_keys() if k in SETTINGS_ALLOWED)
 
 
 def is_person(ctx: AppContext) -> bool:
@@ -38,7 +40,7 @@ def is_person(ctx: AppContext) -> bool:
 def visible_keys(ctx: AppContext, *, chat: bool = False) -> list[str]:
     """The keys this context's person may change on that surface, as it lists them."""
     if is_person(ctx):
-        return list(PERSON_CHAT if chat else guest_settings.DOCS)
+        return list(PERSON_CHAT if chat else guest_setting_keys())
     return list(SETTINGS_ALLOWED) if chat else editable_keys()
 
 

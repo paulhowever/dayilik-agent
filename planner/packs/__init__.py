@@ -30,17 +30,20 @@ class Pack:
     guest_ready: tuple[str, ...] = ()  # features checked on another person's context (tests/test_tenants.py)
     guest_jobs: tuple[str, ...] = ()  # the jobs of those features a guest gets
     personal: bool = False
+    guest_settings: tuple[str, ...] = ()  # keys a guest of this pack changes (words: text/guest_settings)
+    screen: str = ""  # the Mini App screen of its keys (itmo → study)
 
 
 CORE = "core"
 OWNER = "owner"
 PACKS: tuple[Pack, ...] = (
     Pack(CORE, "Ядро", ("praise", "media", "proactive", "board"), guest_ready=("proactive",),
-         guest_jobs=("proactive.morning", "proactive.deadlines")),
+         guest_jobs=("proactive.morning", "proactive.deadlines"),
+         guest_settings=("morning_time", "deadlines_time", "quiet_hours"), screen="time"),
     Pack("itmo", "Учёба ИТМО", ("myitmo", "signup", "homework", "group", "study", "schedule"),
-         guest_ready=("study",)),
-    Pack("sport", "Спорт", ("sport",)),
-    Pack("money", "Деньги", ("markets",)),
+         guest_ready=("study",), guest_settings=("study_hide",), screen="study"),
+    Pack("sport", "Спорт", ("sport",), screen="sport"),
+    Pack("money", "Деньги", ("markets",), screen="money"),
     Pack(OWNER, "Личное владельца", ("rhythm", "mail", "links"), personal=True),
 )
 GUEST_PACKS = tuple(p.name for p in PACKS if not p.personal)
@@ -70,6 +73,11 @@ def instance_feature_names(settings: Settings) -> tuple[str, ...]:
 
 def _of_guest_packs(attr: str) -> set[str]:
     return {name for p in PACKS if p.name in GUEST_PACKS for name in getattr(p, attr)}
+
+
+def guest_setting_keys() -> list[str]:
+    """The keys a guest changes: those of the guest packs, in the packs' order (rights.visible_keys reads it)."""
+    return [k for p in PACKS if p.name in GUEST_PACKS for k in p.guest_settings]
 
 
 def guest_features(features: list[Feature]) -> list[Feature]:

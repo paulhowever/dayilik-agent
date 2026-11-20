@@ -38,6 +38,7 @@ class JobSpec:
     schedule: str | None = None
     interval_seconds: int | None = None
     after_start: JobFunc | None = None
+    shared: bool = False
 
 
 @dataclass(frozen=True)

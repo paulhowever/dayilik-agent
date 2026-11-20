@@ -90,7 +90,7 @@ def guest_jobs(features: list[Feature]) -> list[JobSpec]:
     from planner.scheduler import tenant_core_jobs
 
     allowed = _of_guest_packs("guest_jobs")
-    return tenant_core_jobs() + [j for f in features for j in f.jobs() if j.id in allowed]
+    return tenant_core_jobs() + [j for f in features for j in f.jobs() if j.id in allowed and not j.shared]
 
 
 

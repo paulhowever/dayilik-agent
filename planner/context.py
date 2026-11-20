@@ -59,7 +59,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 _DEFAULT = object()
-SHARED_EXTRAS = ("study_layer",)
+SHARED_EXTRAS = ("study_layer", "markets_hub")
 
 
 class AppContext:

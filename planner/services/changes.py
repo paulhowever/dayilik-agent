@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 
+from planner.services import tickets
 from planner.text.ru import plural
 
 if TYPE_CHECKING:
@@ -53,6 +54,25 @@ def render(text: str) -> str | None:
 
 
 async def announce_changes(ctx: AppContext) -> bool:
+    sent = await _announce(ctx)
+    await tickets.tell_authors(ctx)
+    return sent
+
+
+def ticket_fixes(text: str) -> list[tuple[int, str]]:
+    """(ticket number, version) for each «ticket N» line; the version is the last «version V» line above it."""
+    out: list[tuple[int, str]] = []
+    version = ""
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("version "):
+            version = line[8:].strip()
+        elif line.startswith("ticket ") and line[7:].strip().isdigit():
+            out.append((int(line[7:]), version))
+    return out
+
+
+async def _announce(ctx: AppContext) -> bool:
     path = pending_path(ctx)
     sending = path.with_name(SENDING)
     if sending.exists():
@@ -64,6 +84,8 @@ async def announce_changes(ctx: AppContext) -> bool:
     except (OSError, UnicodeDecodeError) as exc:
         log.warning("changes: %s not read: %s", PENDING, type(exc).__name__)
         return False
+    for n, version in ticket_fixes(text):  # before the send: the quiet hours keep the file, the marks are idempotent
+        tickets.mark_fixed(ctx, n, version)
     message = render(text)
     if message is None:
         _remove(path)

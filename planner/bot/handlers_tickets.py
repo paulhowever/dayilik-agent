@@ -77,3 +77,27 @@ async def on_forward_button(query: CallbackQuery, ctx: AppContext, bot: Bot) -> 
     await query.answer()
     answer = await tickets.file(ctx, tickets.Complaint(tickets.NO_TEXT, quoted))
     await ctx.tg.edit(question.message_id, answer, chat_id=question.chat.id)
+
+
+async def on_tickets(message: Message, ctx: AppContext) -> None:
+    """/tickets: the owner's open ones from every folder, a guest's own."""
+    main = ctx.access.main if ctx.access is not None else ctx
+    await message.reply(tickets.listing(main, ctx))
+
+
+async def on_ticket_button(query: CallbackQuery, ctx: AppContext) -> None:
+    """The card's «Ответить» / «Закрыть» / «Молча»: the owner's only."""
+    question = query.message if isinstance(query.message, Message) else None
+    kind, _, number = (query.data or "").rpartition(":")
+    if not ctx.runs_instance or question is None or not number.isdigit():
+        await query.answer()
+        return
+    n = int(number)
+    if kind + ":" == tickets.ANSWER:
+        await query.answer()
+        await tickets.ask_reply(ctx, n, question.chat.id, thread_of(question))
+        return
+    ok = await tickets.close(ctx, n, tell=kind + ":" == tickets.CLOSE)
+    await query.answer(None if ok else tickets.NO_TICKET.format(n=n))
+    if ok:
+        await question.edit_reply_markup(reply_markup=None)

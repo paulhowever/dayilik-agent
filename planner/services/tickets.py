@@ -11,10 +11,13 @@ from html import escape
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from aiogram.exceptions import TelegramAPIError
+from aiogram.types import ForceReply, InlineKeyboardButton, InlineKeyboardMarkup
+
 from planner import logtag
 from planner.services.notify import in_quiet_hours, ping_owner
 from planner.settings import STATE, default_of
-from planner.storage import log_tag
+from planner.storage import USERS, log_tag
 from planner.text.redact import redact
 from planner.text.ru import clip
 from planner.text.schedule import hhmm
@@ -47,6 +50,15 @@ IS_IT = "Это жалоба на сообщение бота?"
 NOT_IT = "Понял, не жалоба."
 PENDING = "ticket"  # pending_inputs kind: the answer to ASK
 NO_TEXT = "(без текста)"
+REPLY = "ticket_reply"  # pending_inputs kind: the owner's answer to a ticket, payload {"n"}
+ANSWER, CLOSE, QUIET = "tk:r:", "tk:c:", "tk:q:"  # the card's buttons + the ticket number
+FIXED_LINE = "Починил то, о чём ты писал (тикет {n}), версия {version}."
+SEEN_LINE = "Владелец посмотрел твой тикет {n}."
+ASK_REPLY = "Тикет {n}: напиши ответом на это одно сообщение, оно уйдёт автору."
+REPLIED = "Ушло автору."
+GONE = "Автора уже нет, ответить некому."
+NO_TICKET = "Тикета {n} нет."
+NONE_OPEN = "Открытых тикетов нет."
 
 
 @dataclass
@@ -264,7 +276,7 @@ async def _deliver(main: AppContext, entry: dict[str, Any]) -> bool:
         await main.tg.send_document(data, f"ticket-{n}.md", chat_id=chat_id, thread_id=thread_id)
 
     try:
-        await ping_owner(main, entry["card"], who="ticket", then=attach)
+        await ping_owner(main, entry["card"], who="ticket", then=attach, kb=buttons(n))
     except Exception as exc:  # noqa: BLE001 - held for the next try; the text is logged nowhere
         log.warning("ticket %d: the card did not reach the owner (%s)", n, type(exc).__name__)
         return False
@@ -324,3 +336,188 @@ async def handle_pending(ctx: AppContext, pending: PendingInput, msg: IncomingMe
     await ctx.pending.delete(pending.id)
     answer = await file(ctx, Complaint(msg.text or NO_TEXT))
     await ctx.tg.send(answer, chat_id=msg.chat_id, thread_id=msg.thread_id, reply_to=msg.msg_id)
+
+
+def buttons(n: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="Ответить", callback_data=f"{ANSWER}{n}"),
+        InlineKeyboardButton(text="Закрыть", callback_data=f"{CLOSE}{n}"),
+        InlineKeyboardButton(text="Молча", callback_data=f"{QUIET}{n}")]])
+
+
+# --- the file's header and the folders ---
+
+def head(path: Path) -> dict[str, str]:
+    """The «key: value» lines between the two «---» of the ticket file; {} when it is not readable."""
+    try:
+        lines = path.read_text(encoding="utf-8").split("\n")
+    except OSError:
+        return {}
+    out: dict[str, str] = {}
+    for line in lines[1:]:
+        if line == "---":
+            break
+        key, _, value = line.partition(":")
+        out[key.strip()] = value.strip()
+    return out
+
+
+def _set_head(path: Path, **values: str) -> None:
+    lines = path.read_text(encoding="utf-8").split("\n")
+    end = lines.index("---", 1) if "---" in lines[1:] else 0
+    for i in range(1, end):
+        key = lines[i].partition(":")[0].strip()
+        if key in values:
+            lines[i] = f"{key}: {values[key]}".rstrip()
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def complaint_start(path: Path) -> str:
+    """The first words of the complaint, one line (for /tickets)."""
+    try:
+        lines = path.read_text(encoding="utf-8").split("\n")
+        text = lines[lines.index("## Жалоба") + 1]
+    except (OSError, ValueError, IndexError):
+        return ""
+    return clip(text, 60, squash=True)
+
+
+def folders(main: AppContext) -> list[tuple[int | None, Path]]:
+    """Every person's tickets folder that exists: data/users/<id>/tickets, the owner's too."""
+    users = Path(main.settings.data_dir) / USERS
+    found: dict[Path, int | None] = {}
+    try:
+        for d in sorted(users.glob(f"*/{FOLDER}")):
+            found[d] = int(d.parent.name) if d.parent.name.isdigit() else None
+    except OSError:
+        pass
+    own = main.path(FOLDER)
+    if own not in found and own.is_dir():
+        found[own] = main.owner.id
+    return [(uid, d) for d, uid in found.items()]
+
+
+def find(main: AppContext, n: int) -> tuple[int | None, Path] | None:
+    for uid, folder in folders(main):
+        path = folder / f"{n}.md"
+        if path.is_file():
+            return uid, path
+    return None
+
+
+def open_tickets(main: AppContext, only: Path | None = None) -> list[tuple[int, Path]]:
+    """(number, file) of every ticket not closed, oldest first; `only`: one folder (a guest's own)."""
+    rows: list[tuple[int, Path]] = []
+    for folder in [only] if only is not None else [f for _, f in folders(main)]:
+        for path in folder.glob("*.md"):
+            if path.stem.isdigit() and head(path).get("state") != "closed":
+                rows.append((int(path.stem), path))
+    return sorted(rows)
+
+
+def listing(main: AppContext, ctx: AppContext) -> str:
+    """/tickets: the owner sees every open one, a guest only his own (his own folder, nobody else's)."""
+    rows = open_tickets(main) if ctx.runs_instance else open_tickets(main, ctx.path(FOLDER))
+    if not rows:
+        return NONE_OPEN
+    lines = []
+    for n, path in rows:
+        h = head(path)
+        opened = h.get("opened", "")
+        try:
+            day = datetime.strptime(opened, "%Y-%m-%d %H:%M").strftime("%d.%m")
+        except ValueError:
+            day = opened
+        mark = "" if h.get("state") == "open" else f" · {h.get('state')}"
+        lines.append(f"{n} · {h.get('author', '?')} · {day} · {escape(complaint_start(path))}{mark}")
+    return "\n".join(lines)
+
+
+# --- closing ---
+
+def mark_fixed(main: AppContext, n: int, version: str) -> bool:
+    """A deploy brought the fix of ticket n: state fixed, fixed_in. False when there is no such ticket (its person
+    forgot himself) or it is not open any more (the owner closed it); nothing is said about either."""
+    found = find(main, n)
+    if found is None or head(found[1]).get("state") != "open":
+        return False
+    try:
+        _set_head(found[1], state="fixed", fixed_in=version)
+    except OSError:
+        return False
+    return True
+
+
+def _author_ctx(main: AppContext, uid: int | None) -> AppContext | None:
+    """The person's own context, None for the owner (he reads the deploy line himself), a stranger or a removed one."""
+    if uid is None or main.owner.is_owner(uid) or main.tenants is None:
+        return None
+    return main.tenants.person(uid)
+
+
+async def tell_authors(main: AppContext) -> int:
+    """Each fixed ticket's author hears «Починил …» once, in his own quiet hours not before the morning; then the
+    ticket is closed. The owner as the author, or a person gone: closed without a word. Returns how many were told."""
+    told = 0
+    for uid, folder in folders(main):
+        for path in sorted(folder.glob("*.md")):
+            h = head(path)
+            if h.get("state") != "fixed" or not path.stem.isdigit():
+                continue
+            ctx = _author_ctx(main, uid)
+            if ctx is not None:
+                line = FIXED_LINE.format(n=path.stem, version=escape(h.get("fixed_in") or "?"))
+                try:
+                    if await ctx.notifier.send_silent("ticket_fixed", line, topic="bot") is None:
+                        continue  # his quiet hours: the morning
+                except TelegramAPIError as exc:  # refused for good: not asked again every run
+                    log.warning("ticket %s: the author was not told (%s)", path.stem, type(exc).__name__)
+                except Exception as exc:  # noqa: BLE001 - a network error: the next run tries again
+                    log.warning("ticket %s: the author was not told (%s)", path.stem, type(exc).__name__)
+                    continue
+                else:
+                    told += 1
+            try:
+                _set_head(path, state="closed")
+            except OSError:
+                pass
+    return told
+
+
+async def to_author(main: AppContext, n: int, text: str) -> bool:
+    """The owner's words to the author of ticket n, in the author's private chat only. False: nobody to tell."""
+    found = find(main, n)
+    ctx = _author_ctx(main, found[0]) if found is not None else None
+    chat = ctx.owner.dm_chat if ctx is not None else None
+    if ctx is None or not chat:
+        return False
+    await ctx.tg.send(text, chat_id=chat)
+    return True
+
+
+async def close(main: AppContext, n: int, *, tell: bool) -> bool:
+    """The owner closes ticket n; `tell`: the author is told he looked. False: no such ticket."""
+    found = find(main, n)
+    if found is None:
+        return False
+    if tell:
+        await to_author(main, n, SEEN_LINE.format(n=n))
+    try:
+        _set_head(found[1], state="closed")
+    except OSError:
+        return False
+    return True
+
+
+async def ask_reply(ctx: AppContext, n: int, chat_id: int, thread_id: int | None) -> None:
+    """«Ответить»: the next message that answers this prompt goes to the author (pending_inputs, kind REPLY)."""
+    prompt = await ctx.tg.send(ASK_REPLY.format(n=n), chat_id=chat_id, thread_id=thread_id,
+                               kb=ForceReply(selective=True))
+    await ctx.pending.add(chat_id, prompt, REPLY, payload={"n": n})
+
+
+async def handle_reply(ctx: AppContext, pending: PendingInput, msg: IncomingMessage) -> None:
+    n = int(pending.payload.get("n", 0))
+    await ctx.pending.delete(pending.id)
+    sent = await to_author(_main(ctx), n, f"Владелец ответил на тикет {n}:\n{escape(msg.text)}")
+    await ctx.tg.send(REPLIED if sent else GONE, chat_id=msg.chat_id, thread_id=msg.thread_id, reply_to=msg.msg_id)

@@ -470,6 +470,8 @@ def build_router() -> Router:
     router.message.register(his_day, Command("day", "день"))
     router.message.register(his_week, Command("week", "неделя"), _not_main)
     router.message.register(handlers_tickets.on_bug, Command("bug"))  # everyone's (services/tickets)
+    router.message.register(handlers_tickets.on_tickets, Command("tickets"))  # his own; the owner's: all open
+    router.callback_query.register(handlers_tickets.on_ticket_button, F.data.regexp(r"^tk:[rcq]:\d+$"))
     router.message.register(handlers_tickets.on_bot_forward, handlers_tickets.is_bot_forward)
     router.callback_query.register(handlers_tickets.on_forward_button, F.data.in_({handlers_tickets.YES,
                                                                                     handlers_tickets.NO}))

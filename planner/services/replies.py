@@ -51,9 +51,17 @@ async def handle_ticket_reply(ctx: AppContext, pending: PendingInput, msg: Incom
     await tickets.handle_pending(ctx, pending, msg)
 
 
+async def handle_ticket_answer(ctx: AppContext, pending: PendingInput, msg: IncomingMessage) -> None:
+    """The owner's answer to a ticket card's «Ответить»: it goes to the ticket's author."""
+    from planner.services import tickets
+
+    await tickets.handle_reply(ctx, pending, msg)
+
+
 # Every context gets these when it is built (context.py), so an answer still finds its handler after a restart
 CORE_PENDING: dict[str, PendingHandler] = {"time": handle_time_reply, "date": handle_date_reply,
-                                           "ticket": handle_ticket_reply}
+                                           "ticket": handle_ticket_reply,
+                                           "ticket_reply": handle_ticket_answer}
 
 
 async def reply_to_card(ctx: AppContext, item_id: int, msg: IncomingMessage) -> None:

@@ -70,10 +70,11 @@ async def access_view(ctx: AppContext) -> dict[str, Any]:
     places = int(await ctx.kv.get("max_users") or 0)
     left = await ctx.access.places_left() if ctx.access is not None else places - 1
     guests = await ctx.tenants.tokens_today() if ctx.tenants is not None else 0
+    waiting = sum(u.status == "pending" for u in list(ctx.access.users.values())) if ctx.access is not None else 0
     return {"kind": "owner", "model": model, "fallbacks": [model_name(ctx, n) for n in order[1:]],
             "calls_today": await ctx.llm.paid_calls_today(), "calls_limit": ctx.settings.paid_daily_limit,
             "tokens_today": day, "tokens_month": month, "places_used": places - left, "places": places,
-            "guests_tokens_today": guests, "guests_tokens_limit": GROUP_DAILY_TOKENS}
+            "pending": waiting, "guests_tokens_today": guests, "guests_tokens_limit": GROUP_DAILY_TOKENS}
 
 
 async def people_view(ctx: AppContext) -> dict[str, Any]:

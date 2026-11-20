@@ -195,7 +195,8 @@
   function peopleRow() {
     var a = state.access;
     var r = row("👥 Люди", null, add(el("div", "value"), el("span", null,
-      "…" + a.places_used + " из " + a.places), el("span", "arrow", " ›")), "go");
+      "…" + a.places_used + " из " + a.places + (a.pending > 0 ? " · ждут " + a.pending : "")),
+      el("span", "arrow", " ›")), "go");
     r.addEventListener("click", peopleScreen);
     return r;
   }

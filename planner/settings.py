@@ -74,6 +74,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "weekly_rhythm_time": "sun 18:30",
     "quiet_topics": ["summary", "itmo", "it", "work", "me", "gym", "docs"],
     "bot_topic": "bot",
+    "markets_on": False,
     "market_morning": True,
     "market_crypto": ["bitcoin", "ethereum"],
     "market_currencies": ["USD"],
@@ -121,7 +122,7 @@ _NOT_EDITABLE = {
     # The history and vault tools in his chat (paid second calls): on in the owner's seed, off for a guest
     "history_tools": False,
 }
-_FLAGS = {"ask_mood", "market_morning", "confirm_cards",
+_FLAGS = {"ask_mood", "markets_on", "market_morning", "confirm_cards",
           "evening_check", "sport", "sport_ucl", "rhythm", "busy_calendar", "asks_capture",
           "vault_out", "mail_watch"}
 _RU_WEEKDAYS: dict[str, str] = dict(zip(WEEKDAY_SHORT, WEEKDAY_KEYS, strict=True))
@@ -447,6 +448,7 @@ _CORE_TEXTS = {
     "history_daily_tokens": ("Токены на историю в день", "второй вызов модели в ответах по истории и /q"),
     "history_topics": ("Топики для вопросов по истории", "где бот ищет сообщения и пункты, docs — никогда"),
     "lab_day": ("День лаб", "день недели, когда делаешь лабы; пусто — день ИТМО"),
+    "markets_on": ("Рынки", "котировки в утре, алерт и /markets; выкл — молчат"),
     "ping_stickers": ("Стикеры к пингам записи", "имя публичного пака или off"),
     "quiet_topics": ("Тихие топики", "роли топиков, где бот молчит: его сообщения уходят в ленту"),
     "training_time": ("Время тренировки", "для тренировок без времени, ЧЧ:ММ"),
@@ -458,8 +460,8 @@ _SCREENS = {
     **dict.fromkeys(("class_links", "myitmo_hide", "lab_day"), "study"),
     **dict.fromkeys(("gym_days", "training_time", "gym_goal_date", "sport", "sport_ucl", "sport_teams", "sport_days",
                      "sport_time"), "sport"),
-    **dict.fromkeys(("market_morning", "market_crypto", "market_currencies", "market_shares", "market_alert_pct",
-                     "market_alert_crypto_pct"), "money"),
+    **dict.fromkeys(("markets_on", "market_morning", "market_crypto", "market_currencies", "market_shares",
+                     "market_alert_pct", "market_alert_crypto_pct"), "money"),
 }
 _ROWS = {"class_links": "link", "sport_teams": "team",
          **dict.fromkeys(("myitmo_hide", "market_crypto", "market_currencies", "market_shares", "history_topics",

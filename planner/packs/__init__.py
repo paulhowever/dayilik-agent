@@ -43,7 +43,9 @@ PACKS: tuple[Pack, ...] = (
     Pack("itmo", "Учёба ИТМО", ("myitmo", "signup", "homework", "group", "study", "schedule"),
          guest_ready=("study",), guest_settings=("study_hide",), screen="study"),
     Pack("sport", "Спорт", ("sport",), screen="sport"),
-    Pack("money", "Деньги", ("markets",), screen="money"),
+    Pack("money", "Деньги", ("markets",), guest_ready=("markets",), guest_jobs=("markets.alert",),
+         guest_settings=("markets_on", "market_morning", "market_crypto", "market_currencies", "market_shares",
+                         "market_alert_pct", "market_alert_crypto_pct"), screen="money"),
     Pack(OWNER, "Личное владельца", ("rhythm", "mail", "links"), personal=True),
 )
 GUEST_PACKS = tuple(p.name for p in PACKS if not p.personal)

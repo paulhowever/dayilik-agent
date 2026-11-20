@@ -14,15 +14,37 @@ from typing import Any
 DOCS = {"morning_time": "утренний план",
         "deadlines_time": "напоминания о сроках, в своё время: утро его не сдвигает",
         "quiet_hours": "тихие часы: в них бот молчит, сообщения придут после",
-        "study_hide": "пары с этими словами не показывать, как /hide; off — показывать все"}
+        "study_hide": "пары с этими словами не показывать, как /hide; off — показывать все",
+        "markets_on": "рынки: котировки в утре, алерт о сильных движениях и /markets",
+        "market_morning": "рынки в утреннем плане",
+        "market_crypto": "монеты CoinGecko через запятую",
+        "market_currencies": "валюты ЦБ через запятую",
+        "market_shares": "акции Мосбиржи через запятую",
+        "market_alert_pct": "порог алерта по акциям, %",
+        "market_alert_crypto_pct": "порог алерта по крипте, %"}
 EXAMPLES = {"morning_time": "09:00", "deadlines_time": "09:05", "quiet_hours": "00:00-08:00",
-            "study_hide": "английский физра"}
+            "study_hide": "английский физра", "markets_on": "on", "market_morning": "off",
+            "market_crypto": "bitcoin,ethereum", "market_currencies": "USD,CNY", "market_shares": "TEST1,TEST2",
+            "market_alert_pct": "5", "market_alert_crypto_pct": "8"}
 FORMATS = {"morning_time": "время в формате 08:30", "deadlines_time": "время в формате 08:30",
-           "quiet_hours": "тихие часы в формате 23:30-08:00", "study_hide": "слова через пробел, например физра"}
+           "quiet_hours": "тихие часы в формате 23:30-08:00", "study_hide": "слова через пробел, например физра",
+           "markets_on": "on или off", "market_morning": "on или off",
+           "market_crypto": "монеты через запятую, например bitcoin,ethereum",
+           "market_currencies": "коды валют через запятую, например USD,CNY",
+           "market_shares": "тикеры через запятую", "market_alert_pct": "число процентов, например 5",
+           "market_alert_crypto_pct": "число процентов, например 8"}
 # key → (its name at the start of a sentence, the word before its value)
 _NAMES = {"morning_time": ("Утро", "в "), "deadlines_time": ("Напоминания о сроках", "в "),
-          "quiet_hours": ("Тихие часы", ""), "study_hide": ("Скрытые слова", "")}
-NEEDS = {"study_hide": "study_group"}
+          "quiet_hours": ("Тихие часы", ""), "study_hide": ("Скрытые слова", ""), "markets_on": ("Рынки", ""),
+          "market_morning": ("Рынки в утре", ""), "market_crypto": ("Монеты", ""),
+          "market_currencies": ("Валюты", ""), "market_shares": ("Акции", ""),
+          "market_alert_pct": ("Порог по акциям", ""), "market_alert_crypto_pct": ("Порог по крипте", "")}
+# key → the flag of his own base the key needs before his /settings and Mini App list it: study_hide once he joined the
+# group's study layer (features/study JOINED; after his «Нет» there is not a word about study); his market lists and
+# thresholds once he turned the markets on
+NEEDS = {"study_hide": "study_group",
+         **dict.fromkeys(("market_morning", "market_crypto", "market_currencies", "market_shares", "market_alert_pct",
+                          "market_alert_crypto_pct"), "markets_on")}
 _HHMM_RE = re.compile(r"(\d{1,2}):(\d{2})")
 TIMES = ("morning_time", "deadlines_time")
 
@@ -41,6 +63,10 @@ async def open_keys(kv: Any, keys: list[str]) -> list[str]:
 
 
 def shown(value: object) -> str:
+    if isinstance(value, bool):
+        return "вкл" if value else "выкл"
+    if isinstance(value, float):  # a threshold: «3», «2,5»
+        return f"{value:g}".replace(".", ",")
     if isinstance(value, list):
         return ", ".join(str(v) for v in value) or "нет"
     return str(value)

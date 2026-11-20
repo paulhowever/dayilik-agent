@@ -35,6 +35,7 @@
     sport_teams: ["Команды", "…"],
     sport_days: ["Горизонт, дней", "на сколько дней вперёд"],
     sport_time: ["Время сводки матчей", "когда бот пишет про матчи"],
+    markets_on: ["Рынки", "котировки, утро и алерт"],  // a guest's switch: his lists and thresholds show once it is on
     market_morning: ["Рынки в утре", "курсы строкой в утреннем плане"],
     market_crypto: ["Крипта", "что показывать"],
     market_currencies: ["Валюты", "что показывать"],
@@ -45,7 +46,7 @@
   };
   var SPORT_SECTIONS = [["Зал", ["gym_days", "training_time", "gym_goal_date"]],
     ["Футбол", ["sport", "sport_ucl", "sport_teams", "sport_days", "sport_time"]],
-    ["Рынки", ["market_morning", "market_crypto", "market_currencies", "market_shares", "market_alert_pct",
+    ["Рынки", ["markets_on", "market_morning", "market_crypto", "market_currencies", "market_shares", "market_alert_pct",
       "market_alert_crypto_pct", "dividends"]]];
   var FOOTBALL = ["sport_ucl", "sport_teams", "sport_days", "sport_time"];  // grey while «Матчи в сводке» is off
   var PEOPLE = { in: "в планере", agreeing: "ещё не согласился", pending: "ждёт решения" };  // as /users says them
@@ -166,12 +167,16 @@
   function sportScreen() {
     state.screen = "sport";
     if (tg) tg.BackButton.show();
-    return Promise.all([api("/api/schema?screen=sport"), api("/api/schema?screen=money")]).then(function (both) {
+    // his values again too: «Рынки» on opens a guest's market keys, whose values the first load did not have
+    var calls = [api("/api/schema?screen=sport"), api("/api/schema?screen=money"), api("/api/settings")];
+    return Promise.all(calls).then(function (all) {
       if (state.screen !== "sport") return;
-      var bad = both.filter(function (res) { return !res.ok; })[0];
+      var bad = all.filter(function (res) { return !res.ok; })[0];
       if (bad) return say(bad.data.error || "…");
+      var fresh = all[2].data.values || {};
+      Object.keys(fresh).forEach(function (k) { state.values[k] = fresh[k]; });
       var mine = {}, page = [el("h1", null, "…")];
-      both.forEach(function (res) { (res.data.fields || []).forEach(function (f) { mine[f.key] = f; }); });
+      all.slice(0, 2).forEach(function (res) { (res.data.fields || []).forEach(function (f) { mine[f.key] = f; }); });
       SPORT_SECTIONS.forEach(function (part) {
         var keys = part[1].filter(function (k) { return mine[k]; });
         if (!keys.length) return;

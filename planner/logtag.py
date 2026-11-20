@@ -8,6 +8,9 @@ lines outside an update, so those keep their old format. Only the hashed tag, ne
 from __future__ import annotations
 
 import logging
+import time
+import traceback
+from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING
@@ -42,6 +45,49 @@ class PersonFilter(logging.Filter):
 
 
 def install() -> None:
-    for handler in logging.getLogger().handlers:
+    """The filter on every handler of the root logger (a filter on a logger skips records from its children), and
+    the ring buffer of tagged lines (below) as one more handler."""
+    root = logging.getLogger()
+    for handler in root.handlers:
         if not any(isinstance(f, PersonFilter) for f in handler.filters):
             handler.addFilter(PersonFilter())
+    if BUFFER not in root.handlers:
+        root.addHandler(BUFFER)
+
+
+# --- the ring buffer: a person's last log lines, for his ticket ---
+
+KEEP = 200  # lines per tag
+WINDOW = 30 * 60  # seconds: older lines are not given out
+TRACE = 4096  # characters of a traceback kept (its tail: the frame that failed)
+
+
+class TagBuffer(logging.Handler):
+    """The last KEEP lines of each tagged update or job, in memory (a restart empties it: that is fine). Lines without
+    a tag (the owner's, those outside an update) are not kept: a ticket takes only its author's own lines."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.INFO)
+        self.lines: dict[str, deque[tuple[float, str]]] = {}
+
+    def emit(self, record: logging.LogRecord) -> None:
+        tag = _tag.get()
+        if not tag:
+            return
+        try:
+            stamp = time.strftime("%H:%M:%S", time.gmtime(record.created))
+            line = f"{stamp} {record.levelname} {record.name}: {record.getMessage()}"
+            if record.exc_info:
+                trace = "".join(traceback.format_exception(*record.exc_info))
+                line += "\n" + trace[-TRACE:]
+        except Exception:  # noqa: BLE001 - a log line must never fail its caller
+            return
+        self.lines.setdefault(tag, deque(maxlen=KEEP)).append((record.created, line))
+
+    def tail(self, tag: str, now: float | None = None) -> list[str]:
+        """His lines of the last WINDOW seconds, oldest first (UTC times)."""
+        since = (time.time() if now is None else now) - WINDOW
+        return [line for at, line in self.lines.get(tag, ()) if at >= since]
+
+
+BUFFER = TagBuffer()

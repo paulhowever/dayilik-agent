@@ -46,7 +46,6 @@ async def on_bug(message: Message, command: CommandObject, ctx: AppContext, bot:
     quoted = _from_bot(message.reply_to_message, bot)
     photos = [message.photo[-1].file_id] if message.photo else []
     if not text and quoted is None and not photos:
-        ctx.pending_handlers.setdefault(tickets.PENDING, tickets.handle_pending)
         prompt = await ctx.tg.send(tickets.ASK, chat_id=message.chat.id, thread_id=thread_of(message),
                                    reply_to=message.message_id, kb=ForceReply(selective=True))
         await ctx.pending.add(message.chat.id, prompt, tickets.PENDING)

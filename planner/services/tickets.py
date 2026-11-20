@@ -34,10 +34,11 @@ NEXT = f"{STATE}tickets:next"  # the process's counter, in the owner's base
 WAITING = f"{STATE}tickets:waiting"  # cards held back by the owner's quiet hours: [{"path", "card", "n"}]
 LOCK = "tickets:lock"  # process extras: numbering and the daily count, one /bug at a time
 TIMER = "tickets.waiting"  # the scheduler job that sends the held cards when his quiet hours end
+RETRY = timedelta(minutes=5)  # a card Telegram refused outside the quiet hours: tried again this soon
 SECRET_KEY = re.compile(r"(^|_)(token|password|pass|secret|cookie|session|caldav|ical|calendar|url|links?)($|_)")
 MASK = "•••"
 
-ASK = "…"
+ASK = "Опиши текстом, одним сообщением, что не так, — ответом на это."
 ENOUGH = "На сегодня хватит, владелец уже читает пять. Завтра — снова можно."
 SENT = "Передал владельцу (тикет {n})."
 HELD = "Записал (тикет {n}): у владельца тихие часы, передам утром."
@@ -241,7 +242,7 @@ async def file(ctx: AppContext, complaint: Complaint) -> str:
         return HELD.format(n=n)
     await flush(main)  # an earlier held one first
     if not await _deliver(main, entry):
-        await _hold(main, entry)
+        await _hold(main, entry, soon=True)
         return LATER.format(n=n)
     return SENT.format(n=n)
 
@@ -270,23 +271,29 @@ async def _deliver(main: AppContext, entry: dict[str, Any]) -> bool:
     return True
 
 
-async def _hold(main: AppContext, entry: dict[str, Any]) -> None:
+async def _hold(main: AppContext, entry: dict[str, Any], *, soon: bool = False) -> None:
     async with _lock(main):  # not while flush rewrites the list
         waiting = list(await main.kv.get(WAITING) or [])
         waiting.append(entry)
         await main.kv.set(WAITING, waiting)
-    _arm(main)
+    _arm(main, soon=soon)
 
 
-def _arm(main: AppContext) -> None:
+def _arm(main: AppContext, *, soon: bool = False) -> None:
+    """A one-off job when his quiet hours end, or RETRY from now (soon: a send that failed outside them); the access
+    job at 10:00 is the backstop (a restart drops this one)."""
     sched = getattr(main.scheduler, "sched", None) if main.scheduler is not None else None
     spec = main.kv.seen.get("quiet_hours")
-    if sched is None or not isinstance(spec, str):
+    if sched is None or (not soon and not isinstance(spec, str)):
         return
-    now, until = main.clock.now(), hhmm(spec.split("-")[1])
-    end = now.replace(hour=until.hour, minute=until.minute, second=5, microsecond=0)
-    if end <= now:
-        end += timedelta(days=1)
+    now = main.clock.now()
+    if soon or not isinstance(spec, str):
+        end = now + RETRY
+    else:
+        until = hhmm(spec.split("-")[1])
+        end = now.replace(hour=until.hour, minute=until.minute, second=5, microsecond=0)
+        if end <= now:
+            end += timedelta(days=1)
     try:
         sched.add_job(flush, "date", run_date=end, args=[main], id=TIMER, replace_existing=True)
     except Exception as exc:  # noqa: BLE001 - the 10:00 backstop still sends them
@@ -307,6 +314,8 @@ async def flush(main: AppContext) -> int:
             else:
                 left.append(entry)
         await main.kv.set(WAITING, left or None)
+    if left:  # Telegram refused again, outside the quiet hours: once more in RETRY
+        _arm(main, soon=True)
     return sent
 
 

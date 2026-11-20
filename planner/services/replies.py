@@ -44,7 +44,16 @@ async def handle_date_reply(ctx: AppContext, pending: PendingInput, msg: Incomin
     await ctx.tg.edit(pending.prompt_msg_id, f"📅 дата: {fmt_day(day)}", chat_id=msg.chat_id)
 
 
-CORE_PENDING: dict[str, PendingHandler] = {"time": handle_time_reply, "date": handle_date_reply}
+async def handle_ticket_reply(ctx: AppContext, pending: PendingInput, msg: IncomingMessage) -> None:
+    """The answer to a bare /bug's «Опиши текстом…»: the ticket (services/tickets, imported here when used)."""
+    from planner.services import tickets
+
+    await tickets.handle_pending(ctx, pending, msg)
+
+
+# Every context gets these when it is built (context.py), so an answer still finds its handler after a restart
+CORE_PENDING: dict[str, PendingHandler] = {"time": handle_time_reply, "date": handle_date_reply,
+                                           "ticket": handle_ticket_reply}
 
 
 async def reply_to_card(ctx: AppContext, item_id: int, msg: IncomingMessage) -> None:

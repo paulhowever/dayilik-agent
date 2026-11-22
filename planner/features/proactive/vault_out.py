@@ -185,6 +185,11 @@ async def export(ctx: AppContext) -> list[str]:
         first = month_of(following, previous=True)
         periods.append((f"month/{first:%Y-%m}.md", "month", f"{first:%Y-%m}", await month_text(ctx, first)))
     written = [rel for rel, key, value, body in periods if body and _write(root / rel, key, value, body, stamp)]
+    from planner.features.proactive.vault_memory import memory_files
+
+    for name, body in (await memory_files(ctx)).items():
+        if _write(root / "memory" / name, "memory", name.removesuffix(".md"), body, stamp):
+            written.append(f"memory/{name}")
     if written:
-        log.info("vault_out: %s", ", ".join(written))
+        log.info("vault_out: %d files (%d of memory)", len(written), sum(w.startswith("memory/") for w in written))
     return written

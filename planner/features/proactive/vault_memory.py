@@ -21,7 +21,7 @@ def _theme(text: str, subjects: dict[str, str]) -> str:
     low = text.lower()
     for name, full in sorted(subjects.items(), key=lambda p: -len(p[0])):
         stem = name[:-1] if len(name) >= 5 else name  # «стата» is «стате» in «по стате»: a case ending is cut
-        if re.search(rf"(?<!\w){re.escape(stem)}", low):
+        if re.search(rf"(?<!\w){re.escape(stem)}{'' if stem != name else r'(?!\w)'}", low):
             return full
     return OTHER
 

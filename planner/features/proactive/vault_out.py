@@ -187,7 +187,10 @@ async def export(ctx: AppContext) -> list[str]:
     written = [rel for rel, key, value, body in periods if body and _write(root / rel, key, value, body, stamp)]
     from planner.features.proactive.vault_memory import memory_files
 
-    for name, body in (await memory_files(ctx)).items():
+    files = await memory_files(ctx)
+    for old in sorted((root / "memory").glob("*.md")):  # a theme (or the index) no longer made: blank, never delete
+        files.setdefault(old.name, "")  # (the Mac pulls without --delete, so a gone file would stay in the vault)
+    for name, body in files.items():
         if _write(root / "memory" / name, "memory", name.removesuffix(".md"), body, stamp):
             written.append(f"memory/{name}")
     if written:

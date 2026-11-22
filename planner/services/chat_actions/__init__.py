@@ -222,6 +222,8 @@ def describe(p: Proposed) -> str:
     key, _, value = p.arg.partition(" ")
     if key == "lab_day" and (day := _setting_value(value)) in WEEKDAY_KEYS:
         return f"день лаб — {WEEKDAY_SHORT[WEEKDAY_KEYS.index(day)]}"
+    if key == "study_hide":  # a groupmate's hidden subjects from a file (study_files), in his words
+        return escape(guest_settings.asked(key, guest_settings.shown(_setting_value(value))))
     return f"настройка {escape(key)} = {escape(value)}"
 
 
@@ -255,10 +257,11 @@ async def _setting(ctx: AppContext, p: Proposed) -> str:
     key, _, raw = p.arg.partition(" ")
     value = validate_setting(key, _setting_value(raw))  # checked again: the list or the rules may have changed
     if rights.in_his_words(ctx, key):  # another person: in his words (text/guest_settings)
+        said = guest_settings.shown(value) if isinstance(value, list) else str(value)
         if await ctx.kv.get(key) == value:
-            return f"<i>{escape(guest_settings.unchanged(key, str(value), inline=True))}</i>"
+            return f"<i>{escape(guest_settings.unchanged(key, said, inline=True))}</i>"
         await save_setting(ctx, key, value)
-        return f"✅ <i>{escape(guest_settings.changed(key, str(value), inline=True))}</i>"
+        return f"✅ <i>{escape(guest_settings.changed(key, said, inline=True))}</i>"
     if await ctx.kv.get(key) == value:
         return f"<i>и так {escape(key)} = {escape(json.dumps(value, ensure_ascii=False))}</i>"
     notes = await save_setting(ctx, key, value)

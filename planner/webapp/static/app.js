@@ -27,6 +27,7 @@
   };
   var FROM_FILE = "Не хочешь вбивать руками — кинь боту фото или PDF расписания, ссылок на пары или страницы курса: " +
     "разложу сам и спрошу «Да»";
+  var FROM_FILE_GUEST = "Не хочешь вбивать руками — кинь боту фото или PDF расписания: разложу сам и спрошу «Да»";
   var STUDY_SECTIONS = [["my.itmo", ["myitmo_hide"]], ["Ссылки", ["class_links"]], ["Своё", ["study_hide", "lab_day"]]];
   var SPORT = {
     gym_days: ["Дни", "по каким дням тренировки", "Зал"],
@@ -146,6 +147,7 @@
       var mine = {}, page = [el("h1", null, "Учёба")];
       (res.data.fields || []).forEach(function (f) { mine[f.key] = f; });
       if (mine.class_links) page.push(el("p", "note", FROM_FILE));
+      else if (mine.study_hide) page.push(el("p", "note", FROM_FILE_GUEST));
       STUDY_SECTIONS.forEach(function (part) {
         var keys = part[1].filter(function (k) { return mine[k]; });
         if (!keys.length) return;

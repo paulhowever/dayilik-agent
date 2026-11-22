@@ -8,7 +8,7 @@ from html import escape
 from typing import TYPE_CHECKING, Any
 
 from planner.models import ItemStatus
-from planner.services import chat_actions, rights
+from planner.services import chat_actions, rights, subjects
 from planner.services.chat_actions import classes
 from planner.services.chat_actions.base import Proposed
 from planner.services.chat_actions.memory import class_key, class_titles, lessons_matched
@@ -57,8 +57,11 @@ class Offer:
 
 
 async def prompt_lines(ctx: AppContext) -> list[str]:
-    titles = sorted(await class_titles(ctx))[:MAX_CLASSES]
-    return ["", "Пары: " + "; ".join(titles)] if titles else []
+    """His classes for the model to name links by, a groupmate's the group's subjects (none: no line at all)."""
+    titles = sorted(await class_titles(ctx))
+    if not titles and (layer := await subjects.source(ctx)) is not None:
+        titles = sorted(layer.names)
+    return ["", "Пары: " + "; ".join(titles[:MAX_CLASSES])] if titles else []
 
 
 async def proposals(ctx: AppContext, study: Any) -> tuple[list[Proposed], list[str]]:
@@ -86,6 +89,9 @@ async def proposals(ctx: AppContext, study: Any) -> tuple[list[Proposed], list[s
             found.append(Proposed("add_classes", json.dumps(new, ensure_ascii=False)))
     if rights.can_edit(ctx, "myitmo_hide"):
         found += await _hides(ctx, list(study.get("hide") or [])[:MAX_LINES])
+    if rights.can_edit(ctx, "study_hide") and await subjects.source(ctx) is not None:
+        if hide := await _study_hides(ctx, list(study.get("hide") or [])[:MAX_LINES]):
+            found.append(hide)
     day = study.get("lab_day")
     if day in WEEKDAY_KEYS and rights.can_edit(ctx, "lab_day") and await ctx.kv.get("lab_day") != day:
         found.append(Proposed("setting", f"lab_day {json.dumps(day)}"))
@@ -104,6 +110,19 @@ async def _hides(ctx: AppContext, raws: list[Any]) -> list[Proposed]:
         rules.add(p.arg)
         out.append(p)
     return out
+
+
+async def _study_hides(ctx: AppContext, raws: list[Any]) -> Proposed | None:
+    """A groupmate's subjects the file says he does not take: each a subject of his group's the words name (the code's
+    rule, services/subjects.named), not hidden yet, added to his study_hide as one setting; None when none is new."""
+    words = [str(w) for w in await ctx.kv.get("study_hide") or []]
+    new: list[str] = []
+    for raw in raws:
+        name = await subjects.named(ctx, str(raw))
+        word = name.lower() if name else ""
+        if word and word not in new and not any(w in word for w in words):
+            new.append(word)
+    return Proposed("setting", f"study_hide {json.dumps(words + new, ensure_ascii=False)}") if new else None
 
 
 async def _new_classes(ctx: AppContext, raws: list[Any]) -> list[dict[str, Any]]:

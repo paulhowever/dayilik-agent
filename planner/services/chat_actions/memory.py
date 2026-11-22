@@ -23,7 +23,9 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-MAX_FACTS = 30
+MAX_FACTS = 30  # facts he asked to keep; the ones the bot noticed itself have their own ceiling
+MAX_INFERRED = 30
+INFERRED = "inferred"  # `source` of a fact the bot noticed; «said» (or no field at all, an old fact) is his own word
 NOTHING_KEPT = "Пока ничего не запоминал. Напиши в «бот», например: «запомни: зал теперь вт и чт»."
 # another person's private chat: no «бот» topic and no gym of the owner's
 NOTHING_KEPT_PERSON = "Пока ничего не запоминал. Напиши мне, например: «запомни: по средам я занят до 19»."
@@ -74,13 +76,42 @@ def class_key(titles: set[str], words: str) -> str | None:
     return next(iter(full)) if len(full) == 1 else next(iter(subjects)) if len(subjects) == 1 and not full else None
 
 
+def is_inferred(fact: dict) -> bool:
+    return fact.get("source") == INFERRED
+
+
+def kept(raw: object) -> list[dict]:
+    """The facts as listed everywhere (/memory, the screen, forget by number): the real ones, his own words first
+    (the order is stable inside each kind). Old facts without `source` are his own."""
+    facts = [f for f in raw if isinstance(f, dict) and f.get("text")] if isinstance(raw, list) else []
+    return sorted(facts, key=is_inferred)
+
+
+def with_fact(raw: object, fact: dict) -> list[dict]:
+    """The list with `fact` added, each kind cut to its own ceiling (the oldest goes); his own words are never
+    pushed out by the bot's guesses."""
+    facts = kept(raw) + [fact]
+    said = [f for f in facts if not is_inferred(f)][-MAX_FACTS:]
+    return said + [f for f in facts if is_inferred(f)][-MAX_INFERRED:]
+
+
+async def fact_tags(ctx: AppContext, text: str) -> list[str]:
+    """The subjects of his the text names, by the code (never a model): the tags of the fact."""
+    glossary = await ctx.glossary.all()
+    return [s for s in await subjects.names(ctx) if named_in(text, [s], glossary)]
+
+
 async def facts_text(ctx: AppContext) -> str | None:
-    facts = [f for f in await ctx.kv.get("memory_facts") or [] if isinstance(f, dict) and f.get("text")]
+    facts = kept(await ctx.kv.get("memory_facts"))
     links = dict(await ctx.kv.get("class_links") or {})
-    lines = [f"- {f['text']} ({f.get('at', '')})" for f in facts]
+    lines = [f"- {f['text']} ({f.get('at', '')})" for f in facts if not is_inferred(f)]
     lines += [f"- ссылка на «{k}» — его {link_label(str(v))}, не из my.itmo (уже стоит в плане)"
               for k, v in links.items()]
-    return "Он просил запомнить:\n" + "\n".join(lines) if lines else None
+    noticed = [f"- {f['text']} ({f.get('at', '')})" for f in facts if is_inferred(f)]
+    parts = (["Он просил запомнить:\n" + "\n".join(lines)] if lines else []) \
+        + (["Бот заметил сам (может быть неточно, не выдавай за его слова):\n" + "\n".join(noticed)]
+           if noticed else [])
+    return "\n\n".join(parts) or None
 
 
 class ListChanged(Exception):
@@ -90,7 +121,7 @@ class ListChanged(Exception):
 async def forget(ctx: AppContext, n: int, text: str | None = None) -> str:
     """Fact n (from 1) out of the list, one journal group /undo takes back. `text` (what he saw at n) must still be
     there, else ListChanged and nothing is touched. Returns the forgotten text; the log never holds it."""
-    facts = list(await ctx.kv.get("memory_facts") or [])
+    facts = kept(await ctx.kv.get("memory_facts"))
     if not 1 <= n <= len(facts) or (text is not None and str(facts[n - 1].get("text", "")) != text):
         raise ListChanged
     gone = facts.pop(n - 1)
@@ -106,7 +137,7 @@ async def forget_all(ctx: AppContext) -> int:
 
 async def memory_command(ctx: AppContext, args: str) -> str:
     """/memory — what the bot remembers about him; /memory -2 — forget fact 2; /memory clear — forget all."""
-    facts = list(await ctx.kv.get("memory_facts") or [])
+    facts = kept(await ctx.kv.get("memory_facts"))
     arg = args.strip()
     links = dict(await ctx.kv.get("class_links") or {})
     if arg == "clear":
@@ -119,7 +150,9 @@ async def memory_command(ctx: AppContext, args: str) -> str:
         return NOTHING_KEPT if ctx.forum else NOTHING_KEPT_PERSON
     parts = []
     if facts:
-        lines = [f"{n}. {escape(str(f.get('text', '')))}" for n, f in enumerate(facts, 1)]
+        lines = [f"{n}. {escape(str(f['text']))}"
+                 + (f" <i>(вывел сам, {escape(str(f.get('at', '')))})</i>" if is_inferred(f) else "")
+                 for n, f in enumerate(facts, 1)]
         parts.append("🧠 <b>Помню</b>\n" + "\n".join(lines)
                      + "\n<i>/memory -2 — забыть пункт, /memory clear — всё</i>")
     if links:
@@ -215,9 +248,10 @@ async def class_links(ctx: AppContext, ps: list[Proposed]) -> list[str]:
 
 
 async def remember(ctx: AppContext, p: Proposed) -> str:
-    facts = list(await ctx.kv.get("memory_facts") or [])
-    if any(str(f.get("text", "")).casefold() == p.arg.casefold() for f in facts if isinstance(f, dict)):
+    facts = kept(await ctx.kv.get("memory_facts"))
+    if any(str(f["text"]).casefold() == p.arg.casefold() for f in facts):
         return "<i>это и так помню (список: /memory)</i>"
-    facts.append({"text": p.arg, "at": ctx.clock.now().date().isoformat()})
-    await ctx.kv.set("memory_facts", facts[-MAX_FACTS:])
+    fact = {"text": p.arg, "at": ctx.clock.now().date().isoformat(), "source": "said",
+            "tags": await fact_tags(ctx, p.arg)}
+    await ctx.kv.set("memory_facts", with_fact(facts, fact))
     return "✅ <i>запомнил (список: /memory)</i>"

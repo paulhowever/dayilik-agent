@@ -295,7 +295,7 @@
       m.facts.forEach(function (f) {
         var cross = el("button", "x", "✕");
         cross.addEventListener("click", function () { forget(f.n, f.text); });
-        add(facts, row(f.n + ". " + f.text, f.at, cross));
+        add(facts, row(f.n + ". " + f.text, (f.inferred ? "…" : "") + f.at, cross));
       });
       page.push(el("div", "head", "…"), facts, wipe());
     }

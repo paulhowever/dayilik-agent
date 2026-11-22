@@ -154,8 +154,9 @@ SEEN_ALWAYS = ("постоянное расписание (пары, трени�
 
 async def _memory(request: web.Request) -> web.Response:
     ctx = request[CTX]
-    facts = [f for f in await ctx.kv.get("memory_facts") or [] if isinstance(f, dict)]
-    numbered = [{"n": n, "text": str(f.get("text", "")), "at": str(f.get("at", ""))} for n, f in enumerate(facts, 1)]
+    facts = memory.kept(await ctx.kv.get("memory_facts"))  # his own words first, then what the bot noticed
+    numbered = [{"n": n, "text": str(f["text"]), "at": str(f.get("at", "")), "inferred": memory.is_inferred(f)}
+                for n, f in enumerate(facts, 1)]
     links = len(await ctx.kv.get("class_links") or {})
     person = rights.is_person(ctx)
     open_keys = set(await schema.keys_of(ctx))

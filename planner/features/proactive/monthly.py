@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 from planner.features.proactive.common import SUMMARY, Target, active_between, day_start
 from planner.models import Item, ItemStatus, ItemType
 from planner.services.agenda import trainings_done
+from planner.services.charts import signed
 from planner.text.dates import MONTH_IN, MONTH_LOWER, MONTH_NAMES, week_monday
 from planner.text.ru import fmt_decimal, plural
 
@@ -44,8 +45,8 @@ class Month:
     week_labels: list[str] = field(default_factory=list)
     tracked_from: date | None = None  # the bot started counting mid-month
     mood: list[int | None] = field(default_factory=list)
-    series_name: str = ""
-    series: list[float] = field(default_factory=list)
+    portfolio: list[tuple[int, float]] = field(default_factory=list)  # (day of month, % to the first day)
+    imoex: list[tuple[int, float]] = field(default_factory=list)
     prev_done: int | None = None  # closed in the month before, None when the bot did not run then
 
     @property
@@ -115,31 +116,42 @@ async def _trainings(ctx: AppContext, first: date, end: date, today: date) -> tu
     return weeks, labels
 
 
-async def _series(ctx: AppContext, first: date, end: date) -> tuple[str, list[float]]:
+Series = list[tuple[int, float]]
+
+
+def _pct(by_day: dict[str, dict[str, float]], qty: dict[str, float]) -> Series:
+    """Value of `qty` units of each key per day, in % to the first day; a day counts once every key has a price."""
+    values: list[tuple[int, float]] = []
+    last: dict[str, float] = {}
+    for day in sorted(by_day):
+        priced = {k: v for k, v in by_day[day].items() if k in qty}
+        if not priced:  # a day of another series only
+            continue
+        last.update(priced)
+        if len(last) == len(qty):
+            values.append((int(day[8:10]), sum(qty[k] * last[k] for k in qty)))
+    if len(values) < 2 or not values[0][1]:
+        return []
+    return [(d, (v / values[0][1] - 1) * 100) for d, v in values]
+
+
+async def _series(ctx: AppContext, first: date, end: date) -> tuple[Series, Series]:
     try:
         positions = await ctx.db.fetchall("SELECT key, qty FROM portfolio_positions WHERE key LIKE 'share:%'")
     except Exception:  # noqa: BLE001 - markets feature off: no table
         positions = []
-    qty = {r["key"]: float(r["qty"]) for r in positions} or {"index:IMOEX": 1.0}
-    marks = ", ".join("?" for _ in qty)
+    qty = {r["key"]: float(r["qty"]) for r in positions}
+    keys = [*qty, "index:IMOEX"]
     try:
         rows = await ctx.db.fetchall(
-            f"SELECT key, day, price FROM market_history WHERE key IN ({marks}) AND day >= ? AND day < ? ORDER BY day",
-            (*qty, first.isoformat(), end.isoformat()))
+            f"SELECT key, day, price FROM market_history WHERE key IN ({', '.join('?' for _ in keys)}) "
+            "AND day >= ? AND day < ? ORDER BY day", (*keys, first.isoformat(), end.isoformat()))
     except Exception:  # noqa: BLE001
-        return "", []
+        return [], []
     by_day: dict[str, dict[str, float]] = {}
     for r in rows:
         by_day.setdefault(r["day"], {})[r["key"]] = float(r["price"])
-    values: list[float] = []
-    last: dict[str, float] = {}
-    for day in sorted(by_day):
-        last.update(by_day[day])
-        if len(last) == len(qty):
-            values.append(sum(qty[k] * last[k] for k in qty))
-    if len(values) < 2 or not values[0]:
-        return "", []
-    return ("…" if positions else "IMOEX"), [(v / values[0] - 1) * 100 for v in values]
+    return (_pct(by_day, qty) if qty else []), _pct(by_day, {"index:IMOEX": 1.0})
 
 
 async def gather(ctx: AppContext, first: date) -> Month:
@@ -169,7 +181,7 @@ async def gather(ctx: AppContext, first: date) -> Month:
     scores = {r["day"]: int(r["score"]) for r in await ctx.db.fetchall(
         "SELECT day, score FROM day_scores WHERE day >= ? AND day < ?", (first.isoformat(), end.isoformat()))}
     month.mood = [scores.get((first + timedelta(days=i)).isoformat()) for i in range(days)]
-    month.series_name, month.series = await _series(ctx, first, end)
+    month.portfolio, month.imoex = await _series(ctx, first, end)
     prev_first = month_of(first, previous=True)
     if started and started < day_start(ctx, prev_first + timedelta(days=20)).isoformat():
         prev_by_day, _ = await _closed_by_day(ctx, prev_first, first)
@@ -216,8 +228,11 @@ def caption(m: Month) -> str:
         avg = fmt_decimal(f"{sum(known) / len(known):.1f}")
         details.append(f"Оценка дня: {avg} в среднем ({len(known)} "
                        f"{plural(len(known), 'ответ', 'ответа', 'ответов')})")
-    if m.series:
-        details.append(fmt_decimal(f"{m.series_name}: {m.series[-1]:+.1f}% за месяц").replace("-", "−"))
+    if m.portfolio:
+        line = f"Портфель: {signed(m.portfolio[-1][1])}% за месяц"
+        details.append(line + (f" · IMOEX {signed(m.imoex[-1][1])}%" if m.imoex else ""))
+    elif m.imoex:
+        details.append(f"IMOEX: {signed(m.imoex[-1][1])}% за месяц")
     if m.carried:
         details.append(f"В {MONTH_LOWER[(idx + 1) % 12]} переходит: {m.carried}")
     text = "\n".join(lines)
@@ -236,9 +251,11 @@ async def build_monthly(ctx: AppContext, first: date) -> tuple[bytes, str] | Non
     if m.planned:
         tiles.append((f"{round(100 * m.closed / m.planned)}%", "…"))
     tiles.append((str(sum(m.trainings)), "тренировок"))
+    if m.prev_done is not None:
+        tiles.append((str(m.prev_done), f"в {MONTH_IN[first.month - 2]}"))
     data = ChartData(first.year, first.month, f"{MONTH_NAMES[first.month - 1]} {first.year}", tiles, m.done, m.total,
                      m.best_day, m.trainings, len(await ctx.kv.get("gym_days") or []) or None, m.mood,
-                     m.series_name, m.series, m.week_labels)
+                     m.portfolio, m.imoex, m.week_labels)
     picture = await asyncio.to_thread(render, data)
     return picture, caption(m)
 

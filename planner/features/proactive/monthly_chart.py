@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from matplotlib.patches import FancyBboxPatch
 
 from planner.services.charts import (
-    BG, BODY, GRID, HEAT, INK, MINE, MOOD, MUTED, num, panel, signed, sheet, tiles, title, to_png,
+    BENCH, BG, BODY, GRID, HEAT, INK, MINE, MOOD, MUTED, num, panel, signed, sheet, tiles, title, to_png,
 )
 from planner.text.dates import WEEKDAY_SHORT
 
@@ -33,18 +33,19 @@ class ChartData:
     trainings: list[int]  # per calendar week touching the month
     training_target: int | None = None
     mood: list[int | None] = field(default_factory=list)  # per day, None = not answered
-    series_name: str = ""
-    series: list[float] = field(default_factory=list)
+    portfolio: list[tuple[int, float]] = field(default_factory=list)  # (day of month, % to the first day)
+    imoex: list[tuple[int, float]] = field(default_factory=list)
     week_labels: list[str] = field(default_factory=list)  # «05.10» per bar
 
 
 def render(d: ChartData, dpi: int = 100) -> bytes:
     fig = sheet(1024, 1280, dpi)
     title(fig, d.title)
-    tiles(fig, d.tiles[:3])
+    tiles(fig, d.tiles[:4])
 
     show_mood = sum(1 for m in d.mood if m) >= 5
-    show_series = len(d.series) >= 5
+    lines = [(n, pts, c) for n, pts, c in (("портфель", d.portfolio, MINE), ("IMOEX", d.imoex, BENCH)) if len(pts) >= 5]
+    show_series = bool(lines)
     rows = [.55, 1.6, 1] + ([.75] if show_series else [])
     gs = fig.add_gridspec(len(rows), 2, height_ratios=rows, hspace=.5, wspace=.25,
                           left=.06, right=.96, top=.95, bottom=.05)
@@ -87,12 +88,22 @@ def render(d: ChartData, dpi: int = 100) -> bytes:
         m.set_xticks(sorted({1, 10, 20, len(d.mood)}))
 
     if show_series:
-        p = panel(fig, gs[3, :], f"{d.series_name}: {signed(d.series[-1])}% за месяц")
-        days = range(1, len(d.series) + 1)
-        p.plot(days, d.series, color=MINE, lw=3)
-        p.plot(len(d.series), d.series[-1], "o", color=MINE, ms=9)
+        shown = [(n.capitalize() if n == "портфель" else n, signed(pts[-1][1])) for n, pts, _ in lines]
+        p = panel(fig, gs[3, :], " · ".join(f"{n} {v}%" for n, v in shown) if len(shown) > 1
+                  else f"{shown[0][0]}: {shown[0][1]}% за месяц")
+        span = max(abs(v) for _, pts, _ in lines for _, v in pts) or 1
+        last_day = max(pts[-1][0] for _, pts, _ in lines)
+        ends = sorted((pts[-1][1], n) for n, pts, _ in lines)
+        nudge = {n: 0.0 for _, n in ends}
+        if len(ends) == 2 and ends[1][0] - ends[0][0] < span * .16:  # close ends: push the names apart
+            nudge[ends[0][1]], nudge[ends[1][1]] = -span * .08, span * .08
+        for n, pts, color in lines:
+            xs, ys = [x for x, _ in pts], [y for _, y in pts]
+            p.plot(xs, ys, color=color, lw=3)
+            p.plot(xs[-1], ys[-1], "o", color=color, ms=9)
+            p.text(xs[-1] + .6, ys[-1] + nudge[n], n, color=INK, fontsize=14, va="center")
         p.axhline(0, color=MUTED, lw=1.2)
-        p.set_xlim(1, len(d.series) + .5)
-        p.set_xticks(sorted({t for t in (1, 10, 20) if t < len(d.series)} | {len(d.series)}))
+        p.set_xlim(1, last_day + 5)
+        p.set_xticks(sorted({t for t in (1, 10, 20) if t < last_day} | {last_day}))
 
     return to_png(fig)

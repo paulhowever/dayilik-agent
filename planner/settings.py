@@ -17,6 +17,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
 
+from planner.text.coins import CRYPTO_TICKERS, TICKER_TO_COIN
 from planner.text.dates import WEEKDAY_KEYS, WEEKDAY_SHORT
 from planner.text.schedule import parse_classes, parse_schedule
 from planner.topics import ALWAYS_QUIET, HARD_QUIET, IGNORED_ROLES, KNOWN_ROLES, UNREAD_ROLES, topic_role
@@ -234,6 +235,16 @@ def _market_list(normalize: Callable[[str], str]) -> Callable[[Any], list[str]]:
     return rule
 
 
+def _coin_list(value: Any) -> list[str]:
+    out = []
+    for v in _market_list(str.lower)(value):
+        coin = TICKER_TO_COIN.get(v, v)
+        if coin not in CRYPTO_TICKERS and "-" not in coin:
+            raise ValueError(f"не знаю такую монету: {v}. Например: {', '.join(list(CRYPTO_TICKERS)[:4])}")
+        out.append(coin)
+    return out
+
+
 def _alert_pct_value(value: Any) -> float:
     try:
         pct = float(str(value).replace(",", "."))
@@ -350,7 +361,7 @@ _RULES: dict[str, Callable[[Any], Any]] = {
     **dict.fromkeys(_FLAGS, parse_flag),
     "quiet_hours": _quiet_hours_value,
     "push_limit": _int_in(0, 50, "нужно число от 0 до 50"),
-    "market_crypto": _market_list(str.lower),
+    "market_crypto": _coin_list,
     "market_currencies": _market_list(str.upper),
     "market_shares": _market_list(str.upper),
     "market_alert_pct": _alert_pct_value,

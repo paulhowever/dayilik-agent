@@ -281,7 +281,8 @@
   }
 
   function drawMemory() {
-    var m = state.memory, page = [el("h1", null, "Память")];
+    var m = state.memory, page = [el("h1", null, "Память")], by = {};
+    (m.sections || []).forEach(function (s) { by[s.id] = s; });
     if (!m.facts.length) {
       page.push(el("p", "note", "…"));
     } else {
@@ -293,10 +294,30 @@
       });
       page.push(el("div", "head", "…"), facts, wipe());
     }
-    if (m.links) {
-      var links = row("Ссылки на пары", null, el("div", "value", "…"), "go");
-      links.addEventListener("click", studyScreen);
-      page.push(add(el("div", "section"), links));
+    if (by.profile) {
+      page.push(el("div", "head", by.profile.title),
+        el("p", "note pre", by.profile.text || "…"));
+    }
+    if (by.habits && (by.habits.items.length || m.links)) {
+      var habits = el("div", "section rows"), screens = { study: studyScreen, sport: sportScreen, all: allScreen };
+      by.habits.items.forEach(function (h) {
+        var r = row(h.title, null, el("div", "value", "…"), "go");
+        r.addEventListener("click", function () { (screens[h.screen] || allScreen)(); });
+        add(habits, r);
+      });
+      if (m.links) {
+        var links = row("Ссылки на пары", null, el("div", "value", "…"), "go");
+        links.addEventListener("click", studyScreen);
+        add(habits, links);
+      }
+      page.push(el("div", "head", by.habits.title), habits);
+    }
+    if (by.notes) {
+      page.push(el("div", "head", by.notes.title), el("p", "note pre", by.notes.lines.length
+        ? by.notes.lines.join("\n") : "пока нет"));
+    }
+    if (by.sees) {
+      page.push(el("div", "head", by.sees.title), el("p", "note", by.sees.lines.join(", ")));
     }
     page.push(el("p", "under", "…"));
     app.replaceChildren.apply(app, page);

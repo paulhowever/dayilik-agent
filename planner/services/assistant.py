@@ -514,7 +514,8 @@ async def capture_again(ctx: AppContext, msg: IncomingMessage, exclude: frozense
 
 
 async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None,
-               quoted: str | None, ask_history: bool = False, capture_on: bool = False) -> Asked:
+               quoted: str | None, ask_history: bool = False, capture_on: bool = False,
+               said: str | None = None) -> Asked:
     turns = await _history(ctx, chat_id, thread_id)
     asked = f"{question} {HISTORY_HINT}" if ask_history else question
     picks: dict[int, Pick] = {}
@@ -530,7 +531,7 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
     query = history.from_answer(data, await history.history_topics(ctx)) if tools else None
     if query is not None:  # the model asked for a tool: the answer comes from the found lines
         html = await history.answer(ctx, question, query)
-        await _remember(ctx, chat_id, thread_id, "user", question)
+        await _remember(ctx, chat_id, thread_id, "user", said or question)
         await _remember(ctx, chat_id, thread_id, "assistant", re.sub(r"<[^>]+>", "", html))
         return html, None, None, None
     wanted = capture.from_answer(data, await ctx.plan_roles()) if capture_on else None
@@ -550,7 +551,7 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
     html = to_html(text)
     if refs:  # a list from the plan: its lines drawn by code, as /day and /dd draw them
         html = render(html, refs, lines, ctx.clock, limit=LIMIT, html=True) or html
-    await _remember(ctx, chat_id, thread_id, "user", question)
+    await _remember(ctx, chat_id, thread_id, "user", said or question)
     if (html or wanted is None) and proposed is None:
         await _remember(ctx, chat_id, thread_id, "assistant", _plain(html) if refs else text)
     return html, proposed, wanted, dropped
@@ -572,13 +573,14 @@ async def answer(ctx: AppContext, question: str, *, chat_id: int, thread_id: int
 
 async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None, reply_to: int | None,
                 quoted: str | None = None, ask_history: bool = False,
-                msg: IncomingMessage | None = None) -> int:
+                msg: IncomingMessage | None = None, said: str | None = None) -> int:
     """msg: the owner's message in the chat with the bot; only then news may be recorded (asks_capture), and the
     message is noted by what came of it: assistant:capture, assistant:action (a proposal with «Да») or
     assistant:question (an answer). Without msg (/q) the caller notes it."""
     capture_on = msg is not None and await capture.enabled(ctx)
     text, proposed, wanted, dropped = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id,
-                                        quoted=quoted, ask_history=ask_history, capture_on=capture_on)
+                                        quoted=quoted, ask_history=ask_history, capture_on=capture_on,
+                                        said=said)
     if isinstance(text, Down) and msg is not None and capture_on:
         if msg.reply_to_msg_id is not None and await capture.receipt_row(ctx, msg.chat_id, msg.reply_to_msg_id):
             # an answer to the receipt is no new deed: kept as is it would be a stray item, so he is told instead

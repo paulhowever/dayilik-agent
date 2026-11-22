@@ -20,7 +20,10 @@ if TYPE_CHECKING:
 REMINDER_LIST_WORDS = ("напоминания", "мои напоминания")
 
 
-async def chat_text(ctx: AppContext, msg: IncomingMessage, *, quoted: str | None = None) -> None:
+async def chat_text(ctx: AppContext, msg: IncomingMessage, *, quoted: str | None = None,
+                    said: str | None = None) -> None:
+    """quoted: the text of the message this one replies to (not the topic's root), for the model's context. said: what
+    the dialog memory keeps of the message instead of its text (a table: one line about the file)."""
     where = {"chat_id": msg.chat_id, "thread_id": msg.thread_id}
     if msg.reply_to_msg_id is None and (dated := await chat_actions.date_answer(ctx, msg.text)) is not None:
         await assistant.date_reply(ctx, msg.text, dated, reply_to=msg.msg_id, **where)
@@ -39,4 +42,4 @@ async def chat_text(ctx: AppContext, msg: IncomingMessage, *, quoted: str | None
         return
     if reminders.wants_reminder(text) and await reminders.handle(ctx, text, reply_to=msg.msg_id, msg=msg, **where):
         return
-    await assistant.reply(ctx, text, reply_to=msg.msg_id, quoted=quoted, msg=msg, **where)
+    await assistant.reply(ctx, text, reply_to=msg.msg_id, quoted=quoted, msg=msg, said=said, **where)

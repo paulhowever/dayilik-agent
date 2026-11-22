@@ -23,6 +23,7 @@ log = logging.getLogger(__name__)
 
 TEXT_ROWS = 60
 CELL_LIMIT = 100
+CHAT_CHARS = 4000
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS media_xlsx_batches (
@@ -138,9 +139,28 @@ async def handle_xlsx(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> N
     await _said_big(ctx, msg, sheet)
 
 
+def _cut(sheet: SheetText, limit: int) -> SheetText:
+    """The first rows of the table up to `limit` characters (a row longer than that alone: clipped); a sheet's
+    «Лист …» line is no row."""
+    kept: list[str] = []
+    size = rows = 0
+    for line in sheet.text.split("\n"):
+        if size + len(line) + 1 > limit:
+            if not rows:
+                kept.append(line[: max(limit - size - 1, 0)])
+                rows = 1
+            break
+        kept.append(line)
+        size += len(line) + 1
+        rows += 0 if line.startswith("Лист «") else 1
+    return SheetText("\n".join(kept), rows, sheet.total)
+
+
 async def chat_xlsx(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> None:
     sheet = await _read(ctx, msg, file)
     if sheet is None:
         return
-    await chat_text(ctx, replace(msg, text=_body(msg, sheet), reply_to_msg_id=None, file_name=file.name))
+    sheet = _cut(sheet, CHAT_CHARS)
+    said = " ".join(f"{msg.text.strip()} [таблица {file.name or 'xlsx'}: {sheet.rows} строк]".split())
+    await chat_text(ctx, replace(msg, text=_body(msg, sheet), reply_to_msg_id=None, file_name=file.name), said=said)
     await _said_big(ctx, msg, sheet)

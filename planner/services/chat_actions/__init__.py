@@ -55,7 +55,7 @@ __all__ = [
     "ARROW_RE", "DONE_SCORE", "KINDS", "MAX_FACTS", "MOVE_WORDS", "NOT_OFFERED", "SETTINGS_ALLOWED", "UNDATED_RE",
     "URL_RE", "WEEKDAY_SYNONYMS", "WORD_SYNONYMS", "Prepared", "Proposed", "date_answer", "describe", "done_question",
     "end_ask", "facts_text", "items_matched", "lessons_matched", "link_rule", "memory_command", "move", "move_asked",
-    "move_button", "move_question", "moved_news", "moves", "no_topic", "normalize", "offered", "prepare",
+    "bundle", "move_button", "move_question", "moved_news", "moves", "no_topic", "normalize", "offered", "prepare",
     "prompt_part", "propose", "resolve", "routines_matched", "skip_question", "where",
 ]
 
@@ -186,7 +186,18 @@ def normalize(kind: str, arg: str) -> Proposed | None:
     return None
 
 
+def bundle(parts: list[Proposed]) -> Proposed:
+    """Several actions under one «Да» (study from a file): the code's own proposals, never the model's arg."""
+    return Proposed("bundle", json.dumps([[q.kind, q.arg] for q in parts], ensure_ascii=False))
+
+
+def bundle_parts(p: Proposed) -> list[Proposed]:
+    return [Proposed(str(k), str(a)) for k, a in json.loads(p.arg) if k in APPLY and k != "bundle"]
+
+
 def describe(p: Proposed) -> str:
+    if p.kind == "bundle":
+        return "\n".join(f"{n}) {describe(q)}" for n, q in enumerate(bundle_parts(p), 1))
     if p.kind == "hide_lessons":
         return f"не показывать пары «{escape(p.arg)}»"
     if p.kind == "remember":
@@ -250,6 +261,13 @@ async def _setting(ctx: AppContext, p: Proposed) -> str:
     return "\n".join([f"✅ <i>{escape(key)} = {escape(json.dumps(value, ensure_ascii=False))}</i>", *notes])
 
 
+async def _bundle(ctx: AppContext, p: Proposed) -> str:
+    parts = bundle_parts(p)
+    lines = await memory.class_links(ctx, [q for q in parts if q.kind == "class_link"])
+    lines += [await _apply(ctx, q) for q in parts if q.kind != "class_link"]
+    return "\n".join(lines)
+
+
 Apply = Callable[["AppContext", Proposed], Awaitable[str]]
 Prepare = Callable[["AppContext", Proposed, str], Awaitable[Prepared]]
 
@@ -267,6 +285,7 @@ APPLY: dict[str, Apply] = {
     "subjects_fix": subjects_fix.apply,
     "remember": memory.remember,
     "setting": _setting,
+    "bundle": _bundle,
 }
 
 
@@ -305,6 +324,7 @@ PREPARE: dict[str, Prepare] = {
     "class_link": _as_is,
     "abbrev": _as_is,
     "subjects_fix": _as_is,
+    "bundle": _as_is,
 }
 
 

@@ -50,18 +50,28 @@ async def link_rule(ctx: AppContext, p: Proposed, message: str) -> Proposed | No
     if not found:
         return None
     url = found[0].rstrip(".,;:!?)")
-    said = _words(URL_RE.sub(" ", f"{message} {p.arg}"))
+    key = class_key(await class_titles(ctx), f"{message} {p.arg}")
+    return Proposed("class_link", f"{url} {key}") if key else None
+
+
+async def class_titles(ctx: AppContext) -> set[str]:
+    """The titles of his upcoming my.itmo lessons, «Общее языкознание (лекция)»."""
+    items = await ctx.items.query(statuses=[ItemStatus.ACTIVE], start_from=ctx.clock.now())
+    return {i.title for i in items if is_myitmo(i)}
+
+
+def class_key(titles: set[str], words: str) -> str | None:
+    """The class_links key the words name: the lesson's title when its every word is said, else its subject alone
+    (every kind); None when none or more than one fits. URLs in the words are not words."""
+    said = _words(URL_RE.sub(" ", words))
 
     def named(text: str) -> bool:
-        words = _words(text)
-        return bool(words) and all(any(_same_word(w, s) for s in said) for w in words)
+        own = _words(text)
+        return bool(own) and all(any(_same_word(w, s) for s in said) for w in own)
 
-    items = await ctx.items.query(statuses=[ItemStatus.ACTIVE], start_from=ctx.clock.now())
-    titles = {i.title for i in items if is_myitmo(i)}
     full = {t for t in titles if named(t)}
     subjects = {t.rsplit(" (", 1)[0] for t in titles if named(t.rsplit(" (", 1)[0])}  # «Матан (углубл.) (лекция)»
-    key = next(iter(full)) if len(full) == 1 else next(iter(subjects)) if len(subjects) == 1 and not full else None
-    return Proposed("class_link", f"{url} {key}") if key else None
+    return next(iter(full)) if len(full) == 1 else next(iter(subjects)) if len(subjects) == 1 and not full else None
 
 
 async def facts_text(ctx: AppContext) -> str | None:
@@ -181,14 +191,27 @@ async def hide_lessons(ctx: AppContext, p: Proposed) -> str:
 
 
 async def class_link(ctx: AppContext, p: Proposed) -> str:
-    url, _, key = p.arg.partition(" ")
+    return "\n".join(await class_links(ctx, [p]))
+
+
+async def class_links(ctx: AppContext, ps: list[Proposed]) -> list[str]:
+    """Several class links (from a file) at once: one save and one my.itmo sync; a line per link."""
     links = dict(await ctx.kv.get("class_links") or {})
-    if links.get(key) == url:
-        return f"<i>у «{escape(key)}» и так эта ссылка (список: /memory)</i>"
-    await ctx.kv.set("class_links", validate_setting("class_links", {**links, key: url}))
-    await _resync(ctx)
-    return (f"✅ <i>ссылка для «{escape(key)}»: {link_label(url)} — в /day, утре и перед парой "
-            "(список: /memory)</i>")
+    lines: list[str] = []
+    changed = False
+    for p in ps:
+        url, _, key = p.arg.partition(" ")
+        if links.get(key) == url:
+            lines.append(f"<i>у «{escape(key)}» и так эта ссылка (список: /memory)</i>")
+            continue
+        links[key] = url
+        changed = True
+        lines.append(f"✅ <i>ссылка для «{escape(key)}»: {link_label(url)} — в /day, утре и перед парой "
+                     "(список: /memory)</i>")
+    if changed:
+        await ctx.kv.set("class_links", validate_setting("class_links", links))
+        await _resync(ctx)
+    return lines
 
 
 async def remember(ctx: AppContext, p: Proposed) -> str:

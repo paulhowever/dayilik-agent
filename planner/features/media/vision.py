@@ -21,6 +21,7 @@ from planner.features.media.files import (
     reply,
     sniff_media_type,
 )
+from planner.features.media import study_files
 from planner.features.media.transcribe import media_state
 from planner.llm.base import BudgetExceeded, LLMError, ProviderUnavailable
 from planner.models import Item, ItemStatus, ItemType, stage_label
@@ -66,8 +67,9 @@ FILE_SCHEMA: dict[str, Any] = {
             },
         },
         "closes_item_id": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+        "study": study_files.STUDY_SCHEMA,
     },
-    "required": ["doc_type", "summary", "items", "closes_item_id"],
+    "required": ["doc_type", "summary", "items", "closes_item_id", "study"],
     "additionalProperties": False,
 }
 
@@ -83,6 +85,7 @@ SYSTEM_PROMPT = """Ты разбираешь файл (фото, скриншо�
 - closes_item_id: id открытого пункта из списка «Открытые пункты», который этот файл закрывает (например, \
 скан справки закрывает «справку залить», фото выполненной лабы закрывает «лаба залить»), иначе null. \
 Выбирай только id из списка и только при явном совпадении.
+""" + study_files.PROMPT + """
 
 Поля пункта:
 - type: event (встреча или занятие в конкретный день или время), deadline (срок сдачи), task (дело), note (заметка);
@@ -163,6 +166,7 @@ async def build_prompt_text(ctx: AppContext, msg: IncomingMessage, files: list[F
               "", "Открытые пункты (id: название):"]
     today = ctx.clock.today()
     lines += [_item_line(i, today) for i in open_items] or ["(нет)"]
+    lines += await study_files.prompt_lines(ctx)
     return redact("\n".join(lines))
 
 
@@ -270,12 +274,18 @@ async def handle_files(ctx: AppContext, msg: IncomingMessage, files: list[FileRe
     if skipped:
         head += f" (не взял файлов: {skipped})"
     target = valid_close_id(result.get("closes_item_id"), open_items)
+    study = await study_files.offer(ctx, result.get("study"))
     if target is not None and cards:
         await suggest_close(ctx, msg, target, head)
     elif chat_role is not None and (rec.created or rec.kept):
         await capture.send_receipt(ctx, replace(msg, topic=chat_role), rec, topic=msg.topic or "summary", head=head)
+    elif not rec.created and study is not None:  # the file was for the «Учёба» screen: the offer is the answer
+        await reply(ctx, msg, f"{head}\n{study.text}", kb=study.kb)
+        return
     elif not rec.created:
         await reply(ctx, msg, f"{head}\n" + ("Это уже есть в плане." if rec.kept else "Дел не нашёл."))
+    if study is not None:
+        await reply(ctx, msg, study.text, kb=study.kb)
 
 
 async def study_format(ctx: AppContext, caption: str, drafts: list[Draft], raws: list[dict[str, Any]]) -> None:

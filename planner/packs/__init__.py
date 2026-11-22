@@ -41,7 +41,7 @@ PACKS: tuple[Pack, ...] = (
          guest_jobs=("proactive.morning", "proactive.deadlines"),
          guest_settings=("morning_time", "deadlines_time", "quiet_hours"), screen="time"),
     Pack("itmo", "Учёба ИТМО", ("myitmo", "signup", "homework", "group", "study", "schedule"),
-         guest_ready=("study",), guest_settings=("study_hide",), screen="study"),
+         guest_ready=("study", "schedule"), guest_settings=("study_hide", "classes"), screen="study"),
     Pack("sport", "Спорт", ("sport",), screen="sport"),
     Pack("money", "Деньги", ("markets",), guest_ready=("markets",), guest_jobs=("markets.alert",),
          guest_settings=("markets_on", "market_morning", "market_crypto", "market_currencies", "market_shares",

@@ -38,6 +38,11 @@ class ScheduleFeature(Feature):
     def help(self) -> list[str]:
         return ["/classes — расписание пар"]
 
+    async def guest_help(self, ctx: AppContext) -> list[str]:
+        """Another person's /help: the line once he has classes of his own (after his «Нет» to the group's study,
+        not a word about classes)."""
+        return self.help() if await ctx.kv.get("classes") else []
+
     async def on_startup(self, ctx: AppContext) -> None:
         await ctx.db.apply_schema(service.SCHEMA)
         await service.sync_weekly(ctx)

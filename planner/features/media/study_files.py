@@ -84,7 +84,8 @@ async def proposals(ctx: AppContext, study: Any) -> tuple[list[Proposed], list[s
                 notes.append(f"не нашёл пару «{escape(clip(name, 60))}» в расписании — ссылку не взял")
             elif links.get(key) != url and all(p.arg.partition(" ")[2] != key for p in found):
                 found.append(Proposed("class_link", f"{url} {key}"))
-    if any(f.name == "schedule" for f in ctx.features) and rights.can_edit(ctx, "classes"):
+    # a groupmate who joined the owner's group has the group's classes (features/study): none of a file are his
+    if any(f.name == "schedule" for f in ctx.features) and rights.can_edit(ctx, "classes") and not await _joined(ctx):
         if new := await _new_classes(ctx, list(study.get("classes") or [])[:MAX_LINES]):
             found.append(Proposed("add_classes", json.dumps(new, ensure_ascii=False)))
     if rights.can_edit(ctx, "myitmo_hide"):
@@ -110,6 +111,10 @@ async def _hides(ctx: AppContext, raws: list[Any]) -> list[Proposed]:
         rules.add(p.arg)
         out.append(p)
     return out
+
+
+async def _joined(ctx: AppContext) -> bool:
+    return rights.is_person(ctx) and bool(await ctx.kv.get("study_group"))
 
 
 async def _study_hides(ctx: AppContext, raws: list[Any]) -> Proposed | None:

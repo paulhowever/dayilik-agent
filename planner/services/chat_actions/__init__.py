@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from planner.services.chat_actions import done, drop, memory, rename, skip, subjects_fix
+from planner.services.chat_actions import classes, done, drop, memory, rename, skip, subjects_fix
 from planner.services.chat_actions import move as moving
 from planner.services.chat_actions.base import WEEKDAY_SYNONYMS, WORD_SYNONYMS, Prepared, Proposed
 from planner.services.chat_actions.done import _WORD_RE, DONE_SCORE, _words, done_question, items_matched
@@ -198,6 +198,8 @@ def bundle_parts(p: Proposed) -> list[Proposed]:
 def describe(p: Proposed) -> str:
     if p.kind == "bundle":
         return "\n".join(f"{n}) {describe(q)}" for n, q in enumerate(bundle_parts(p), 1))
+    if p.kind == "add_classes":
+        return classes.describe(p)
     if p.kind == "hide_lessons":
         return f"не показывать пары «{escape(p.arg)}»"
     if p.kind == "remember":
@@ -285,6 +287,7 @@ APPLY: dict[str, Apply] = {
     "subjects_fix": subjects_fix.apply,
     "remember": memory.remember,
     "setting": _setting,
+    "add_classes": classes.apply,
     "bundle": _bundle,
 }
 
@@ -324,6 +327,7 @@ PREPARE: dict[str, Prepare] = {
     "class_link": _as_is,
     "abbrev": _as_is,
     "subjects_fix": _as_is,
+    "add_classes": _as_is,
     "bundle": _as_is,
 }
 

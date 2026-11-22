@@ -1,14 +1,21 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
 from html import escape
 from typing import TYPE_CHECKING, Any
 
+from planner.models import ItemStatus
 from planner.services import chat_actions, rights
+from planner.services.chat_actions import classes
 from planner.services.chat_actions.base import Proposed
 from planner.services.chat_actions.memory import class_key, class_titles
+from planner.text.dates import WEEKDAY_KEYS
 from planner.text.ru import clip
+from planner.text.schedule import parse_classes
+from planner.text.study import is_myitmo
 
 if TYPE_CHECKING:
     from aiogram.types import InlineKeyboardMarkup
@@ -20,15 +27,21 @@ MAX_CLASSES = 30
 
 _LINK = {"type": "object", "properties": {"class": {"type": "string"}, "url": {"type": "string"}},
          "required": ["class", "url"], "additionalProperties": False}
+_CLASS = {"type": "object",
+          "properties": {"title": {"type": "string"}, "day": {"type": "string", "enum": list(WEEKDAY_KEYS)},
+                         "start": {"type": "string"}, "end": {"type": "string"}},
+          "required": ["title", "day", "start", "end"], "additionalProperties": False}
 STUDY_SCHEMA: dict[str, Any] = {
     "type": "object",
-    "properties": {"links": {"type": "array", "items": _LINK}},
-    "required": ["links"],
+    "properties": {"links": {"type": "array", "items": _LINK}, "classes": {"type": "array", "items": _CLASS}},
+    "required": ["links", "classes"],
     "additionalProperties": False,
 }
 
 PROMPT = """- study: только для учебного файла (расписание, скрин чата или канала со ссылками на онлайн-пары, \
 страница курса), иначе пустые списки. links — ссылки на онлайн-пары (zoom, ktalk, teams, meet…): class — \
+название пары ровно из списка «Пары» (с видом в скобках, если вид понятен), url — ссылка целиком. classes — \
+пары, которые идут каждую неделю, из расписания: title — название (с видом в скобках, если он есть), \
 …"""
 
 
@@ -63,7 +76,32 @@ async def proposals(ctx: AppContext, study: Any) -> tuple[list[Proposed], list[s
                 notes.append(f"не нашёл пару «{escape(clip(name, 60))}» в расписании — ссылку не взял")
             elif links.get(key) != url and all(p.arg.partition(" ")[2] != key for p in found):
                 found.append(Proposed("class_link", f"{url} {key}"))
+    if any(f.name == "schedule" for f in ctx.features) and rights.can_edit(ctx, "classes"):
+        if new := await _new_classes(ctx, list(study.get("classes") or [])[:MAX_LINES]):
+            found.append(Proposed("add_classes", json.dumps(new, ensure_ascii=False)))
     return found[:MAX_LINES], notes
+
+
+async def _new_classes(ctx: AppContext, raws: list[Any]) -> list[dict[str, Any]]:
+    items = await ctx.items.query(statuses=[ItemStatus.ACTIVE], start_from=ctx.clock.now())
+    taken = {(WEEKDAY_KEYS[ctx.clock.local(i.start_at).weekday()], f"{ctx.clock.local(i.start_at):%H:%M}")
+             for i in items if is_myitmo(i) and i.start_at is not None}
+    have = {classes.same(e) for e in await ctx.kv.get("classes") or [] if isinstance(e, dict)}
+    new: list[dict[str, Any]] = []
+    for raw in raws:
+        if not isinstance(raw, dict):
+            continue
+        title = clip(" ".join(str(raw.get("title") or "").split()), 80)
+        entry = {"title": title, "day": str(raw.get("day") or ""), "start": str(raw.get("start") or "").strip(),
+                 "end": str(raw.get("end") or "").strip(), "every": "week"}
+        entry["key"] = "file-" + hashlib.sha1(f"{title}|{entry['day']}|{entry['start']}".encode()).hexdigest()[:8]
+        slots = parse_classes([entry]) if title else []
+        if (not slots or slots[0].start >= slots[0].end or (entry["day"], f"{slots[0].start:%H:%M}") in taken
+                or classes.same(entry) in have):
+            continue
+        have.add(classes.same(entry))
+        new.append(entry)
+    return new
 
 
 async def offer(ctx: AppContext, study: Any) -> Offer | None:

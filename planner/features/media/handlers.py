@@ -25,8 +25,14 @@ MEDIA = F.voice | F.video_note | F.audio | F.video | F.photo | F.document
 def build_router(feature: MediaFeature) -> Router:
     router = Router(name="feature-media")
 
+    async def takes(message: Message, ctx: AppContext) -> bool:
+        """Another person's media this feature reads (his photos, PDFs, xlsx); the rest goes on to the core's
+        on_guest_media (async: a sync filter would run in a thread)."""
+        file = file_of(message)
+        return ctx.runs_instance or (file is not None and feature.takes_from_guest(file))
+
     # A caption starting with "/" is a command for another feature (e.g. "/import" of rhythm): not ours.
-    @router.message(MEDIA, ~F.caption.startswith("/"))
+    @router.message(MEDIA, ~F.caption.startswith("/"), takes)
     async def on_media(message: Message, ctx: AppContext) -> None:
         file = file_of(message)
         if file is None:

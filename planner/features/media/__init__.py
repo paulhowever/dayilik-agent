@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 CHAT_HINT = ("Файлы в чате с ботом в план не попадают: кидай их в summary или itmo, а сюда — "
              "вопросы текстом или голосом.")
 FILES_HINT = "Отсюда в план беру фото и PDF. Таблицы и другие файлы кидай в summary или itmo."
+GUEST_HELP = "Фото, PDF и xlsx — кидай сюда, запишу в план"
 
 
 class MediaFeature(Feature):
@@ -51,6 +52,13 @@ class MediaFeature(Feature):
             "Длинная запись (голосовое, аудио, видео до 20 МБ и 60 мин) в «бот» — расшифровка .txt и выжимка",
             "Фото или PDF расписания, ссылок на пары, страницы курса — пары, ссылки и дедлайны учёбы одним «Да»",
         ]
+
+    async def guest_help(self, ctx: AppContext) -> list[str]:
+        return [GUEST_HELP]
+
+    @staticmethod
+    def takes_from_guest(file: FileRef) -> bool:
+        return not file.is_recording and (file.is_image or file.is_pdf or file.is_xlsx)
 
     async def on_startup(self, ctx: AppContext) -> None:
         await ctx.db.apply_schema(sheets.SCHEMA)
@@ -117,6 +125,9 @@ class MediaFeature(Feature):
         hint."""
         if not await capture.enabled(ctx):
             await reply(ctx, msg, CHAT_HINT)
+            return
+        if not ctx.forum and len(files) == 1 and files[0].is_xlsx and not files[0].too_big:
+            await sheets.chat_xlsx(ctx, msg, files[0])  # no summary or itmo to send it to: the table is his message
             return
         if not all(f.is_image or f.is_pdf for f in files):
             if msg.text.strip():

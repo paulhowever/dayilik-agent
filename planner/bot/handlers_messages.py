@@ -17,7 +17,7 @@ from planner.services.chat import chat_text
 from planner.services.dispatch import dispatch_edit, dispatch_text
 from planner.topics import CHAT_ROLES
 
-NO_MEDIA = "…"
+NO_MEDIA = "Такое пока не разбираю: напиши текстом, запишу. Фото, PDF и xlsx — разбираю."
 ALBUM_WAIT = 1.5  # seconds a bare part of an album waits for a captioned one (Telegram brings the rest within a second)
 ALBUM_TTL = 60.0  # seconds an album is remembered: a late part of it is still not answered again
 ALBUMS = "guest:albums"  # ctx.extras: (chat id, media_group_id) -> _Album

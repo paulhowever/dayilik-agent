@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 import openpyxl
 
 from planner.features.media.files import FileRef, caption_fallback, reply
+from planner.services.chat import chat_text
 from planner.services.dispatch import dispatch_text
 
 if TYPE_CHECKING:
@@ -95,28 +96,51 @@ def sheet_to_text(data: bytes, max_rows: int = TEXT_ROWS) -> SheetText:
         wb.close()
 
 
-async def handle_xlsx(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> None:
+async def _read(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> SheetText | None:
+    """The table as text; None after the short notice of what went wrong (the caption still counts)."""
     try:
         data = await ctx.tg.download(file.file_id)
     except Exception as exc:  # noqa: BLE001 - any Telegram/network failure ends with a short notice
         log.warning("xlsx download failed: %s", type(exc).__name__)
         await reply(ctx, msg, DOWNLOAD_FAILED)
         await caption_fallback(ctx, msg)
-        return
+        return None
     try:
         sheet = await asyncio.to_thread(sheet_to_text, data, TEXT_ROWS)
     except Exception as exc:  # noqa: BLE001 - openpyxl raises many kinds of errors on broken files
         log.warning("xlsx open failed: %s", type(exc).__name__)
         await reply(ctx, msg, OPEN_FAILED)
         await caption_fallback(ctx, msg)
-        return
+        return None
     if not sheet.text:
         await reply(ctx, msg, EMPTY)
         await caption_fallback(ctx, msg)
-        return
-    # A table is just text: rows become segments of the usual intake. A file never answers a prompt.
+        return None
+    return sheet
+
+
+def _body(msg: IncomingMessage, sheet: SheetText) -> str:
     caption = msg.text.strip()
-    body = f"{caption}\n{sheet.text}" if caption else sheet.text
-    await dispatch_text(ctx, replace(msg, text=body, struck=[], reply_to_msg_id=None, file_name=file.name))
+    return f"{caption}\n{sheet.text}" if caption else sheet.text
+
+
+async def _said_big(ctx: AppContext, msg: IncomingMessage, sheet: SheetText) -> None:
     if sheet.total > sheet.rows:
         await reply(ctx, msg, f"Таблица большая: разобрал первые {sheet.rows} строк из {sheet.total}.")
+
+
+async def handle_xlsx(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> None:
+    sheet = await _read(ctx, msg, file)
+    if sheet is None:
+        return
+    # A table is just text: rows become segments of the usual intake. A file never answers a prompt.
+    await dispatch_text(ctx, replace(msg, text=_body(msg, sheet), struck=[], reply_to_msg_id=None, file_name=file.name))
+    await _said_big(ctx, msg, sheet)
+
+
+async def chat_xlsx(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> None:
+    sheet = await _read(ctx, msg, file)
+    if sheet is None:
+        return
+    await chat_text(ctx, replace(msg, text=_body(msg, sheet), reply_to_msg_id=None, file_name=file.name))
+    await _said_big(ctx, msg, sheet)

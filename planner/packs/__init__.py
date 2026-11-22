@@ -37,7 +37,7 @@ class Pack:
 CORE = "core"
 OWNER = "owner"
 PACKS: tuple[Pack, ...] = (
-    Pack(CORE, "Ядро", ("praise", "media", "proactive", "board"), guest_ready=("proactive",),
+    Pack(CORE, "Ядро", ("praise", "media", "proactive", "board"), guest_ready=("media", "proactive"),
          guest_jobs=("proactive.morning", "proactive.deadlines"),
          guest_settings=("morning_time", "deadlines_time", "quiet_hours"), screen="time"),
     Pack("itmo", "Учёба ИТМО", ("myitmo", "signup", "homework", "group", "study", "schedule"),

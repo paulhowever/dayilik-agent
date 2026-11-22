@@ -274,7 +274,11 @@ async def handle_files(ctx: AppContext, msg: IncomingMessage, files: list[FileRe
     if skipped:
         head += f" (не взял файлов: {skipped})"
     target = valid_close_id(result.get("closes_item_id"), open_items)
-    study = await study_files.offer(ctx, result.get("study"))
+    try:  # the items are recorded already: a failure here must not cost the file its answer
+        study = await study_files.offer(ctx, result.get("study"))
+    except Exception:
+        log.exception("study offer from a file failed")
+        study = None
     if target is not None and cards:
         await suggest_close(ctx, msg, target, head)
     elif chat_role is not None and (rec.created or rec.kept):

@@ -44,7 +44,7 @@ from planner.services.rights import SETTINGS_ALLOWED
 from planner.services.setting_save import save_setting
 from planner.settings import validate_setting
 from planner.text import guest_settings
-from planner.text.dates import WEEKDAY_SHORT
+from planner.text.dates import WEEKDAY_KEYS, WEEKDAY_SHORT
 from planner.text.study import link_label
 from planner.topics import PLAN_ROLES
 
@@ -220,6 +220,8 @@ def describe(p: Proposed) -> str:
     if p.kind == "rename":
         return "переименовать пункт"
     key, _, value = p.arg.partition(" ")
+    if key == "lab_day" and (day := _setting_value(value)) in WEEKDAY_KEYS:
+        return f"день лаб — {WEEKDAY_SHORT[WEEKDAY_KEYS.index(day)]}"
     return f"настройка {escape(key)} = {escape(value)}"
 
 

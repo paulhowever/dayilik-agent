@@ -11,7 +11,7 @@ from planner.models import ItemStatus
 from planner.services import chat_actions, rights
 from planner.services.chat_actions import classes
 from planner.services.chat_actions.base import Proposed
-from planner.services.chat_actions.memory import class_key, class_titles
+from planner.services.chat_actions.memory import class_key, class_titles, lessons_matched
 from planner.text.dates import WEEKDAY_KEYS
 from planner.text.ru import clip
 from planner.text.schedule import parse_classes
@@ -33,8 +33,10 @@ _CLASS = {"type": "object",
           "required": ["title", "day", "start", "end"], "additionalProperties": False}
 STUDY_SCHEMA: dict[str, Any] = {
     "type": "object",
-    "properties": {"links": {"type": "array", "items": _LINK}, "classes": {"type": "array", "items": _CLASS}},
-    "required": ["links", "classes"],
+    "properties": {"links": {"type": "array", "items": _LINK}, "classes": {"type": "array", "items": _CLASS},
+                   "hide": {"type": "array", "items": {"type": "string"}},
+                   "lab_day": {"anyOf": [{"type": "string", "enum": list(WEEKDAY_KEYS)}, {"type": "null"}]}},
+    "required": ["links", "classes", "hide", "lab_day"],
     "additionalProperties": False,
 }
 
@@ -42,6 +44,9 @@ PROMPT = """- study: только для учебного файла (распи
 страница курса), иначе пустые списки. links — ссылки на онлайн-пары (zoom, ktalk, teams, meet…): class — \
 название пары ровно из списка «Пары» (с видом в скобках, если вид понятен), url — ссылка целиком. classes — \
 пары, которые идут каждую неделю, из расписания: title — название (с видом в скобках, если он есть), \
+day — mon…sun, start и end — ЧЧ:ММ; разовые занятия — это items, не classes. hide — только если подпись или \
+файл говорят, что пары у него нет или он на неё не ходит: слова из названия пары из списка «Пары» и день пн…вс, \
+если назван («чт python лаба»). lab_day — mon…sun, только если подпись или файл называют день, когда он делает \
 …"""
 
 
@@ -79,7 +84,26 @@ async def proposals(ctx: AppContext, study: Any) -> tuple[list[Proposed], list[s
     if any(f.name == "schedule" for f in ctx.features) and rights.can_edit(ctx, "classes"):
         if new := await _new_classes(ctx, list(study.get("classes") or [])[:MAX_LINES]):
             found.append(Proposed("add_classes", json.dumps(new, ensure_ascii=False)))
+    if rights.can_edit(ctx, "myitmo_hide"):
+        found += await _hides(ctx, list(study.get("hide") or [])[:MAX_LINES])
+    day = study.get("lab_day")
+    if day in WEEKDAY_KEYS and rights.can_edit(ctx, "lab_day") and await ctx.kv.get("lab_day") != day:
+        found.append(Proposed("setting", f"lab_day {json.dumps(day)}"))
     return found[:MAX_LINES], notes
+
+
+async def _hides(ctx: AppContext, raws: list[Any]) -> list[Proposed]:
+    """A my.itmo hide rule per class he marks as not his: the chat's own rule, offered only when it catches a class
+    and is not set yet."""
+    rules = {str(r) for r in await ctx.kv.get("myitmo_hide") or []}
+    out: list[Proposed] = []
+    for raw in raws:
+        p = chat_actions.normalize("hide_lessons", str(raw))
+        if p is None or p.arg in rules or not await lessons_matched(ctx, p.arg):
+            continue
+        rules.add(p.arg)
+        out.append(p)
+    return out
 
 
 async def _new_classes(ctx: AppContext, raws: list[Any]) -> list[dict[str, Any]]:

@@ -130,7 +130,7 @@ async def _change(request: web.Request) -> web.Response:
         except ValueError:
             return _error(400, "не JSON: проверь скобки и кавычки")
     try:
-        value = validate_setting(key, value)
+        value = validate_setting(key, value, await ctx.kv.get(key))
     except ValueError as exc:
         log.info("webapp: %s %s refused by its rule", log_tag(ctx.owner.id), key)
         return _error(400, str(exc))

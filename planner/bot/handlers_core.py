@@ -266,7 +266,7 @@ async def settings_answer(ctx: AppContext, args: str) -> str:
     if value == "off" and isinstance(default_of(key), list):
         value = []
     try:
-        value = validate_setting(key, value)
+        value = validate_setting(key, value, await ctx.kv.get(key))
     except ValueError as exc:
         return f"Не сохранил {escape(key)}: {escape(str(exc))}"
     notes = await save_setting(ctx, key, value)

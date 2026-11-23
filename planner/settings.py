@@ -31,7 +31,7 @@ STATE = "state:"  # prefix of the bot's own bookkeeping keys
 class SettingSpec:
     key: str
     default: Any
-    parse: Callable[[Any], Any] | None = None  # None: no rule, so /settings cannot change it
+    parse: Callable[..., Any] | None = None  # None: no rule, so /settings cannot change it
     editable: bool = True  # False: kept by the bot or another command (/watch, /memory), hidden from /settings
     doc: str = ""
     # Form meta for the Mini App
@@ -235,11 +235,12 @@ def _market_list(normalize: Callable[[str], str]) -> Callable[[Any], list[str]]:
     return rule
 
 
-def _coin_list(value: Any) -> list[str]:
+def _coin_list(value: Any, current: Any = None) -> list[str]:
+    listed = set(current) if isinstance(current, list) else set()
     out = []
     for v in _market_list(str.lower)(value):
         coin = TICKER_TO_COIN.get(v, v)
-        if coin not in CRYPTO_TICKERS and "-" not in coin:
+        if coin not in CRYPTO_TICKERS and "-" not in coin and coin not in listed:
             raise ValueError(f"не знаю такую монету: {v}. Например: {', '.join(list(CRYPTO_TICKERS)[:4])}")
         out.append(coin)
     return out
@@ -356,7 +357,7 @@ def _plan_source_value(value: Any) -> str:
 
 
 # The rule of each core key (the registry's parse): normalized value or ValueError with a Russian reason.
-_RULES: dict[str, Callable[[Any], Any]] = {
+_RULES: dict[str, Callable[..., Any]] = {
     **dict.fromkeys(_SCHEDULE_KEYS, _schedule_value),
     **dict.fromkeys(_FLAGS, parse_flag),
     "quiet_hours": _quiet_hours_value,
@@ -389,12 +390,15 @@ _RULES: dict[str, Callable[[Any], Any]] = {
 }
 
 
-def _check(key: str, value: Any) -> Any:
+NEEDS_CURRENT = frozenset({"market_crypto"})  # rules that judge a change against the stored value
+
+
+def _check(key: str, value: Any, current: Any = None) -> Any:
     """The rule of one core key (the registry's parse): normalized value or ValueError with a Russian reason."""
     rule = _RULES.get(key)
     if rule is None:
         raise ValueError("для этой настройки нет проверки — менять её через /settings нельзя")
-    return rule(value)
+    return rule(value, current) if key in NEEDS_CURRENT else rule(value)
 
 
 REGISTRY: dict[str, SettingSpec] = {}
@@ -431,8 +435,8 @@ def documented(key: str, doc: str) -> SettingSpec:
     return SettingSpec(key, core.default, None, core.editable, doc, core.title if core.title != key else "")
 
 
-def _rule(key: str) -> Callable[[Any], Any]:
-    return lambda value: _check(key, value)
+def _rule(key: str) -> Callable[..., Any]:
+    return lambda value, current=None: _check(key, value, current)
 
 
 # The «Время» screen: key → Russian title
@@ -539,7 +543,11 @@ def is_known(key: str) -> bool:
     return key in REGISTRY or key.startswith(STATE)
 
 
-def validate_setting(key: str, value: Any) -> Any:
+def validate_setting(key: str, value: Any, current: Any = None) -> Any:
+    """Normalized value for /settings, or ValueError with a short Russian reason. Every key has its own rule:
+    an unchecked value can silently switch off a rule of the owner (quiet topics) or break a job.
+    `current` is the stored value; only the rules in NEEDS_CURRENT read it.
+    """
     spec = REGISTRY.get(key)
     if spec is None:
         raise ValueError("нет такой настройки")
@@ -547,4 +555,6 @@ def validate_setting(key: str, value: Any) -> Any:
         raise ValueError("эту настройку бот ведёт сам, через /settings она не меняется")
     if spec.parse is None:
         raise ValueError("для этой настройки нет проверки — менять её через /settings нельзя")
+    if key in NEEDS_CURRENT:
+        return spec.parse(value, current)
     return spec.parse(value)

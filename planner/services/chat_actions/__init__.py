@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Awaitable, Callable
 from datetime import date
 from html import escape
@@ -56,7 +57,7 @@ __all__ = [
     "URL_RE", "WEEKDAY_SYNONYMS", "WORD_SYNONYMS", "Prepared", "Proposed", "date_answer", "describe", "done_question",
     "end_ask", "facts_text", "items_matched", "lessons_matched", "link_rule", "memory_command", "move", "move_asked",
     "bundle", "move_button", "move_question", "moved_news", "moves", "no_topic", "normalize", "offered", "prepare",
-    "prompt_part", "propose", "resolve", "routines_matched", "skip_question", "where",
+    "prompt_part", "propose", "remember_asked", "resolve", "routines_matched", "skip_question", "where",
 ]
 
 KINDS = ("hide_lessons", "remember", "setting", "done", "move", "drop", "rename", "skip")
@@ -184,6 +185,14 @@ def normalize(kind: str, arg: str) -> Proposed | None:
             return None
         return Proposed(kind, f"{key} {json.dumps(value, ensure_ascii=False)}")
     return None
+
+
+_REMEMBER_RE = re.compile(r"…", re.I)
+
+
+def remember_asked(message: str) -> Proposed | None:
+    fact = " ".join(_REMEMBER_RE.sub("", message, count=1).split()) if _REMEMBER_RE.match(message) else ""
+    return normalize("remember", fact)
 
 
 def bundle(parts: list[Proposed]) -> Proposed:

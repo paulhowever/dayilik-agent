@@ -527,6 +527,8 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
     lines = Numbered((), picks)
     refs: list[Any] = got if isinstance(got, list) and picked(got, lines) else []
     proposed = chat_actions.normalize(str(data.get("action") or ""), str(data.get("action_arg") or ""))
+    if proposed is None:
+        proposed = chat_actions.remember_asked(question)
     tools = bool(await ctx.kv.get("history_tools")) and proposed is None  # on in the owner's seed
     query = history.from_answer(data, await history.history_topics(ctx)) if tools else None
     if query is not None:  # the model asked for a tool: the answer comes from the found lines

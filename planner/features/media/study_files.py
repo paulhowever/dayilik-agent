@@ -13,7 +13,7 @@ from planner.services.chat_actions import classes
 from planner.services.chat_actions.base import Proposed
 from planner.services.chat_actions.memory import class_key, class_titles, lessons_matched
 from planner.text.dates import WEEKDAY_KEYS
-from planner.text.ru import clip
+from planner.text.ru import clip, with_count
 from planner.text.schedule import parse_classes
 from planner.text.study import is_myitmo
 
@@ -47,7 +47,10 @@ PROMPT = """- study: только для учебного файла (распи
 day — mon…sun, start и end — ЧЧ:ММ; разовые занятия — это items, не classes. hide — только если подпись или \
 файл говорят, что пары у него нет или он на неё не ходит: слова из названия пары из списка «Пары» и день пн…вс, \
 если назван («чт python лаба»). lab_day — mon…sun, только если подпись или файл называют день, когда он делает \
-…"""
+лабы, иначе null.
+- Расписание (doc_type «расписание» или сетка по дням недели): пройди все дни по порядку — пн, вт, ср, чт, пт, сб, \
+вс — до правого и нижнего края, ни одной колонки не пропусти. В summary назови каждый день: сколько в нём пар или \
+«пусто» («пн 3, вт 2, … вс пусто»); потом выпиши пары каждого дня."""
 
 
 @dataclass(frozen=True)
@@ -86,8 +89,11 @@ async def proposals(ctx: AppContext, study: Any) -> tuple[list[Proposed], list[s
                 found.append(Proposed("class_link", f"{url} {key}"))
     # a groupmate who joined the owner's group has the group's classes (features/study): none of a file are his
     if any(f.name == "schedule" for f in ctx.features) and rights.can_edit(ctx, "classes") and not await _joined(ctx):
-        if new := await _new_classes(ctx, list(study.get("classes") or [])[:MAX_LINES]):
-            found.append(Proposed("add_classes", json.dumps(new, ensure_ascii=False)))
+        if new := await _new_classes(ctx, list(study.get("classes") or [])):
+            found.append(Proposed("add_classes", json.dumps(new[:MAX_CLASSES], ensure_ascii=False)))
+            if len(new) > MAX_CLASSES:
+                more = with_count(len(new) - MAX_CLASSES, "пара", "пары", "пар")
+                notes.append(f"не поместилось: {more} — пришли их отдельным файлом")
     if rights.can_edit(ctx, "myitmo_hide"):
         found += await _hides(ctx, list(study.get("hide") or [])[:MAX_LINES])
     if rights.can_edit(ctx, "study_hide") and await subjects.source(ctx) is not None:

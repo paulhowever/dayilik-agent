@@ -31,6 +31,10 @@ TOO_BIG = "Файл больше 20 МБ: Telegram не даёт боту его
 
 @dataclass(frozen=True)
 class FileRef:
+    """A downloadable file attached to a message. kind: voice, video_note, audio, video, photo, document or
+    animation (a GIF, which Telegram sends as an mp4 document).
+    duration: seconds, as Telegram reports it for voice, video notes, audio and video (None for other files).
+    width, height: a photo's, as Telegram compressed it (None for other files)."""
 
     file_id: str
     kind: str
@@ -38,6 +42,12 @@ class FileRef:
     mime: str | None = None
     name: str | None = None
     duration: int | None = None
+    width: int | None = None
+    height: int | None = None
+
+    @property
+    def is_wide_photo(self) -> bool:
+        return self.kind == "photo" and (self.width or 0) > 2 * (self.height or 0)
 
     @property
     def too_big(self) -> bool:
@@ -85,7 +95,7 @@ def file_of(message: Message) -> FileRef | None:
         sizes = sorted(message.photo, key=lambda p: p.width * p.height)
         fitting = [p for p in sizes if (p.file_size or 0) <= IMAGE_LIMIT]
         best = fitting[-1] if fitting else sizes[-1]
-        return FileRef(best.file_id, "photo", best.file_size, "image/jpeg")
+        return FileRef(best.file_id, "photo", best.file_size, "image/jpeg", width=best.width, height=best.height)
     if message.document is not None:
         d = message.document
         kind = "animation" if message.animation is not None else "document"  # a GIF comes as an mp4 document

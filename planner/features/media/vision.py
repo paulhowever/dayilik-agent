@@ -44,7 +44,7 @@ log = logging.getLogger(__name__)
 
 TASK = "media_file"
 MAX_OPEN_ITEMS = 80
-MAX_ITEMS = 15
+MAX_ITEMS = 30
 MAX_ALBUM_FILES = 3  # files of one album that go to the model together
 
 _parse_item = PARSE_SCHEMA["properties"]["items"]["items"]
@@ -111,6 +111,7 @@ UNREADABLE = "Не смог прочитать файл."
 BUDGET = "Дневной лимит вызовов LLM исчерпан: файл не разобран, подпись разберу как текст."
 DOWNLOAD_FAILED = "Не смог скачать файл из Telegram, попробуй ещё раз."
 UNSUPPORTED = "Этот формат не читаю (GIF, WebP и прочие): пришли фото, PNG, JPEG или PDF."
+WIDE = "широкий скрин: лучше пришли как файл (без сжатия)"
 IMAGE_TOO_BIG = "Картинка больше 5 МБ: пришли её как фото (Telegram сожмёт) или в PDF."
 
 
@@ -273,6 +274,8 @@ async def handle_files(ctx: AppContext, msg: IncomingMessage, files: list[FileRe
     head = f"📄 {escape(doc_type)}" + (f": {escape(summary)}" if summary else "")
     if skipped:
         head += f" (не взял файлов: {skipped})"
+    if any(f.is_wide_photo for f in used):
+        head += f"\n{WIDE}"
     target = valid_close_id(result.get("closes_item_id"), open_items)
     try:  # the items are recorded already: a failure here must not cost the file its answer
         study = await study_files.offer(ctx, result.get("study"))

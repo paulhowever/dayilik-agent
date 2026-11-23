@@ -5,7 +5,7 @@ import asyncio
 import base64
 import hashlib
 import logging
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import date
 from html import escape
 from typing import TYPE_CHECKING, Any
@@ -25,7 +25,7 @@ from planner.features.media import study_files
 from planner.features.media.transcribe import media_state
 from planner.llm.base import BudgetExceeded, LLMError, ProviderUnavailable
 from planner.models import Item, ItemStatus, ItemType, stage_label
-from planner.services import capture, subjects
+from planner.services import capture, capture_edits, subjects
 from planner.services.parse import PARSE_SCHEMA
 from planner.text import deadlines
 from planner.text.dates import calendar_block, fmt_when, message_stamp, week_monday
@@ -38,6 +38,7 @@ from planner.text.ru import clip
 if TYPE_CHECKING:
     from planner.context import AppContext
     from planner.models import IncomingMessage
+    from planner.repo.small import PendingInput
     from planner.services.parse import Draft
 
 log = logging.getLogger(__name__)
@@ -282,17 +283,38 @@ async def handle_files(ctx: AppContext, msg: IncomingMessage, files: list[FileRe
     except Exception:
         log.exception("study offer from a file failed")
         study = None
+    answers: list[int | None] = []
     if target is not None and cards:
-        await suggest_close(ctx, msg, target, head)
+        answers.append(await suggest_close(ctx, msg, target, head))
     elif chat_role is not None and (rec.created or rec.kept):
-        await capture.send_receipt(ctx, replace(msg, topic=chat_role), rec, topic=msg.topic or "summary", head=head)
+        answers.append(await capture.send_receipt(ctx, replace(msg, topic=chat_role), rec,
+                                                  topic=msg.topic or "summary", head=head))
     elif not rec.created and study is not None:  # the file was for the «Учёба» screen: the offer is the answer
-        await reply(ctx, msg, f"{head}\n{study.text}", kb=study.kb)
-        return
+        answers.append(await reply(ctx, msg, f"{head}\n{study.text}", kb=study.kb))
+        study = None
     elif not rec.created:
-        await reply(ctx, msg, f"{head}\n" + ("Это уже есть в плане." if rec.kept else "Дел не нашёл."))
+        answers.append(await reply(ctx, msg, f"{head}\n" + ("Это уже есть в плане." if rec.kept else "Дел не нашёл.")))
     if study is not None:
-        await reply(ctx, msg, study.text, kb=study.kb)
+        answers.append(await reply(ctx, msg, study.text, kb=study.kb))
+    if chat_role is not None:
+        await _remember(ctx, msg, files, chat_role, answers)
+
+
+async def _remember(ctx: AppContext, msg: IncomingMessage, files: list[FileRef], chat_role: str,
+                    answers: list[int | None]) -> None:
+    """The files behind each answer in the chat with the bot, for «проверь ещё раз» under it (read_again)."""
+    payload = {"files": [asdict(f) for f in files], "kind": msg.kind, "topic": msg.topic, "chat_role": chat_role,
+               "caption": msg.text}
+    for answer in answers:
+        if answer is not None:
+            await ctx.pending.add(msg.chat_id, answer, capture_edits.FILE_PENDING, payload=payload)
+
+
+async def read_again(ctx: AppContext, pending: PendingInput, msg: IncomingMessage) -> None:
+    was = pending.payload
+    caption = "\n".join(t for t in (str(was["caption"]).strip(), msg.text.strip()) if t)
+    await handle_files(ctx, replace(msg, text=caption, kind=was["kind"], topic=was["topic"], reply_to_msg_id=None),
+                       [FileRef(**f) for f in was["files"]], chat_role=was["chat_role"])
 
 
 async def study_format(ctx: AppContext, caption: str, drafts: list[Draft], raws: list[dict[str, Any]]) -> None:

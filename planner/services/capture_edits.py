@@ -14,12 +14,12 @@ from dataclasses import replace
 from html import escape
 from typing import TYPE_CHECKING
 
-from planner.services import assistant, chat_actions, subjects
+from planner.services import assistant, chat_actions, reminders, subjects
 from planner.services.capture import (
     MANY_HINT, UNDONE, WHICH, answer_subject, asks, capture_row, edit_receipt, enabled, is_plain_note, kept_toast,
     lock, owned_items, receipt_kb, receipt_row, receipt_text, undo_capture,
 )
-from planner.services.replies import UNDO_WORDS, mark_handled, reply_to_card
+from planner.services.replies import UNDO_WORDS, claim, mark_handled, reply_to_card
 from planner.text.dates import parse_date_input, parse_time_input
 from planner.topics import NOTE_ROLES
 
@@ -34,6 +34,9 @@ ASK_AGAIN = f"🤔 Не понял предмет. {WHICH} Нажми под к�
 # Only a reply in a subject's form is asked again when the code cannot read it; «готово», «спасибо» are the chat's
 SUBJECT_FORM = re.compile(r"^(?:это\s+)?(?:по|про)\b|^предмет")
 NO_SUBJECT_WORDS = frozenset({"без предмета", "нет предмета", "никакой"})
+FILE_PENDING = "file"
+FILE_AGAIN = "media:file_again"
+FILE_AGAIN_RE = re.compile(r"\bне\s+увидел|\bещ[её]\s+раз\b", re.I)
 EDIT_LOCKS = 100  # «Не то» on items a pinned line took over (or already closed)
 # Another person's edit of a recorded message while the model cannot read it: said once for that message, with the
 # reason and when to try again (assistant.GUEST_DOWN); a date or a time under the receipt is read by code meanwhile
@@ -123,10 +126,31 @@ async def _reparse(ctx: AppContext, msg: IncomingMessage, capture_id: int) -> bo
     return True
 
 
+async def _file_again(ctx: AppContext, msg: IncomingMessage) -> bool:
+    again = ctx.extras.get(FILE_AGAIN)
+    if again is None or msg.reply_to_msg_id is None or not FILE_AGAIN_RE.search(msg.text) \
+            or reminders.wants_reminder(msg.text):
+        return False
+    pending = await ctx.pending.get(msg.chat_id, msg.reply_to_msg_id)
+    if pending is None or pending.kind != FILE_PENDING or not await enabled(ctx):
+        return False
+    if await claim(ctx, msg):
+        await again(ctx, pending, msg)
+    return True
+
+
 async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
+    """A reply to a receipt: with one item a date, a time or «отмена» works as on a card, a topic («в itmo», «это
+    учёба») moves it there and «без даты» takes its date off, a subject of his classes («это по общему
+    обучению») becomes its subject, in itmo; with several it gets a hint. Under «какой предмет?» a short reply is
+    the answer for all its items, one it cannot read asks again, by code. «проверь ещё
+    раз» under a file's answer reads the file again (_file_again). Anything else (or a receipt already undone) is a
+    question for the chat model: False."""
     reply_id = msg.reply_to_msg_id
     if reply_id is None:
         return False
+    if await _file_again(ctx, msg):
+        return True
     first = await receipt_row(ctx, msg.chat_id, reply_id)
     if first is None:
         return False

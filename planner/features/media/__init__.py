@@ -10,7 +10,7 @@ from planner.features.media.albums import ALBUM_WAIT, AlbumBuffer
 from planner.features.media.files import TOO_BIG, FileRef, caption_fallback, reply
 from planner.features.media.transcribe import Transcriber, shutdown_executor
 from planner.features.media.voice import handle_voice
-from planner.services import capture
+from planner.services import capture, capture_edits
 from planner.services.chat import chat_text
 from planner.topics import CHAT_ROLES, IGNORED_ROLES, NO_LLM_ROLES, reads
 
@@ -62,6 +62,7 @@ class MediaFeature(Feature):
 
     async def on_startup(self, ctx: AppContext) -> None:
         await ctx.db.apply_schema(sheets.SCHEMA)
+        ctx.extras[capture_edits.FILE_AGAIN] = vision.read_again  # «проверь ещё раз» under a file's answer
 
     async def on_shutdown(self, ctx: AppContext) -> None:
         self.albums(ctx).cancel()

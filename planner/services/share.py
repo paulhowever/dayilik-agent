@@ -44,8 +44,9 @@ async def _set(ctx: AppContext, items: list[Item], circle: str, on: bool, action
     return out
 
 
-async def share(ctx: AppContext, items: list[Item], circle: str, *, group_id: str | None = None) -> list[Item]:
-    return await _set(ctx, items, circle, True, "share", group_id=group_id)
+async def share(ctx: AppContext, items: list[Item], circle: str, *, group_id: str | None = None,
+                background: bool = False) -> list[Item]:
+    return await _set(ctx, items, circle, True, "share", group_id=group_id, background=background)
 
 
 async def unshare(ctx: AppContext, items: list[Item], circle: str, *, group_id: str | None = None) -> list[Item]:

@@ -310,10 +310,11 @@ class Access:
         await decisions.welcome(self, ctx)
 
     async def wizard_press(self, ctx: AppContext, key: str, choice: str) -> wizard.Reply | None:
+        """His answer to a question after «Согласен» stored (None: not the step he is on); then, either way, go_on."""
         return await wizard.answer(ctx, key, choice)
 
     async def ask_again(self, ctx: AppContext) -> None:
-        await wizard.ask(self, ctx)
+        await decisions.go_on(self, ctx, again=True)
 
     async def go_on(self, ctx: AppContext) -> None:
         await decisions.go_on(self, ctx)

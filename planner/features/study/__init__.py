@@ -239,10 +239,8 @@ async def onboarding(ctx: AppContext) -> Question:
 
 async def wizard_answer(ctx: AppContext, choice: str) -> Reply:
     if choice != "group":
-        return OTHER_GROUP if choice == "other" else NO_STUDY, None
-    reply = await answer_group(ctx, True)
-    await tell_owner(ctx)
-    return reply
+        return Reply(OTHER_GROUP if choice == "other" else NO_STUDY)
+    return Reply(*await answer_group(ctx, True), after=tell_owner)
 
 
 async def resume(ctx: AppContext) -> None:

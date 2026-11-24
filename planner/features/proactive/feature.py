@@ -41,7 +41,7 @@ async def wizard_answer(ctx: AppContext, hour: str) -> Reply:
     lines = [(guest_settings.unchanged if await ctx.kv.get(key) == value else guest_settings.changed)(key, str(value))
              for key, value in values.items()]
     await save_settings(ctx, values)
-    return "\n".join(lines), None
+    return Reply("\n".join(lines))
 
 
 async def morning_job(ctx: AppContext) -> None:

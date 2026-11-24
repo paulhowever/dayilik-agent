@@ -22,7 +22,7 @@ from planner.services.access import (
     kb,
     wizard,
 )
-from planner.services.hints import MORNING_EMPTY_DAY, WELCOMED_DAY
+from planner.services.hints import WELCOMED_DAY
 from planner.services.notify import in_quiet_hours
 from planner.storage import USERS, log_tag
 from planner.text.schedule import hhmm
@@ -160,26 +160,31 @@ async def welcome(acc: Access, ctx: AppContext) -> None:
     await go_on(acc, ctx)
 
 
-async def go_on(acc: Access, ctx: AppContext) -> None:
-    if await wizard.ask(acc, ctx):
-        return
-    uid, today = ctx.owner.id, ctx.clock.today().isoformat()
-    if uid is None:
-        return
-    if await ctx.items.open_items():
-        morning = next((j for f in ctx.features for j in f.jobs() if j.id == "proactive.morning"), None)
-        # answered on another day: the scheduled morning of that day is his, none on top of it
-        if morning is None or await ctx.kv.get(WELCOMED_DAY) != today \
-                or quiet_till_another_day(ctx.clock.now(), await ctx.kv.get("quiet_hours")):
+async def go_on(acc: Access, ctx: AppContext, *, again: bool = False, resumed: bool = False) -> None:
+    async with wizard.lock(ctx):
+        step = await ctx.kv.get(wizard.WIZARD)
+        if step is None or (await ctx.kv.get(wizard.ASKED) == step and not (again and step != wizard.DONE)):
             return
-        try:
-            await morning.func(ctx)
-        except Exception:
-            log.exception("the first morning failed for %s", log_tag(uid))
-            return
-        if await ctx.kv.get(MORNING_EMPTY_DAY) != today:
-            return
-    await acc._tell(uid, INVITE)
+        sent = await (_finish(acc, ctx, resumed=resumed) if step == wizard.DONE
+                      else wizard.ask(acc, ctx, step, resumed=resumed))
+        if sent:
+            await ctx.kv.set(wizard.ASKED, step)
+
+
+async def _finish(acc: Access, ctx: AppContext, *, resumed: bool) -> bool:
+    if not await ctx.items.open_items():
+        return await wizard.tell(acc, ctx, INVITE, resumed=resumed)
+    morning = next((j for f in ctx.features for j in f.jobs() if j.id == "proactive.morning"), None)
+    # answered on another day: the scheduled morning of that day is his, none on top of it
+    if morning is None or await ctx.kv.get(WELCOMED_DAY) != ctx.clock.today().isoformat() \
+            or quiet_till_another_day(ctx.clock.now(), await ctx.kv.get("quiet_hours")):
+        return True
+    try:
+        await morning.func(ctx)
+    except Exception:
+        log.exception("the first morning failed for %s", log_tag(ctx.owner.id))
+        return False
+    return True
 
 
 def quiet_till_another_day(now: datetime, spec: str) -> bool:
@@ -191,7 +196,7 @@ def quiet_till_another_day(now: datetime, spec: str) -> bool:
 
 async def resume(acc: Access, ctx: AppContext) -> None:
     """The wizard's lost question and the features' resume steps: a failing one is a log line, the rest still run."""
-    for step in (partial(wizard.resume, acc), *ctx.resume):
+    for step in (partial(go_on, acc, resumed=True), *ctx.resume):
         try:
             await step(ctx)
         except Exception:

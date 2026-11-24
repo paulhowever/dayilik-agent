@@ -163,17 +163,20 @@ def build_router() -> Router:
         assert access is not None
         _, _, rest = (cb.data or "").partition(":")
         key, _, choice = rest.partition(":")
+        try:
+            await cb.answer()
+        except TelegramAPIError as exc:
+            log.debug("a wizard press was not answered (%s)", type(exc).__name__)
         reply = await access.wizard_press(ctx, key, choice)
-        await cb.answer()
-        if reply is None:
-            return
-        text, markup = reply
-        if isinstance(cb.message, Message):
+        if reply is not None and isinstance(cb.message, Message):
             try:
-                await cb.message.edit_text(text or f"{cb.message.html_text}\n{SKIPPED}", reply_markup=markup)
+                await cb.message.edit_text(reply.text or f"{cb.message.html_text}\n{SKIPPED}",
+                                           reply_markup=reply.markup)
             except TelegramAPIError as exc:
                 log.warning("a wizard question was not edited (%s)", type(exc).__name__)
         await access.go_on(ctx)
+        if reply is not None and reply.after is not None:
+            await reply.after(ctx)
 
     @person.callback_query(F.data.in_({"acc:fg", "acc:fgno"}))
     async def forget_button(cb: CallbackQuery, ctx: AppContext) -> None:

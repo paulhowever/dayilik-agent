@@ -143,15 +143,22 @@ class TokenLimits:
     """A person's token ceilings: his own per day and month, and all the people's together per day
     (group_today sums them over every tenant's base). None of this applies to the owner."""
 
-    daily: int
+    daily: int | Callable[[], Awaitable[int]]
     monthly: int
-    group_daily: int = 0
+    group_daily: int | Callable[[], Awaitable[int]] = 0
     group_today: Callable[[], Awaitable[int]] | None = None
     # the check and the reservation of the call's tokens are one step under it (parallel messages at zero usage would
     # all pass); the model call runs outside it. The people share one (planner/tenants.py), so the ceiling of them
     # all holds too
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     reserved: Reserved = field(default_factory=Reserved)  # shared the same way
+    on_tokens: Callable[[int], None] | None = None  # called with the tokens a call booked (the group's running count)
+
+    async def day(self) -> int:
+        return self.daily if isinstance(self.daily, int) else await self.daily()
+
+    async def group_day(self) -> int:
+        return self.group_daily if isinstance(self.group_daily, int) else await self.group_daily()
 
 
 class LLM:
@@ -288,19 +295,24 @@ class LLM:
             return
         today = self.clock.today()
         day = sum(p + c for p, c in (await self.usage.tokens_between(today, today)).values())
-        if day + self._reserved >= limits.daily:
-            raise BudgetExceeded(f"{limits.daily} tokens used today")
+        daily = await limits.day()
+        if day + self._reserved >= daily:
+            raise BudgetExceeded(f"{daily} tokens used today")
         month = sum(p + c for p, c in (await self.usage.tokens_between(today.replace(day=1), today)).values())
         if month + self._reserved >= limits.monthly:
             raise BudgetExceeded(f"{limits.monthly} tokens used this month")
-        if limits.group_today is not None and await limits.group_today() + limits.reserved.total >= limits.group_daily:
-            raise BudgetExceeded(f"{limits.group_daily} tokens used today by everyone but the owner")
+        if limits.group_today is not None:
+            ceiling = await limits.group_day()
+            if await limits.group_today() + limits.reserved.total >= ceiling:
+                raise BudgetExceeded(f"{ceiling} tokens used today by everyone but the owner")
 
     async def _count_tokens(self, provider: str, req: LLMRequest) -> None:
         used = req.usage
         if not used:
             return
         model = str(used.get("model") or req.model or provider)
-        await self.usage.add_tokens(self.clock.today(), model, int(used.get("prompt") or 0),
-                                    int(used.get("completion") or 0), task=COUNTED_AS.get() or req.task,
+        prompt, completion = int(used.get("prompt") or 0), int(used.get("completion") or 0)
+        await self.usage.add_tokens(self.clock.today(), model, prompt, completion, task=COUNTED_AS.get() or req.task,
                                     precached=int(used.get("precached") or 0))
+        if self.limits is not None and self.limits.on_tokens is not None:
+            self.limits.on_tokens(prompt + completion)

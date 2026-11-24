@@ -105,6 +105,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "vault_out": False,
     # People who use the planner, the owner included: «Пустить» needs a free place
     "max_users": 5,
+    # A guest's tokens per day (the owner's and the guests' shared ceiling is this × max_users)
+    "guest_daily_tokens": 40000,
     "plan_source": "board",
     # The instance owner's name in the texts other people get («Аня посмотрит заявку»); blank: «владелец»
     "owner_name": "",
@@ -373,6 +375,7 @@ _RULES: dict[str, Callable[..., Any]] = {
     "history_daily_tokens": _int_in(0, 1_000_000, "нужно число токенов от 0 до 1000000"),
     "vault_daily_tokens": _int_in(0, 1_000_000, "нужно число токенов от 0 до 1000000"),
     "max_users": _int_in(1, 20, "нужно число людей от 1 до 20"),
+    "guest_daily_tokens": _int_in(1000, 1_000_000, "нужно число токенов от 1000 до 1000000"),
     "owner_name": _owner_name_value,
     "bot_topic": _bot_topic_value,
     "classes": _classes_value,
@@ -453,6 +456,8 @@ _TIME_SCREEN = {
 # Core keys no feature declares: key → (title, a short hint) for the Mini App's form (/settings shows the hint too)
 _CORE_TEXTS = {
     "max_users": ("Мест в боте", "людей в планере, с тобой; чтобы пустить ещё одного, нужно свободное место"),
+    "guest_daily_tokens": ("Токены гостя в день",
+                           "на гостя за день; общий потолок гостей — это число × места в боте"),
     "owner_name": ("Имя владельца в текстах", "как тебя зовут в сообщениях другим людям; пусто — «владелец»"),
     "plan_source": ("Где план", "board — посты бота в summary и itmo; pin — твои закрепы, как раньше"),
     "asks_capture": ("Новости из «бот» в план", "новость уходит в план с квитанцией; выкл — бот только отвечает"),

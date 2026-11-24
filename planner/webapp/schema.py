@@ -8,7 +8,7 @@ from planner.services import rights
 from planner.services.access import views
 from planner.settings import REGISTRY, kind_of
 from planner.text import guest_settings
-from planner.tenants import DAILY_TOKENS, GROUP_DAILY_TOKENS, MONTHLY_TOKENS
+from planner.tenants import DAILY_TOKENS, MONTHLY_TOKENS, group_daily_tokens
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -65,7 +65,8 @@ async def access_view(ctx: AppContext) -> dict[str, Any]:
     day = _tokens(await ctx.usage.tokens_between(today, today))
     month = _tokens(await ctx.usage.tokens_between(today.replace(day=1), today))
     if rights.is_person(ctx):
-        return {"kind": "beta", "model": model, "today_pct": min(100, round(100 * day / DAILY_TOKENS)),
+        ceiling = await ctx.llm.limits.day() if ctx.llm.limits is not None else DAILY_TOKENS  # the owner's setting
+        return {"kind": "beta", "model": model, "today_pct": min(100, round(100 * day / max(1, ceiling))),
                 "month_pct": min(100, round(100 * month / MONTHLY_TOKENS))}
     places = int(await ctx.kv.get("max_users") or 0)
     left = await ctx.access.places_left() if ctx.access is not None else places - 1
@@ -74,14 +75,15 @@ async def access_view(ctx: AppContext) -> dict[str, Any]:
     return {"kind": "owner", "model": model, "fallbacks": [model_name(ctx, n) for n in order[1:]],
             "calls_today": await ctx.llm.paid_calls_today(), "calls_limit": ctx.settings.paid_daily_limit,
             "tokens_today": day, "tokens_month": month, "places_used": places - left, "places": places,
-            "pending": waiting, "guests_tokens_today": guests, "guests_tokens_limit": GROUP_DAILY_TOKENS}
+            "pending": waiting, "guests_tokens_today": guests, "guests_tokens_limit": await group_daily_tokens(ctx)}
 
 
 async def people_view(ctx: AppContext) -> dict[str, Any]:
     places = int(await ctx.kv.get("max_users") or 0)
     view: dict[str, Any] = {"loaded": False, "places_used": 1, "places": places, "room": places > 1,
                             "guests_tokens_today": await ctx.tenants.tokens_today() if ctx.tenants else 0,
-                            "guests_tokens_limit": GROUP_DAILY_TOKENS, "people": [], "revoked": 0, "blocked": 0}
+                            "guests_tokens_limit": await group_daily_tokens(ctx), "people": [], "revoked": 0,
+                            "blocked": 0}
     acc = ctx.access
     if acc is None:
         return view

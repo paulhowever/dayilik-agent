@@ -16,7 +16,9 @@ from planner.features.group.layer import STUDY_LAYER, StudyLayer
 from planner.features.study import deeds
 from planner.services.access import named, who
 from planner.services.agenda import local_day
+from planner.services.access.wizard import WIZARD, Question, Reply
 from planner.services.assistant import PLAN_DAYS
+from planner.services.setting_save import save_setting
 from planner.services.subjects import STUDY_ROLE, Source
 from planner.services.subjects import key as subject_key  # «скрыть <предмет>» (st:h:<key>)
 from planner.settings import SettingSpec, parse_flag
@@ -35,6 +37,10 @@ JOINED = "study_group"
 ASKED = "state:study_asked"
 ASK = ("…"
        "…")
+WIZARD_ASK = "…"
+WIZARD_GROUP = "…"
+OTHER_GROUP = "…"
+NO_STUDY = "…"
 OFF = "…"
 NOT_JOINED = "…"
 OWNER_OFF = "…"
@@ -224,14 +230,23 @@ async def ask(ctx: AppContext) -> None:
     await ctx.kv.set(ASKED, True)
 
 
-async def onboarding(ctx: AppContext) -> None:
+async def onboarding(ctx: AppContext) -> Question:
     if not offered(ctx):
-        return
-    await ask(ctx)
+        return Question("study", 1, WIZARD_ASK, (("…", "other"), ("Нет", "no")), wizard_answer)
+    return Question("study", 1, WIZARD_ASK + WIZARD_GROUP, (
+        ("…", "group"), ("…", "other"), ("Нет", "no")), wizard_answer)
+
+
+async def wizard_answer(ctx: AppContext, choice: str) -> Reply:
+    if choice != "group":
+        return OTHER_GROUP if choice == "other" else NO_STUDY, None
+    reply = await answer_group(ctx, True)
+    await tell_owner(ctx)
+    return reply
 
 
 async def resume(ctx: AppContext) -> None:
-    if not offered(ctx) or await ctx.kv.has(JOINED) or await ctx.kv.get(ASKED):
+    if not offered(ctx) or await ctx.kv.has(JOINED) or await ctx.kv.get(ASKED) or await ctx.kv.get(WIZARD):
         return
     uid = ctx.owner.id
     if ctx.access is not None and uid is not None and await ctx.access.in_group(uid):
@@ -241,7 +256,7 @@ async def resume(ctx: AppContext) -> None:
 
 
 async def answer_group(ctx: AppContext, yes: bool) -> tuple[str, InlineKeyboardMarkup | None]:
-    await ctx.kv.set(JOINED, yes)
+    await save_setting(ctx, JOINED, yes)
     if not yes:
         return OFF, None
     if layer(ctx) is None:

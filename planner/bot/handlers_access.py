@@ -6,10 +6,12 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 from aiogram import F, Router
+from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command
 from aiogram.types import BufferedInputFile, CallbackQuery, Message
 
 from planner.services.access import BLOCKED_HEAD, FORGET_ASK, FORGETTING, USERS_HEAD, kb
+from planner.services.access.wizard import SKIPPED
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -154,6 +156,24 @@ def build_router() -> Router:
     @person.callback_query(F.data == "acc:yes")
     async def old_agree(cb: CallbackQuery) -> None:
         await cb.answer()  # he agreed long ago: the old button must not spin
+
+    @person.callback_query(F.data.startswith("wiz:"))
+    async def wizard_button(cb: CallbackQuery, ctx: AppContext) -> None:
+        access = ctx.access
+        assert access is not None
+        _, _, rest = (cb.data or "").partition(":")
+        key, _, choice = rest.partition(":")
+        reply = await access.wizard_press(ctx, key, choice)
+        await cb.answer()
+        if reply is None:
+            return
+        text, markup = reply
+        if isinstance(cb.message, Message):
+            try:
+                await cb.message.edit_text(text or f"{cb.message.html_text}\n{SKIPPED}", reply_markup=markup)
+            except TelegramAPIError as exc:
+                log.warning("a wizard question was not edited (%s)", type(exc).__name__)
+        await access.go_on(ctx)
 
     @person.callback_query(F.data.in_({"acc:fg", "acc:fgno"}))
     async def forget_button(cb: CallbackQuery, ctx: AppContext) -> None:

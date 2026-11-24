@@ -9,7 +9,9 @@ from aiogram import Router
 
 from planner.features.base import Feature, JobFunc, JobSpec, ctx_state
 from planner.services import hints
+from planner.services.access.wizard import Question, Reply
 from planner.services.hints import MORNING_EMPTY_DAY, WELCOMED_DAY
+from planner.services.setting_save import save_settings
 from planner.settings import SettingSpec, documented
 from planner.features.proactive import routines, store
 from planner.features.proactive.common import deliver_why
@@ -18,6 +20,7 @@ from planner.features.proactive.evening import run_evening
 from planner.features.proactive.handlers import build_router
 from planner.features.proactive.morning import MORNING_DAY, run_morning
 from planner.features.proactive.weekly import run_weekly
+from planner.text import guest_settings
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -25,6 +28,20 @@ if TYPE_CHECKING:
     from planner.services.bus import ItemEvent
 
 log = logging.getLogger(__name__)
+
+
+async def onboarding(_ctx: AppContext) -> Question:
+    """The wizard's last question: the morning's time."""
+    return Question("morning", 3, "…",
+                    tuple((f"{hour}:00", hour) for hour in ("08", "09", "10")), wizard_answer)
+
+
+async def wizard_answer(ctx: AppContext, hour: str) -> Reply:
+    values: dict[str, object] = {"morning_time": f"{hour}:00", "deadlines_time": f"{hour}:05"}
+    lines = [(guest_settings.unchanged if await ctx.kv.get(key) == value else guest_settings.changed)(key, str(value))
+             for key, value in values.items()]
+    await save_settings(ctx, values)
+    return "\n".join(lines), None
 
 
 async def morning_job(ctx: AppContext) -> None:
@@ -173,6 +190,8 @@ class ProactiveFeature(Feature):
 
     async def on_startup(self, ctx: AppContext) -> None:
         await ctx.db.apply_schema(store.SCHEMA + routines.SCHEMA)
+        if not ctx.runs_instance:
+            ctx.onboarding.append(onboarding)
 
     async def on_item_event(self, ctx: AppContext, event: ItemEvent) -> None:
         """Any change to an item restarts its "moved once without an answer" streak."""

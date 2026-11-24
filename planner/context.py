@@ -117,6 +117,8 @@ class AppContext:
     # day_sections: async (ctx, day) -> list[str], a feature's lines of that day in another person's /day and /week
     # (services/days: the study layer's classes and work)
     day_sections: list[Callable[[AppContext, date], Awaitable[list[str]]]]
+    # onboarding: async (ctx) -> Question | None, a feature's question to another person after his «Согласен»
+    # (services/access/wizard: the core orders, sends and stores the step); built anew at every step, sends nothing
     onboarding: list[Callable[[AppContext], Awaitable[object]]]
     resume: list[Callable[[AppContext], Awaitable[object]]]
     # setting_hooks[key]: async (ctx) -> Any, run after save_setting stored that key (classes: the plan follows now);

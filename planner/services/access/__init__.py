@@ -109,7 +109,7 @@ def _iso(value: str | None) -> datetime | None:
 
 
 # the work, after the texts and helpers above that it imports from here
-from planner.services.access import decisions, lifetime, requests, views  # noqa: E402
+from planner.services.access import decisions, lifetime, requests, views, wizard  # noqa: E402
 from planner.services.access.lifetime import export_bytes  # noqa: E402
 
 
@@ -307,6 +307,12 @@ class Access:
 
     async def _welcome(self, ctx: AppContext) -> None:
         await decisions.welcome(self, ctx)
+
+    async def wizard_press(self, ctx: AppContext, key: str, choice: str) -> wizard.Reply | None:
+        return await wizard.answer(ctx, key, choice)
+
+    async def go_on(self, ctx: AppContext) -> None:
+        await decisions.go_on(self, ctx)
 
     async def _resume(self, ctx: AppContext) -> None:
         """His context opened again (at start, «Разблокировать»): the features' resume steps (ctx.resume)."""

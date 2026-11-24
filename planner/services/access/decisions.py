@@ -5,6 +5,7 @@ import asyncio
 import logging
 import shutil
 from datetime import datetime, timedelta
+from functools import partial
 from typing import TYPE_CHECKING
 
 from planner.services.access import (
@@ -19,6 +20,7 @@ from planner.services.access import (
     WELCOME,
     WIPED,
     kb,
+    wizard,
 )
 from planner.services.hints import MORNING_EMPTY_DAY, WELCOMED_DAY
 from planner.services.notify import in_quiet_hours
@@ -26,8 +28,6 @@ from planner.storage import USERS, log_tag
 from planner.text.schedule import hhmm
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
-
     from planner.context import AppContext
     from planner.services.access import Access
 
@@ -155,18 +155,31 @@ async def welcome(acc: Access, ctx: AppContext) -> None:
     if uid is None:
         return
     await acc._tell(uid, WELCOME)
-    await _steps(ctx, ctx.onboarding, "an onboarding step")
-    today = ctx.clock.today().isoformat()
-    await ctx.kv.set(WELCOMED_DAY, today)
-    morning = next((j for f in ctx.features for j in f.jobs() if j.id == "proactive.morning"), None)
-    if morning is not None and not quiet_till_another_day(ctx.clock.now(), await ctx.kv.get("quiet_hours")):
+    await ctx.kv.set(WELCOMED_DAY, ctx.clock.today().isoformat())
+    await wizard.start(ctx)
+    await go_on(acc, ctx)
+
+
+async def go_on(acc: Access, ctx: AppContext) -> None:
+    if await wizard.ask(acc, ctx):
+        return
+    uid, today = ctx.owner.id, ctx.clock.today().isoformat()
+    if uid is None:
+        return
+    if await ctx.items.open_items():
+        morning = next((j for f in ctx.features for j in f.jobs() if j.id == "proactive.morning"), None)
+        # answered on another day: the scheduled morning of that day is his, none on top of it
+        if morning is None or await ctx.kv.get(WELCOMED_DAY) != today \
+                or quiet_till_another_day(ctx.clock.now(), await ctx.kv.get("quiet_hours")):
+            return
         try:
             await morning.func(ctx)
         except Exception:
             log.exception("the first morning failed for %s", log_tag(uid))
             return
-        if await ctx.kv.get(MORNING_EMPTY_DAY) == today:
-            await acc._tell(uid, INVITE)
+        if await ctx.kv.get(MORNING_EMPTY_DAY) != today:
+            return
+    await acc._tell(uid, INVITE)
 
 
 def quiet_till_another_day(now: datetime, spec: str) -> bool:
@@ -176,13 +189,10 @@ def quiet_till_another_day(now: datetime, spec: str) -> bool:
     return in_quiet_hours(now, spec) and now.timetz().replace(tzinfo=None) >= hhmm(spec.split("-")[1])
 
 
-async def resume(_acc: Access, ctx: AppContext) -> None:
-    await _steps(ctx, ctx.resume, "a resume step")
-
-
-async def _steps(ctx: AppContext, steps: list[Callable[[AppContext], Awaitable[object]]], what: str) -> None:
-    for step in steps:
+async def resume(acc: Access, ctx: AppContext) -> None:
+    """The wizard's lost question and the features' resume steps: a failing one is a log line, the rest still run."""
+    for step in (partial(wizard.resume, acc), *ctx.resume):
         try:
             await step(ctx)
         except Exception:
-            log.exception("%s failed for %s", what, log_tag(ctx.owner.id))
+            log.exception("a resume step failed for %s", log_tag(ctx.owner.id))

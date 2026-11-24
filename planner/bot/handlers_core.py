@@ -44,16 +44,48 @@ CORE_HELP = [
     "/mute <топик> [часы] и /unmute <топик> — тишина для проактивных сообщений",
     "/users — кто ещё в планере: заявки, отозвать, разблокировать",
 ]
-GUEST_HELP = [
-    "…",
-    "/day — сегодня и завтра, /day пт — один день; /week — неделя вперёд",
-    "/undo — откатить последнее действие",
-    "/what — ответом на своё сообщение: что бот из него понял",
-    "…",
-    "…",
-    "…",
-]
-PERSON_HELP = ["…", "…"]
+SELF_DOING = "Что я делаю сам"
+THROW = "Что мне кидать"
+ASK = "Что спросить"
+TURN_ON = "Включить"
+YOURS = "Твоё"
+GUEST_MAP: dict[str, list[str]] = {
+    SELF_DOING: ["утро в {morning} — план дня; сроки — в {deadlines}; тихие часы {quiet}",
+                 "напоминания «напомни в 18:00 …»"],
+    THROW: ["дела, встречи, дедлайны своими словами — квитанция и «Не то»"],
+    ASK: ["/day — сегодня и завтра, /day пт — один день; /week — неделя вперёд",
+          "вопросы словами: «что завтра?», «какие сроки на неделе?»",
+          "/what ответом на своё — что я понял; /undo — откатить"],
+    TURN_ON: ["…"],
+    YOURS: ["/memory — что я запомнил; /export — архив; /forget — удалить всё; "
+            "/bug — пожаловаться владельцу; /tickets — мои обращения"],
+}
+GUEST_HOME = {"today": ASK, "dd": ASK, "pairs": ASK, "classes": ASK,
+              "study": TURN_ON, "hide": TURN_ON, "unhide": TURN_ON}
+GUEST_PREFIXES = {"само:": SELF_DOING, "кинь:": THROW, "спроси:": ASK, "включи:": TURN_ON}
+GUEST_HELP = [line for lines in GUEST_MAP.values() for line in lines]  # the lines a feature need not repeat
+
+
+def _prefixed(line: str) -> tuple[str, str]:
+    """(prefix, the line without it) of a feature's guest_help line; the prefix is "" when it has none."""
+    prefix = next((p for p in GUEST_PREFIXES if line.startswith(p)), "")
+    return prefix, line.removeprefix(prefix).strip()
+
+
+async def guest_map(ctx: AppContext, feature_lines: list[str]) -> list[str]:
+    kv = ctx.kv
+    quiet = str(await kv.get("quiet_hours") or "").replace("-", "–")
+    times = {"morning": await kv.get("morning_time"), "deadlines": await kv.get("deadlines_time"), "quiet": quiet}
+    sections = {name: [line.format(**times) for line in lines] for name, lines in GUEST_MAP.items()}
+    for line in feature_lines:
+        prefix, line = _prefixed(line)
+        command = _command_of(line)
+        if not line:
+            continue
+        name = GUEST_PREFIXES.get(prefix) or (GUEST_HOME.get(command, YOURS) if command else THROW)
+        sections[name].append(line)
+    return [part for name, lines in sections.items() for part in (f"\n{name}" if name != SELF_DOING else name,
+            *(f"• {line}" for line in lines))]
 
 
 MAIN_ONLY = ("topic", "topics", "settings", "q", "status", "mute", "unmute", "users",
@@ -150,10 +182,11 @@ async def help_(message: Message, command: CommandObject, ctx: AppContext, bot: 
             lines += feature.help()
         lines += await calendar_help(ctx)
     else:
-        lines = list(GUEST_HELP)
+        feature_lines: list[str] = []
         for feature in ctx.features:
-            lines += [line for line in await feature.guest_help(ctx) if _command_of(line) not in MAIN_ONLY]
-        lines += PERSON_HELP
+            feature_lines += [line for line in await feature.guest_help(ctx)
+                              if _command_of(_prefixed(line)[1]) not in MAIN_ONLY]
+        lines = await guest_map(ctx, feature_lines)
     await message.reply("\n".join(escape(line) for line in lines))
 
 

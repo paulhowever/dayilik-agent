@@ -8,13 +8,19 @@ if TYPE_CHECKING:
 
 
 async def save_setting(ctx: AppContext, key: str, value: object, *, background: bool = False) -> list[str]:
-    before = await ctx.kv.get(key)
+    return await save_settings(ctx, {key: value}, background=background)
+
+
+async def save_settings(ctx: AppContext, values: dict[str, object], *, background: bool = False) -> list[str]:
+    """save_setting of several keys one answer changes: one journal group, so one /undo takes them all back."""
     async with ctx.actions.group("setting", "bot" if background else "user", background=background) as g:
-        await ctx.kv.set(key, value)
-        if before != value:  # the same value again changes nothing /undo could take back
-            await ctx.journal.add(g.id, "setting", None, {"key": key, "value": before}, {"key": key, "value": value},
-                                  g.actor)
-    return await apply_setting(ctx, key)
+        for key, value in values.items():
+            before = await ctx.kv.get(key)
+            await ctx.kv.set(key, value)
+            if before != value:  # the same value again changes nothing /undo could take back
+                await ctx.journal.add(g.id, "setting", None, {"key": key, "value": before},
+                                      {"key": key, "value": value}, g.actor)
+    return [note for key in values for note in await apply_setting(ctx, key)]
 
 
 async def apply_setting(ctx: AppContext, key: str) -> list[str]:

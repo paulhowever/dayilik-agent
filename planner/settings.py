@@ -110,7 +110,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "plan_source": "board",
     # The instance owner's name in the texts other people get («Аня посмотрит заявку»); blank: «владелец»
     "owner_name": "",
-    "share_default": "auto",
 }
 
 
@@ -125,7 +124,6 @@ _NOT_EDITABLE = {
     "memory_facts": [],  # /memory and «запомни: …»
     # The history and vault tools in his chat (paid second calls): on in the owner's seed, off for a guest
     "history_tools": False,
-    "share_backfilled": False,
 }
 _FLAGS = {"ask_mood", "markets_on", "market_morning", "confirm_cards",
           "evening_check", "sport", "sport_ucl", "rhythm", "busy_calendar", "asks_capture",
@@ -353,13 +351,6 @@ def _iso_date_value(value: Any) -> str:
 PLAN_SOURCES = ("board", "pin")
 
 
-def _share_default_value(value: Any) -> str:
-    mode = str(value or "").strip().lower()
-    if mode not in ("auto", "button"):
-        raise ValueError("…")
-    return mode
-
-
 def _plan_source_value(value: Any) -> str:
     source = str(value or "").strip().lower()
     if source not in PLAN_SOURCES:
@@ -399,7 +390,6 @@ _RULES: dict[str, Callable[..., Any]] = {
     "sport_days": _int_in(1, 30, "нужно число дней от 1 до 30"),
     "sport_teams": _sport_teams_value,
     "plan_source": _plan_source_value,
-    "share_default": _share_default_value,
 }
 
 
@@ -469,7 +459,6 @@ _CORE_TEXTS = {
     "guest_daily_tokens": ("Токены гостя в день",
                            "на гостя за день; общий потолок гостей — это число × места в боте"),
     "owner_name": ("Имя владельца в текстах", "как тебя зовут в сообщениях другим людям; пусто — «владелец»"),
-    "share_default": ("…", "…"),
     "plan_source": ("Где план", "board — посты бота в summary и itmo; pin — твои закрепы, как раньше"),
     "asks_capture": ("Новости из «бот» в план", "новость уходит в план с квитанцией; выкл — бот только отвечает"),
     "bot_topic": ("Топик «бот»", "в каком топике бот ведёт диалог"),

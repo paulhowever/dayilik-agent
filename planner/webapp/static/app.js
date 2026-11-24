@@ -480,7 +480,8 @@
     if (state.notes[f.key]) { err.textContent = state.notes[f.key]; err.classList.add("warn"); }  // the key's hook
     var control = controlOf(f, value, function (v, input) { save(f.key, v, input, err); });
     var pair = control.querySelectorAll && control.querySelectorAll('input[type="time"]').length === 2;
-    var under = f.kind === "json" || f.kind === "days" || f.kind === "rows" || f.kind === "weekdays";
+    var under = f.kind === "json" || f.kind === "days" || f.kind === "rows" || f.kind === "weekdays" ||
+      !!(control.querySelector && control.querySelector(".days .days"));
     var r = row(words[0], all ? null : words[1], control, under ? "wrap" : pair ? "pair" : "");
     var label = r.querySelector(".label");
     if (all && f.title !== f.key) label.appendChild(el("div", "sub key", f.key));

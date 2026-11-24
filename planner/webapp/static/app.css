@@ -60,6 +60,7 @@ textarea.json { width: 100%; font: 13px/1.35 ui-monospace, Menlo, monospace; col
 textarea.json.bad { border-color: var(--error); }
 .days { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .days .chip { padding: 4px 10px; }
+.row.wrap > .days { flex: 1 1 100%; min-width: 0; white-space: normal; justify-content: flex-start; }
 input.toggle { appearance: none; width: 50px; height: 30px; border-radius: 15px; background: var(--bg); position: relative; cursor: pointer; border: 1px solid transparent; margin: 0; }
 input.toggle::after { content: ""; position: absolute; top: 2px; left: 2px; width: 26px; height: 26px; border-radius: 13px; background: var(--section); border: 1px solid var(--line); transition: left 0.15s; }
 input.toggle:checked { background: var(--button); }

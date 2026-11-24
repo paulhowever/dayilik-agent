@@ -471,7 +471,8 @@ async def blocked(ctx: AppContext, capture_id: int, action: str, *, msg_id: int 
     return toast
 
 
-async def press(ctx: AppContext, capture_id: int, action: str, *, chat_id: int, msg_id: int, html: str) -> str:
+async def press(ctx: AppContext, capture_id: int, action: str, *, chat_id: int, msg_id: int, html: str,
+                topic: str | None = None) -> str:
     async with lock(ctx):
         row = await capture_row(ctx, capture_id)
         toast = _refusal(row, action, msg_id)  # read again under the lock: a concurrent press may have decided it
@@ -494,16 +495,25 @@ async def press(ctx: AppContext, capture_id: int, action: str, *, chat_id: int, 
             if rec.created or rec.kept:  # his message in summary or itmo quoted in «бот» (plan_input) goes now
                 await plan_input.on_recorded(ctx, row["chat_id"], row["src_msg_id"])
             return "Записал" if rec.created else "Уже в плане"
-        if not await undo_capture(ctx, row):
+        if not await undo_capture(ctx, row, topic=topic):
             return await kept_toast(ctx)  # the receipt stays: its items live in the pinned plan now
         await ctx.metrics.note("capture", "wrong")
         await parse_misses.keep(ctx, row, "wrong")
-        await edit_receipt(ctx, msg_id, UNDONE, chat_id=chat_id)
+        if topic is not None and await owned_items(ctx, row):
+            await edit_receipt(ctx, msg_id, await _receipt_now(ctx, row), chat_id=chat_id,
+                               kb=receipt_kb(capture_id, "undo"))
+        else:
+            await edit_receipt(ctx, msg_id, UNDONE, chat_id=chat_id)
         return "Убрал"
 
 
-async def undo_capture(ctx: AppContext, row: Any) -> bool:
-    owned = await owned_items(ctx, row)
+async def undo_capture(ctx: AppContext, row: Any, *, topic: str | None = None) -> bool:
+    """Take back what the message recorded: its whole group, or only the items still under it. The stored
+    message stops being a plan or note message (it is the chat again: the assistant no longer reads it as a note).
+    False, with nothing changed, when no item is left under it (all taken by a pinned line or closed). topic: only
+    the items in it; with others left the capture stays recorded, theirs."""
+    everything = await owned_items(ctx, row)
+    owned = [i for i in everything if topic in (None, i.topic)]
     if not owned:
         return False
     total = len(json.loads(row["item_ids"] or "[]"))
@@ -518,6 +528,8 @@ async def undo_capture(ctx: AppContext, row: Any) -> bool:
         after = await ctx.items.get(item.id)
         if after is not None and after.is_open:
             await ctx.actions.drop(item.id)
+    if len(owned) < len(everything):
+        return True
     await ctx.db.execute("UPDATE captures SET state = 'undone' WHERE id = ?", (row["id"],))
     await ctx.db.execute("UPDATE messages SET topic = ? WHERE chat_id = ? AND msg_id = ?",
                          (row["src_topic"], row["chat_id"], row["src_msg_id"]))

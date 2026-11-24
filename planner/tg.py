@@ -7,11 +7,18 @@ outbox stores as JSON), never as a handle to the Bot.
 
 from __future__ import annotations
 
+import asyncio
+import itertools
+import logging
+import time
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, TypeVar
 
 from aiogram import Bot
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
 from aiogram.types import (
     BotCommand,
     BotCommandScopeChat,
@@ -25,7 +32,73 @@ from aiogram.types import (
 
 from planner.models import IncomingMessage
 
+log = logging.getLogger(__name__)
+
+T = TypeVar("T")
 Markup = InlineKeyboardMarkup | ForceReply | None
+
+
+RATE = 25.0  # sends a second on average; Telegram lets a bot about 30
+BURST = 3.0  # this many may go without waiting after a quiet spell; RATE + BURST stays under 30
+MAX_RETRY_AFTER = 60  # seconds: a longer 429 is raised at once (a proactive message waits in the outbox instead of
+# holding its job; under lifecycle.GRACE, so a deploy waits for it too)
+
+_background: ContextVar[bool] = ContextVar("telegram_background", default=False)
+
+
+@contextmanager
+def background() -> Iterator[None]:
+    """What is sent inside is the bot's own doing (a scheduled job): an answer to a person goes before it."""
+    token = _background.set(True)
+    try:
+        yield
+    finally:
+        _background.reset(token)
+
+
+class Pace:
+    """A token bucket with two lines: the answers first, then the scheduled messages, each in its order. No lock and no
+    task of its own: everyone waiting sleeps until his turn can come and looks again, so one cancelled just leaves."""
+
+    def __init__(self, *, clock: Callable[[], float] = time.monotonic,
+                 sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
+        self.clock, self.sleep = clock, sleep
+        self.tokens = BURST
+        self.at = clock()
+        self.waiting: set[tuple[bool, int]] = set()
+        self._numbers = itertools.count()
+
+    def _wait(self, ahead: int) -> float:
+        now = self.clock()
+        self.tokens, self.at = min(BURST, self.tokens + (now - self.at) * RATE), now
+        return (ahead + 1 - self.tokens) / RATE
+
+    async def turn(self) -> None:
+        me = (_background.get(), next(self._numbers))
+        self.waiting.add(me)
+        try:
+            while (wait := self._wait(sum(other < me for other in self.waiting))) > 1e-6:
+                await self.sleep(wait)
+            self.tokens -= 1
+        finally:
+            self.waiting.discard(me)
+
+
+PACE = Pace()
+
+
+async def paced(call: Callable[[], Awaitable[T]]) -> T:
+    """One send in its turn; a 429 is waited out as long as Telegram asks and the send repeated once."""
+    await PACE.turn()
+    try:
+        return await call()
+    except TelegramRetryAfter as exc:
+        if exc.retry_after > MAX_RETRY_AFTER:
+            raise
+        log.warning("Telegram 429: one more try in %s s", exc.retry_after)
+        await PACE.sleep(exc.retry_after)
+    await PACE.turn()
+    return await call()
 
 
 @dataclass(frozen=True)
@@ -103,7 +176,7 @@ class BotMessenger:
         self, text: str, *, thread_id: int | None = None, kb: Markup = None, reply_to: int | None = None,
         chat_id: int | None = None,
     ) -> int:
-        msg = await self.bot.send_message(
+        msg = await paced(lambda: self.bot.send_message(
             chat_id=self._chat(chat_id),
             text=text,
             message_thread_id=thread_id,
@@ -111,42 +184,43 @@ class BotMessenger:
             reply_parameters=ReplyParameters(message_id=reply_to, allow_sending_without_reply=True)
             if reply_to
             else None,
-        )
+        ))
         return msg.message_id
 
     async def send_silent(self, text: str, *, thread_id: int | None = None, chat_id: int | None = None) -> int:
         """send without a sound (disable_notification): a line he reads when he looks, not a ping."""
-        msg = await self.bot.send_message(chat_id=self._chat(chat_id), text=text, message_thread_id=thread_id,
-                                          disable_notification=True)
+        msg = await paced(lambda: self.bot.send_message(
+            chat_id=self._chat(chat_id), text=text, message_thread_id=thread_id, disable_notification=True))
         return msg.message_id
 
     async def send_photo(
         self, photo: bytes, *, caption: str = "", thread_id: int | None = None, chat_id: int | None = None
     ) -> int:
-        msg = await self.bot.send_photo(
+        msg = await paced(lambda: self.bot.send_photo(
             chat_id=self._chat(chat_id), photo=BufferedInputFile(photo, filename="month.png"), caption=caption or None,
             message_thread_id=thread_id,
-        )
+        ))
         return msg.message_id
 
     async def send_document(
         self, data: bytes, filename: str, *, caption: str = "", thread_id: int | None = None,
         reply_to: int | None = None, chat_id: int | None = None,
     ) -> int:
-        msg = await self.bot.send_document(
+        msg = await paced(lambda: self.bot.send_document(
             chat_id=self._chat(chat_id), document=BufferedInputFile(data, filename=filename), caption=caption or None,
             message_thread_id=thread_id,
             reply_parameters=ReplyParameters(message_id=reply_to, allow_sending_without_reply=True)
             if reply_to
             else None,
-        )
+        ))
         return msg.message_id
 
     async def send_clip(self, kind: str, file_id: str, *, thread_id: int | None = None,
                         chat_id: int | None = None) -> int:
         """Re-send a stored audio or voice by its file id (quietly: a sound, not an alarm)."""
         send = self.bot.send_voice if kind == "voice" else self.bot.send_audio
-        msg = await send(self._chat(chat_id), file_id, message_thread_id=thread_id, disable_notification=True)
+        msg = await paced(lambda: send(self._chat(chat_id), file_id, message_thread_id=thread_id,
+                                       disable_notification=True))
         return msg.message_id
 
     async def sticker_set(self, name: str) -> list[str]:
@@ -155,8 +229,8 @@ class BotMessenger:
         return [s.file_id for s in found.stickers]
 
     async def send_sticker(self, file_id: str, *, thread_id: int | None = None, chat_id: int | None = None) -> int:
-        msg = await self.bot.send_sticker(self._chat(chat_id), file_id, message_thread_id=thread_id,
-                                          disable_notification=True)
+        msg = await paced(lambda: self.bot.send_sticker(self._chat(chat_id), file_id, message_thread_id=thread_id,
+                                                        disable_notification=True))
         return msg.message_id
 
     async def edit(
@@ -175,9 +249,9 @@ class BotMessenger:
     async def copy(
         self, from_chat_id: int, msg_id: int, *, thread_id: int | None = None, chat_id: int | None = None
     ) -> int:
-        result = await self.bot.copy_message(
+        result = await paced(lambda: self.bot.copy_message(
             chat_id=self._chat(chat_id), from_chat_id=from_chat_id, message_id=msg_id, message_thread_id=thread_id
-        )
+        ))
         return result.message_id
 
     async def react(self, msg_id: int, emoji: str, *, chat_id: int | None = None) -> None:

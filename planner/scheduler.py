@@ -12,10 +12,11 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
-from planner import logtag
+from planner import logtag, tg
 from planner.features.base import JobFunc, JobSpec
 from planner.settings import DEFAULT_SETTINGS
 from planner.storage import log_tag
+from planner.text.ru import plural
 from planner.text.schedule import parse_schedule
 
 if TYPE_CHECKING:
@@ -26,6 +27,8 @@ log = logging.getLogger(__name__)
 START_DELAY = 60  # seconds after the start for JobSpec.after_start: the bot is polling by then
 CATCH_UP = timedelta(minutes=30)  # a cron run missed by a restart this recently still runs, once
 CATCH_UP_DELAY = START_DELAY + 120
+REPORT_DELAY = 60  # seconds the guests' failing jobs are gathered into one message to the owner
+REPORT_JOB = "core.job_reports"
 
 
 async def _outbox_job(ctx: AppContext) -> None:
@@ -128,7 +131,8 @@ class Scheduler:
         self.tag = "" if self.owns else log_tag(ctx.owner.id)  # in every line of his jobs (planner/logtag.py)
         self.log_prefix = f"{self.tag}:" if self.tag else ""
         self.jobs: list[JobSpec] = []
-        self.report_to = ctx if shared is None else shared.ctx  # a tenant's failing job is the owner's to see
+        self.root = self if shared is None else shared  # a tenant's failing job is the owner's to see
+        self.held: dict[tuple[str, str], list[str]] = {}  # (job, what about it) -> prefixes of the guests', root only
 
     def _runner(self, job: JobSpec, func: JobFunc | None = None, *, record: bool = False):
         async def run_job() -> None:
@@ -142,27 +146,52 @@ class Scheduler:
                 await self.ctx.inflight.run((func or job.func)(self.ctx))
             except Exception as exc:
                 log.exception("job %s failed", self.log_prefix + job.id)
-                await self._report(key, f"…{self.prefix}{job.id}…{type(exc).__name__}", once_a_day=True)
+                await self._report(key, job.id, f"⚠️ задача {{}} упала{{}}: {type(exc).__name__}", once_a_day=True)
                 return
             if await self.ctx.kv.get(key):
                 await self.ctx.kv.set(key, None)
-                await self._report(None, f"…{self.prefix}{job.id}…")
+                await self._report(None, job.id, "✅ задача {} снова работает{}")
 
         async def run() -> None:
-            with logtag.tagged(self.tag):
+            with logtag.tagged(self.tag), tg.background():  # a person's answer goes before what the jobs send
                 await run_job()
 
         return run
 
-    async def _report(self, key: str | None, text: str, *, once_a_day: bool = False) -> None:
+    async def _report(self, key: str | None, job_id: str, line: str, *, once_a_day: bool = False) -> None:
         try:
             if key is not None:
                 today = self.ctx.clock.today().isoformat()
                 if once_a_day and await self.ctx.kv.get(key) == today:
                     return
                 await self.ctx.kv.set(key, today)
-            await self.report_to.tg.send(text, thread_id=await self.report_to.bot_thread())
+            if self.owns:
+                await self.ctx.tg.send(line.format(job_id, ""), thread_id=await self.ctx.bot_thread())
+                return
+            self.root.held.setdefault((job_id, line), []).append(self.prefix)
+            if self.sched.get_job(REPORT_JOB) is None:
+                at = self.root.ctx.clock.now() + timedelta(seconds=REPORT_DELAY)
+                self.sched.add_job(self.root.report_people, DateTrigger(at, timezone=self.root.ctx.clock.tz),
+                                   id=REPORT_JOB, misfire_grace_time=600)
         except Exception:  # reporting must never break the scheduler
+            log.exception("job report failed")
+
+    async def report_people(self) -> None:
+        """What happened to the guests' jobs since the last one: one message, a line per job and error, whoever many
+        they are (one alone is named, as before)."""
+        held, self.held = self.held, {}
+        lines = []
+        for (job_id, line), who in held.items():
+            if len(who) == 1:
+                lines.append(line.format(who[0] + job_id, ""))
+            else:
+                lines.append(line.format(job_id, f" у {len(who)} {plural(len(who), 'человека', 'человек', 'человек')}"))
+        if not lines:
+            return
+        try:
+            with tg.background():
+                await self.ctx.tg.send("\n".join(lines), thread_id=await self.ctx.bot_thread())
+        except Exception:
             log.exception("job report failed")
 
     async def _trigger(self, job: JobSpec) -> CronTrigger | IntervalTrigger:

@@ -48,6 +48,7 @@ async def deliver(
 async def deliver_why(
     ctx: AppContext, kind: str, text: str, kb: InlineKeyboardMarkup | None = None, target: Target | None = None
 ) -> tuple[tuple[int, int] | None, str | None]:
+    """deliver, with the notifier's reason when nothing went out now (notify.QUEUED: the outbox holds it)."""
     if target is None:
         msg_id, reason = await ctx.notifier.send_why(kind, text, topic=SUMMARY, kb=kb, mute_topic=SUMMARY)
         if msg_id is None:

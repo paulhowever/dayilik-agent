@@ -23,6 +23,7 @@ from planner.services.agenda import is_own, own_team_ids
 from planner.models import Item, ItemType
 from planner.services.dedupe import unique
 from planner.services.hints import MORNING_EMPTY_DAY
+from planner.services.notify import QUEUED
 from planner.text.dates import fmt_day
 from planner.text.similar import close_title
 from planner.topics import NON_PLAN_TOPICS
@@ -158,7 +159,7 @@ async def run_morning(ctx: AppContext, target: Target | None = None) -> int | No
             return None
         text = EMPTY
     sent, why = await deliver_why(ctx, "morning", text, target=target)
-    if sent or why == "quiet_hours":
+    if sent or why == QUEUED:  # waits in the outbox: that text already holds what it says
         if target is None:  # not an answer to /today: this day has its morning, the job sends no second one
             await ctx.kv.set(MORNING_DAY, ctx.clock.today().isoformat())
         for hook in ctx.morning_delivered:

@@ -1,3 +1,9 @@
+"""Proactive messages: daily limit, quiet hours (deferred to an outbox, like what Telegram refused with a 429) and
+per-topic mutes.
+
+Direct replies to the user's own commands don't go through here and don't count toward the limit.
+The morning plan and the evening check are the backbone of the day: the limit never cuts them (they still count).
+"""
 
 from __future__ import annotations
 
@@ -6,7 +12,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 from aiogram.types import InlineKeyboardMarkup
 
 from planner.clock import Clock
@@ -23,6 +29,9 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 ESSENTIAL = frozenset({"morning", "evening"})
+# Why nothing went out now, but the outbox holds it (the callers count it as said, the deadlines leave out what a held
+# morning lists): the quiet hours, or Telegram's 429 on both attempts (planner/tg.paced). One word for both.
+QUEUED = "quiet_hours"
 
 
 def in_quiet_hours(now: datetime, spec: str) -> bool:
@@ -68,6 +77,11 @@ class Notifier:
         mute_topic: str | None = None,
         defer: bool = True,
     ) -> int | None:
+        """Send a proactive message. Returns the message id, or None when muted, deferred or over the limit.
+
+        Messages that land in quiet hours go to the outbox (unless defer=False, then they are dropped); so do those
+        Telegram refused with a 429 twice (with defer=False the 429 is raised, the caller keeps its copy).
+        """
         msg_id, _ = await self.send_why(kind, text, topic=topic, kb=kb, mute_topic=mute_topic, defer=defer)
         return msg_id
 
@@ -81,6 +95,8 @@ class Notifier:
         mute_topic: str | None = None,
         defer: bool = True,
     ) -> tuple[int | None, str | None]:
+        """send, with why nothing went out now: QUEUED (in the outbox when defer), "muted",
+        "daily_limit"; None when sent."""
         return await self._deliver(kind, text, topic=topic, kb=kb, mute_topic=mute_topic, defer=defer)
 
     async def send_photo(
@@ -95,9 +111,16 @@ class Notifier:
         return msg_id
 
     async def send_silent(self, kind: str, text: str, *, topic: str = "bot") -> int | None:
+        """A line he reads when he looks: no sound, never in the quiet hours nor past a 429 (None then, nothing queued:
+        the caller keeps its copy and tries again), not cut by the daily limit (one line a day). Logged like the
+        rest."""
         if in_quiet_hours(self.clock.now(), await self.kv.get("quiet_hours")):
             return None
-        msg_id = await send_silently(self.tg, text, thread_id=await self._thread(topic))
+        try:
+            msg_id = await send_silently(self.tg, text, thread_id=await self._thread(topic))
+        except TelegramRetryAfter as exc:
+            log.warning("silent %s not sent: 429, %s s", kind, exc.retry_after)
+            return None
         await self._log(kind, True)
         return msg_id
 
@@ -122,7 +145,7 @@ class Notifier:
         if mute_topic and await self.mutes.is_muted(mute_topic, now):
             reason = "muted"
         elif in_quiet_hours(now, await self.kv.get("quiet_hours")):
-            reason = "quiet_hours"
+            reason = QUEUED
             if on_quiet is not None:
                 await on_quiet(now)
         elif kind not in ESSENTIAL and await self.sent_today() >= await self._limit():
@@ -146,11 +169,26 @@ class Notifier:
         if reason:
             return None, reason
         thread_id = await self._thread(topic)
-        msg_id = await self.tg.send(text, thread_id=thread_id, kb=kb)
+        try:
+            msg_id = await self.tg.send(text, thread_id=thread_id, kb=kb)
+        except TelegramRetryAfter as exc:  # refused for certain, so the queued copy is the only one
+            if not defer:
+                raise
+            log.warning("proactive %s queued: 429, %s s", kind, exc.retry_after)
+            await to_outbox(self.clock.now())
+            await self._log(kind, False, QUEUED)
+            return None, QUEUED
         await self._log(kind, True)
         return msg_id, None
 
     async def flush_outbox(self) -> int:
+        """Send messages that waited out the quiet hours or a 429, oldest first.
+
+        A row is removed only once it is sent (or its topic is muted); over the daily limit the ordinary ones
+        stay queued for the next day (morning and evening still go), and a network error keeps it for the next
+        flush. A row Telegram rejects (topic deleted, bad markup) or one that cannot be decoded is dropped: it
+        must not block the rest.
+        """
         if in_quiet_hours(self.clock.now(), await self.kv.get("quiet_hours")):
             return 0
         rows = await self.db.fetchall("SELECT * FROM outbox ORDER BY id")
@@ -170,7 +208,7 @@ class Notifier:
             except Exception as exc:  # noqa: BLE001 - network trouble: keep the row for the next flush
                 log.warning("outbox send failed: %s", type(exc).__name__)
                 break
-            if reason in ("daily_limit", "quiet_hours"):
+            if reason in ("daily_limit", QUEUED):
                 break
             await self.db.execute("DELETE FROM outbox WHERE id = ?", (row["id"],))
             sent += 1 if msg_id else 0

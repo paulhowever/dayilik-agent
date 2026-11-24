@@ -5,3 +5,4 @@ __pycache__/
 .env
 .pytest_cache/
 scripts/samples.jsonl
+/e2e-shots/

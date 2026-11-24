@@ -26,6 +26,7 @@ voice = [
 
 [dependency-groups]
 dev = [
+    "playwright>=1.55",
     "pyright>=1.1.400",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.4.1",
@@ -39,6 +40,7 @@ dev = [
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+norecursedirs = ["tests/e2e", "*.egg", ".*", "_darcs", "build", "CVS", "dist", "node_modules", "venv", "{arch}"]
 pythonpath = ["."]
 timeout = 60  # pytest-timeout: a hung test fails alone instead of hanging CI or the server build
 filterwarnings = ["error"]  # an un-awaited coroutine or a deprecation is a failing test, not noise

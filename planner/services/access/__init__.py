@@ -63,8 +63,8 @@ CONSENT = (
     "Согласен — жми кнопку, без неё бот молчит."
 )
 AGREED = CONSENT.rsplit("\n\n", 1)[0] + "\n\n✅ согласен"
-WELCOME = (
-    "…"
+START = (  # his /start later; after «Согласен» — WELCOME
+    "Пиши сюда как в «Избранное», своими словами — я разложу в план и верну вовремя.\n\n"
     "Например:\n"
     "• «сдать отчёт до пятницы» — запишу со сроком и напомню\n"
     "• «напомни в 18:00 позвонить маме» — напоминание\n"
@@ -72,6 +72,7 @@ WELCOME = (
     "Каждое утро пришлю план дня. Не то понял — жми «Не то» под квитанцией.\n"
     "…"
 )
+WELCOME = f"Готово, это твой планер. {START}"
 REVOKED = "{owner} закрыл доступ. Твои данные удалятся через 30 дней, архив — ниже."
 WIPED = "{owner} закрыл доступ, твои данные удалены."
 RESTORED = "{owner} снова открыл доступ: всё на месте."
@@ -310,6 +311,9 @@ class Access:
 
     async def wizard_press(self, ctx: AppContext, key: str, choice: str) -> wizard.Reply | None:
         return await wizard.answer(ctx, key, choice)
+
+    async def ask_again(self, ctx: AppContext) -> None:
+        await wizard.ask(self, ctx)
 
     async def go_on(self, ctx: AppContext) -> None:
         await decisions.go_on(self, ctx)

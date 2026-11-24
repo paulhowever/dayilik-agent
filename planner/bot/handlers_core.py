@@ -18,6 +18,7 @@ from planner.bot.convert import resolve_topic, thread_of
 from planner.context import AppContext
 from planner.packs import default_for
 from planner.services import groupchat, rights
+from planner.services.access import START
 from planner.services.setting_save import save_setting
 from planner.settings import REGISTRY, default_of, validate_setting
 from planner.text import guest_settings
@@ -175,6 +176,11 @@ async def calendar_help(ctx: AppContext) -> list[str]:
 async def help_(message: Message, command: CommandObject, ctx: AppContext, bot: Bot) -> None:
     if command.command == "start" and (command.args or "").strip() == "settings" and message.chat.type == "private":
         await reply_with_entry(message, ctx, bot, "Настройки")
+        return
+    if command.command == "start" and not ctx.runs_instance:  # a guest already in: the map is /help's
+        await message.reply(START)
+        if ctx.access is not None:
+            await ctx.access.ask_again(ctx)
         return
     if ctx.runs_instance:
         lines = list(CORE_HELP)

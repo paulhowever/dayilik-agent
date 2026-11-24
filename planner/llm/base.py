@@ -129,6 +129,15 @@ def counted_as(task: str) -> Iterator[None]:
         COUNTED_AS.reset(token)
 
 
+@dataclass
+class Reserved:
+    """Tokens the calls in flight are expected to spend, of all the people together (they share one)."""
+    total: int = 0
+
+
+CALL_ESTIMATE = 20_000
+
+
 @dataclass(frozen=True)
 class TokenLimits:
     """A person's token ceilings: his own per day and month, and all the people's together per day
@@ -138,7 +147,11 @@ class TokenLimits:
     monthly: int
     group_daily: int = 0
     group_today: Callable[[], Awaitable[int]] | None = None
+    # the check and the reservation of the call's tokens are one step under it (parallel messages at zero usage would
+    # all pass); the model call runs outside it. The people share one (planner/tenants.py), so the ceiling of them
+    # all holds too
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    reserved: Reserved = field(default_factory=Reserved)  # shared the same way
 
 
 class LLM:
@@ -161,6 +174,7 @@ class LLM:
         self.only_model = only_model
         self.session_tag = session_tag
         self.limits = limits
+        self._reserved = 0  # this person's calls in flight, CALL_ESTIMATE each
         self.usage = usage
         self.clock = clock
         self.paid_daily_limit = paid_daily_limit
@@ -232,9 +246,15 @@ class LLM:
             raise CallDeadline(f"{req.task}: the token limits stayed busy for {CALL_DEADLINE:.0f} s") from exc
         try:
             await self._within_limits()
-            return await self._call(req, deadline)
+            self._reserved += CALL_ESTIMATE
+            self.limits.reserved.total += CALL_ESTIMATE
         finally:
             self.limits.lock.release()
+        try:
+            return await self._call(req, deadline)  # outside the lock: the people's calls overlap
+        finally:  # the actual tokens are booked by now (_count_tokens); plain sums, so no lock needed
+            self._reserved -= CALL_ESTIMATE
+            self.limits.reserved.total -= CALL_ESTIMATE
 
     async def _call(self, req: LLMRequest, deadline: float) -> dict[str, Any]:
         failed: list[tuple[str, ProviderUnavailable]] = []
@@ -268,12 +288,12 @@ class LLM:
             return
         today = self.clock.today()
         day = sum(p + c for p, c in (await self.usage.tokens_between(today, today)).values())
-        if day >= limits.daily:
+        if day + self._reserved >= limits.daily:
             raise BudgetExceeded(f"{limits.daily} tokens used today")
         month = sum(p + c for p, c in (await self.usage.tokens_between(today.replace(day=1), today)).values())
-        if month >= limits.monthly:
+        if month + self._reserved >= limits.monthly:
             raise BudgetExceeded(f"{limits.monthly} tokens used this month")
-        if limits.group_today is not None and await limits.group_today() >= limits.group_daily:
+        if limits.group_today is not None and await limits.group_today() + limits.reserved.total >= limits.group_daily:
             raise BudgetExceeded(f"{limits.group_daily} tokens used today by everyone but the owner")
 
     async def _count_tokens(self, provider: str, req: LLMRequest) -> None:

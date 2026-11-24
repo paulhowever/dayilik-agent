@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 from planner.features.base import JobSpec
-from planner.llm.base import LLM, TokenLimits
+from planner.llm.base import LLM, Reserved, TokenLimits
 from planner.storage import log_tag
 
 if TYPE_CHECKING:
@@ -22,7 +22,8 @@ TENANT_MODEL = "GigaChat-2-Max"
 DAILY_TOKENS = 40_000
 MONTHLY_TOKENS = 1_000_000
 GROUP_DAILY_TOKENS = 120_000
-LIMITS_LOCK = "llm:tenant_limits"
+LIMITS_LOCK = "llm:tenant_limits"  # main.extras: one lock over all the people's ceilings (check + reservation)
+LIMITS_RESERVED = "llm:tenant_reserved"  # main.extras: the tokens of the calls in flight, all the people's
 # Removing one person (revoke, /forget, the 90-day cleanup) waits this long for his handlers and jobs, not the
 # process shutdown's GRACE: a GigaChat call alone may take 90 s. What still runs after it is cancelled, so his base
 # never closes under it.
@@ -37,7 +38,8 @@ def tenant_llm(main: AppContext, usage: UsageRepo, user_id: int, *,
     return LLM(providers=main.llm.providers, usage=usage, clock=main.clock, paid_order=main.llm.paid_order,
                paid_daily_limit=main.settings.paid_daily_limit, only_model=TENANT_MODEL, session_tag=log_tag(user_id),
                limits=TokenLimits(DAILY_TOKENS, MONTHLY_TOKENS, GROUP_DAILY_TOKENS, group_today,
-                                  lock=main.extras.setdefault(LIMITS_LOCK, asyncio.Lock())))
+                                  lock=main.extras.setdefault(LIMITS_LOCK, asyncio.Lock()),
+                                  reserved=main.extras.setdefault(LIMITS_RESERVED, Reserved())))
 
 
 class Tenants:

@@ -98,24 +98,25 @@ def _his(ctx: AppContext, chat_id: int | None) -> bool:
     return ctx.owner.owns_chat(chat_id) or (chat_id is not None and chat_id == ctx.group_chat)
 
 
-async def _routine_twin(ctx: AppContext, item: Item) -> Item | None:
+async def _routine_twin(ctx: AppContext, item: Item, topic: str | None) -> Item | None:
     """The same routine written in another copy of the plan: same words, same rule, any start date."""
     for other in await ctx.items.recurring((ItemStatus.ACTIVE, ItemStatus.PROPOSED)):
         if (_other_message(ctx, item, other) and other.meta.get("rrule") == item.meta.get("rrule")
-                and same_title(other.title, item.title)):
+                and topic in (None, other.topic) and same_title(other.title, item.title)):
             return other
     return None
 
 
-async def find_twin(ctx: AppContext, item: Item) -> Item | None:
+async def find_twin(ctx: AppContext, item: Item, *, topic: str | None = None) -> Item | None:
     if item.meta.get("rrule"):
-        return await _routine_twin(ctx, item)
+        return await _routine_twin(ctx, item, topic)
     day = _day(ctx, item)
     if day is None:
-        candidates = await ctx.items.query(statuses=OPEN, undated=True)
+        candidates = await ctx.items.query(statuses=OPEN, topic=topic, undated=True)
     else:
         start = datetime.combine(day, time(), tzinfo=ctx.clock.tz)
-        candidates = await ctx.items.query(statuses=OPEN, start_from=start, start_before=start + timedelta(days=1))
+        candidates = await ctx.items.query(statuses=OPEN, topic=topic, start_from=start,
+                                           start_before=start + timedelta(days=1))
     for other in candidates:
         if other.meta.get("rrule") or not _other_message(ctx, item, other):
             continue

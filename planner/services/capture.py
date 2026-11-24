@@ -175,13 +175,13 @@ def is_plain_note(src_text: str, lines: str) -> bool:
     return not (mentions_when(lines) or _ASK_TASK_RE.search(src_text))
 
 
-async def record(ctx: AppContext, src: IncomingMessage, topic: str, lines: str, *, quiet: bool = False
-                 ) -> Recorded:
+async def record(ctx: AppContext, src: IncomingMessage, topic: str, lines: str, *, quiet: bool = False,
+                 twins_in: str | None = None) -> Recorded:
     if topic in NOTE_ROLES and is_plain_note(src.text, lines):
-        rec = await ctx.intake.capture(replace(src, topic=topic, reply_to_msg_id=None), quiet=quiet)
+        rec = await ctx.intake.capture(replace(src, topic=topic, reply_to_msg_id=None), quiet=quiet, twins_in=twins_in)
     else:
         rec = await ctx.intake.capture(replace(src, topic=topic, text=lines, struck=[], reply_to_msg_id=None),
-                                       quiet=quiet)
+                                       quiet=quiet, twins_in=twins_in)
     if rec.created:
         await ctx.metrics.note("capture", "recorded")
         await _subjects_from_text(ctx, rec, src.text, src.forward_from)

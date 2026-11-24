@@ -77,9 +77,10 @@ class Intake:
         async with self._lock(msg):
             return await self._new(msg)
 
-    async def capture(self, msg: IncomingMessage, *, quiet: bool = False) -> Recorded:
+    async def capture(self, msg: IncomingMessage, *, quiet: bool = False, twins_in: str | None = None) -> Recorded:
         async with self._lock(msg):
-            return await self._sync(msg, new_message=True, keep_twins=True, quiet=quiet, chat=True)
+            return await self._sync(msg, new_message=True, keep_twins=True, quiet=quiet, chat=True,
+                                    twins_in=twins_in)
 
     async def track_external(self, msg: IncomingMessage, drafts: list[Draft], fallback: str | None = None) -> Recorded:
         silent = await self._silent()
@@ -116,7 +117,8 @@ class Intake:
         await self._sync(msg, new_message=False)
 
     async def _sync(self, msg: IncomingMessage, *, new_message: bool, keep_twins: bool = False,
-                    retract: bool = False, quiet: bool = False, chat: bool = False) -> Recorded:
+                    retract: bool = False, quiet: bool = False, chat: bool = False,
+                    twins_in: str | None = None) -> Recorded:
         if msg.topic in IGNORED_ROLES:
             return Recorded()
         msg, consumed = await self._store_and_consume(msg, chat=chat)
@@ -179,7 +181,8 @@ class Intake:
                                                       keep_twins=keep_twins, adopted=adopted)
             for seg in diff.added:
                 for d in drafts_by_seg.get(seg.idx, []):
-                    item, created = await self._create_or_adopt(g, d.item, silent, "create", keep_twins=keep_twins)
+                    item, created = await self._create_or_adopt(g, d.item, silent, "create", keep_twins=keep_twins,
+                                                                twins_in=twins_in)
                     (new_items if created else adopted).append(item)
             await self.ctx.messages.replace_segments(msg.chat_id, msg.msg_id, new)
         if not quiet:
@@ -290,12 +293,13 @@ class Intake:
             await self.ctx.cards.show(item, chat_id=msg.chat_id, thread_id=msg.thread_id, reply_to=msg.msg_id)
 
     async def _create_or_adopt(
-        self, g: Group, item: Item, silent: bool, action: str | None = None, *, keep_twins: bool = False
+        self, g: Group, item: Item, silent: bool, action: str | None = None, *, keep_twins: bool = False,
+        twins_in: str | None = None,
     ) -> tuple[Item, bool]:
         """A line the owner already wrote in another message (a copy, a re-pinned plan) is the same item:
         it moves to this message, so later edits here update it. Returns (item, created).
         keep_twins (a file, a line from the chat): the twin is the item and stays in its own message."""
-        twin = await find_twin(self.ctx, item)
+        twin = await find_twin(self.ctx, item, topic=twins_in)
         if twin is None:
             return await g.save(None, self._initial(item, silent), action), True
         if keep_twins:

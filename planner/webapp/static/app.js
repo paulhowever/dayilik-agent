@@ -117,7 +117,7 @@
     time.addEventListener("click", timeScreen);
     var a = state.access;
     var access = row("🔑 …", null, add(el("div", "value"), el("span", null, a.kind === "owner" ?
-      "сегодня " + a.calls_today + " из " + a.calls_limit + " вызовов" : "…" + a.today_pct + "%"),
+      "сегодня " + a.calls_today + " из " + a.calls_limit + " вызовов" : "…" + a.today_pct + " %"),
       el("span", "arrow", " ›")), "go");
     access.addEventListener("click", accessScreen);
     page.push(el("div", "head", "Основное"), add(el("div", "section"), time, access, memoryRow(), studyRow(), sportRow()));
@@ -125,7 +125,8 @@
       page.push(el("div", "head", "…"),
         add(el("div", "section"), allRow(), peopleRow()));
     }
-    page.push(el("p", "under", "…"));
+    page.push(el("p", "under", me.owner ? "…" :
+      "…"));
     app.replaceChildren.apply(app, page);
   }
 
@@ -161,8 +162,18 @@
   }
 
 
+  function ownSport() {
+    return state.fields.some(function (f) { return f.screen === "sport"; });
+  }
+
   function sportRow() {
     if (!state.fields.some(function (f) { return f.screen === "sport" || f.screen === "money"; })) return null;
+    if (!ownSport()) {
+      var m = row("📈 Рынки", null, add(el("div", "value"), el("span", null, state.values.markets_on ? "вкл" : "выкл"),
+        el("span", "arrow", " ›")), "go");
+      m.addEventListener("click", sportScreen);
+      return m;
+    }
     var r = row("🏋️ …", null, add(el("div", "value"), el("span", null, "…"),
       el("span", "arrow", " ›")), "go");
     r.addEventListener("click", sportScreen);
@@ -180,7 +191,8 @@
       if (bad) return say(bad.data.error || "…");
       var fresh = all[2].data.values || {};
       Object.keys(fresh).forEach(function (k) { state.values[k] = fresh[k]; });
-      var mine = {}, page = [el("h1", null, "…")];
+      var mine = {}, page = [el("h1", null, ownSport() ? "…" : "Рынки")];
+      if (!ownSport() && !state.values.markets_on) page.push(el("p", "note", "Курс и крипта строкой в утре"));
       all.slice(0, 2).forEach(function (res) { (res.data.fields || []).forEach(function (f) { mine[f.key] = f; }); });
       SPORT_SECTIONS.forEach(function (part) {
         var keys = part[1].filter(function (k) { return mine[k]; });
@@ -376,10 +388,16 @@
 
   function intro() {
     var ok = el("button", null, "Понятно");
-    var card = add(el("div", "card"), el("div", "title", "Как это работает"),
-      el("p", null, "📝 Пиши в «бот» как другу — бот кладёт новое в план и показывает квитанцию"),
-      el("p", null, "⏰ Здесь — когда бот пишет утром и когда молчит"),
-      el("p", null, "↩️ Что-то не то — «Отменить» под сохранением или /undo в чате"), ok);
+    var lines = state.me.owner ? [
+      "📝 Пиши в «бот» как другу — бот кладёт новое в план и показывает квитанцию",
+      "⏰ Здесь — когда бот пишет утром и когда молчит",
+      "↩️ Что-то не то — «Отменить» под сохранением или /undo в чате"] : [
+      "📝 Пиши боту в личку как в «Избранное» — дела, фото, дедлайны; он кладёт в план и показывает квитанцию",
+      "⏰ Здесь — во сколько приходит утро и когда бот молчит",
+      "📈 Рынки — тумблер ниже: курс и крипта строкой в утре",
+      "↩️ Не то — «Отменить» под сохранением или /undo в чате"];
+    var card = add.apply(null, [el("div", "card"), el("div", "title", "Как это работает")]
+      .concat(lines.map(function (line) { return el("p", null, line); }), [ok]));
     ok.addEventListener("click", function () {
       api("/api/intro", {}).then(function (res) {
         if (res.ok) { state.me.intro = false; card.remove(); }

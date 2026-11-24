@@ -22,6 +22,7 @@ from planner.features.proactive.routines import status_on
 from planner.services.agenda import is_own, own_team_ids
 from planner.models import Item, ItemType
 from planner.services.dedupe import unique
+from planner.services.hints import MORNING_EMPTY_DAY
 from planner.text.dates import fmt_day
 from planner.text.similar import close_title
 from planner.topics import NON_PLAN_TOPICS
@@ -153,6 +154,7 @@ async def run_morning(ctx: AppContext, target: Target | None = None) -> int | No
     text = await build_morning(ctx, ctx.clock.today())
     if text is None:
         if target is None:
+            await ctx.kv.set(MORNING_EMPTY_DAY, ctx.clock.today().isoformat())
             return None
         text = EMPTY
     sent, why = await deliver_why(ctx, "morning", text, target=target)

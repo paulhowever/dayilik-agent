@@ -8,8 +8,11 @@ from typing import TYPE_CHECKING
 from aiogram import Router
 
 from planner.features.base import Feature, JobFunc, JobSpec, ctx_state
+from planner.services import hints
+from planner.services.hints import MORNING_EMPTY_DAY, WELCOMED_DAY
 from planner.settings import SettingSpec, documented
 from planner.features.proactive import routines, store
+from planner.features.proactive.common import deliver_why
 from planner.features.proactive.deadlines import run_deadlines
 from planner.features.proactive.evening import run_evening
 from planner.features.proactive.handlers import build_router
@@ -29,6 +32,20 @@ async def morning_job(ctx: AppContext) -> None:
         return  # this day's morning went out or waits in the outbox (a guest's first one after «Согласен»)
     if await run_morning(ctx) is not None:
         await ctx.metrics.note("brief", "morning")
+    else:
+        await _empty_morning_line(ctx)
+
+
+async def _empty_morning_line(ctx: AppContext) -> None:
+    today = ctx.clock.today().isoformat()
+    if ctx.runs_instance or await ctx.kv.get(MORNING_EMPTY_DAY) != today or await ctx.kv.get(WELCOMED_DAY) == today:
+        return
+    line = (await hints.once(ctx, hints.EMPTY_MORNING)).strip()
+    if not line:
+        return
+    sent, why = await deliver_why(ctx, "morning", line)
+    if not sent and why != "quiet_hours":  # nothing went out and nothing waits: the line is still his
+        await ctx.kv.set(hints.KEYS[hints.EMPTY_MORNING], False)
 
 
 async def deadlines_job(ctx: AppContext) -> None:

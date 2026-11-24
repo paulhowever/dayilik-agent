@@ -20,6 +20,7 @@ from planner.services.access import (
     WIPED,
     kb,
 )
+from planner.services.hints import MORNING_EMPTY_DAY, WELCOMED_DAY
 from planner.services.notify import in_quiet_hours
 from planner.storage import USERS, log_tag
 from planner.text.schedule import hhmm
@@ -31,6 +32,8 @@ if TYPE_CHECKING:
     from planner.services.access import Access
 
 log = logging.getLogger("planner.services.access")
+
+INVITE = "…"
 
 
 async def decide(acc: Access, uid: int, action: str) -> tuple[str | None, str]:
@@ -153,12 +156,17 @@ async def welcome(acc: Access, ctx: AppContext) -> None:
         return
     await acc._tell(uid, WELCOME)
     await _steps(ctx, ctx.onboarding, "an onboarding step")
+    today = ctx.clock.today().isoformat()
+    await ctx.kv.set(WELCOMED_DAY, today)
     morning = next((j for f in ctx.features for j in f.jobs() if j.id == "proactive.morning"), None)
     if morning is not None and not quiet_till_another_day(ctx.clock.now(), await ctx.kv.get("quiet_hours")):
         try:
             await morning.func(ctx)
         except Exception:
             log.exception("the first morning failed for %s", log_tag(uid))
+            return
+        if await ctx.kv.get(MORNING_EMPTY_DAY) == today:
+            await acc._tell(uid, INVITE)
 
 
 def quiet_till_another_day(now: datetime, spec: str) -> bool:

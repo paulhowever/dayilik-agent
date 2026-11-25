@@ -4,19 +4,20 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from html import escape
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from planner.models import STAGE_LABELS, Item, ItemStatus, ItemType, Stage
-from planner.services import capture
+from planner.services import capture, subjects
 from planner.services.actions import NEXT_STAGE
 from planner.services.agenda import local_day
 from planner.services.chat_actions.base import _WORD_RE, WORD_SYNONYMS, Prepared, Proposed
 from planner.text.dates import WEEKDAY_SHORT, fmt_day, month_index
 from planner.text.deadlines import _FILLER
+from planner.text.subjects import named_in
 from planner.topics import NO_LLM_ROLES
 
 if TYPE_CHECKING:
@@ -157,19 +158,56 @@ def _on(ctx: AppContext, item: Item, said: tuple[date, bool]) -> bool:
     return have == day if with_year else (have.month, have.day) == (day.month, day.day)
 
 
-async def quoted_items(ctx: AppContext, text: str) -> tuple[list[Item], list[str]]:
+@dataclass
+class Quoted:
+
+    items: list[Item] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    titles: list[str] = field(default_factory=list)
+    refused: set[int] = field(default_factory=set)
+
+
+async def _line_items(ctx: AppContext, title: str, refused: set[int]) -> list[Item]:
     from planner.services.chat_actions.drop import _tokens, covers
 
+    prefix, colon, rest = title.partition(": ")
+    found = {i.id: i for words in (title, rest) for i in await items_matched(ctx, words)}
+    glossary, words = await subjects.glossary(ctx), await subjects.words(ctx)
+
+    def of_subject(item: Item) -> bool:
+        return item.subject is not None and (
+            item.subject.lower() == prefix.lower().strip()
+            or named_in(prefix, [item.subject], glossary, words) == item.subject)
+
+    def plain(text: str) -> list[str]:
+        return _WORD_RE.findall(text.lower().replace("ё", "е"))
+
+    very, similar = [], []
+    for item in found.values():
+        named = plain(item.title)
+        if named == plain(title) or (colon and named == plain(rest) and of_subject(item)):
+            very.append(item)
+        elif not covers(item.title, title):
+            continue
+        elif colon and item.subject and not of_subject(item) and not covers(prefix, item.title):
+            refused.add(item.id or 0)
+        else:
+            similar.append(item)
+    most = max((len(_tokens(i.title)) for i in similar), default=0)
+    return very or [i for i in similar if len(_tokens(i.title)) == most]
+
+
+async def quoted_items(ctx: AppContext, text: str) -> Quoted:
+    quoted = Quoted()
     taken: dict[int, Item] = {}
     missed: list[tuple[date, str, list[Item]]] = []
     for line in text.splitlines():
         if (pasted := plan_line(line)) is None:
             continue
-        named = [i for i in await items_matched(ctx, pasted.title) if covers(i.title, pasted.title)]
+        quoted.titles.append(pasted.title)
+        named = await _line_items(ctx, pasted.title, quoted.refused)
         if not named:
             continue
-        most = max(len(_tokens(i.title)) for i in named)
-        named = [i for i in named if len(_tokens(i.title)) == most]
         said = _line_day(pasted.when, ctx.clock.today())
         if said is None:
             taken.setdefault(named[0].id or 0, named[0])
@@ -177,21 +215,30 @@ async def quoted_items(ctx: AppContext, text: str) -> tuple[list[Item], list[str
             taken.setdefault(on_day[0].id or 0, on_day[0])
         else:
             missed.append((said[0], named[0].title, named))
-    notes = []
     for day, title, named in missed:
         note = f"На {fmt_day(day, ctx.clock.today())} открытого «{escape(title)}» нет"
         if other := next((i for i in named if i.id not in taken), None):
             taken[other.id or 0] = other
             note += "…"
-        notes.append(f"<i>{note}.</i>")
-    return list(taken.values()), notes
+        quoted.notes.append(f"<i>{note}.</i>")
+    quoted.items = list(taken.values())
+    return quoted
 
 
-async def _named_by_model(ctx: AppContext, arg: str, quoted: list[Item]) -> list[Item]:
-    ids = {i.id for i in quoted}
+def _line_says(words: str, title: str) -> bool:
+    from planner.services.chat_actions.drop import _tokens
+
+    have = _tokens(title)
+    return all(any(w == t if w.isdigit() else _same_word(w, t) for t in have) for w in _tokens(words))
+
+
+async def _named_by_model(ctx: AppContext, arg: str, quoted: Quoted) -> list[Item]:
+    ids = {i.id for i in quoted.items}
     found = []
     for words in arg.split(";"):
         scored = await _scored(ctx, words)
+        if any(_line_says(words, title) for title in quoted.titles):
+            scored = [(score, i) for score, i in scored if i.id not in quoted.refused]
         if scored and not any(i.id in ids for score, i in scored if score == scored[0][0]):
             found.append(scored[0][1])
     return found
@@ -200,9 +247,9 @@ async def _named_by_model(ctx: AppContext, arg: str, quoted: list[Item]) -> list
 async def prepare(ctx: AppContext, p: Proposed, question: str) -> Prepared:
     """The items the words name («;» between deeds) and the plan lines he pasted, and «Закрыть? …» for them all, or
     what to say instead (no such item)."""
-    quoted, notes = await quoted_items(ctx, question)
+    quoted = await quoted_items(ctx, question)
     found: dict[int, Item] = {}
-    for item in [*await _named_by_model(ctx, p.arg, quoted), *quoted]:
+    for item in [*await _named_by_model(ctx, p.arg, quoted), *quoted.items]:
         found.setdefault(item.id or 0, item)
     # packs.guest_jobs: another person gets no evening message to press «Сделано» in
     if not found and not ctx.runs_instance:
@@ -210,7 +257,7 @@ async def prepare(ctx: AppContext, p: Proposed, question: str) -> Prepared:
     if not found:
         return Prepared(f"Не нашёл в плане «{escape(p.arg)}». Напиши, как дело названо в плане, или "
                         "закрой его вечером кнопкой «Сделано».")
-    before = "".join(note + "\n" for note in notes)
+    before = "".join(note + "\n" for note in quoted.notes)
     close = bool(CLOSE_RE.search(question))
     items = list(found.values())
     mark = CLOSE_MARK if close else ""

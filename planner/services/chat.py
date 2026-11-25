@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from planner.context import AppContext
     from planner.models import IncomingMessage
 
+FORWARDED = "Переслано: "
 REMINDER_LIST_WORDS = ("напоминания", "мои напоминания")
 
 
@@ -42,4 +43,6 @@ async def chat_text(ctx: AppContext, msg: IncomingMessage, *, quoted: str | None
         return
     if reminders.wants_reminder(text) and await reminders.handle(ctx, text, reply_to=msg.msg_id, msg=msg, **where):
         return
+    if msg.forward_from is not None:  # the memory only: the model and the capture get the text as it is
+        said = FORWARDED + (said or text)
     await assistant.reply(ctx, text, reply_to=msg.msg_id, quoted=quoted, msg=msg, said=said, **where)

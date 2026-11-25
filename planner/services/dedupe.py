@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Iterable
 
@@ -98,27 +99,29 @@ def _his(ctx: AppContext, chat_id: int | None) -> bool:
     return ctx.owner.owns_chat(chat_id) or (chat_id is not None and chat_id == ctx.group_chat)
 
 
-async def _routine_twin(ctx: AppContext, item: Item, topic: str | None) -> Item | None:
+async def _routine_twin(ctx: AppContext, item: Item, among: Callable[[Item], bool] | None) -> Item | None:
     """The same routine written in another copy of the plan: same words, same rule, any start date."""
     for other in await ctx.items.recurring((ItemStatus.ACTIVE, ItemStatus.PROPOSED)):
         if (_other_message(ctx, item, other) and other.meta.get("rrule") == item.meta.get("rrule")
-                and topic in (None, other.topic) and same_title(other.title, item.title)):
+                and (among is None or among(other)) and same_title(other.title, item.title)):
             return other
     return None
 
 
-async def find_twin(ctx: AppContext, item: Item, *, topic: str | None = None) -> Item | None:
+async def find_twin(ctx: AppContext, item: Item, *, among: Callable[[Item], bool] | None = None) -> Item | None:
+    """An open item from another message of the owner's (the same chat, or the group and his private chat) that
+    `item` duplicates. among: only of the items it takes (the groupmates' chat is told the twin)."""
     if item.meta.get("rrule"):
-        return await _routine_twin(ctx, item, topic)
+        return await _routine_twin(ctx, item, among)
     day = _day(ctx, item)
     if day is None:
-        candidates = await ctx.items.query(statuses=OPEN, topic=topic, undated=True)
+        candidates = await ctx.items.query(statuses=OPEN, undated=True)
     else:
         start = datetime.combine(day, time(), tzinfo=ctx.clock.tz)
-        candidates = await ctx.items.query(statuses=OPEN, topic=topic, start_from=start,
-                                           start_before=start + timedelta(days=1))
+        candidates = await ctx.items.query(statuses=OPEN, start_from=start, start_before=start + timedelta(days=1))
     for other in candidates:
-        if other.meta.get("rrule") or not _other_message(ctx, item, other):
+        if (other.meta.get("rrule") or not _other_message(ctx, item, other)
+                or (among is not None and not among(other))):
             continue
         if twins(ctx, item, other):
             return other

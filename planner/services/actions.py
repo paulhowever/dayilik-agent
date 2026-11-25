@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from planner.cal.sync import keep_sync_meta
 from planner.models import Item, ItemStatus, ItemType, PlanEventKind, Stage
+from planner.services import share
 from planner.services.bus import ItemEvent
 from planner.services.setting_save import apply_setting
 from planner.text.dates import TimeInput
@@ -320,6 +321,7 @@ class Actions:
                 target.source_chat_id, target.source_msg_id = current.source_chat_id, current.source_msg_id
                 target.source_thread_id, target.source_line_hash = current.source_thread_id, current.source_line_hash
                 keep_sync_meta(target, current)
+                share.keep(target, current, entry)  # who sees it: changed by its own action only
                 restored[entry.item_id] = await g.save(current, target, "undo")
             await self.ctx.journal.mark_undone_entries([e.id for e in entries])
             await self.ctx.plan_events.forget_group(gid, item_id)  # the week's numbers must not keep them

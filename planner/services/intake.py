@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING
@@ -77,7 +78,13 @@ class Intake:
         async with self._lock(msg):
             return await self._new(msg)
 
-    async def capture(self, msg: IncomingMessage, *, quiet: bool = False, twins_in: str | None = None) -> Recorded:
+    async def capture(self, msg: IncomingMessage, *, quiet: bool = False,
+                      twins_in: Callable[[Item], bool] | None = None) -> Recorded:
+        """Lines the owner sent to the chat with the bot, recorded as a message in their plan topic (msg.topic)
+        under the chat message's own id. A line that matches an open item is that item: it stays where it is.
+        quiet: a groupmate's message: no cards and no reaction on it, only the lines the
+        model dated are written, and as active items (the owner's receipt with «Не то» is their approval).
+        twins_in: a line matches only an item it takes (the answer is read by others than the owner)."""
         async with self._lock(msg):
             return await self._sync(msg, new_message=True, keep_twins=True, quiet=quiet, chat=True,
                                     twins_in=twins_in)
@@ -118,7 +125,12 @@ class Intake:
 
     async def _sync(self, msg: IncomingMessage, *, new_message: bool, keep_twins: bool = False,
                     retract: bool = False, quiet: bool = False, chat: bool = False,
-                    twins_in: str | None = None) -> Recorded:
+                    twins_in: Callable[[Item], bool] | None = None) -> Recorded:
+        """The message against its stored snapshot (none for a new one: every line is added). Returns what this
+        call recorded. keep_twins: an added line matching an open item leaves that item in its own message.
+        retract: a removed line drops its items (the chat: «не то»), never closes them as done.
+        chat: news from the chat with the bot filed in msg.topic (capture reads «бот», not the topic).
+        twins_in: an added line matches only an item it takes."""
         if msg.topic in IGNORED_ROLES:
             return Recorded()
         msg, consumed = await self._store_and_consume(msg, chat=chat)
@@ -294,12 +306,12 @@ class Intake:
 
     async def _create_or_adopt(
         self, g: Group, item: Item, silent: bool, action: str | None = None, *, keep_twins: bool = False,
-        twins_in: str | None = None,
+        twins_in: Callable[[Item], bool] | None = None,
     ) -> tuple[Item, bool]:
         """A line the owner already wrote in another message (a copy, a re-pinned plan) is the same item:
         it moves to this message, so later edits here update it. Returns (item, created).
         keep_twins (a file, a line from the chat): the twin is the item and stays in its own message."""
-        twin = await find_twin(self.ctx, item, topic=twins_in)
+        twin = await find_twin(self.ctx, item, among=twins_in)
         if twin is None:
             return await g.save(None, self._initial(item, silent), action), True
         if keep_twins:

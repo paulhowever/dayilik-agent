@@ -176,7 +176,10 @@ def is_plain_note(src_text: str, lines: str) -> bool:
 
 
 async def record(ctx: AppContext, src: IncomingMessage, topic: str, lines: str, *, quiet: bool = False,
-                 twins_in: str | None = None) -> Recorded:
+                 twins_in: Callable[[Item], bool] | None = None) -> Recorded:
+    """The lines as a message of `topic` under src's id (a plain note keeps src's whole text). The model's lines
+    are new text: the strikes of the original do not apply to them. quiet: no cards, no reaction on src.
+    twins_in: only an item it takes counts as already in the plan (the groupmates' chat reads the answer)."""
     if topic in NOTE_ROLES and is_plain_note(src.text, lines):
         rec = await ctx.intake.capture(replace(src, topic=topic, reply_to_msg_id=None), quiet=quiet, twins_in=twins_in)
     else:

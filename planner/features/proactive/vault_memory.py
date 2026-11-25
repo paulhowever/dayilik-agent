@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
+from planner.services.chat_actions.memory import is_inferred
 from planner.text.ru import clip
 from planner.text.study import link_label
 
@@ -43,7 +44,8 @@ async def memory_files(ctx: AppContext) -> dict[str, str]:
     for f in await ctx.kv.get("memory_facts") or []:
         if isinstance(f, dict) and f.get("text"):
             m = _MONTH_RE.match(str(f.get("at") or ""))
-            put(_theme(str(f["text"]), subjects), str(f["text"]), f"{m[1]}-{m[2]}" if m else None)
+            mark = " (вывел сам)" if is_inferred(f) else ""
+            put(_theme(str(f["text"]), subjects), str(f["text"]) + mark, f"{m[1]}-{m[2]}" if m else None)
     for k, v in dict(await ctx.kv.get("class_links") or {}).items():
         put(_theme(str(k), subjects), f"ссылка на «{k}» — его {link_label(str(v))}", None)
     if not themes:

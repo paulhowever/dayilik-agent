@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 import asyncio
-import io
+import json
 import logging
-import zipfile
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace
-from datetime import date, datetime, time
-from typing import TYPE_CHECKING, Any
+from dataclasses import replace
+from typing import TYPE_CHECKING
 
-import openpyxl
-
+from planner.features.media import sheet_reader
 from planner.features.media.files import FileRef, caption_fallback, reply
+from planner.features.media.sheet_reader import SCAN_COLS, SCAN_ROWS, SCAN_SHEETS, TEXT_ROWS, SheetText
 from planner.services.chat import chat_text
 from planner.services.dispatch import dispatch_text
 
@@ -23,16 +23,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-TEXT_ROWS = 60
-CELL_LIMIT = 100
-SCAN_ROWS = 2000
-SCAN_SHEETS = 50
-SCAN_COLS = 200
-UNPACKED_LIMIT = 16 * 1024 * 1024
-TAGS_LIMIT = 1_000_000
-PARTS_LIMIT = 500
-CHUNK = 64 * 1024
-_DOCTYPE = tuple("<!DOCTYPE".encode(e) for e in ("ascii", "utf-16-le", "utf-16-be"))
+READ_SECONDS = 15  # of the process that reads a table: at a low priority, its start is a second of it
 # Tables are read one at a time on a thread of their own: the loop's default executor runs aiogram's sync filters, DNS
 _READER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="xlsx")
 CHAT_CHARS = 4000
@@ -59,83 +50,20 @@ DOWNLOAD_FAILED = "Не смог скачать файл из Telegram, попр
 
 
 class TooBig(Exception):
-    pass
+    """The table takes too much memory or time."""
 
 
-@dataclass(frozen=True)
-class SheetText:
-    text: str
-    rows: int  # rows included in text
-    total: int  # non-empty rows among those looked at
-    cut: bool = False
-
-
-def _cell(value: Any) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, bool):
-        return "да" if value else "нет"
-    if isinstance(value, datetime):
-        return f"{value:%d.%m.%Y}" if value.time() == time() else f"{value:%d.%m.%Y %H:%M}"
-    if isinstance(value, date):
-        return f"{value:%d.%m.%Y}"
-    if isinstance(value, time):
-        return f"{value:%H:%M}"
-    if isinstance(value, float):
-        return str(int(value)) if value.is_integer() else f"{value:g}"
-    text = " ".join(str(value).split())  # newlines inside a cell would split the row into segments
-    return text if len(text) <= CELL_LIMIT else text[: CELL_LIMIT - 1] + "…"
-
-
-def _check(data: bytes) -> None:
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        parts = archive.infolist()
-        if len(parts) > PARTS_LIMIT or sum(p.file_size for p in parts) > UNPACKED_LIMIT:
-            raise TooBig
-        tags = 0
-        for part in parts:
-            tail = b""
-            with archive.open(part) as f:
-                while chunk := f.read(CHUNK):
-                    if any(word in tail + chunk for word in _DOCTYPE):
-                        raise TooBig
-                    tags += chunk.count(b"<") + chunk.count(b"=")
-                    if tags > TAGS_LIMIT:
-                        raise TooBig
-                    tail = chunk[-32:]
-
-
-def sheet_to_text(data: bytes, max_rows: int = TEXT_ROWS) -> SheetText:
-    """All sheets as 'a | b | c' lines; empty rows are skipped, at most max_rows rows are kept."""
-    _check(data)
-    wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+def read_apart(data: bytes, max_rows: int = TEXT_ROWS) -> SheetText:
+    """The table, read in a process of its own (sheet_reader): it dies of a bad file, the bot does not."""
     try:
-        lines: list[str] = []
-        rows = total = 0
-        several = len(wb.worksheets) > 1
-        cut = len(wb.worksheets) > SCAN_SHEETS
-        for ws in wb.worksheets[:SCAN_SHEETS]:
-            titled = False
-            for seen, values in enumerate(ws.iter_rows(max_row=SCAN_ROWS + 1, max_col=SCAN_COLS, values_only=True)):
-                if seen == SCAN_ROWS:
-                    cut = True
-                    break
-                cells = [_cell(v) for v in values]
-                while cells and not cells[-1]:
-                    cells.pop()
-                if not any(cells):
-                    continue
-                total += 1
-                if rows >= max_rows:
-                    continue
-                if several and not titled:
-                    lines.append(f"Лист «{ws.title}»:")
-                    titled = True
-                lines.append(" | ".join(cells))
-                rows += 1
-        return SheetText("\n".join(lines), rows, total, cut)
-    finally:
-        wb.close()
+        done = subprocess.run([sys.executable, "-I", sheet_reader.__file__, str(max_rows)], input=data, env={},
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=READ_SECONDS, check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise TooBig from exc
+    if done.returncode == sheet_reader.TOO_BIG_CODE or done.returncode < 0:  # below zero: killed (no memory left)
+        raise TooBig
+    done.check_returncode()
+    return SheetText(**json.loads(done.stdout))
 
 
 async def _read(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> SheetText | None:
@@ -148,13 +76,13 @@ async def _read(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> SheetTe
         await caption_fallback(ctx, msg)
         return None
     try:
-        sheet = await asyncio.get_running_loop().run_in_executor(_READER, sheet_to_text, data, TEXT_ROWS)
+        sheet = await asyncio.get_running_loop().run_in_executor(_READER, read_apart, data)
     except TooBig:
-        log.warning("xlsx refused: too big inside")
+        log.warning("xlsx refused: too much memory or time")
         await reply(ctx, msg, TOO_BIG_INSIDE)
         await caption_fallback(ctx, msg)
         return None
-    except Exception as exc:  # noqa: BLE001 - openpyxl raises many kinds of errors on broken files
+    except Exception as exc:  # noqa: BLE001 - a broken file, a reader that did not start
         log.warning("xlsx open failed: %s", type(exc).__name__)
         await reply(ctx, msg, OPEN_FAILED)
         await caption_fallback(ctx, msg)
@@ -172,10 +100,11 @@ def _body(msg: IncomingMessage, sheet: SheetText) -> str:
 
 
 async def _said_big(ctx: AppContext, msg: IncomingMessage, sheet: SheetText) -> None:
-    if sheet.total > sheet.rows:
+    if sheet.cut:
+        await reply(ctx, msg, f"Таблица большая: смотрел первые {SCAN_ROWS} строк и {SCAN_COLS} столбцов на листе "
+                              f"(листов — до {SCAN_SHEETS}), разобрал строк: {sheet.rows}.")
+    elif sheet.total > sheet.rows:
         await reply(ctx, msg, f"Таблица большая: разобрал первые {sheet.rows} строк из {sheet.total}.")
-    elif sheet.cut:
-        await reply(ctx, msg, f"Таблица большая: смотрел первые {SCAN_ROWS}…")
 
 
 async def handle_xlsx(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> None:

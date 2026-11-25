@@ -282,44 +282,48 @@ class Board:
         self.failures = 0
         self._task: asyncio.Task[None] | None = None
         self._first = self._last = 0.0  # loop time of the changes the pending debounce waits for
+        self._hold = 0.0  # loop time a refused refresh may be tried again at
         self._lock = asyncio.Lock()
 
     def touch(self, ctx: AppContext) -> None:
+        first = self._task is None or not self.dirty  # not dirty with a task: it is refreshing, the change is the next
         self.dirty = True
         self.failures = 0  # a new change: a fresh set of retries
         if self.delay is None:
             return
         self._last = asyncio.get_running_loop().time()
-        if self._task is None:
+        if first:
             self._first = self._last
-            self._schedule(ctx)
+        self._schedule(ctx)
 
-    def _schedule(self, ctx: AppContext, retry_in: float | None = None) -> None:
-        if self.delay is None or self._task is not None:
-            return
-        self._task = asyncio.create_task(self._later(ctx, retry_in))
+    def _schedule(self, ctx: AppContext) -> None:
+        if self.delay is not None and self._task is None:
+            self._task = asyncio.create_task(self._later(ctx, self.delay))
 
-    async def _debounce(self, delay: float) -> None:
+    async def _later(self, ctx: AppContext, delay: float) -> None:
+        """Wait, refresh, and only then give way to the next task (a change meanwhile, a retry): never two at once."""
         loop = asyncio.get_running_loop()
-        while (left := min(self._last + delay, self._first + MAX_WAIT) - loop.time()) > 0:  # noqa: ASYNC110
+        # `delay` after the last change or MAX_WAIT after the first, never before a refused refresh may be tried again
+        # (_hold). A timer whose end moves, not a poll: an Event would still need the same sleep
+        while (left := max(min(self._last + delay, self._first + MAX_WAIT), self._hold)  # noqa: ASYNC110
+               - loop.time()) > 0:
             await asyncio.sleep(left)
-
-    async def _later(self, ctx: AppContext, retry_in: float | None) -> None:
-        if retry_in is None:
-            await self._debounce(self.delay or 0)
-        else:
-            await asyncio.sleep(retry_in)
-        self._task = None
         try:
             await self.refresh(ctx)
+            again = self.dirty
         except Exception as exc:
             self.failures += 1
-            if self.failures > RETRIES:
+            again = self.failures <= RETRIES
+            asked = float(getattr(exc, "retry_after", 0) or 0)
+            if delay:
+                self._hold = loop.time() + (max(RETRY, asked) if again else asked)
+            if again:
+                log.warning("plan board refresh failed (%s): again later", type(exc).__name__)
+            else:
                 log.exception("plan board refresh failed %d times: left for the next change", self.failures)
-                return
-            log.warning("plan board refresh failed (%s): again later", type(exc).__name__)
-            later = max(RETRY, float(getattr(exc, "retry_after", 0) or 0)) if self.delay else 0
-            self._schedule(ctx, later)
+        self._task = None
+        if again:
+            self._schedule(ctx)
 
     async def flush(self, ctx: AppContext) -> None:
         """Wait for a scheduled refresh, or run a pending one now."""

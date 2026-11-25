@@ -26,6 +26,8 @@ log = logging.getLogger(__name__)
 READ_SECONDS = 15  # of the process that reads a table: at a low priority, its start is a second of it
 # Tables are read one at a time on a thread of their own: the loop's default executor runs aiogram's sync filters, DNS
 _READER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="xlsx")
+_QUEUE = asyncio.Lock()
+DOWNLOAD_SECONDS = 90  # the whole download, getFile too: one that hangs does not keep the queue
 CHAT_CHARS = 4000
 
 SCHEMA = """
@@ -66,32 +68,35 @@ def read_apart(data: bytes, max_rows: int = TEXT_ROWS) -> SheetText:
     return SheetText(**json.loads(done.stdout))
 
 
+async def _take(ctx: AppContext, file: FileRef) -> SheetText | str:
+    """The table, or the notice of what went wrong. The file's bytes live only here, one file of the process at a
+    time; nothing is said to the chat meanwhile (a send may wait out a flood limit)."""
+    async with _QUEUE:
+        try:
+            async with asyncio.timeout(DOWNLOAD_SECONDS):
+                data = await ctx.tg.download(file.file_id)
+        except Exception as exc:  # noqa: BLE001 - any Telegram/network failure ends with a short notice
+            log.warning("xlsx download failed: %s", type(exc).__name__)
+            return DOWNLOAD_FAILED
+        try:
+            sheet = await asyncio.get_running_loop().run_in_executor(_READER, read_apart, data)
+        except TooBig:
+            log.warning("xlsx refused: too much memory or time")
+            return TOO_BIG_INSIDE
+        except Exception as exc:  # noqa: BLE001 - a broken file, a reader that did not start
+            log.warning("xlsx open failed: %s", type(exc).__name__)
+            return OPEN_FAILED
+    return sheet if sheet.text else EMPTY
+
+
 async def _read(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> SheetText | None:
     """The table as text; None after the short notice of what went wrong (the caption still counts)."""
-    try:
-        data = await ctx.tg.download(file.file_id)
-    except Exception as exc:  # noqa: BLE001 - any Telegram/network failure ends with a short notice
-        log.warning("xlsx download failed: %s", type(exc).__name__)
-        await reply(ctx, msg, DOWNLOAD_FAILED)
+    got = await _take(ctx, file)
+    if isinstance(got, str):
+        await reply(ctx, msg, got)
         await caption_fallback(ctx, msg)
         return None
-    try:
-        sheet = await asyncio.get_running_loop().run_in_executor(_READER, read_apart, data)
-    except TooBig:
-        log.warning("xlsx refused: too much memory or time")
-        await reply(ctx, msg, TOO_BIG_INSIDE)
-        await caption_fallback(ctx, msg)
-        return None
-    except Exception as exc:  # noqa: BLE001 - a broken file, a reader that did not start
-        log.warning("xlsx open failed: %s", type(exc).__name__)
-        await reply(ctx, msg, OPEN_FAILED)
-        await caption_fallback(ctx, msg)
-        return None
-    if not sheet.text:
-        await reply(ctx, msg, EMPTY)
-        await caption_fallback(ctx, msg)
-        return None
-    return sheet
+    return got
 
 
 def _body(msg: IncomingMessage, sheet: SheetText) -> str:

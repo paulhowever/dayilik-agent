@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from html import escape
 from typing import TYPE_CHECKING
 
 from aiogram import F, Router
@@ -29,12 +28,14 @@ async def on_not_this(query: CallbackQuery, ctx: AppContext) -> None:
     log.info("memory: «Не то», %d removed", int(gone))
     message = query.message
     if isinstance(message, Message) and message.text:
-        text = "\n".join(f"<s>{escape(t)}</s>" if t.startswith(f"{line}. ") else escape(t)
-                         for t in message.text.splitlines())
+        text = "\n".join(f"<s>{t}</s>" if t.startswith(f"{line}. ") else t for t in message.html_text.split("\n"))
         rows = message.reply_markup.inline_keyboard if message.reply_markup else []
         left = [row for row in rows if row[0].callback_data != query.data]
-        await ctx.tg.edit(message.message_id, text, chat_id=message.chat.id,
-                          kb=InlineKeyboardMarkup(inline_keyboard=left) if left else None)
+        try:
+            await ctx.tg.edit(message.message_id, text, chat_id=message.chat.id,
+                              kb=InlineKeyboardMarkup(inline_keyboard=left) if left else None)
+        except Exception as exc:  # noqa: BLE001 - deleted, a network error: the fact is gone, the toast says so
+            log.warning("memory: the receipt not edited: %s", type(exc).__name__)
     await query.answer("Убрал и больше не предложу" if gone else "Этого уже нет в памяти")
 
 

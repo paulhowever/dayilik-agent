@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import os
 import re
-from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from html import escape
+from itertools import pairwise
 from typing import TYPE_CHECKING, NamedTuple
 from uuid import uuid4
 
@@ -28,7 +28,6 @@ DONE_SCORE = 0.5
 CLOSE_RE = re.compile(r"(?<![\wё])(?:закр\w*|сдал\w*|залил\w*|полностью)", re.IGNORECASE)
 _NOT_CLOSE_RE = re.compile(rf"(?<![\wё])не\s+(?:[\wё]+\s+)?{CLOSE_RE.pattern}", re.IGNORECASE)  # «не надо закрывать»
 CLOSE_MARK = ":close"
-_NUMBER_RE = re.compile(r"\d+")
 
 
 def _words(text: str) -> list[str]:
@@ -55,9 +54,16 @@ def _score(words: list[str], title: str) -> float:
     return sum(real) / len(real) + 0.01 * sum(hit for _, hit in found) / len(found)
 
 
+def _numbers(text: str) -> set[tuple[str, str]]:
+    """Each number with the words next to it: the 2 of «лаба 2 по стате» is not the 2 of «лаба по стате 2 дек»."""
+    parts = re.findall(r"[^\W\d_]+|\d+", text.lower())
+    return {pair for a, b in pairwise(parts) for pair in ((a, b[:3]), (b, a[:3])) if pair[0].isdigit()}
+
+
 def numbers_missed(words: str, title: str) -> int:
     """How many numbers of the words are not in the title: «лаба 2» misses one in «лаба 1» (_score drops one digit)."""
-    return len(set(_NUMBER_RE.findall(words)) - set(_NUMBER_RE.findall(title)))
+    said = _numbers(words)
+    return len({n for n, _ in said} - {n for n, _ in said & _numbers(title)})
 
 
 def _nearness(ctx: AppContext, item: Item, now: datetime) -> tuple[int, int, float]:
@@ -72,6 +78,9 @@ def _nearness(ctx: AppContext, item: Item, now: datetime) -> tuple[int, int, flo
 
 
 async def items_matched(ctx: AppContext, words: str, *, overdue_first: bool = True) -> list[Item]:
+    """The open plan items the model's words name, best first; equally good ones by their number («лаба 2») and
+    subject, then by the nearest date (overdue first unless told not to, undated last). Notes, routines and the
+    topics the model never sees are not closed this way."""
     wanted = _words(words)
     if not wanted:
         return []
@@ -84,8 +93,8 @@ async def items_matched(ctx: AppContext, words: str, *, overdue_first: bool = Tr
         if score >= DONE_SCORE:
             group, *near = _nearness(ctx, item, now)
             group = group if overdue_first else int(item.start_at is None)
-            missed = numbers_missed(words, item.title)
-            scored.append((-score, missed, (group, *near), item.id or 0, item))
+            less = numbers_missed(words, item.title), -_score(wanted, f"{item.subject or ''} {item.title}")
+            scored.append((-score, less, (group, *near), item.id or 0, item))
     return [item for *_, item in sorted(scored, key=lambda s: s[:4])]
 
 
@@ -118,15 +127,18 @@ _DAY_FIRST_RE = re.compile(rf"\W*(?:{'|'.join(WEEKDAY_SHORT)}), \d{{1,2}} [а-я
 _CLOSE_LAST_RE = re.compile(r"[\s,;.–—-]+((?:закрой(?:те)?|закрыто|(?:закрыл|сдал|залил)[аи]?)[\s.!]*)$", re.IGNORECASE)
 # the date of such a line, «25 нояб», «26.11», with a year or without, and the time right after it; the weekday beside
 # it is not read: when the two disagree the date wins
-_WHEN_RE = re.compile(r"(?<![\d.:])(?P<day>\d{1,2})(?:\.(?P<num>\d{1,2})(?:\.(?P<numyear>\d{4}))?"
+_WHEN_RE = re.compile(rf"(?<![\w.:])(?:до\s+)?(?:(?:{'|'.join(WEEKDAY_SHORT)}),?\s+)?"
+                      r"(?P<day>\d{1,2})(?:\.(?P<num>\d{1,2})(?:\.(?P<numyear>\d{4}))?"
                       r"|\s+(?P<word>[а-яё]+)\.?(?:\s+(?P<year>20\d\d))?)(?![\d:])(?:,?\s+(?P<at>\d{1,2}:\d\d))?")
 
 
 class Said(NamedTuple):
+    """When, as a text says it; without a year it is today's. rest: the text without it."""
 
     day: date
     year: bool
     at: str | None
+    rest: str
 
 
 @dataclass(frozen=True)
@@ -172,7 +184,7 @@ def _said(text: str, today: date) -> Said | None:
             day = date(int(year or today.year), month or 0, int(m["day"]))
         except ValueError:  # «2 по»: no month
             continue
-        return Said(day, bool(year), m["at"] and m["at"].zfill(5))
+        return Said(day, bool(year), m["at"] and m["at"].zfill(5), low[:m.start()] + low[m.end():])
     return None
 
 
@@ -186,13 +198,16 @@ def _on(ctx: AppContext, item: Item, said: Said) -> bool:
 @dataclass
 class Quoted:
 
+    lines: list[tuple[str, Said | None]] = field(default_factory=list)
     items: list[Item] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
-    titles: list[str] = field(default_factory=list)
-    refused: set[int] = field(default_factory=set)
 
 
-async def _line_items(ctx: AppContext, title: str, refused: set[int]) -> list[Item]:
+def _plain(text: str) -> frozenset[str]:
+    return frozenset(_WORD_RE.findall(text.lower().replace("ё", "е")))
+
+
+async def _line_items(ctx: AppContext, title: str) -> list[Item]:
     from planner.services.chat_actions.drop import _tokens, covers
 
     prefix, colon, rest = title.partition(": ")
@@ -204,19 +219,12 @@ async def _line_items(ctx: AppContext, title: str, refused: set[int]) -> list[It
             item.subject.lower() == prefix.lower().strip()
             or named_in(prefix, [item.subject], glossary, words) == item.subject)
 
-    def plain(text: str) -> list[str]:
-        return _WORD_RE.findall(text.lower().replace("ё", "е"))
-
     very, similar = [], []
     for item in found.values():
-        named = plain(item.title)
-        if named == plain(title) or (colon and named == plain(rest) and of_subject(item)):
+        ours = not colon or not item.subject or of_subject(item) or covers(prefix, item.title)
+        if _plain(item.title) == _plain(title) or (colon and _plain(item.title) == _plain(rest) and of_subject(item)):
             very.append(item)
-        elif not covers(item.title, title):
-            continue
-        elif colon and item.subject and not of_subject(item) and not covers(prefix, item.title):
-            refused.add(item.id or 0)
-        else:
+        elif ours and covers(item.title, title):
             similar.append(item)
     most = max((len(_tokens(i.title)) for i in similar), default=0)
     return very or [i for i in similar if len(_tokens(i.title)) == most]
@@ -225,16 +233,14 @@ async def _line_items(ctx: AppContext, title: str, refused: set[int]) -> list[It
 async def quoted_items(ctx: AppContext, text: str) -> Quoted:
     quoted = Quoted()
     today = ctx.clock.today()
-    lines = []
     for pasted in filter(None, map(plan_line, text.splitlines())):
         if _NOT_CLOSE_RE.search(pasted.own) and not _closes(pasted.own):
             continue  # «а это не закрывай • …»
-        quoted.titles.append(pasted.title)
-        lines.append((pasted.title, _said(pasted.when, today)))
+        quoted.lines.append((pasted.title, _said(pasted.when, today)))
     taken: dict[int, Item] = {}
     missed: list[tuple[str, str, list[Item]]] = []
-    for title, said in sorted(lines, key=lambda x: (x[1] is None, not (x[1] and x[1].at))):  # the fullest first
-        named = await _line_items(ctx, title, quoted.refused)
+    for title, said in sorted(quoted.lines, key=lambda x: (x[1] is None, not (x[1] and x[1].at))):  # the fullest first
+        named = await _line_items(ctx, title)
         fit = on_day = named if said is None else [i for i in named if _on(ctx, i, said)]
         if said and said.at:  # an all-day item is on at any time of its day
             fit = [i for i in on_day if hhmm(ctx, i) == said.at] or [i for i in on_day if i.all_day]
@@ -253,34 +259,24 @@ async def quoted_items(ctx: AppContext, text: str) -> Quoted:
     return quoted
 
 
-def _line_says(words: str, title: str) -> bool:
-    from planner.services.chat_actions.drop import _tokens
-
-    have = _tokens(title)
-    return all(any(w == t if w.isdigit() else _same_word(w, t) for t in have) for w in _tokens(words))
-
-
 async def _named_by_model(ctx: AppContext, arg: str, quoted: Quoted) -> list[Item]:
-    if not quoted.titles:
-        return [hit[0] for words in arg.split(";") if (hit := await items_matched(ctx, words))]
-    ids = {i.id for i in quoted.items}
-    found: list[Item] = []
-    said: Counter[frozenset[str]] = Counter()
+    lines, found, named = list(quoted.lines), [], {i.id for i in quoted.items}
     for words in arg.split(";"):
-        wanted = _words(words)
-        deed = frozenset(wanted + _NUMBER_RE.findall(words))
-        said[deed] += 1
+        said, hits = _said(words, ctx.clock.today()), await items_matched(ctx, words)
 
-        def fits(item: Item, words: str = words, wanted: list[str] = wanted) -> tuple[int, float]:
-            return -numbers_missed(words, item.title), max(
-                _score(wanted, item.title), _score(wanted, f"{item.subject or ''} {item.title}"))
+        def is_line(line: tuple[str, Said | None], words: str = words, said: Said | None = said) -> bool:
+            titles = [_plain(line[0]), _plain(line[0].partition(": ")[2])]
+            own = said and line[1] and said.day == line[1].day and said.at in (None, line[1].at)
+            return _plain(words) in titles or bool(own and said and _plain(said.rest) in titles)
 
-        of_line = sum(_line_says(words, title) for title in quoted.titles)
-        matched = [i for i in await items_matched(ctx, words) if not (of_line and i.id in quoted.refused)]
-        best = max(map(fits, matched), default=None)
-        fit = [i for i in matched if fits(i) == best]
-        if not any(i.id in ids for i in fit) or 0 < of_line < said[deed]:
-            found += [i for i in fit if i.id not in ids and i not in found][:1]
+        if not hits:
+            continue
+        if not any(map(is_line, quoted.lines)):
+            found += hits[:1]
+        elif line := next(filter(is_line, lines), None):
+            lines.remove(line)
+        else:  # said once more than there are lines of it: another one of that name
+            found += [i for i in hits if i.title == hits[0].title and i.id not in named][:1]
     return found
 
 

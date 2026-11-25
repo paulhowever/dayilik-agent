@@ -197,8 +197,10 @@ def _on(ctx: AppContext, item: Item, said: Said) -> bool:
 
 @dataclass
 class Quoted:
+    """What the pasted lines name: the lines (title, when, the item it takes), the items, a line to say for each day
+    with none open."""
 
-    lines: list[tuple[str, Said | None]] = field(default_factory=list)
+    lines: list[tuple[str, Said | None, Item | None]] = field(default_factory=list)
     items: list[Item] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
@@ -233,27 +235,32 @@ async def _line_items(ctx: AppContext, title: str) -> list[Item]:
 async def quoted_items(ctx: AppContext, text: str) -> Quoted:
     quoted = Quoted()
     today = ctx.clock.today()
+    lines = []
     for pasted in filter(None, map(plan_line, text.splitlines())):
         if _NOT_CLOSE_RE.search(pasted.own) and not _closes(pasted.own):
             continue  # «а это не закрывай • …»
-        quoted.lines.append((pasted.title, _said(pasted.when, today)))
+        lines.append((pasted.title, _said(pasted.when, today)))
     taken: dict[int, Item] = {}
-    missed: list[tuple[str, str, list[Item]]] = []
-    for title, said in sorted(quoted.lines, key=lambda x: (x[1] is None, not (x[1] and x[1].at))):  # the fullest first
+    missed: list[tuple[str, str, Said, list[Item]]] = []
+    for title, said in sorted(lines, key=lambda x: (x[1] is None, not (x[1] and x[1].at))):  # the fullest first
         named = await _line_items(ctx, title)
         fit = on_day = named if said is None else [i for i in named if _on(ctx, i, said)]
         if said and said.at:  # an all-day item is on at any time of its day
             fit = [i for i in on_day if hhmm(ctx, i) == said.at] or [i for i in on_day if i.all_day]
         if said and named and not fit:
-            when = fmt_day(said.day, today) + (f", {said.at}" if said.at else "")
-            missed.append((when, named[0].title, [*on_day, *named]))
-        elif said or not any(i.id in taken for i in fit):
-            taken.update((i.id or 0, i) for i in [i for i in fit if i.id not in taken][:1])
-    for when, title, named in missed:
-        note = f"На {when} открытого «{escape(title)}» нет"
+            missed.append((title, named[0].title, said, [*on_day, *named]))
+            continue
+        item = None
+        if said or not any(i.id in taken for i in fit):
+            item = next((i for i in fit if i.id not in taken), None)
+            taken.update({item.id or 0: item} if item else {})
+        quoted.lines.append((title, said, item))
+    for title, name, said, named in missed:
+        note = f"На {fmt_day(said.day, today)}{f', {said.at}' if said.at else ''} открытого «{escape(name)}» нет"
         if other := next((i for i in named if i.id not in taken), None):
             taken[other.id or 0] = other
             note += ", предлагаю другое"
+        quoted.lines.append((title, said, other))
         quoted.notes.append(f"<i>{note}.</i>")
     quoted.items = list(taken.values())
     return quoted
@@ -263,14 +270,17 @@ async def _named_by_model(ctx: AppContext, arg: str, quoted: Quoted) -> list[Ite
     lines, found, named = list(quoted.lines), [], {i.id for i in quoted.items}
     for words in arg.split(";"):
         said, hits = _said(words, ctx.clock.today()), await items_matched(ctx, words)
-
-        def is_line(line: tuple[str, Said | None], words: str = words, said: Said | None = said) -> bool:
-            titles = [_plain(line[0]), _plain(line[0].partition(": ")[2])]
-            own = said and line[1] and said.day == line[1].day and said.at in (None, line[1].at)
-            return _plain(words) in titles or bool(own and said and _plain(said.rest) in titles)
-
         if not hits:
             continue
+
+        def is_line(line: tuple[str, Said | None, Item | None], words: str = words, said: Said | None = said,
+                    best: Item = hits[0]) -> bool:
+            title, day, item = line
+            titles = [_plain(title), _plain(title.partition(": ")[2])]
+            own = not said or not day or (said.day == day.day and said.at in (None, day.at))
+            same = item and (item.title, item.subject) == (best.title, best.subject)
+            return _plain(words) in titles or bool(own and (same or said and day and _plain(said.rest) in titles))
+
         if not any(map(is_line, quoted.lines)):
             found += hits[:1]
         elif line := next(filter(is_line, lines), None):

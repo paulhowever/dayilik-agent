@@ -95,7 +95,7 @@ async def same_items(ctx: AppContext, created: list[Item]) -> list[tuple[Item, I
     for new in created:
         if new.type == ItemType.NOTE or new.start_at is None or len(pairs) >= SAME_BUTTONS:
             continue
-        for old in await items_matched(ctx, new.title):
+        for old in await items_matched(ctx, new.title, overdue_first=False):  # the nearest: an old one is no move
             if (covers(new.title, old.title) and old.id not in new_ids and old.topic == new.topic
                     and old.start_at is not None and _day(ctx, old) != _day(ctx, new)
                     and not old.meta.get("schedule_key")):

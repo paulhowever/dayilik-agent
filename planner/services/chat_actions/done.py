@@ -64,7 +64,7 @@ def _nearness(ctx: AppContext, item: Item, now: datetime) -> tuple[int, int, flo
     return (1 if away >= 0 else 2 if event else 0), abs(away), abs((item.start_at - now).total_seconds())
 
 
-async def items_matched(ctx: AppContext, words: str) -> list[Item]:
+async def items_matched(ctx: AppContext, words: str, *, overdue_first: bool = True) -> list[Item]:
     wanted = _words(words)
     if not wanted:
         return []
@@ -75,7 +75,9 @@ async def items_matched(ctx: AppContext, words: str) -> list[Item]:
             continue
         score = _score(wanted, item.title)
         if score >= DONE_SCORE:
-            scored.append((-score, _nearness(ctx, item, now), item.id or 0, item))
+            group, *near = _nearness(ctx, item, now)
+            group = group if overdue_first else int(item.start_at is None)
+            scored.append((-score, (group, *near), item.id or 0, item))
     return [item for *_, item in sorted(scored, key=lambda s: s[:3])]
 
 

@@ -109,3 +109,10 @@ input.toggle:checked::after { left: 22px; }
 .section.gap { margin-top: 8px; }
 
 .row.off .title, .row.off .rows, .row.off > :last-child { opacity: 0.45; }
+
+.section.fold { margin-top: 20px; }
+.fold summary { cursor: pointer; list-style: none; }
+.fold summary::-webkit-details-marker { display: none; }
+.fold summary::after { content: "›"; color: var(--hint); }
+.fold[open] summary::after { transform: rotate(90deg); }
+.fold .note { margin: 0; padding: 8px 14px 12px; border-top: 0.5px solid var(--line); overflow-wrap: anywhere; }

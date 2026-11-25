@@ -4,7 +4,7 @@
   var initData = (tg && tg.initData) || new URLSearchParams(location.hash.slice(1)).get("tgWebAppData") || "";
   var app = document.getElementById("app");
   var toast = document.getElementById("toast");
-  var state = { me: null, fields: [], values: {}, access: null, screen: "main", query: "", notes: {} };
+  var state = { me: null, fields: [], values: {}, access: null, screen: "main", query: "", notes: {}, unfolded: {} };
   var toastTimer = null;
 
   var TIME = {
@@ -282,7 +282,7 @@
   function memoryRow() {
     var r = row("🧠 Память", null, add(el("div", "value"), el("span", null, "…"),
       el("span", "arrow", " ›")), "go");
-    r.addEventListener("click", memoryScreen);
+    r.addEventListener("click", function () { state.unfolded = {}; memoryScreen(); });
     return r;
   }
 
@@ -312,8 +312,8 @@
       page.push(el("div", "head", "…"), facts, wipe());
     }
     if (by.profile) {
-      page.push(el("div", "head", by.profile.title),
-        el("p", "note pre", by.profile.text || "…"));
+      var filled = (by.profile.text || "").split("\n").filter(function (l) { return l.trim(); }).length;
+      page.push.apply(page, long(by.profile, by.profile.text, filled, "…"));
     }
     if (by.habits && (by.habits.items.length || m.links)) {
       var habits = el("div", "section rows"), screens = { study: studyScreen, sport: sportScreen, all: allScreen };
@@ -330,8 +330,7 @@
       page.push(el("div", "head", by.habits.title), habits);
     }
     if (by.notes) {
-      page.push(el("div", "head", by.notes.title), el("p", "note pre", by.notes.lines.length
-        ? by.notes.lines.join("\n") : "пока нет"));
+      page.push.apply(page, long(by.notes, by.notes.lines.join("\n"), by.notes.lines.length, "пока нет"));
     }
     if (by.sees) {
       page.push(el("div", "head", by.sees.title), el("p", "note", by.sees.lines.join(", ")));
@@ -339,6 +338,15 @@
     page.push(el("p", "under", "…"));
     app.replaceChildren.apply(app, page);
     window.scrollTo(0, 0);
+  }
+
+  function long(section, text, count, empty) {
+    if (!text) return [el("div", "head", section.title), el("p", "note", empty)];
+    var box = el("details", "section fold");
+    box.open = !!state.unfolded[section.id];
+    box.addEventListener("toggle", function () { state.unfolded[section.id] = box.open; });
+    return [add(box, add(el("summary", "row"), add(el("div", "label"), el("div", "title", section.title)),
+      el("div", "value", count + " " + many(count, ["…", "…", "…"]))), el("p", "note pre", text))];
   }
 
   function wipe() {  // «Забыть всё» is two steps: the question, then the deed

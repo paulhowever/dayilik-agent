@@ -7,6 +7,7 @@ plan (services/capture, setting asks_capture).
 
 from __future__ import annotations
 
+from contextlib import suppress
 from html import escape
 from typing import TYPE_CHECKING
 
@@ -53,5 +54,6 @@ async def chat_text(ctx: AppContext, msg: IncomingMessage, *, quoted: str | None
         said = FORWARDED + (said or text)
     own = ctx.extras.get(OWN_WORDS)
     if own is not None and said is None and _typed(msg):
-        await own(ctx, msg)
+        with suppress(Exception):  # a mark not kept: the words are not learnt from, the answer goes all the same
+            await own(ctx, msg)
     await assistant.reply(ctx, text, reply_to=msg.msg_id, quoted=quoted, msg=msg, said=said, **where)

@@ -122,6 +122,7 @@ _SCHEDULE_KEYS = {
 _NOT_EDITABLE = {
     "glossary_msg_id": None,
     "memory_facts": [],  # /memory and «запомни: …»
+    "memory_refused": [],  # the bot's guesses he took back with «Не то», 30 days (chat_actions/memory)
     # The history and vault tools in his chat (paid second calls): on in the owner's seed, off for a guest
     "history_tools": False,
 }

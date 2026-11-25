@@ -3,8 +3,11 @@ my.itmo sync applies."""
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
+from collections.abc import Iterable
+from datetime import timedelta
 from html import escape
 from typing import TYPE_CHECKING
 
@@ -12,9 +15,10 @@ from planner.models import ItemStatus
 from planner.services.chat_actions.base import Prepared, Proposed
 from planner.services.chat_actions.done import _same_word, _words
 from planner.services import subjects
-from planner.services.setting_save import save_setting
+from planner.services.setting_save import save_setting, save_settings
 from planner.settings import validate_setting
 from planner.text.glossary import COMMON
+from planner.text.similar import close_title, title_key
 from planner.text.study import is_myitmo, link_label
 from planner.text.subjects import GENERIC, named_in
 
@@ -25,6 +29,7 @@ log = logging.getLogger(__name__)
 
 MAX_FACTS = 30  # facts he asked to keep; the ones the bot noticed itself have their own ceiling
 MAX_INFERRED = 30
+REFUSED_DAYS = 30  # a guess he took back is not proposed again
 INFERRED = "inferred"  # `source` of a fact the bot noticed; «said» (or no field at all, an old fact) is his own word
 NOTHING_KEPT = "Пока ничего не запоминал. Напиши в «бот», например: «запомни: зал теперь вт и чт»."
 # another person's private chat: no «бот» topic and no gym of the owner's
@@ -121,18 +126,74 @@ class ListChanged(Exception):
 async def forget(ctx: AppContext, n: int, text: str | None = None) -> str:
     """Fact n (from 1) out of the list, one journal group /undo takes back. `text` (what he saw at n) must still be
     there, else ListChanged and nothing is touched. Returns the forgotten text; the log never holds it."""
-    facts = kept(await ctx.kv.get("memory_facts"))
-    if not 1 <= n <= len(facts) or (text is not None and str(facts[n - 1].get("text", "")) != text):
-        raise ListChanged
-    gone = facts.pop(n - 1)
-    await save_setting(ctx, "memory_facts", facts)
+    async with ctx.db.transaction():
+        facts = kept(await ctx.kv.get("memory_facts"))
+        if not 1 <= n <= len(facts) or (text is not None and str(facts[n - 1].get("text", "")) != text):
+            raise ListChanged
+        gone = facts.pop(n - 1)
+        await _save_without(ctx, facts, [gone])
     return str(gone.get("text", ""))
 
 
 async def forget_all(ctx: AppContext) -> int:
-    count = len(await ctx.kv.get("memory_facts") or [])
-    await save_setting(ctx, "memory_facts", [])
-    return count
+    async with ctx.db.transaction():
+        facts = kept(await ctx.kv.get("memory_facts"))
+        await _save_without(ctx, [], facts)
+    return len(facts)
+
+
+def fact_key(text: str) -> str:
+    """What «Не то» names a guess by: its button outlives the list's numbers."""
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
+async def refuse(ctx: AppContext, key: str) -> bool:
+    async with ctx.db.transaction():
+        facts = kept(await ctx.kv.get("memory_facts"))
+        gone = [f for f in facts if is_inferred(f) and fact_key(str(f["text"])) == key]
+        if gone:
+            await _save_without(ctx, [f for f in facts if f not in gone], gone)
+    return bool(gone)
+
+
+async def refused(ctx: AppContext) -> list[dict]:
+    """The guesses he took back in the last REFUSED_DAYS."""
+    since = (ctx.clock.today() - timedelta(days=REFUSED_DAYS)).isoformat()
+    return [f for f in await ctx.kv.get("memory_refused") or [] if str(f.get("at", "")) > since]
+
+
+async def _save_without(ctx: AppContext, facts: list[dict], gone: list[dict]) -> None:
+    values: dict[str, object] = {"memory_facts": facts}
+    if guesses := [{"text": str(f["text"]), "at": ctx.clock.today().isoformat()} for f in gone if is_inferred(f)]:
+        values["memory_refused"] = [*await refused(ctx), *guesses]
+    await save_settings(ctx, values)
+
+
+def _same_fact(a: str, b: str) -> bool:
+    """One fact in other word forms, or one inside the other; «любит кофе» and «не любит кофе» are two."""
+    return close_title(a, b) and ("не" in title_key(a)) == ("не" in title_key(b))
+
+
+async def fresh(ctx: AppContext, texts: Iterable[str]) -> list[str]:
+    """Of the texts proposed, those that are neither kept (said or noticed) nor refused, each once."""
+    known = [str(f["text"]) for f in [*kept(await ctx.kv.get("memory_facts")), *await refused(ctx)]]
+    new: list[str] = []
+    for text in texts:
+        if not any(_same_fact(text, k) for k in [*known, *new]):
+            new.append(text)
+    return new
+
+
+async def add_inferred(ctx: AppContext, facts: list[dict]) -> int:
+    async with ctx.db.transaction():
+        new = await fresh(ctx, [str(f["text"]) for f in facts])
+        have = kept(await ctx.kv.get("memory_facts"))
+        for fact in facts:
+            if fact["text"] in new:
+                have = with_fact(have, {**fact, "source": INFERRED})
+        if new:
+            await save_setting(ctx, "memory_facts", have)
+    return len(new)
 
 
 async def memory_command(ctx: AppContext, args: str) -> str:
@@ -248,10 +309,11 @@ async def class_links(ctx: AppContext, ps: list[Proposed]) -> list[str]:
 
 
 async def remember(ctx: AppContext, p: Proposed) -> str:
-    facts = kept(await ctx.kv.get("memory_facts"))
-    if any(str(f["text"]).casefold() == p.arg.casefold() for f in facts):
-        return "<i>это и так помню (список: /memory)</i>"
     fact = {"text": p.arg, "at": ctx.clock.now().date().isoformat(), "source": "said",
             "tags": await fact_tags(ctx, p.arg)}
-    await ctx.kv.set("memory_facts", with_fact(facts, fact))
+    async with ctx.db.transaction():
+        facts = kept(await ctx.kv.get("memory_facts"))
+        if any(str(f["text"]).casefold() == p.arg.casefold() for f in facts):
+            return "<i>это и так помню (список: /memory)</i>"
+        await ctx.kv.set("memory_facts", with_fact(facts, fact))
     return "✅ <i>запомнил (список: /memory)</i>"

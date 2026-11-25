@@ -29,7 +29,8 @@ log = logging.getLogger(__name__)
 
 STATE = "state:plan_board"  # role -> {id, thread, hash}: the message and the hash of the text it shows
 LIMIT = 4096  # Telegram's message, in UTF-16 units of the text after the markup
-DEBOUNCE = 60.0
+DEBOUNCE = 5.0
+MAX_WAIT = 20.0  # …but no later than this after the first one, however long the changes go on
 RETRY = 120.0
 RETRIES = 5  # then the next change or the daily job
 DAYS = 14
@@ -280,20 +281,34 @@ class Board:
         self.dirty = False
         self.failures = 0
         self._task: asyncio.Task[None] | None = None
+        self._first = self._last = 0.0  # loop time of the changes the pending debounce waits for
         self._lock = asyncio.Lock()
 
     def touch(self, ctx: AppContext) -> None:
         self.dirty = True
         self.failures = 0  # a new change: a fresh set of retries
-        self._schedule(ctx, self.delay)
+        if self.delay is None:
+            return
+        self._last = asyncio.get_running_loop().time()
+        if self._task is None:
+            self._first = self._last
+            self._schedule(ctx)
 
-    def _schedule(self, ctx: AppContext, wait: float | None) -> None:
+    def _schedule(self, ctx: AppContext, retry_in: float | None = None) -> None:
         if self.delay is None or self._task is not None:
             return
-        self._task = asyncio.create_task(self._later(ctx, wait or 0))
+        self._task = asyncio.create_task(self._later(ctx, retry_in))
 
-    async def _later(self, ctx: AppContext, wait: float) -> None:
-        await asyncio.sleep(wait)
+    async def _debounce(self, delay: float) -> None:
+        loop = asyncio.get_running_loop()
+        while (left := min(self._last + delay, self._first + MAX_WAIT) - loop.time()) > 0:  # noqa: ASYNC110
+            await asyncio.sleep(left)
+
+    async def _later(self, ctx: AppContext, retry_in: float | None) -> None:
+        if retry_in is None:
+            await self._debounce(self.delay or 0)
+        else:
+            await asyncio.sleep(retry_in)
         self._task = None
         try:
             await self.refresh(ctx)

@@ -231,15 +231,18 @@ def _int_in(low: int, high: int, reason: str) -> Callable[[Any], int]:
 
 
 MARKET_LIST = 50
-MARKET_SYMBOL = 50
+TICKER = re.compile(r"[A-Za-z0-9-]{1,12}")  # a share or a currency; ASCII: a Cyrillic letter takes 6 bytes of the URL
+COIN = re.compile(r"[a-z0-9._-]{1,50}")
 
 
-def _market_list(normalize: Callable[[str], str]) -> Callable[[Any], list[str]]:
+def _market_list(normalize: Callable[[str], str], symbol: re.Pattern[str] = TICKER) -> Callable[[Any], list[str]]:
     def rule(value: Any) -> list[str]:
         items = value if isinstance(value, list) else str(value).replace(" ", "").split(",")
         found = [normalize(v) for v in (str(v).strip() for v in items) if v]
-        if len(found) > MARKET_LIST or any(len(v) > MARKET_SYMBOL for v in found):
-            raise ValueError(f"не больше {MARKET_LIST}…{MARKET_SYMBOL}…")
+        if len(found) > MARKET_LIST:
+            raise ValueError(f"не больше {MARKET_LIST} штук")
+        if bad := next((v for v in found if not symbol.fullmatch(v)), None):
+            raise ValueError(f"не похоже на тикер: {bad[:20]}")
         return found
     return rule
 
@@ -247,7 +250,7 @@ def _market_list(normalize: Callable[[str], str]) -> Callable[[Any], list[str]]:
 def _coin_list(value: Any, current: Any = None) -> list[str]:
     listed = set(current) if isinstance(current, list) else set()
     out = []
-    for v in _market_list(str.lower)(value):
+    for v in _market_list(str.lower, COIN)(value):
         coin = TICKER_TO_COIN.get(v, v)
         if coin not in CRYPTO_TICKERS and "-" not in coin and coin not in listed:
             raise ValueError(f"не знаю такую монету: {v}. Например: {', '.join(list(CRYPTO_TICKERS)[:4])}")

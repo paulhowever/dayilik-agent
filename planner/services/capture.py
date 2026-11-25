@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from planner.models import IncomingMessage, Item, ItemType
-from planner.services import hints, parse_misses, plan_input, subjects
+from planner.services import hints, parse_misses, plan_input, share, subjects
 from planner.text.dates import WEEKDAY_SHORT
 from planner.text.deeds import _ASK_TASK_RE, mentions_when
 from planner.text.ru import clip
@@ -55,6 +55,8 @@ MANY_HINT = ("В этой квитанции несколько пунктов: 
              "тогда напиши дела по одному.")
 UNDONE = "↩️ убрал"
 WHICH = "Какой предмет?"  # under a study item without one
+SHARE_ACTION = f"sh:{share.GROUPMATES}"
+SHARE_TO, SHARE_OFF = "→ группе", "✓ группе · убрать"
 SUBJECT_ACTION = re.compile(r"s([0-9a-f]{10}|-)")  # «s<key>»: his subject (subjects.key), «s-»: none
 NOTHING = "<i>записать нечего</i>"  # the press is answered before the work: the outcome goes in the message
 KEPT_TOAST = "Уже в закрепе — не трогаю"
@@ -271,6 +273,24 @@ def receipt_kb(capture_id: int, action: str) -> InlineKeyboardMarkup:
                                                                        callback_data=f"cap:{capture_id}:{action}")]])
 
 
+def _share_button(capture_id: int, items: list[Item]) -> InlineKeyboardButton | None:
+    study = [i for i in items if share.can(i)]
+    if not study:
+        return None
+    return InlineKeyboardButton(text=SHARE_OFF if all(share.marked(i) for i in study) else SHARE_TO,
+                                callback_data=f"cap:{capture_id}:{SHARE_ACTION}")
+
+
+async def receipt_rows(ctx: AppContext, capture_id: int, items: list[Item]) -> list[list[InlineKeyboardButton]]:
+    """The receipt's own buttons: «Не то» and, for the owner of a groupmates' chat, «→ группе»."""
+    button = _share_button(capture_id, items) if await share.by_button(ctx) else None
+    return [*receipt_kb(capture_id, "undo").inline_keyboard, *([[button]] if button else [])]
+
+
+async def recorded_kb(ctx: AppContext, capture_id: int, items: list[Item]) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=await receipt_rows(ctx, capture_id, items))
+
+
 async def _insert(ctx: AppContext, src: IncomingMessage, state: str, topic: str, lines: str,
                   rec: Recorded | None = None) -> int:
     created, kept = _ids(rec)
@@ -315,12 +335,10 @@ async def send_receipt(ctx: AppContext, src: IncomingMessage, rec: Recorded, *, 
             plan_input.kept_receipt(ctx, src.chat_id, src.msg_id)
         return await ctx.tg.send(text, kb=InlineKeyboardMarkup(inline_keyboard=rows) if rows else None, **where)
     capture_id = await _insert(ctx, src, "recorded", topic, lines, rec)
-    kb = receipt_kb(capture_id, "undo")
+    rows = [*await receipt_rows(ctx, capture_id, rec.created), *rows]
     if await asks(ctx, rec.created):
         text += f"\n{WHICH}"
-        rows = [*await question_rows(ctx, data=lambda a: f"cap:{capture_id}:{a}"), *kb.inline_keyboard, *rows]
-    else:
-        rows = [*kb.inline_keyboard, *rows]
+        rows = [*await question_rows(ctx, data=lambda a: f"cap:{capture_id}:{a}"), *rows]
     text += await hints.once(ctx, hints.FIRST_RECEIPT)
     msg_id = await ctx.tg.send(text, kb=InlineKeyboardMarkup(inline_keyboard=rows), **where)
     await ctx.db.execute("UPDATE captures SET bot_msg_id = ? WHERE id = ?", (msg_id, capture_id))
@@ -376,15 +394,40 @@ async def _asked_press(ctx: AppContext, row: Any, action: str, *, chat_id: int, 
         return "Устарело"
     if action == "all":
         rows = await question_rows(ctx, data=lambda a: f"cap:{capture_id}:{a}")
-        rows += receipt_kb(capture_id, "undo").inline_keyboard
+        rows += await receipt_rows(ctx, capture_id, owned)
         await edit_receipt(ctx, msg_id, f"{await _receipt_now(ctx, row)}\n{WHICH}", chat_id=chat_id,
                            kb=InlineKeyboardMarkup(inline_keyboard=rows))
         return "Все предметы"
     toast = await answer_subject(ctx, row, action)
     if toast is None:
         return "Устарело"
-    await edit_receipt(ctx, msg_id, await _receipt_now(ctx, row), chat_id=chat_id, kb=receipt_kb(capture_id, "undo"))
+    await edit_receipt(ctx, msg_id, await _receipt_now(ctx, row), chat_id=chat_id,
+                       kb=await recorded_kb(ctx, capture_id, await owned_items(ctx, row)))
     return toast
+
+
+async def set_share(ctx: AppContext, row: Any, on: bool) -> list[Item]:
+    study = [i for i in await owned_items(ctx, row) if share.can(i)]
+    if not study or not await share.by_button(ctx):
+        return []
+    change = share.share if on else share.unshare
+    return await change(ctx, study, share.GROUPMATES, group_id=row["group_id"])
+
+
+async def _share_press(ctx: AppContext, row: Any, *, chat_id: int, msg_id: int, html: str,
+                       kb: InlineKeyboardMarkup | None) -> str:
+    """«→ группе» / «✓ группе · убрать»: the message and its other buttons stay as they are."""
+    study = [i for i in await owned_items(ctx, row) if share.can(i)]
+    on = not all(share.marked(i) for i in study)
+    if not await set_share(ctx, row, on):
+        return "Устарело"
+    await ctx.metrics.note("capture", "share" if on else "unshare")
+    owned = await owned_items(ctx, row)
+    button = _share_button(row["id"], owned)
+    rows = [[button if button and b.callback_data == button.callback_data else b for b in r]
+            for r in kb.inline_keyboard] if kb is not None else await receipt_rows(ctx, row["id"], owned)
+    await edit_receipt(ctx, msg_id, html, chat_id=chat_id, kb=InlineKeyboardMarkup(inline_keyboard=rows))
+    return "Теперь и группе" if on else "Теперь только у тебя"
 
 
 async def _receipt_now(ctx: AppContext, row: Any) -> str:
@@ -433,7 +476,7 @@ def _refusal(row: Any, action: str, msg_id: int | None) -> str | None:
     """The toast for a press that cannot act on this capture (gone, an unknown action, under another message than
     its own — a button of a base since forgotten, whose ids start again; none saved yet is no refusal —, already
     decided), else None. The one rule for the quick look (blocked) and for press() itself under the lock."""
-    asked = action == "all" or SUBJECT_ACTION.fullmatch(action) is not None
+    asked = action in ("all", SHARE_ACTION) or SUBJECT_ACTION.fullmatch(action) is not None
     if row is None or (action not in ("add", "undo") and not asked):
         return "Устарело"
     if msg_id is not None and row["bot_msg_id"] is not None and row["bot_msg_id"] != msg_id:
@@ -475,12 +518,14 @@ async def blocked(ctx: AppContext, capture_id: int, action: str, *, msg_id: int 
 
 
 async def press(ctx: AppContext, capture_id: int, action: str, *, chat_id: int, msg_id: int, html: str,
-                topic: str | None = None) -> str:
+                topic: str | None = None, kb: InlineKeyboardMarkup | None = None) -> str:
     async with lock(ctx):
         row = await capture_row(ctx, capture_id)
         toast = _refusal(row, action, msg_id)  # read again under the lock: a concurrent press may have decided it
         if toast is not None:
             return toast
+        if action == SHARE_ACTION:
+            return await _share_press(ctx, row, chat_id=chat_id, msg_id=msg_id, html=html, kb=kb)
         if action not in ("add", "undo"):
             return await _asked_press(ctx, row, action, chat_id=chat_id, msg_id=msg_id)
         if action == "add":
@@ -493,7 +538,8 @@ async def press(ctx: AppContext, capture_id: int, action: str, *, chat_id: int, 
                 await edit_receipt(ctx, msg_id, f"{html}\n\n{NOTHING}", chat_id=chat_id)
                 return "Записать нечего"
             text = receipt_text(ctx, rec.created, rec.kept, shorts=await subjects.shorts(ctx))
-            kb = receipt_kb(capture_id, "undo") if rec.created and not await ctx.kv.get("confirm_cards") else None
+            cards = await ctx.kv.get("confirm_cards")
+            kb = await recorded_kb(ctx, capture_id, rec.created) if rec.created and not cards else None
             await edit_receipt(ctx, msg_id, f"{html}\n\n{text}", kb=kb, chat_id=chat_id)
             if rec.created or rec.kept:  # his message in summary or itmo quoted in «бот» (plan_input) goes now
                 await plan_input.on_recorded(ctx, row["chat_id"], row["src_msg_id"])
@@ -502,9 +548,9 @@ async def press(ctx: AppContext, capture_id: int, action: str, *, chat_id: int, 
             return await kept_toast(ctx)  # the receipt stays: its items live in the pinned plan now
         await ctx.metrics.note("capture", "wrong")
         await parse_misses.keep(ctx, row, "wrong")
-        if topic is not None and await owned_items(ctx, row):
+        if topic is not None and (left := await owned_items(ctx, row)):  # of another topic: still his
             await edit_receipt(ctx, msg_id, await _receipt_now(ctx, row), chat_id=chat_id,
-                               kb=receipt_kb(capture_id, "undo"))
+                               kb=await recorded_kb(ctx, capture_id, left))
         else:
             await edit_receipt(ctx, msg_id, UNDONE, chat_id=chat_id)
         return "Убрал"

@@ -12,6 +12,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from planner.services.chat_actions import classes, done, drop, memory, rename, skip, subjects_fix
 from planner.services.chat_actions import move as moving
+from planner.services.chat_actions import share as sharing
 from planner.services.chat_actions.base import WEEKDAY_SYNONYMS, WORD_SYNONYMS, Prepared, Proposed
 from planner.services.chat_actions.done import _WORD_RE, DONE_SCORE, _words, done_question, items_matched
 from planner.services.chat_actions.memory import (
@@ -60,7 +61,7 @@ __all__ = [
     "prompt_part", "propose", "remember_asked", "resolve", "routines_matched", "skip_question", "where",
 ]
 
-KINDS = ("hide_lessons", "remember", "setting", "done", "move", "drop", "rename", "skip")
+KINDS = ("hide_lessons", "remember", "setting", "done", "move", "drop", "rename", "skip", "share")
 NOT_OFFERED = "Так здесь не умею."  # an action of the owner's the model named for another person anyway
 
 
@@ -85,6 +86,8 @@ def prompt_part(roles: tuple[str, ...] = PLAN_ROLES, *, own: bool = True) -> str
 
 
 {", ".join(PLAN_ROLES)}…
+
+
 
 
 
@@ -157,7 +160,7 @@ def normalize(kind: str, arg: str) -> Proposed | None:
         return Proposed(kind, arg[:300]) if arg else None
     if kind == "done":  # the words of titles, «;» between deeds; prepare swaps them for the ids of the items
         return Proposed(kind, arg[:360]) if _words(arg) else None
-    if kind == "drop":  # the words of a title; reply() swaps them for the id of the item they match
+    if kind in ("drop", "share"):  # the words of a title; reply() swaps them for the id of the item they match
         return Proposed(kind, arg[:120]) if _words(arg) else None
     if kind == "move":  # «тема на день без даты» before the colon, the words of a title after it; reply() finds it
         head, sep, words = arg.partition(":")
@@ -228,6 +231,8 @@ def describe(p: Proposed) -> str:
         return "убрать из плана"
     if p.kind == "rename":
         return "переименовать пункт"
+    if p.kind == "share":
+        return "отправить группе"
     key, _, value = p.arg.partition(" ")
     if key == "lab_day" and (day := _setting_value(value)) in WEEKDAY_KEYS:
         return f"день лаб — {WEEKDAY_SHORT[WEEKDAY_KEYS.index(day)]}"
@@ -295,6 +300,7 @@ APPLY: dict[str, Apply] = {
     "rename": rename.apply,
     "same": drop.apply_same,
     "skip": skip.apply,
+    "share": sharing.apply,
     "hide_lessons": memory.hide_lessons,
     "class_link": memory.class_link,
     "abbrev": memory.abbrev,
@@ -336,6 +342,7 @@ PREPARE: dict[str, Prepare] = {
     "move": moving.prepare,
     "drop": drop.prepare,  # after move: «убери клк» comes from it as a drop
     "rename": rename.prepare,
+    "share": sharing.prepare,
     "setting": _prepare_setting,
     "same": _as_is,
     "class_link": _as_is,
@@ -351,7 +358,9 @@ async def _apply(ctx: AppContext, p: Proposed) -> str:
 
 
 def offered(p: Proposed) -> bool:
-    if p.kind == "hide_lessons":
+    """The action is among another person's (_person_part): never the owner's my.itmo hide, chat or settings. The
+    assistant asks it before prepare for another person; the owner has every action."""
+    if p.kind in ("hide_lessons", "share"):
         return False
     return p.kind != "setting" or rights.chat_offers_person(p.arg.partition(" ")[0])
 

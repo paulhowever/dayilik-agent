@@ -142,7 +142,11 @@ async def on_chat_action(query: CallbackQuery, ctx: AppContext) -> None:
 
 
 async def on_capture_button(query: CallbackQuery, ctx: AppContext) -> None:
-    parts = (query.data or "").split(":")
+    """«📌 В план» under an answer that looked like news, «Не то», «какой предмет?» and «→ группе» under a receipt
+    (services/capture).
+    «В план» parses the lines (a model call): the press is answered first, or Telegram's callback times out and
+    the spinner hangs; the edited message then shows the result."""
+    parts = (query.data or "").split(":", 2)  # «sh:<circle>» is one action
     message = query.message if isinstance(query.message, Message) else None
     if message is None or len(parts) != 3 or not parts[1].isdigit():
         await query.answer("Устарело")
@@ -152,9 +156,10 @@ async def on_capture_button(query: CallbackQuery, ctx: AppContext) -> None:
     if toast is not None:
         await query.answer(toast)
         return
-    if action not in ("add", "undo"):
+    if action not in ("add", "undo"):  # no model, quick: the toast says what came of the tap
         await query.answer(await capture.press(ctx, capture_id, action, chat_id=message.chat.id,
-                                               msg_id=message.message_id, html=message.html_text))
+                                               msg_id=message.message_id, html=message.html_text,
+                                               kb=message.reply_markup))
         return
     # Answer before the slow work (a model parse, CalDAV): Telegram rejects a late answer, and the error would
     # come after the items were written. A tap that lost a race in press() changes nothing (press edits nothing).

@@ -14,10 +14,10 @@ from dataclasses import replace
 from html import escape
 from typing import TYPE_CHECKING
 
-from planner.services import assistant, chat_actions, reminders, subjects
+from planner.services import assistant, chat_actions, reminders, share, subjects
 from planner.services.capture import (
     MANY_HINT, UNDONE, WHICH, answer_subject, asks, capture_row, edit_receipt, enabled, is_plain_note, kept_toast,
-    lock, owned_items, receipt_kb, receipt_row, receipt_text, undo_capture,
+    lock, owned_items, receipt_row, receipt_text, recorded_kb, set_share, undo_capture,
 )
 from planner.services.replies import UNDO_WORDS, claim, mark_handled, reply_to_card
 from planner.text.dates import parse_date_input, parse_time_input
@@ -34,6 +34,10 @@ ASK_AGAIN = f"🤔 Не понял предмет. {WHICH} Нажми под к�
 # Only a reply in a subject's form is asked again when the code cannot read it; «готово», «спасибо» are the chat's
 SUBJECT_FORM = re.compile(r"^(?:это\s+)?(?:по|про)\b|^предмет")
 NO_SUBJECT_WORDS = frozenset({"без предмета", "нет предмета", "никакой"})
+# «и группе», «отправь группе», «для группы тоже»: the whole reply, else it is the chat's («группе это не надо»)
+SHARE_RE = re.compile(r"(?:(?:и|ещ[её]|а также|давай|го|да|отправь|отправим|скинь|скинем|кинь|покажи|для)\s+)*"
+                      r"групп(?:е|ы)(?:\s+(?:тоже|отправь|скинь|кинь|покажи))?[\s.!]*")
+NOT_STUDY = "Группе уходит только учёба — дела из itmo. Ответь на квитанцию «в itmo», и будет кнопка."
 FILE_PENDING = "file"
 FILE_AGAIN = "media:file_again"
 FILE_AGAIN_RE = re.compile(r"\bне\s+увидел|\bещ[её]\s+раз\b", re.I)
@@ -122,7 +126,7 @@ async def _reparse(ctx: AppContext, msg: IncomingMessage, capture_id: int) -> bo
         else:
             shorts = await subjects.shorts(ctx)
             await edit_receipt(ctx, row["bot_msg_id"], receipt_text(ctx, owned, kept, shorts=shorts),
-                               kb=receipt_kb(row["id"], "undo"), chat_id=msg.chat_id)
+                               kb=await recorded_kb(ctx, row["id"], owned), chat_id=msg.chat_id)
     return True
 
 
@@ -136,6 +140,27 @@ async def _file_again(ctx: AppContext, msg: IncomingMessage) -> bool:
         return False
     if await claim(ctx, msg):
         await again(ctx, pending, msg)
+    return True
+
+
+async def _share_reply(ctx: AppContext, msg: IncomingMessage, reply_id: int) -> bool:
+    """«и группе» under a receipt is the tap of its button, for all its study items."""
+    await mark_handled(ctx, msg)
+    where = {"thread_id": msg.thread_id, "reply_to": msg.msg_id, "chat_id": msg.chat_id}
+    async with lock(ctx):
+        row = await receipt_row(ctx, msg.chat_id, reply_id)
+        owned = await owned_items(ctx, row) if row is not None else []
+        if row is None or not owned:
+            await ctx.tg.send("Уже убрал." if row is None else await kept_toast(ctx) + ".", **where)
+            return True
+        if not await set_share(ctx, row, True):
+            await ctx.tg.send(NOT_STUDY, **where)
+            return True
+        await ctx.metrics.note("capture", "share")
+        owned = await owned_items(ctx, row)
+        kept = [k for k in [await ctx.items.get(int(i)) for i in json.loads(row["kept_ids"] or "[]")] if k]
+        await edit_receipt(ctx, row["bot_msg_id"], receipt_text(ctx, owned, kept, shorts=await subjects.shorts(ctx)),
+                           kb=await recorded_kb(ctx, row["id"], owned), chat_id=msg.chat_id)
     return True
 
 
@@ -155,6 +180,8 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
     if first is None:
         return False
     text = msg.text.strip().lower()
+    if SHARE_RE.fullmatch(text) and await share.by_button(ctx):
+        return await _share_reply(ctx, msg, reply_id)
     undo = text in UNDO_WORDS
     dated = parse_date_input(text, ctx.clock.today()) is not None or parse_time_input(text) is not None
     moved = None if undo or dated else chat_actions.move_asked(text)
@@ -194,7 +221,8 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
             owned = await owned_items(ctx, row)
             kept = [k for k in [await ctx.items.get(int(i)) for i in json.loads(row["kept_ids"] or "[]")] if k]
             text = receipt_text(ctx, owned, kept, shorts=await subjects.shorts(ctx))
-            await edit_receipt(ctx, row["bot_msg_id"], text, kb=receipt_kb(row["id"], "undo"), chat_id=msg.chat_id)
+            await edit_receipt(ctx, row["bot_msg_id"], text, kb=await recorded_kb(ctx, row["id"], owned),
+                               chat_id=msg.chat_id)
             return True
         if len(owned) > 1:
             await ctx.tg.send(MANY_HINT, **where)
@@ -228,5 +256,5 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
         if changed is not None:  # the receipt shows the new date: the only answer, as on a card
             shorts = await subjects.shorts(ctx)
             await edit_receipt(ctx, row["bot_msg_id"], receipt_text(ctx, [changed], kept, shorts=shorts),
-                               kb=receipt_kb(row["id"], "undo"), chat_id=msg.chat_id)
+                               kb=await recorded_kb(ctx, row["id"], [changed]), chat_id=msg.chat_id)
     return True

@@ -15,7 +15,7 @@ from planner.models import ItemStatus
 from planner.services.chat_actions.base import Prepared, Proposed
 from planner.services.chat_actions.done import _same_word, _words
 from planner.services import subjects
-from planner.services.setting_save import save_setting, save_settings
+from planner.services.setting_save import save_setting
 from planner.settings import validate_setting
 from planner.text.glossary import COMMON
 from planner.text.similar import close_title, title_key
@@ -131,14 +131,17 @@ async def forget(ctx: AppContext, n: int, text: str | None = None) -> str:
         if not 1 <= n <= len(facts) or (text is not None and str(facts[n - 1].get("text", "")) != text):
             raise ListChanged
         gone = facts.pop(n - 1)
-        await _save_without(ctx, facts, [gone])
+        await save_setting(ctx, "memory_facts", facts)
+        if is_inferred(gone):
+            await _note_refused(ctx, [str(gone["text"])])
     return str(gone.get("text", ""))
 
 
 async def forget_all(ctx: AppContext) -> int:
+    """Every fact out, one journal group; how many there were. No refusals: he forgets them, none is said wrong."""
     async with ctx.db.transaction():
         facts = kept(await ctx.kv.get("memory_facts"))
-        await _save_without(ctx, [], facts)
+        await save_setting(ctx, "memory_facts", [])
     return len(facts)
 
 
@@ -147,13 +150,17 @@ def fact_key(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:12]
 
 
-async def refuse(ctx: AppContext, key: str) -> bool:
+async def refuse(ctx: AppContext, key: str, text: str | None = None) -> bool:
+    """«Не то»: the fact out of the list (in the journal) and refused. `text`: what the pressed line says, so one that
+    is not in the list (forgotten, not stored yet) is refused all the same. False: nothing to do, it was pressed."""
     async with ctx.db.transaction():
         facts = kept(await ctx.kv.get("memory_facts"))
-        gone = [f for f in facts if is_inferred(f) and fact_key(str(f["text"])) == key]
+        gone = [f for f in facts if fact_key(str(f["text"])) == key]
         if gone:
-            await _save_without(ctx, [f for f in facts if f not in gone], gone)
-    return bool(gone)
+            await save_setting(ctx, "memory_facts", [f for f in facts if f not in gone])
+        words = [str(f["text"]) for f in gone] or ([text] if text and fact_key(text) == key else [])
+        new = await _note_refused(ctx, words)
+    return bool(gone or new)
 
 
 async def refused(ctx: AppContext) -> list[dict]:
@@ -162,11 +169,20 @@ async def refused(ctx: AppContext) -> list[dict]:
     return [f for f in await ctx.kv.get("memory_refused") or [] if str(f.get("at", "")) > since]
 
 
-async def _save_without(ctx: AppContext, facts: list[dict], gone: list[dict]) -> None:
-    values: dict[str, object] = {"memory_facts": facts}
-    if guesses := [{"text": str(f["text"]), "at": ctx.clock.today().isoformat()} for f in gone if is_inferred(f)]:
-        values["memory_refused"] = [*await refused(ctx), *guesses]
-    await save_settings(ctx, values)
+async def prune_refused(ctx: AppContext) -> None:
+    """The refusals older than REFUSED_DAYS go for good."""
+    async with ctx.db.transaction():
+        fresh_ones = await refused(ctx)
+        if fresh_ones != (await ctx.kv.get("memory_refused") or []):
+            await ctx.kv.set("memory_refused", fresh_ones)
+
+
+async def _note_refused(ctx: AppContext, texts: list[str]) -> bool:
+    have = await refused(ctx)
+    new = [t for t in texts if t not in {str(f["text"]) for f in have}]
+    if new:
+        await ctx.kv.set("memory_refused", [*have, *({"text": t, "at": ctx.clock.today().isoformat()} for t in new)])
+    return bool(new)
 
 
 def _same_fact(a: str, b: str) -> bool:

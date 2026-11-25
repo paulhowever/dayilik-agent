@@ -99,7 +99,7 @@ async def _said(ctx: AppContext, since: datetime) -> list[Said]:
 
 async def _content(ctx: AppContext, said: list[Said]) -> str:
     known = [str(f["text"]) for f in memory.kept(await ctx.kv.get("memory_facts"))]
-    refused = [str(f["text"]) for f in await memory.refused(ctx)]
+    refused = [t for f in await memory.refused(ctx) if (t := str(f["text"])) not in known]
     parts = [f"{title}:\n" + "\n".join(f"- {t}" for t in texts)
              for title, texts in (("Известные факты", known), ("Отклонено", refused)) if texts]
     lines = [f"[{n}] {clip(s.text, MAX_TEXT, squash=True)}" for n, s in enumerate(said, 1)]
@@ -136,7 +136,10 @@ async def _may_speak(ctx: AppContext) -> bool:
 
 async def run(ctx: AppContext) -> None:
     """The day's read (AT)."""
-    if not ctx.runs_instance or not await ctx.kv.get("memory_extract") or not await _may_speak(ctx):
+    if not ctx.runs_instance:
+        return
+    await memory.prune_refused(ctx)
+    if not await ctx.kv.get("memory_extract") or not await _may_speak(ctx):
         return
     now, state = ctx.clock.now(), dict(await ctx.kv.get(STATE) or {})
     if state.get("day") == now.date().isoformat():

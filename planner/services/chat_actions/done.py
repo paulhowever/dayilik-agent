@@ -252,11 +252,12 @@ async def _named_by_model(ctx: AppContext, arg: str, quoted: Quoted) -> list[Ite
         return [hit[0] for words in arg.split(";") if (hit := await items_matched(ctx, words))]
     ids = {i.id for i in quoted.items}
     found: list[Item] = []
-    said: Counter[tuple[str, ...]] = Counter()
+    said: Counter[frozenset[str]] = Counter()
     for words in arg.split(";"):
         wanted = _words(words)
-        said[tuple(wanted)] += 1
         numbers = _numbers(words)
+        deed = frozenset(wanted) | numbers
+        said[deed] += 1
 
         def fits(item: Item, wanted: list[str] = wanted, numbers: set[str] = numbers) -> tuple[bool, float]:
             return numbers <= _numbers(item.title), max(
@@ -266,7 +267,7 @@ async def _named_by_model(ctx: AppContext, arg: str, quoted: Quoted) -> list[Ite
         matched = [i for i in await items_matched(ctx, words) if not (of_line and i.id in quoted.refused)]
         best = max(map(fits, matched), default=None)
         fit = [i for i in matched if fits(i) == best]
-        if not any(i.id in ids for i in fit) or 0 < of_line < said[tuple(wanted)]:
+        if not any(i.id in ids for i in fit) or 0 < of_line < said[deed]:
             found += [i for i in fit if i.id not in ids and i not in found][:1]
     return found
 

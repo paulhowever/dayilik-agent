@@ -205,6 +205,8 @@ async def fresh(ctx: AppContext, texts: Iterable[str]) -> list[str]:
 
 
 async def add_inferred(ctx: AppContext, facts: list[dict]) -> int:
+    """The bot's guesses into the list, a job's journal group (/undo skips it: «Не то» takes a guess out); how many
+    were still new."""
     async with ctx.db.transaction():
         new = await fresh(ctx, [str(f["text"]) for f in facts])
         have = kept(await ctx.kv.get("memory_facts"))
@@ -212,7 +214,7 @@ async def add_inferred(ctx: AppContext, facts: list[dict]) -> int:
             if fact["text"] in new:
                 have = with_fact(have, {**fact, "source": INFERRED})
         if new:
-            await save_setting(ctx, "memory_facts", have)
+            await save_setting(ctx, "memory_facts", have, background=True)
     return len(new)
 
 

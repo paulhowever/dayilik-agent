@@ -141,17 +141,19 @@ async def run(ctx: AppContext) -> None:
     await memory.prune_refused(ctx)
     if not await ctx.kv.get("memory_extract") or not await _may_speak(ctx):
         return
-    now, state = ctx.clock.now(), dict(await ctx.kv.get(STATE) or {})
-    if state.get("day") == now.date().isoformat():
-        return
-    since = now - KEEP
-    if state.get("read"):
-        since = max(since, datetime.fromisoformat(state["read"]))
-    said = await _said(ctx, since)
-    if not said:
-        return
-    state["day"] = now.date().isoformat()
-    await ctx.kv.set(STATE, state)
+    now = ctx.clock.now()
+    async with ctx.db.transaction():  # the day taken before the call: one a day, whatever comes of it, two runs or one
+        state = dict(await ctx.kv.get(STATE) or {})
+        if state.get("day") == now.date().isoformat():
+            return
+        since = now - KEEP  # a day that could not be read (a failed call, quiet hours, the limit): read with the next
+        if state.get("read"):
+            since = max(since, datetime.fromisoformat(state["read"]))
+        said = await _said(ctx, since)
+        if not said:
+            return
+        state["day"] = now.date().isoformat()
+        await ctx.kv.set(STATE, state)
     try:
         data = await ctx.llm.complete(TASK, SCHEMA, "text", system=SYSTEM, content=await _content(ctx, said),
                                       max_tokens=500)

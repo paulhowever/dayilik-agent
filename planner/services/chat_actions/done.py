@@ -68,13 +68,13 @@ def numbers_missed(words: str, title: str) -> int:
 
 def _nearness(ctx: AppContext, item: Item, now: datetime) -> tuple[int, int, float]:
     if item.start_at is None:
-        return 3, 0, 0.0
+        return 2, 0, 0.0
     today, day = ctx.clock.today(), local_day(ctx, item.start_at)
     event = item.type == ItemType.EVENT
     if event and item.end_at and day < today <= local_day(ctx, item.end_at):
         day = today  # an event of several days that is still on
     away = (day - today).days
-    return (1 if away >= 0 else 2 if event else 0), abs(away), abs((item.start_at - now).total_seconds())
+    return int(away >= 0 or event), abs(away), abs((item.start_at - now).total_seconds())
 
 
 async def items_matched(ctx: AppContext, words: str, *, overdue_first: bool = True) -> list[Item]:

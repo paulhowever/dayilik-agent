@@ -21,6 +21,8 @@ T = TypeVar("T")
 GRACE = 95.0  # seconds to finish handlers and jobs: a model call ends by llm.base.CALL_DEADLINE (75); docker
 # stop_grace_period is 120
 
+STOPPING = "lifecycle:stopping"  # the owner's ctx.extras: calls made first thing, for work that only waits its turn
+
 
 class InFlight:
     """Tasks running an update handler or a job, so the shutdown can wait for them."""
@@ -77,6 +79,8 @@ async def shutdown(ctx: AppContext, *, close_session: Awaitable[None] | None = N
     """After polling has stopped: scheduler, in-flight work, features, database, the bot's HTTP session."""
     from planner.webapp.server import stop_webapp
 
+    for stop in ctx.extras.get(STOPPING, []):
+        stop()
     await stop_webapp(ctx)  # no new Mini App request; the running ones are in inflight below
     if ctx.scheduler is not None:
         ctx.scheduler.shutdown()

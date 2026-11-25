@@ -5,11 +5,12 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from planner.features.base import Feature, ctx_state
-from planner.features.media import longform, sheets, vision
+from planner.features.media import gate, longform, sheets, vision
 from planner.features.media.albums import ALBUM_WAIT, AlbumBuffer
 from planner.features.media.files import TOO_BIG, FileRef, caption_fallback, reply
 from planner.features.media.transcribe import Transcriber, shutdown_executor
 from planner.features.media.voice import handle_voice
+from planner.lifecycle import STOPPING
 from planner.services import capture, capture_edits
 from planner.services.chat import chat_text
 from planner.topics import CHAT_ROLES, IGNORED_ROLES, NO_LLM_ROLES, reads
@@ -63,11 +64,15 @@ class MediaFeature(Feature):
     async def on_startup(self, ctx: AppContext) -> None:
         await ctx.db.apply_schema(sheets.SCHEMA)
         ctx.extras[capture_edits.FILE_AGAIN] = vision.read_again  # «проверь ещё раз» under a file's answer
+        if ctx.runs_instance:  # one gate for everybody: a person who leaves does not close it
+            ctx.extras.setdefault(STOPPING, []).append(lambda: vision.GATE.close())
 
     async def on_shutdown(self, ctx: AppContext) -> None:
         self.albums(ctx).cancel()
         await longform.cancel_jobs(ctx)
         shutdown_executor(ctx)
+        if ctx.runs_instance:  # closed only for the time of the shutdown: the next start in this process reads files
+            vision.GATE = gate.Gate()
 
     async def handle(self, ctx: AppContext, msg: IncomingMessage, file: FileRef) -> None:
         """One media message. msg.text is the caption; msg.kind is voice, video_note, photo or doc."""

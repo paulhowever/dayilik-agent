@@ -5,7 +5,8 @@ import asyncio
 import base64
 import hashlib
 import logging
-from dataclasses import asdict, replace
+import traceback
+from dataclasses import asdict, dataclass, replace
 from datetime import date
 from html import escape
 from typing import TYPE_CHECKING, Any
@@ -15,13 +16,14 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from planner.features.media.files import (
     IMAGE_LIMIT,
     PDF,
+    TELEGRAM_LIMIT,
     VISION_IMAGE_TYPES,
     FileRef,
     caption_fallback,
     reply,
     sniff_media_type,
 )
-from planner.features.media import study_files
+from planner.features.media import gate, study_files
 from planner.features.media.transcribe import media_state
 from planner.llm.base import BudgetExceeded, LLMError, ProviderUnavailable
 from planner.models import Item, ItemStatus, ItemType, stage_label
@@ -47,6 +49,8 @@ TASK = "media_file"
 MAX_OPEN_ITEMS = 80
 MAX_ITEMS = 30
 MAX_ALBUM_FILES = 3  # files of one album that go to the model together
+DOWNLOAD_SECONDS = 90  # of one file, getFile too: one that hangs does not keep its place in the gate
+GATE = gate.Gate()  # the process's, as its memory is
 
 _parse_item = PARSE_SCHEMA["properties"]["items"]["items"]
 _ITEM_PROPS: dict[str, Any] = {k: v for k, v in _parse_item["properties"].items() if k != "segment"}
@@ -111,6 +115,7 @@ FAILED = "Не смог разобрать файл: сервис недосту
 UNREADABLE = "Не смог прочитать файл."
 BUDGET = "Дневной лимит вызовов LLM исчерпан: файл не разобран, подпись разберу как текст."
 DOWNLOAD_FAILED = "Не смог скачать файл из Telegram, попробуй ещё раз."
+BUSY = "Сейчас читаю много файлов, до этого очередь не дошла: пришли его ещё раз через пару минут."
 UNSUPPORTED = "Этот формат не читаю (GIF, WebP и прочие): пришли фото, PNG, JPEG или PDF."
 WIDE = "широкий скрин: лучше пришли как файл (без сжатия)"
 IMAGE_TOO_BIG = "Картинка больше 5 МБ: пришли её как фото (Telegram сожмёт) или в PDF."
@@ -193,11 +198,12 @@ def valid_close_id(value: Any, open_items: list[Item]) -> Item | None:
     return next((i for i in open_items if i.id == value), None)
 
 
-async def _fetch(ctx: AppContext, file: FileRef) -> tuple[bytes, str] | str:
-    if not file.is_pdf and (file.size or 0) > IMAGE_LIMIT:
-        return IMAGE_TOO_BIG
+async def _fetch(ctx: AppContext, file: FileRef) -> tuple[dict[str, Any], str] | str:
+    """(the model's block, media type) of one file, or the notice that says why it cannot be read. The raw bytes live
+    only here: while the model thinks there is its base64 alone."""
     try:
-        data = await ctx.tg.download(file.file_id)
+        async with asyncio.timeout(DOWNLOAD_SECONDS):
+            data = await ctx.tg.download(file.file_id)
     except Exception as exc:  # noqa: BLE001 - any Telegram/network failure ends with a short notice
         log.warning("file download failed: %s", type(exc).__name__)
         return DOWNLOAD_FAILED
@@ -207,7 +213,79 @@ async def _fetch(ctx: AppContext, file: FileRef) -> tuple[bytes, str] | str:
         return UNSUPPORTED
     if media_type != PDF and len(data) > IMAGE_LIMIT:
         return IMAGE_TOO_BIG
-    return data, media_type
+    return file_block(data, media_type), media_type
+
+
+def _weight(file: FileRef) -> int:
+    """Its size, or the most such a file weighs when Telegram did not say."""
+    return file.size or (TELEGRAM_LIMIT if file.is_pdf else IMAGE_LIMIT)
+
+
+@dataclass(frozen=True)
+class FileAnswer:
+    result: dict[str, Any]  # the model's
+    used: list[FileRef]
+    pdf: bool  # every file is a PDF
+    open_items: list[Item]
+
+
+async def _check_budget(ctx: AppContext) -> None:
+    """BudgetExceeded when the day's calls or this person's tokens are out (the call itself checks again): a file that
+    will not be read is not downloaded."""
+    if await ctx.llm.budget_exhausted():
+        raise BudgetExceeded("no paid calls left today")
+    await ctx.llm._within_limits()
+
+
+async def _read(ctx: AppContext, msg: IncomingMessage, files: list[FileRef]) -> FileAnswer | str:
+    """The model's answer to one message's files, or the notice of what went wrong. The bytes live only here, within
+    the gate, from the download to the answer; nothing is said to the chat meanwhile (a send may wait out a flood
+    limit)."""
+    taken: list[FileRef] = []
+    weight = 0
+    notice = IMAGE_TOO_BIG
+    for file in files[:MAX_ALBUM_FILES]:
+        if not file.is_pdf and (file.size or 0) > IMAGE_LIMIT:
+            continue
+        if taken and weight + _weight(file) > gate.PART:
+            continue  # an album over the model's request: it would be refused whole
+        taken.append(file)
+        weight += _weight(file)
+    if not taken:
+        return notice
+    try:
+        async with GATE.place(ctx.owner.id, weight):
+            await _check_budget(ctx)
+            blocks: list[dict[str, Any]] = []
+            used: list[FileRef] = []
+            pdf = True
+            for file in taken:
+                got = await _fetch(ctx, file)
+                if isinstance(got, str):
+                    notice = got
+                    continue
+                blocks.append(got[0])
+                used.append(file)
+                pdf = pdf and got[1] == PDF
+            if not blocks:
+                return notice
+            open_items = await open_items_for(ctx, msg)
+            content = [*blocks, {"type": "text", "text": await build_prompt_text(ctx, msg, used, open_items)}]
+            result = await ctx.llm.complete(TASK, FILE_SCHEMA, "text", system=SYSTEM_PROMPT, content=content,
+                                            effort="low")
+            return FileAnswer(result, used, pdf, open_items)
+    except gate.Busy:
+        log.warning("a file waited over %.0f s", gate.WAIT_SECONDS)
+        return BUSY
+    except BudgetExceeded:
+        return BUDGET
+    except LLMError as exc:
+        log.warning("file analysis failed: %s", type(exc).__name__)
+        # the error and LLM._call's list of failures hold each other, and the request with them: out of memory now,
+        # not at some later collection
+        traceback.clear_frames(exc.__traceback__)
+        # LLMRefused or a 4xx (the provider rejected this file) is not an outage: say so honestly.
+        return FAILED if isinstance(exc, ProviderUnavailable) else UNREADABLE
 
 
 async def handle_file(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> None:
@@ -222,50 +300,27 @@ async def handle_files(ctx: AppContext, msg: IncomingMessage, files: list[FileRe
     is a receipt with «Не то», and an unread file's caption is not taken as a plan line."""
     await ctx.messages.upsert(msg)
 
-    async def fallback() -> None:
+    async def failed(notice: str) -> None:
+        await reply(ctx, msg, notice)
         if chat_role is None:
             await caption_fallback(ctx, msg)
 
-    blocks: list[dict[str, Any]] = []
-    media_types: list[str] = []
-    used: list[FileRef] = []
-    notices: list[str] = []
-    for file in files[:MAX_ALBUM_FILES]:
-        got = await _fetch(ctx, file)
-        if isinstance(got, str):
-            notices.append(got)
-            continue
-        blocks.append(file_block(*got))
-        media_types.append(got[1])
-        used.append(file)
-    if not blocks:
-        await reply(ctx, msg, notices[0])
-        await fallback()
-        return
-    skipped = len(files) - len(blocks)
-    media_type = PDF if all(t == PDF for t in media_types) else "image"
-
-    open_items = await open_items_for(ctx, msg)
-    content = [*blocks, {"type": "text", "text": await build_prompt_text(ctx, msg, used, open_items)}]
     try:
-        result = await ctx.llm.complete(TASK, FILE_SCHEMA, "text", system=SYSTEM_PROMPT, content=content,
-                                        effort="low")
-    except BudgetExceeded:
-        await reply(ctx, msg, BUDGET)
-        await fallback()
+        got = await _read(ctx, msg, files)
+    except Exception:  # a failure nobody foresaw: the sender has his answer, the error handler its line
+        await failed(FAILED)
+        raise
+    if isinstance(got, str):
+        await failed(got)
         return
-    except LLMError as exc:
-        log.warning("file analysis failed: %s", type(exc).__name__)
-        # LLMRefused or a 4xx (the provider rejected this file) is not an outage: say so honestly.
-        await reply(ctx, msg, FAILED if isinstance(exc, ProviderUnavailable) else UNREADABLE)
-        await fallback()
-        return
+    result, used, open_items = got.result, got.used, got.open_items
+    skipped = len(files) - len(used)
 
     raws, segments = _segments_for(list(result.get("items") or []), msg)
     drafts = ctx.parser.to_drafts({"items": raws}, msg, segments)
     doc_type = clip(str(result.get("doc_type") or "файл").strip(), 60)
     for d in drafts:
-        d.item.meta["via"] = "pdf" if media_type == PDF else "image"
+        d.item.meta["via"] = "pdf" if got.pdf else "image"
         d.item.meta["doc_type"] = doc_type
     await study_format(ctx, msg.text, drafts, raws)
     rec = await ctx.intake.track_external(msg, drafts)

@@ -8,7 +8,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from html import escape
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 from uuid import uuid4
 
 from planner.models import STAGE_LABELS, Item, ItemStatus, ItemType, Stage
@@ -116,10 +116,17 @@ QUOTED_RE = re.compile(r"^(?P<before>[^•·\n]*)•\s*(?P<left>.+?)\s+·\s+(?P<
 _DAY_FIRST_RE = re.compile(rf"\W*(?:{'|'.join(WEEKDAY_SHORT)}), \d{{1,2}} [а-яё]+\.?(?: 20\d\d)?(?:, \d{{1,2}}:\d\d)?")
 # «• пт, 18 дек · занести отчёт - закрой»: his word after the title that ends such a line
 _CLOSE_LAST_RE = re.compile(r"[\s,;.–—-]+((?:закрой(?:те)?|закрыто|(?:закрыл|сдал|залил)[аи]?)[\s.!]*)$", re.IGNORECASE)
-_LINE_DAY_RE = re.compile(r"(?<![\d.:])(?P<day>\d{1,2})(?:\.(?P<num>\d{1,2})(?:\.(?P<numyear>\d{4}))?"
-                          r"…")
+# the date of such a line, «25 нояб», «26.11», with a year or without, and the time right after it; the weekday beside
+# it is not read: when the two disagree the date wins
+_WHEN_RE = re.compile(r"(?<![\d.:])(?P<day>\d{1,2})(?:\.(?P<num>\d{1,2})(?:\.(?P<numyear>\d{4}))?"
+                      r"|\s+(?P<word>[а-яё]+)\.?(?:\s+(?P<year>20\d\d))?)(?![\d:])(?:,?\s+(?P<at>\d{1,2}:\d\d))?")
 
-_LINE_TIME_RE = re.compile(r"(?<![\d.:])\d{1,2}:\d\d(?!\d)")
+
+class Said(NamedTuple):
+
+    day: date
+    year: bool
+    at: str | None
 
 
 @dataclass(frozen=True)
@@ -156,25 +163,24 @@ def pasted_close(question: str) -> bool:
     return says_close(question) and any(plan_line(line) for line in question.splitlines())
 
 
-def _line_day(when: str, today: date) -> tuple[date, bool] | None:
-    for m in _LINE_DAY_RE.finditer(when.lower()):
+def _said(text: str, today: date) -> Said | None:
+    low = text.lower()
+    for m in _WHEN_RE.finditer(low):
         month = int(m["num"]) if m["num"] else month_index(m["word"])
-        if month is None:
-            continue
         year = m["numyear"] or m["year"]
         try:
-            return date(int(year or today.year), month, int(m["day"])), bool(year)
-        except ValueError:
+            day = date(int(year or today.year), month or 0, int(m["day"]))
+        except ValueError:  # «2 по»: no month
             continue
+        return Said(day, bool(year), m["at"] and m["at"].zfill(5))
     return None
 
 
-def _on(ctx: AppContext, item: Item, said: tuple[date, bool]) -> bool:
+def _on(ctx: AppContext, item: Item, said: Said) -> bool:
     if item.start_at is None:
         return False
-    day, with_year = said
     have = local_day(ctx, item.start_at)
-    return have == day if with_year else (have.month, have.day) == (day.month, day.day)
+    return have == said.day if said.year else (have.month, have.day) == (said.day.month, said.day.day)
 
 
 @dataclass
@@ -224,17 +230,17 @@ async def quoted_items(ctx: AppContext, text: str) -> Quoted:
         if _NOT_CLOSE_RE.search(pasted.own) and not _closes(pasted.own):
             continue  # «а это не закрывай • …»
         quoted.titles.append(pasted.title)
-        at = _LINE_TIME_RE.search(pasted.when)
-        lines.append((pasted.title, _line_day(pasted.when, today), at[0].zfill(5) if at else None))
+        lines.append((pasted.title, _said(pasted.when, today)))
     taken: dict[int, Item] = {}
     missed: list[tuple[str, str, list[Item]]] = []
-    for title, said, at in sorted(lines, key=lambda x: (x[1] is None, x[2] is None)):
+    for title, said in sorted(lines, key=lambda x: (x[1] is None, not (x[1] and x[1].at))):  # the fullest first
         named = await _line_items(ctx, title, quoted.refused)
-        fit = named if said is None else [i for i in named if _on(ctx, i, said)]
-        if said and at:  # an all-day item is on at any time of its day
-            fit = [i for i in fit if hhmm(ctx, i) == at] or [i for i in fit if i.all_day]
+        fit = on_day = named if said is None else [i for i in named if _on(ctx, i, said)]
+        if said and said.at:  # an all-day item is on at any time of its day
+            fit = [i for i in on_day if hhmm(ctx, i) == said.at] or [i for i in on_day if i.all_day]
         if said and named and not fit:
-            missed.append((fmt_day(said[0], today) + (f", {at}" if at else ""), named[0].title, named))
+            when = fmt_day(said.day, today) + (f", {said.at}" if said.at else "")
+            missed.append((when, named[0].title, [*on_day, *named]))
         elif said or not any(i.id in taken for i in fit):
             taken.update((i.id or 0, i) for i in [i for i in fit if i.id not in taken][:1])
     for when, title, named in missed:

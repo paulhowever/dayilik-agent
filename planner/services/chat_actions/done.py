@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from html import escape
@@ -250,21 +251,23 @@ async def _named_by_model(ctx: AppContext, arg: str, quoted: Quoted) -> list[Ite
     if not quoted.titles:
         return [hit[0] for words in arg.split(";") if (hit := await items_matched(ctx, words))]
     ids = {i.id for i in quoted.items}
-    found = []
+    found: list[Item] = []
+    said: Counter[tuple[str, ...]] = Counter()
     for words in arg.split(";"):
         wanted = _words(words)
+        said[tuple(wanted)] += 1
         numbers = _numbers(words)
 
         def fits(item: Item, wanted: list[str] = wanted, numbers: set[str] = numbers) -> tuple[bool, float]:
             return numbers <= _numbers(item.title), max(
                 _score(wanted, item.title), _score(wanted, f"{item.subject or ''} {item.title}"))
 
-        of_line = any(_line_says(words, title) for title in quoted.titles)
+        of_line = sum(_line_says(words, title) for title in quoted.titles)
         matched = [i for i in await items_matched(ctx, words) if not (of_line and i.id in quoted.refused)]
         best = max(map(fits, matched), default=None)
         fit = [i for i in matched if fits(i) == best]
-        if fit and not any(i.id in ids for i in fit):
-            found.append(fit[0])
+        if not any(i.id in ids for i in fit) or 0 < of_line < said[tuple(wanted)]:
+            found += [i for i in fit if i.id not in ids and i not in found][:1]
     return found
 
 

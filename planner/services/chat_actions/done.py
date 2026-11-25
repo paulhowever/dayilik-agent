@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from datetime import date, datetime
 from html import escape
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -11,7 +12,9 @@ from uuid import uuid4
 from planner.models import STAGE_LABELS, Item, ItemStatus, ItemType, Stage
 from planner.services import capture
 from planner.services.actions import NEXT_STAGE
+from planner.services.agenda import local_day
 from planner.services.chat_actions.base import _WORD_RE, WORD_SYNONYMS, Prepared, Proposed
+from planner.text.dates import fmt_day, month_index
 from planner.text.deadlines import _FILLER
 from planner.topics import NO_LLM_ROLES
 
@@ -47,7 +50,22 @@ def _score(words: list[str], title: str) -> float:
     return sum(real) / len(real) + 0.01 * sum(hit for _, hit in found) / len(found)
 
 
+def _nearness(ctx: AppContext, item: Item, now: datetime) -> tuple[int, int, float]:
+    if item.start_at is None:
+        return 3, 0, 0.0
+    today, day = ctx.clock.today(), local_day(ctx, item.start_at)
+    event = item.type == ItemType.EVENT
+    if event and item.end_at and day < today <= local_day(ctx, item.end_at):
+        day = today  # an event of several days that is still on
+    away = (day - today).days
+    return (1 if away >= 0 else 2 if event else 0), abs(away), abs((item.start_at - now).total_seconds())
+
+
 async def items_matched(ctx: AppContext, words: str) -> list[Item]:
+    return [item for _, item in await _scored(ctx, words)]
+
+
+async def _scored(ctx: AppContext, words: str) -> list[tuple[float, Item]]:
     wanted = _words(words)
     if not wanted:
         return []
@@ -58,9 +76,8 @@ async def items_matched(ctx: AppContext, words: str) -> list[Item]:
             continue
         score = _score(wanted, item.title)
         if score >= DONE_SCORE:
-            far = abs((item.start_at - now).total_seconds()) if item.start_at else float("inf")
-            scored.append((-score, far, item.id or 0, item))
-    return [item for *_, item in sorted(scored, key=lambda s: s[:3])]
+            scored.append((-score, _nearness(ctx, item, now), item.id or 0, item))
+    return [(-s[0], s[3]) for s in sorted(scored, key=lambda s: s[:3])]
 
 
 def done_question(item: Item, line: str, *, close: bool = False) -> str:
@@ -85,7 +102,9 @@ async def _close(ctx: AppContext, item_id: int, *, close: bool = False,
     return (f"✅ <i>стадия: {STAGE_LABELS[Stage(saved.stage)]}</i>" if saved.stage else "✅"), saved
 
 
-QUOTED_RE = re.compile(r"^\s*•\s*(?P<title>.+?)\s+·\s")
+QUOTED_RE = re.compile(r"^[^•·\n]*•\s*(?P<title>.+?)\s+·\s+(?P<tail>.*)")
+_LINE_DAY_RE = re.compile(r"(?<![\d.:])(?P<day>\d{1,2})(?:\.(?P<num>\d{1,2})(?:\.(?P<numyear>\d{4}))?"
+                          r"…")
 
 
 def pasted_close(question: str) -> bool:
@@ -93,27 +112,73 @@ def pasted_close(question: str) -> bool:
     return bool(CLOSE_RE.search(question)) and any(QUOTED_RE.match(line) for line in question.splitlines())
 
 
-async def quoted_items(ctx: AppContext, text: str) -> list[Item]:
+def _line_day(tail: str, today: date) -> tuple[date, bool] | None:
+    for m in _LINE_DAY_RE.finditer(tail.lower()):
+        month = int(m["num"]) if m["num"] else month_index(m["word"])
+        if month is None:
+            continue
+        year = m["numyear"] or m["year"]
+        try:
+            return date(int(year or today.year), month, int(m["day"])), bool(year)
+        except ValueError:
+            continue
+    return None
+
+
+def _on(ctx: AppContext, item: Item, said: tuple[date, bool]) -> bool:
+    if item.start_at is None:
+        return False
+    day, with_year = said
+    have = local_day(ctx, item.start_at)
+    return have == day if with_year else (have.month, have.day) == (day.month, day.day)
+
+
+async def quoted_items(ctx: AppContext, text: str) -> tuple[list[Item], list[str]]:
     from planner.services.chat_actions.drop import _tokens, covers
 
-    found: list[Item] = []
+    taken: dict[int, Item] = {}
+    missed: list[tuple[date, str, list[Item]]] = []
     for line in text.splitlines():
         if (m := QUOTED_RE.match(line)) is None:
             continue
         named = [i for i in await items_matched(ctx, m["title"]) if covers(i.title, m["title"])]
-        if named:
-            found.append(max(named, key=lambda i: len(_tokens(i.title))))
+        if not named:
+            continue
+        most = max(len(_tokens(i.title)) for i in named)
+        named = [i for i in named if len(_tokens(i.title)) == most]
+        said = _line_day(m["tail"], ctx.clock.today())
+        if said is None:
+            taken.setdefault(named[0].id or 0, named[0])
+        elif on_day := [i for i in named if _on(ctx, i, said)]:
+            taken.setdefault(on_day[0].id or 0, on_day[0])
+        else:
+            missed.append((said[0], named[0].title, named))
+    notes = []
+    for day, title, named in missed:
+        note = f"На {fmt_day(day, ctx.clock.today())} открытого «{escape(title)}» нет"
+        if other := next((i for i in named if i.id not in taken), None):
+            taken[other.id or 0] = other
+            note += "…"
+        notes.append(f"<i>{note}.</i>")
+    return list(taken.values()), notes
+
+
+async def _named_by_model(ctx: AppContext, arg: str, quoted: list[Item]) -> list[Item]:
+    ids = {i.id for i in quoted}
+    found = []
+    for words in arg.split(";"):
+        scored = await _scored(ctx, words)
+        if scored and not any(i.id in ids for score, i in scored if score == scored[0][0]):
+            found.append(scored[0][1])
     return found
 
 
 async def prepare(ctx: AppContext, p: Proposed, question: str) -> Prepared:
     """The items the words name («;» between deeds) and the plan lines he pasted, and «Закрыть? …» for them all, or
     what to say instead (no such item)."""
+    quoted, notes = await quoted_items(ctx, question)
     found: dict[int, Item] = {}
-    for words in p.arg.split(";"):
-        if hit := (await items_matched(ctx, words))[:1]:
-            found.setdefault(hit[0].id or 0, hit[0])
-    for item in await quoted_items(ctx, question):
+    for item in [*await _named_by_model(ctx, p.arg, quoted), *quoted]:
         found.setdefault(item.id or 0, item)
     # packs.guest_jobs: another person gets no evening message to press «Сделано» in
     if not found and not ctx.runs_instance:
@@ -121,6 +186,7 @@ async def prepare(ctx: AppContext, p: Proposed, question: str) -> Prepared:
     if not found:
         return Prepared(f"Не нашёл в плане «{escape(p.arg)}». Напиши, как дело названо в плане, или "
                         "закрой его вечером кнопкой «Сделано».")
+    before = "".join(note + "\n" for note in notes)
     close = bool(CLOSE_RE.search(question))
     items = list(found.values())
     mark = CLOSE_MARK if close else ""
@@ -129,7 +195,7 @@ async def prepare(ctx: AppContext, p: Proposed, question: str) -> Prepared:
         item = items[0]
         closing = done_question(item, capture.line(ctx, item, topic=False), close=close)
         pair = [] if closing.startswith("<b>Отметить") else await ctx.actions.twins(item)
-        return Prepared(proposed=proposed, closing=closing + "".join(
+        return Prepared(proposed=proposed, closing=before + closing + "".join(
             "\n" + capture.line(ctx, i, topic=False) for i in pair))
     lines = []
     for item in items:  # each as alone: «Закрыть?» or its stage step, the other half of a soft/hard pair under it
@@ -139,7 +205,7 @@ async def prepare(ctx: AppContext, p: Proposed, question: str) -> Prepared:
             lines += [capture.line(ctx, i, topic=False) for i in await ctx.actions.twins(item) if i.id not in found]
     staged = any(not close and i.stage in NEXT_STAGE for i in items)
     head = "<b>Отметить?</b>" if staged else "<b>Закрыть?</b>"
-    return Prepared(proposed=proposed, closing=head + "".join("\n" + line for line in lines))
+    return Prepared(proposed=proposed, closing=before + head + "".join("\n" + line for line in lines))
 
 
 async def apply(ctx: AppContext, p: Proposed) -> str:

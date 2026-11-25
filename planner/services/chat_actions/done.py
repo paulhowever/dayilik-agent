@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from dataclasses import dataclass
 from datetime import date, datetime
 from html import escape
 from typing import TYPE_CHECKING
@@ -14,7 +15,7 @@ from planner.services import capture
 from planner.services.actions import NEXT_STAGE
 from planner.services.agenda import local_day
 from planner.services.chat_actions.base import _WORD_RE, WORD_SYNONYMS, Prepared, Proposed
-from planner.text.dates import fmt_day, month_index
+from planner.text.dates import WEEKDAY_SHORT, fmt_day, month_index
 from planner.text.deadlines import _FILLER
 from planner.topics import NO_LLM_ROLES
 
@@ -102,18 +103,41 @@ async def _close(ctx: AppContext, item_id: int, *, close: bool = False,
     return (f"✅ <i>стадия: {STAGE_LABELS[Stage(saved.stage)]}</i>" if saved.stage else "✅"), saved
 
 
-QUOTED_RE = re.compile(r"^[^•·\n]*•\s*(?P<title>.+?)\s+·\s+(?P<tail>.*)")
+QUOTED_RE = re.compile(r"^(?P<before>[^•·\n]*)•\s*(?P<left>.+?)\s+·\s+(?P<right>.*)")
+# «⚠️ вт, 20 окт», «пт, 18 дек, 18:30»: an overdue or later line of the summary says its day first
+_DAY_FIRST_RE = re.compile(rf"\W*(?:{'|'.join(WEEKDAY_SHORT)}), \d{{1,2}} [а-яё]+\.?(?: 20\d\d)?(?:, \d{{1,2}}:\d\d)?")
+# «• пт, 18 дек · занести отчёт - закрой»: his word after the title that ends such a line
+_CLOSE_LAST_RE = re.compile(r"[\s,;.–—-]+((?:закрой(?:те)?|закрыто|(?:закрыл|сдал|залил)[аи]?)[\s.!]*)$", re.IGNORECASE)
 _LINE_DAY_RE = re.compile(r"(?<![\d.:])(?P<day>\d{1,2})(?:\.(?P<num>\d{1,2})(?:\.(?P<numyear>\d{4}))?"
                           r"…")
 
 
+@dataclass(frozen=True)
+class PlanLine:
+    """A plan line in his message: the title, the part that says its day and time, his own words around them."""
+
+    title: str
+    when: str
+    own: str
+
+
+def plan_line(line: str) -> PlanLine | None:
+    m = QUOTED_RE.match(line)
+    if m is None:
+        return None
+    if not _DAY_FIRST_RE.fullmatch(m["left"]):
+        return PlanLine(m["left"], m["right"], f"{m['before']} {m['right']}")
+    title, *said = _CLOSE_LAST_RE.split(m["right"], maxsplit=1)
+    return PlanLine(title, m["left"], " ".join([m["before"], *said]))
+
+
 def pasted_close(question: str) -> bool:
     """He pasted a plan line («• title · day») and said «закрой»: closing by code needs no word from the model."""
-    return bool(CLOSE_RE.search(question)) and any(QUOTED_RE.match(line) for line in question.splitlines())
+    return bool(CLOSE_RE.search(question)) and any(plan_line(line) for line in question.splitlines())
 
 
-def _line_day(tail: str, today: date) -> tuple[date, bool] | None:
-    for m in _LINE_DAY_RE.finditer(tail.lower()):
+def _line_day(when: str, today: date) -> tuple[date, bool] | None:
+    for m in _LINE_DAY_RE.finditer(when.lower()):
         month = int(m["num"]) if m["num"] else month_index(m["word"])
         if month is None:
             continue
@@ -139,14 +163,14 @@ async def quoted_items(ctx: AppContext, text: str) -> tuple[list[Item], list[str
     taken: dict[int, Item] = {}
     missed: list[tuple[date, str, list[Item]]] = []
     for line in text.splitlines():
-        if (m := QUOTED_RE.match(line)) is None:
+        if (pasted := plan_line(line)) is None:
             continue
-        named = [i for i in await items_matched(ctx, m["title"]) if covers(i.title, m["title"])]
+        named = [i for i in await items_matched(ctx, pasted.title) if covers(i.title, pasted.title)]
         if not named:
             continue
         most = max(len(_tokens(i.title)) for i in named)
         named = [i for i in named if len(_tokens(i.title)) == most]
-        said = _line_day(m["tail"], ctx.clock.today())
+        said = _line_day(pasted.when, ctx.clock.today())
         if said is None:
             taken.setdefault(named[0].id or 0, named[0])
         elif on_day := [i for i in named if _on(ctx, i, said)]:

@@ -540,6 +540,10 @@ async def blocked(ctx: AppContext, capture_id: int, action: str, *, msg_id: int 
 
 async def press(ctx: AppContext, capture_id: int, action: str, *, chat_id: int, msg_id: int, html: str,
                 topic: str | None = None, kb: InlineKeyboardMarkup | None = None) -> str:
+    """cap:<id>:add (record an offered capture), cap:<id>:undo («Не то»), the answers to «какой предмет?»
+    (cap:<id>:s<key>, s-, all) and «→ группе» (cap:<id>:sh:<circle>, un:; kb: the message's buttons now). Returns
+    the toast; the message is edited: the receipt joins the answer, says the subject, or «↩️ убрал». topic (undo):
+    only the items still there are taken back (the groupmates' chat); the receipt then holds the rest."""
     async with lock(ctx):
         row = await capture_row(ctx, capture_id)
         toast = _refusal(row, action, msg_id)  # read again under the lock: a concurrent press may have decided it

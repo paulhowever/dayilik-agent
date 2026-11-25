@@ -274,7 +274,7 @@ async def moved_news(ctx: AppContext, question: str, lines: str) -> Proposed | N
     today = ctx.clock.today()
     said = target_day(low, today)
     plain = MOVED_RE.sub(" ", _cut(low, [(s, e) for _, s, e in day_spans(low, today)]))
-    words = " ".join(w for w in _words(plain) if w not in ASK_FILLERS and not THIS_RE.fullmatch(w))
+    words = " ".join(w for w in _WORD_RE.findall(plain) if w not in ASK_FILLERS and not THIS_RE.fullmatch(w))
     if not words or not await items_matched(ctx, words):
         return None
     word = low[said[1]:said[2]].replace(" ", "_") if said else WHEN

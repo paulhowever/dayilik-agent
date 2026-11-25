@@ -17,8 +17,14 @@ if TYPE_CHECKING:
     from planner.context import AppContext
     from planner.models import IncomingMessage
 
-FORWARDED = "Переслано: "
+FORWARDED = "Переслано: "  # the dialog memory's mark of a forward: not his own words
+OWN_WORDS = "chat:own_words"  # ctx.extras, features/memory's: told of each message he typed himself that becomes a turn
 REMINDER_LIST_WORDS = ("напоминания", "мои напоминания")
+
+
+def _typed(msg: IncomingMessage) -> bool:
+    """His own typed text: no forward, voice, file or caption. A new kind of message is not it until listed here."""
+    return msg.kind == "text" and msg.forward_from is None and msg.transcript is None and msg.file_name is None
 
 
 async def chat_text(ctx: AppContext, msg: IncomingMessage, *, quoted: str | None = None,
@@ -45,4 +51,7 @@ async def chat_text(ctx: AppContext, msg: IncomingMessage, *, quoted: str | None
         return
     if msg.forward_from is not None:  # the memory only: the model and the capture get the text as it is
         said = FORWARDED + (said or text)
+    own = ctx.extras.get(OWN_WORDS)
+    if own is not None and said is None and _typed(msg):
+        await own(ctx, msg)
     await assistant.reply(ctx, text, reply_to=msg.msg_id, quoted=quoted, msg=msg, said=said, **where)

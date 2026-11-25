@@ -464,6 +464,7 @@ async def status_cmd(message: Message, ctx: AppContext) -> None:
 async def q_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
     """/q from any topic: the question goes to the «бот» chat model with a hint to use a history tool."""
     from planner.services import assistant
+    from planner.services.chat import FORWARDED
 
     question = (command.args or "").strip()
     if not question:
@@ -474,7 +475,7 @@ async def q_cmd(message: Message, command: CommandObject, ctx: AppContext) -> No
     thread = await ctx.bot_thread() if in_group else message.message_thread_id
     await assistant.reply(ctx, question, chat_id=message.chat.id, thread_id=thread,
                           reply_to=message.message_id if thread == message.message_thread_id else None,
-                          ask_history=True)
+                          ask_history=True, said=FORWARDED + question if message.forward_origin is not None else None)
 
 
 async def mute(message: Message, command: CommandObject, ctx: AppContext) -> None:

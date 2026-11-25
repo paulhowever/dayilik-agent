@@ -11,6 +11,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from planner.features.base import Feature, JobSpec
 from planner.features.memory import extract
+from planner.services.chat import OWN_WORDS
 from planner.services.chat_actions import memory
 from planner.settings import SettingSpec, parse_flag
 
@@ -57,8 +58,8 @@ class MemoryFeature(Feature):
                             doc="бот сам замечает факты обо мне — раз в день, квитанция с «Не то» в «бот»")]
 
     async def on_startup(self, ctx: AppContext) -> None:
-        if ctx.runs_instance and not await ctx.kv.get(extract.MARKED_SINCE):
-            await ctx.kv.set(extract.MARKED_SINCE, ctx.clock.now().isoformat())
+        if ctx.runs_instance:
+            ctx.extras[OWN_WORDS] = extract.mark_own
 
 
 feature = MemoryFeature()

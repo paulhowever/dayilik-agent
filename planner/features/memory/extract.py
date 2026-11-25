@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 from dataclasses import dataclass
@@ -11,14 +12,13 @@ from typing import TYPE_CHECKING, Any
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from planner.llm import LLMError
-from planner.services.chat import FORWARDED
 from planner.services.chat_actions import memory
 from planner.services.notify import QUEUED, in_quiet_hours
 from planner.text.ru import clip
-from planner.topics import READ_ROLES
 
 if TYPE_CHECKING:
     from planner.context import AppContext
+    from planner.models import IncomingMessage
 
 log = logging.getLogger(__name__)
 
@@ -30,8 +30,7 @@ MAX_MESSAGES = 30
 MAX_TEXT = 400
 MAX_FACTS = 3
 MAX_FACT = 200
-MARKED_SINCE = "state:memory_marked_since"
-WHERE = {"bot": "бот", "private": "личка", "feed": "лента", "rhythm": "ритм"}
+OWN = "state:memory_own"
 HEAD = "🧠 <b>Заметил о тебе</b>"
 FOOT = "<i>Буду учитывать в ответах. Не так — кнопка; весь список — /memory</i>"
 
@@ -64,34 +63,38 @@ SYSTEM = (
 class Said:
     """His own words: what, where (for `from`) and which message or turn they are (`msg`)."""
 
-    at: str
     text: str
     where: str
     msg: dict[str, int]
 
 
+def _hash(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+async def mark_own(ctx: AppContext, msg: IncomingMessage) -> None:
+    """The turn this message becomes is his own typed text (services/chat tells, before the model is asked)."""
+    if not await ctx.kv.get("memory_extract"):
+        return
+    now = ctx.clock.now()
+    async with ctx.db.transaction():  # two messages at once: neither mark is lost
+        marks = [m for m in await ctx.kv.get(OWN) or [] if datetime.fromisoformat(m[2]) > now - KEEP]
+        await ctx.kv.set(OWN, [*marks, [msg.chat_id, _hash(msg.text), now.isoformat()]])
+
+
 async def _said(ctx: AppContext, since: datetime) -> list[Said]:
-    chats = [c for c in (ctx.owner.chat_id, ctx.owner.dm_chat) if c is not None]
-    roles = sorted(READ_ROLES)
-    marks, topics = ", ".join("?" for _ in chats), ", ".join("?" for _ in roles)
-    typed = await ctx.db.fetchall(
-        f"SELECT chat_id, msg_id, topic, date, text FROM messages WHERE chat_id IN ({marks}) AND topic IN ({topics})"
-        " AND kind = 'text' AND source = 'live' AND text IS NOT NULL AND date > ? ORDER BY date DESC LIMIT 100",
-        (*chats, *roles, since.isoformat()))
-    marked = datetime.fromisoformat(await ctx.kv.get(MARKED_SINCE) or ctx.clock.now().isoformat())
+    """His marked turns since then, oldest first, the newest MAX_MESSAGES, each text once."""
+    marked = {(m[0], m[1]) for m in await ctx.kv.get(OWN) or []}
     turns = await ctx.db.fetchall(
-        f"SELECT id, chat_id, created_at, text FROM assistant_turns WHERE chat_id IN ({marks}) AND role = 'user'"
-        " AND created_at > ? ORDER BY id DESC LIMIT 100", (*chats, max(since, marked).isoformat()))
-    found = [Said(r["date"], r["text"], WHERE.get(r["topic"], str(r["topic"])),
-                  {"chat": r["chat_id"], "id": r["msg_id"]}) for r in reversed(typed)]
-    found += [Said(r["created_at"], r["text"], "личка" if r["chat_id"] == ctx.owner.dm_chat else "бот",
-                   {"chat": r["chat_id"], "turn": r["id"]}) for r in reversed(turns)]
+        "SELECT id, chat_id, text FROM assistant_turns WHERE role = 'user' AND created_at > ? ORDER BY id DESC"
+        " LIMIT 200", (since.isoformat(),))
     once: dict[str, Said] = {}
-    for s in sorted(found, key=lambda s: datetime.fromisoformat(s.at)):
-        text = " ".join(s.text.split())
-        if text and not text.startswith(("/", FORWARDED.strip())):
-            once.setdefault(text.casefold(), s)
-    return list(once.values())[-MAX_MESSAGES:]
+    for r in turns:
+        text = " ".join(r["text"].split())
+        if text and (r["chat_id"], _hash(r["text"])) in marked:
+            once.setdefault(text.casefold(), Said(text, "личка" if r["chat_id"] == ctx.owner.dm_chat else "бот",
+                                                  {"chat": r["chat_id"], "turn": r["id"]}))
+    return list(once.values())[:MAX_MESSAGES][::-1]
 
 
 async def _content(ctx: AppContext, said: list[Said]) -> str:

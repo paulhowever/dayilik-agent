@@ -185,6 +185,10 @@ async def _note_refused(ctx: AppContext, texts: list[str]) -> bool:
     return bool(new)
 
 
+def _bare(text: str) -> str:
+    return " ".join(text.split()).rstrip(".").casefold()
+
+
 def _same_fact(a: str, b: str) -> bool:
     """One fact in other word forms, or one inside the other; «любит кофе» and «не любит кофе» are two."""
     return close_title(a, b) and ("не" in title_key(a)) == ("не" in title_key(b))
@@ -329,7 +333,9 @@ async def remember(ctx: AppContext, p: Proposed) -> str:
             "tags": await fact_tags(ctx, p.arg)}
     async with ctx.db.transaction():
         facts = kept(await ctx.kv.get("memory_facts"))
-        if any(str(f["text"]).casefold() == p.arg.casefold() for f in facts):
+        if any(str(f["text"]).casefold() == p.arg.casefold() and not is_inferred(f) for f in facts):
             return "<i>это и так помню (список: /memory)</i>"
-        await ctx.kv.set("memory_facts", with_fact(facts, fact))
+        words = _bare(p.arg)  # the same words the bot guessed are his own from now on
+        kept_on = [f for f in facts if not (is_inferred(f) and _bare(str(f["text"])) == words)]
+        await ctx.kv.set("memory_facts", with_fact(kept_on, fact))
     return "✅ <i>запомнил (список: /memory)</i>"

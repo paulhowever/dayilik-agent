@@ -7,7 +7,6 @@ from html import escape
 from typing import TYPE_CHECKING
 
 from aiogram import F, Router
-from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from planner.features.base import Feature, JobSpec
@@ -19,12 +18,6 @@ if TYPE_CHECKING:
     from planner.context import AppContext
 
 log = logging.getLogger(__name__)
-
-
-async def on_forward(message: Message, ctx: AppContext) -> None:
-    if ctx.runs_instance and await ctx.kv.get("memory_extract"):
-        await extract.note_forward(ctx, message.chat.id)
-    raise SkipHandler
 
 
 async def on_not_this(query: CallbackQuery, ctx: AppContext) -> None:
@@ -46,7 +39,6 @@ async def on_not_this(query: CallbackQuery, ctx: AppContext) -> None:
 
 class MemoryFeature(Feature):
     name = "memory"
-    priority = 5
 
     @property
     def title(self) -> str:
@@ -54,7 +46,6 @@ class MemoryFeature(Feature):
 
     def router(self) -> Router:
         router = Router(name="memory")
-        router.message(F.forward_origin)(on_forward)
         router.callback_query(F.data.startswith("mem:no:"))(on_not_this)
         return router
 
@@ -64,6 +55,10 @@ class MemoryFeature(Feature):
     def settings(self) -> list[SettingSpec]:
         return [SettingSpec("memory_extract", False, parse_flag,
                             doc="бот сам замечает факты обо мне — раз в день, квитанция с «Не то» в «бот»")]
+
+    async def on_startup(self, ctx: AppContext) -> None:
+        if ctx.runs_instance and not await ctx.kv.get(extract.MARKED_SINCE):
+            await ctx.kv.set(extract.MARKED_SINCE, ctx.clock.now().isoformat())
 
 
 feature = MemoryFeature()

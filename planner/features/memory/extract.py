@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from planner.llm import LLMError
+from planner.services.chat import FORWARDED
 from planner.services.chat_actions import memory
 from planner.services.notify import QUEUED, in_quiet_hours
 from planner.text.ru import clip
@@ -29,8 +30,7 @@ MAX_MESSAGES = 30
 MAX_TEXT = 400
 MAX_FACTS = 3
 MAX_FACT = 200
-FORWARDS = "state:memory_forwards"
-FORWARD_WINDOW = timedelta(minutes=10)
+MARKED_SINCE = "state:memory_marked_since"
 WHERE = {"bot": "бот", "private": "личка", "feed": "лента", "rhythm": "ритм"}
 HEAD = "🧠 <b>Заметил о тебе</b>"
 FOOT = "<i>Буду учитывать в ответах. Не так — кнопка; весь список — /memory</i>"
@@ -70,13 +70,6 @@ class Said:
     msg: dict[str, int]
 
 
-async def note_forward(ctx: AppContext, chat_id: int) -> None:
-    now = ctx.clock.now()
-    async with ctx.db.transaction():
-        had = [f for f in await ctx.kv.get(FORWARDS) or [] if datetime.fromisoformat(f[1]) > now - KEEP]
-        await ctx.kv.set(FORWARDS, [*had, [chat_id, now.isoformat()]])
-
-
 async def _said(ctx: AppContext, since: datetime) -> list[Said]:
     chats = [c for c in (ctx.owner.chat_id, ctx.owner.dm_chat) if c is not None]
     roles = sorted(READ_ROLES)
@@ -85,23 +78,18 @@ async def _said(ctx: AppContext, since: datetime) -> list[Said]:
         f"SELECT chat_id, msg_id, topic, date, text FROM messages WHERE chat_id IN ({marks}) AND topic IN ({topics})"
         " AND kind = 'text' AND source = 'live' AND text IS NOT NULL AND date > ? ORDER BY date DESC LIMIT 100",
         (*chats, *roles, since.isoformat()))
+    marked = datetime.fromisoformat(await ctx.kv.get(MARKED_SINCE) or ctx.clock.now().isoformat())
     turns = await ctx.db.fetchall(
         f"SELECT id, chat_id, created_at, text FROM assistant_turns WHERE chat_id IN ({marks}) AND role = 'user'"
-        " AND created_at > ? ORDER BY id DESC LIMIT 100", (*chats, since.isoformat()))
-    forwards = [(chat, datetime.fromisoformat(at)) for chat, at in await ctx.kv.get(FORWARDS) or []]
-
-    def forwarded(chat: int, at: str) -> bool:
-        return any(c == chat and f <= datetime.fromisoformat(at) <= f + FORWARD_WINDOW for c, f in forwards)
-
+        " AND created_at > ? ORDER BY id DESC LIMIT 100", (*chats, max(since, marked).isoformat()))
     found = [Said(r["date"], r["text"], WHERE.get(r["topic"], str(r["topic"])),
                   {"chat": r["chat_id"], "id": r["msg_id"]}) for r in reversed(typed)]
     found += [Said(r["created_at"], r["text"], "личка" if r["chat_id"] == ctx.owner.dm_chat else "бот",
-                   {"chat": r["chat_id"], "turn": r["id"]})
-              for r in reversed(turns) if not forwarded(r["chat_id"], r["created_at"])]
+                   {"chat": r["chat_id"], "turn": r["id"]}) for r in reversed(turns)]
     once: dict[str, Said] = {}
     for s in sorted(found, key=lambda s: datetime.fromisoformat(s.at)):
         text = " ".join(s.text.split())
-        if text and not text.startswith("/"):
+        if text and not text.startswith(("/", FORWARDED.strip())):
             once.setdefault(text.casefold(), s)
     return list(once.values())[-MAX_MESSAGES:]
 

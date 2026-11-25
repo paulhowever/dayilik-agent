@@ -230,10 +230,17 @@ def _int_in(low: int, high: int, reason: str) -> Callable[[Any], int]:
     return rule
 
 
+MARKET_LIST = 50
+MARKET_SYMBOL = 50
+
+
 def _market_list(normalize: Callable[[str], str]) -> Callable[[Any], list[str]]:
     def rule(value: Any) -> list[str]:
         items = value if isinstance(value, list) else str(value).replace(" ", "").split(",")
-        return [normalize(v) for v in (str(v).strip() for v in items) if v]
+        found = [normalize(v) for v in (str(v).strip() for v in items) if v]
+        if len(found) > MARKET_LIST or any(len(v) > MARKET_SYMBOL for v in found):
+            raise ValueError(f"не больше {MARKET_LIST}…{MARKET_SYMBOL}…")
+        return found
     return rule
 
 

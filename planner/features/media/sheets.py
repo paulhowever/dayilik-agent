@@ -26,8 +26,13 @@ log = logging.getLogger(__name__)
 TEXT_ROWS = 60
 CELL_LIMIT = 100
 SCAN_ROWS = 2000
+SCAN_SHEETS = 50
 SCAN_COLS = 200
-UNPACKED_LIMIT = 30 * 1024 * 1024
+UNPACKED_LIMIT = 16 * 1024 * 1024
+TAGS_LIMIT = 1_000_000
+PARTS_LIMIT = 500
+CHUNK = 64 * 1024
+_DOCTYPE = tuple("<!DOCTYPE".encode(e) for e in ("ascii", "utf-16-le", "utf-16-be"))
 # Tables are read one at a time on a thread of their own: the loop's default executor runs aiogram's sync filters, DNS
 _READER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="xlsx")
 CHAT_CHARS = 4000
@@ -61,7 +66,8 @@ class TooBig(Exception):
 class SheetText:
     text: str
     rows: int  # rows included in text
-    total: int
+    total: int  # non-empty rows among those looked at
+    cut: bool = False
 
 
 def _cell(value: Any) -> str:
@@ -81,22 +87,39 @@ def _cell(value: Any) -> str:
     return text if len(text) <= CELL_LIMIT else text[: CELL_LIMIT - 1] + "…"
 
 
+def _check(data: bytes) -> None:
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        parts = archive.infolist()
+        if len(parts) > PARTS_LIMIT or sum(p.file_size for p in parts) > UNPACKED_LIMIT:
+            raise TooBig
+        tags = 0
+        for part in parts:
+            tail = b""
+            with archive.open(part) as f:
+                while chunk := f.read(CHUNK):
+                    if any(word in tail + chunk for word in _DOCTYPE):
+                        raise TooBig
+                    tags += chunk.count(b"<") + chunk.count(b"=")
+                    if tags > TAGS_LIMIT:
+                        raise TooBig
+                    tail = chunk[-32:]
+
+
 def sheet_to_text(data: bytes, max_rows: int = TEXT_ROWS) -> SheetText:
     """All sheets as 'a | b | c' lines; empty rows are skipped, at most max_rows rows are kept."""
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        if sum(part.file_size for part in archive.infolist()) > UNPACKED_LIMIT:
-            raise TooBig
+    _check(data)
     wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     try:
         lines: list[str] = []
-        rows = total = seen = 0
+        rows = total = 0
         several = len(wb.worksheets) > 1
-        for ws in wb.worksheets:
+        cut = len(wb.worksheets) > SCAN_SHEETS
+        for ws in wb.worksheets[:SCAN_SHEETS]:
             titled = False
-            if seen >= SCAN_ROWS:
-                break
-            for values in ws.iter_rows(max_row=SCAN_ROWS - seen, max_col=SCAN_COLS, values_only=True):
-                seen += 1
+            for seen, values in enumerate(ws.iter_rows(max_row=SCAN_ROWS + 1, max_col=SCAN_COLS, values_only=True)):
+                if seen == SCAN_ROWS:
+                    cut = True
+                    break
                 cells = [_cell(v) for v in values]
                 while cells and not cells[-1]:
                     cells.pop()
@@ -110,7 +133,7 @@ def sheet_to_text(data: bytes, max_rows: int = TEXT_ROWS) -> SheetText:
                     titled = True
                 lines.append(" | ".join(cells))
                 rows += 1
-        return SheetText("\n".join(lines), rows, total)
+        return SheetText("\n".join(lines), rows, total, cut)
     finally:
         wb.close()
 
@@ -127,7 +150,7 @@ async def _read(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> SheetTe
     try:
         sheet = await asyncio.get_running_loop().run_in_executor(_READER, sheet_to_text, data, TEXT_ROWS)
     except TooBig:
-        log.warning("xlsx refused: over %d bytes unpacked", UNPACKED_LIMIT)
+        log.warning("xlsx refused: too big inside")
         await reply(ctx, msg, TOO_BIG_INSIDE)
         await caption_fallback(ctx, msg)
         return None
@@ -151,6 +174,8 @@ def _body(msg: IncomingMessage, sheet: SheetText) -> str:
 async def _said_big(ctx: AppContext, msg: IncomingMessage, sheet: SheetText) -> None:
     if sheet.total > sheet.rows:
         await reply(ctx, msg, f"Таблица большая: разобрал первые {sheet.rows} строк из {sheet.total}.")
+    elif sheet.cut:
+        await reply(ctx, msg, f"Таблица большая: смотрел первые {SCAN_ROWS}…")
 
 
 async def handle_xlsx(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> None:
@@ -176,7 +201,7 @@ def _cut(sheet: SheetText, limit: int) -> SheetText:
         kept.append(line)
         size += len(line) + 1
         rows += 0 if line.startswith("Лист «") else 1
-    return SheetText("\n".join(kept), rows, sheet.total)
+    return SheetText("\n".join(kept), rows, sheet.total, sheet.cut)
 
 
 async def chat_xlsx(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> None:

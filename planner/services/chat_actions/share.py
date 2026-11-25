@@ -59,7 +59,7 @@ async def prepare(ctx: AppContext, p: Proposed, question: str) -> Prepared:
     if THIS_RE.search(question) and not _deed(question):
         found = await capture.last_recorded(ctx, since=ctx.clock.now() - THIS_WINDOW)
     else:
-        found = await _found(ctx, _deed(p.arg)) or await _found(ctx, _deed(question))
+        found = await _found(ctx, _deed(question)) or await _found(ctx, _deed(p.arg))
     if not found:  # a deed of another topic, named as ever
         found = [i for i in await items_matched(ctx, p.arg) if covers(p.arg, i.title)]
     if not found:
@@ -72,7 +72,8 @@ async def prepare(ctx: AppContext, p: Proposed, question: str) -> Prepared:
         return Prepared(f"«{escape(study[0].title)}» и так у группы.")
     lines = [capture.line(ctx, i, topic=False) for i in fresh]
     if len(fresh) > 1:
-        return Prepared("Подходят несколько:\n" + "\n".join(f"• {x}" for x in lines[:SEVERAL])
+        return Prepared("Подходят несколько:\n" + "\n".join(
+            f"• {x}" + (f" ({escape(i.subject)})" if i.subject else "") for x, i in list(zip(lines, fresh))[:SEVERAL])
                         + "\nНапиши, какое из них.")
     return Prepared(proposed=Proposed("share", str(fresh[0].id)), closing=f"<b>Отправить группе?</b> {lines[0]}")
 

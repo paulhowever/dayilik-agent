@@ -13,7 +13,7 @@ from uuid import uuid4
 from planner.models import STAGE_LABELS, Item, ItemStatus, ItemType, Stage
 from planner.services import capture, subjects
 from planner.services.actions import NEXT_STAGE
-from planner.services.agenda import local_day
+from planner.services.agenda import hhmm, local_day
 from planner.services.chat_actions.base import _WORD_RE, WORD_SYNONYMS, Prepared, Proposed
 from planner.text.dates import WEEKDAY_SHORT, fmt_day, month_index
 from planner.text.deadlines import _FILLER
@@ -109,6 +109,8 @@ _CLOSE_LAST_RE = re.compile(r"[\s,;.–—-]+((?:закрой(?:те)?|закр�
 _LINE_DAY_RE = re.compile(r"(?<![\d.:])(?P<day>\d{1,2})(?:\.(?P<num>\d{1,2})(?:\.(?P<numyear>\d{4}))?"
                           r"…")
 
+_LINE_TIME_RE = re.compile(r"(?<![\d.:])\d{1,2}:\d\d(?!\d)")
+
 
 @dataclass(frozen=True)
 class PlanLine:
@@ -132,6 +134,10 @@ def plan_line(line: str) -> PlanLine | None:
 def says_close(text: str) -> bool:
     """«закрой», «сдал» in his own words: not a pasted line's title («закрыть долг»), not «не закрывай»."""
     said = " ".join(pasted.own if (pasted := plan_line(line)) else line for line in text.splitlines())
+    return _closes(said)
+
+
+def _closes(said: str) -> bool:
     return bool(CLOSE_RE.search(_NOT_CLOSE_RE.sub(" ", said)))
 
 
@@ -202,29 +208,30 @@ async def _line_items(ctx: AppContext, title: str, refused: set[int]) -> list[It
 
 async def quoted_items(ctx: AppContext, text: str) -> Quoted:
     quoted = Quoted()
-    taken: dict[int, Item] = {}
-    missed: list[tuple[date, str, list[Item]]] = []
-    for line in text.splitlines():
-        if (pasted := plan_line(line)) is None:
-            continue
-        if _NOT_CLOSE_RE.search(pasted.own) and not says_close(line):
+    today = ctx.clock.today()
+    lines = []
+    for pasted in filter(None, map(plan_line, text.splitlines())):
+        if _NOT_CLOSE_RE.search(pasted.own) and not _closes(pasted.own):
             continue  # «а это не закрывай • …»
         quoted.titles.append(pasted.title)
-        named = await _line_items(ctx, pasted.title, quoted.refused)
-        if not named:
-            continue
-        said = _line_day(pasted.when, ctx.clock.today())
-        if said is None:
-            taken.setdefault(named[0].id or 0, named[0])
-        elif on_day := [i for i in named if _on(ctx, i, said)]:
-            taken.setdefault(on_day[0].id or 0, on_day[0])
-        else:
-            missed.append((said[0], named[0].title, named))
-    for day, title, named in missed:
-        note = f"На {fmt_day(day, ctx.clock.today())} открытого «{escape(title)}» нет"
+        at = _LINE_TIME_RE.search(pasted.when)
+        lines.append((pasted.title, _line_day(pasted.when, today), at[0].zfill(5) if at else None))
+    taken: dict[int, Item] = {}
+    missed: list[tuple[str, str, list[Item]]] = []
+    for title, said, at in sorted(lines, key=lambda x: (x[1] is None, x[2] is None)):
+        named = await _line_items(ctx, title, quoted.refused)
+        fit = named if said is None else [i for i in named if _on(ctx, i, said)]
+        if said and at:  # an all-day item is on at any time of its day
+            fit = [i for i in fit if hhmm(ctx, i) == at] or [i for i in fit if i.all_day]
+        if said and named and not fit:
+            missed.append((fmt_day(said[0], today) + (f", {at}" if at else ""), named[0].title, named))
+        elif said or not any(i.id in taken for i in fit):
+            taken.update((i.id or 0, i) for i in [i for i in fit if i.id not in taken][:1])
+    for when, title, named in missed:
+        note = f"На {when} открытого «{escape(title)}» нет"
         if other := next((i for i in named if i.id not in taken), None):
             taken[other.id or 0] = other
-            note += "…"
+            note += ", предлагаю другое"
         quoted.notes.append(f"<i>{note}.</i>")
     quoted.items = list(taken.values())
     return quoted

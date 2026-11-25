@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time
 from typing import TYPE_CHECKING, Any
@@ -23,6 +25,11 @@ log = logging.getLogger(__name__)
 
 TEXT_ROWS = 60
 CELL_LIMIT = 100
+SCAN_ROWS = 2000
+SCAN_COLS = 200
+UNPACKED_LIMIT = 30 * 1024 * 1024
+# Tables are read one at a time on a thread of their own: the loop's default executor runs aiogram's sync filters, DNS
+_READER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="xlsx")
 CHAT_CHARS = 4000
 
 SCHEMA = """
@@ -41,8 +48,13 @@ CREATE TABLE IF NOT EXISTS media_xlsx_batches (
 """
 
 OPEN_FAILED = "Не смог открыть таблицу: файл повреждён или это не xlsx."
+TOO_BIG_INSIDE = "Таблица слишком большая: пришли её часть."
 EMPTY = "Таблица пустая."
 DOWNLOAD_FAILED = "Не смог скачать файл из Telegram, попробуй ещё раз."
+
+
+class TooBig(Exception):
+    pass
 
 
 @dataclass(frozen=True)
@@ -71,14 +83,20 @@ def _cell(value: Any) -> str:
 
 def sheet_to_text(data: bytes, max_rows: int = TEXT_ROWS) -> SheetText:
     """All sheets as 'a | b | c' lines; empty rows are skipped, at most max_rows rows are kept."""
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        if sum(part.file_size for part in archive.infolist()) > UNPACKED_LIMIT:
+            raise TooBig
     wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     try:
         lines: list[str] = []
-        rows = total = 0
+        rows = total = seen = 0
         several = len(wb.worksheets) > 1
         for ws in wb.worksheets:
             titled = False
-            for values in ws.iter_rows(values_only=True):
+            if seen >= SCAN_ROWS:
+                break
+            for values in ws.iter_rows(max_row=SCAN_ROWS - seen, max_col=SCAN_COLS, values_only=True):
+                seen += 1
                 cells = [_cell(v) for v in values]
                 while cells and not cells[-1]:
                     cells.pop()
@@ -107,7 +125,12 @@ async def _read(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> SheetTe
         await caption_fallback(ctx, msg)
         return None
     try:
-        sheet = await asyncio.to_thread(sheet_to_text, data, TEXT_ROWS)
+        sheet = await asyncio.get_running_loop().run_in_executor(_READER, sheet_to_text, data, TEXT_ROWS)
+    except TooBig:
+        log.warning("xlsx refused: over %d bytes unpacked", UNPACKED_LIMIT)
+        await reply(ctx, msg, TOO_BIG_INSIDE)
+        await caption_fallback(ctx, msg)
+        return None
     except Exception as exc:  # noqa: BLE001 - openpyxl raises many kinds of errors on broken files
         log.warning("xlsx open failed: %s", type(exc).__name__)
         await reply(ctx, msg, OPEN_FAILED)

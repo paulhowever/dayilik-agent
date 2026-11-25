@@ -31,7 +31,7 @@ MAX_MESSAGES = 30
 MAX_TEXT = 400
 MAX_FACTS = 3
 MAX_FACT = 200
-OWN = "state:memory_own"
+OWN = memory.OWN  # the marks of what he typed, KEEP long (no text is kept twice)
 HEAD = "🧠 <b>Заметил о тебе</b>"
 FOOT = "<i>Буду учитывать в ответах. Не так — кнопка; весь список — /memory</i>"
 
@@ -83,6 +83,7 @@ class Said:
     text: str
     where: str
     msg: dict[str, int]
+    mark: tuple[int, str]  # what lets it be read (memory.own_marks)
 
 
 def _hash(text: str) -> str:
@@ -101,17 +102,24 @@ async def mark_own(ctx: AppContext, msg: IncomingMessage) -> None:
 
 async def _said(ctx: AppContext, since: datetime) -> list[Said]:
     """His marked turns since then, oldest first, the newest MAX_MESSAGES, each text once."""
-    marked = {(m[0], m[1]) for m in await ctx.kv.get(OWN) or []}
+    marked = await memory.own_marks(ctx)
     turns = await ctx.db.fetchall(
         "SELECT id, chat_id, text FROM assistant_turns WHERE role = 'user' AND created_at > ? ORDER BY id DESC"
         " LIMIT 200", (since.isoformat(),))
     once: dict[str, Said] = {}
     for r in turns:
-        text = " ".join(r["text"].split())
-        if text and (r["chat_id"], _hash(r["text"])) in marked:
+        text, mark = " ".join(r["text"].split()), (r["chat_id"], _hash(r["text"]))
+        if text and mark in marked:
             once.setdefault(text.casefold(), Said(text, "личка" if r["chat_id"] == ctx.owner.dm_chat else "бот",
-                                                  {"chat": r["chat_id"], "turn": r["id"]}))
+                                                  {"chat": r["chat_id"], "turn": r["id"]}, mark))
     return list(once.values())[:MAX_MESSAGES][::-1]
+
+
+async def _erased_since(ctx: AppContext, said: list[Said]) -> bool:
+    """He erased a fact after these words were read: whatever they gave is not kept (which fact rests on which words
+    is the model's say)."""
+    marked = await memory.own_marks(ctx)
+    return any(s.mark not in marked for s in said)
 
 
 async def _content(ctx: AppContext, said: list[Said]) -> str:
@@ -190,11 +198,15 @@ async def run(ctx: AppContext) -> None:
     facts = await _facts(ctx, data["facts"], said)
     added = 0
     if facts:
+        if await _erased_since(ctx, said):
+            log.info("memory extract: %d facts not kept, he erased one meanwhile", len(facts))
+            return
         text, kb = _receipt(facts)
         sent, why = await ctx.notifier.send_why("memory", text, topic="bot", kb=kb)
         if sent is None and why != QUEUED:  # no receipt, no facts: the words are read again tomorrow
             log.info("memory extract: %d facts not kept, the receipt did not go", len(facts))
             return
-        added = await memory.add_inferred(ctx, facts)
+        async with ctx.db.transaction():  # an erasure while the receipt was on its way
+            added = 0 if await _erased_since(ctx, said) else await memory.add_inferred(ctx, facts)
     await ctx.kv.set(STATE, {**state, "read": now.isoformat()})
     log.info("memory extract: %d messages, %d proposed, %d kept", len(said), len(data["facts"]), added)

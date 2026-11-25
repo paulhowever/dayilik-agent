@@ -7,7 +7,7 @@ import hashlib
 import logging
 import re
 from collections.abc import Iterable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from html import escape
 from typing import TYPE_CHECKING
 
@@ -31,6 +31,8 @@ MAX_FACTS = 30  # facts he asked to keep; the ones the bot noticed itself have t
 MAX_INFERRED = 30
 REFUSED_DAYS = 30  # a guess he took back is not proposed again
 INFERRED = "inferred"  # `source` of a fact the bot noticed; «said» (or no field at all, an old fact) is his own word
+# The marks of what he typed himself, [chat, a text's hash, when]: what features/memory may read (it writes them).
+OWN = "state:memory_own"
 NOTHING_KEPT = "Пока ничего не запоминал. Напиши в «бот», например: «запомни: зал теперь вт и чт»."
 # another person's private chat: no «бот» topic and no gym of the owner's
 NOTHING_KEPT_PERSON = "Пока ничего не запоминал. Напиши мне, например: «запомни: по средам я занят до 19»."
@@ -123,6 +125,16 @@ class ListChanged(Exception):
     """The list is not the one he saw (changed from the chat or another tab): nothing was forgotten."""
 
 
+async def own_marks(ctx: AppContext) -> set[tuple[int, str]]:
+    """(chat, a text's hash) of what he typed and the bot may still learn from. An erased fact takes every mark with it
+    (forget, forget_all) and so does «Нет» on a «запомнить» card, for what he said up to it: the fact would come back
+    from the very words it was made of. What they were is kept nowhere, so all go: two days of unread words at most."""
+    no = await ctx.db.fetchval(
+        "SELECT MAX(created_at) FROM chat_actions WHERE kind = 'remember' AND state = 'cancelled'")
+    marks = await ctx.kv.get(OWN) or []
+    return {(m[0], m[1]) for m in marks if no is None or datetime.fromisoformat(m[2]) > datetime.fromisoformat(no)}
+
+
 async def forget(ctx: AppContext, n: int, text: str | None = None) -> str:
     """Fact n (from 1) out of the list, one journal group /undo takes back. `text` (what he saw at n) must still be
     there, else ListChanged and nothing is touched. Returns the forgotten text; the log never holds it."""
@@ -132,6 +144,7 @@ async def forget(ctx: AppContext, n: int, text: str | None = None) -> str:
             raise ListChanged
         gone = facts.pop(n - 1)
         await save_setting(ctx, "memory_facts", facts)
+        await ctx.kv.set(OWN, [])
         if is_inferred(gone):
             await _note_refused(ctx, [str(gone["text"])])
     return str(gone.get("text", ""))
@@ -142,6 +155,7 @@ async def forget_all(ctx: AppContext) -> int:
     async with ctx.db.transaction():
         facts = kept(await ctx.kv.get("memory_facts"))
         await save_setting(ctx, "memory_facts", [])
+        await ctx.kv.set(OWN, [])
     return len(facts)
 
 

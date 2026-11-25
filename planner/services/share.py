@@ -6,6 +6,7 @@ a share back with the item. Both writes go through ctx.actions (journal, calenda
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 from planner.models import Item, ItemStatus, ItemType
 
@@ -15,6 +16,8 @@ if TYPE_CHECKING:
 
 GROUPMATES = "группа"  # the built-in circle: its exit is the groupmates' chat as well as their private chats
 SHARE_DEFAULTS = ("auto", "button")  # setting share_default: what an item the owner wrote in itmo is born with
+# ctx.extras: the group feature's async (ctx, items, on) -> bool: the chat has what the marks say
+EXIT = "share_exit"
 KINDS = (ItemType.TASK, ItemType.DEADLINE, ItemType.EVENT)
 
 
@@ -38,12 +41,23 @@ async def by_button(ctx: AppContext) -> bool:
     return ctx.group_chat is not None and await ctx.kv.get("share_default") != "auto"
 
 
+def offered(item: Item) -> bool:
+    """What the button, the reply and the words share: not his line that holds a course's homework (the homework feature
+    glue) — that work is everybody's anyway, in the course's words."""
+    return can(item) and not item.meta.get("hw")
+
+
 def keep(target: Item, current: Item, entry: JournalEntry) -> None:
     """/undo of a change that is not a share: the snapshot holds the mark of its time (older than the share, or than
     its taking back), the item keeps the one it has now."""
     before, after = entry.before or {}, entry.after or {}
     if (before.get("meta") or {}).get("share") == (after.get("meta") or {}).get("share"):
         target.meta = _marked(target, shared_with(current)).meta
+
+
+def unmarked(item: Item) -> Item:
+    """As it was before any share (/undo and «Не то» of its record: one brought back is his alone)."""
+    return _marked(item, [])
 
 
 def _marked(item: Item, circles: list[str]) -> Item:
@@ -76,3 +90,19 @@ async def share(ctx: AppContext, items: list[Item], circle: str, *, group_id: st
 
 async def unshare(ctx: AppContext, items: list[Item], circle: str, *, group_id: str | None = None) -> list[Item]:
     return await _set(ctx, items, circle, False, "unshare", group_id=group_id)
+
+
+async def put(ctx: AppContext, items: list[Item], on: bool) -> bool:
+    """The owner's tap or word: the items shared with the groupmates or taken back, in a group of its own (/undo takes
+    back the tap, never the record). False: the chat did not follow — a share is then no share, a taken back item is
+    his, but its post is still there (the same tap tries again)."""
+    changed = [i for i in items if marked(i) != on]
+    gid = uuid4().hex
+    if changed:
+        await (share if on else unshare)(ctx, changed, GROUPMATES, group_id=gid)
+    settled = ctx.extras.get(EXIT)
+    if settled is None or await settled(ctx, changed if on else items, on):
+        return True
+    if on:
+        await ctx.actions.undo(group_id=gid)
+    return False

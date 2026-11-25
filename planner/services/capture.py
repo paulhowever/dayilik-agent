@@ -55,8 +55,11 @@ MANY_HINT = ("В этой квитанции несколько пунктов: 
              "тогда напиши дела по одному.")
 UNDONE = "↩️ убрал"
 WHICH = "Какой предмет?"  # under a study item without one
-SHARE_ACTION = f"sh:{share.GROUPMATES}"
+SHARE_ACTION, UNSHARE_ACTION = f"sh:{share.GROUPMATES}", f"un:{share.GROUPMATES}"
 SHARE_TO, SHARE_OFF = "→ группе", "✓ группе · убрать"
+SHARED, TAKEN_BACK = "Теперь и группе", "Теперь только у тебя"
+NOT_TAKEN, STILL_THERE = "Беседа не взяла, нажми ещё раз", "Из беседы не убралось, нажми ещё раз"
+COURSE_WORK = "Это домашка курса: она у всех, но не твоими словами"
 SUBJECT_ACTION = re.compile(r"s([0-9a-f]{10}|-)")  # «s<key>»: his subject (subjects.key), «s-»: none
 NOTHING = "<i>записать нечего</i>"  # the press is answered before the work: the outcome goes in the message
 KEPT_TOAST = "Уже в закрепе — не трогаю"
@@ -273,18 +276,22 @@ def receipt_kb(capture_id: int, action: str) -> InlineKeyboardMarkup:
                                                                        callback_data=f"cap:{capture_id}:{action}")]])
 
 
-def _share_button(capture_id: int, items: list[Item]) -> InlineKeyboardButton | None:
-    study = [i for i in items if share.can(i)]
-    if not study:
-        return None
-    return InlineKeyboardButton(text=SHARE_OFF if all(share.marked(i) for i in study) else SHARE_TO,
-                                callback_data=f"cap:{capture_id}:{SHARE_ACTION}")
+def _share_row(capture_id: int, items: list[Item]) -> list[InlineKeyboardButton]:
+    """«→ группе» when some study item among `items` is not theirs yet, «✓ группе · убрать» when some is: each does
+    what it says, whatever the items are by then (a second tap, an edited message)."""
+    study = [i for i in items if share.offered(i)]
+    row = []
+    if not all(share.marked(i) for i in study):
+        row.append(InlineKeyboardButton(text=SHARE_TO, callback_data=f"cap:{capture_id}:{SHARE_ACTION}"))
+    if any(share.marked(i) for i in study):
+        row.append(InlineKeyboardButton(text=SHARE_OFF, callback_data=f"cap:{capture_id}:{UNSHARE_ACTION}"))
+    return row
 
 
 async def receipt_rows(ctx: AppContext, capture_id: int, items: list[Item]) -> list[list[InlineKeyboardButton]]:
     """The receipt's own buttons: «Не то» and, for the owner of a groupmates' chat, «→ группе»."""
-    button = _share_button(capture_id, items) if await share.by_button(ctx) else None
-    return [*receipt_kb(capture_id, "undo").inline_keyboard, *([[button]] if button else [])]
+    row = _share_row(capture_id, items) if await share.by_button(ctx) else []
+    return [*receipt_kb(capture_id, "undo").inline_keyboard, *([row] if row else [])]
 
 
 async def recorded_kb(ctx: AppContext, capture_id: int, items: list[Item]) -> InlineKeyboardMarkup:
@@ -406,29 +413,37 @@ async def _asked_press(ctx: AppContext, row: Any, action: str, *, chat_id: int, 
     return toast
 
 
-async def set_share(ctx: AppContext, row: Any, on: bool) -> list[Item]:
-    study = [i for i in (await owned_items(ctx, row) if on else await _all_owned(ctx, row))
-             if (share.can(i) if on else share.marked(i))]
-    if not study or not await share.by_button(ctx):
-        return []
-    change = share.share if on else share.unshare
-    return await change(ctx, study, share.GROUPMATES, group_id=row["group_id"])
+async def set_share(ctx: AppContext, row: Any, on: bool) -> str | None:
+    """The receipt's study items shared with the groupmates or taken back (the closed ones too: their lines are there):
+    what to say. None: nothing to share here."""
+    items = await owned_items(ctx, row) if on else await _all_owned(ctx, row)
+    study = [i for i in items if (share.offered(i) if on else i.topic == "itmo" or share.marked(i))]
+    if not items or not await share.by_button(ctx):
+        return None
+    if study and not await share.put(ctx, study, on):
+        return NOT_TAKEN if on else STILL_THERE
+    if any(share.can(i) and i.meta.get("hw") for i in items):
+        return COURSE_WORK
+    return (SHARED if on else TAKEN_BACK) if study else None
 
 
-async def _share_press(ctx: AppContext, row: Any, *, chat_id: int, msg_id: int, html: str,
+async def _share_press(ctx: AppContext, row: Any, on: bool, *, chat_id: int, msg_id: int, html: str,
                        kb: InlineKeyboardMarkup | None) -> str:
     """«→ группе» / «✓ группе · убрать»: the message and its other buttons stay as they are."""
-    study = [i for i in await owned_items(ctx, row) if share.can(i)]
-    on = not all(share.marked(i) for i in study)
-    if not await set_share(ctx, row, on):
-        return "Устарело"
+    toast = await set_share(ctx, row, on)
+    if toast is None or toast == STILL_THERE:  # the same button again
+        return toast or "Устарело"
     await ctx.metrics.note("capture", "share" if on else "unshare")
     owned = await owned_items(ctx, row)
-    button = _share_button(row["id"], owned)
-    rows = [[button if button and b.callback_data == button.callback_data else b for b in r]
-            for r in kb.inline_keyboard] if kb is not None else await receipt_rows(ctx, row["id"], owned)
+    if kb is None:
+        rows = await receipt_rows(ctx, row["id"], owned)
+    else:
+        ours = {f"cap:{row['id']}:{a}" for a in (SHARE_ACTION, UNSHARE_ACTION)}
+        new = [_share_row(row["id"], owned) if any(b.callback_data in ours for b in r) else r
+               for r in kb.inline_keyboard]
+        rows = [r for r in new if r]
     await edit_receipt(ctx, msg_id, html, chat_id=chat_id, kb=InlineKeyboardMarkup(inline_keyboard=rows))
-    return "Теперь и группе" if on else "Теперь только у тебя"
+    return toast
 
 
 async def _receipt_now(ctx: AppContext, row: Any) -> str:
@@ -482,7 +497,7 @@ def _refusal(row: Any, action: str, msg_id: int | None) -> str | None:
     """The toast for a press that cannot act on this capture (gone, an unknown action, under another message than
     its own — a button of a base since forgotten, whose ids start again; none saved yet is no refusal —, already
     decided), else None. The one rule for the quick look (blocked) and for press() itself under the lock."""
-    asked = action in ("all", SHARE_ACTION) or SUBJECT_ACTION.fullmatch(action) is not None
+    asked = action in ("all", SHARE_ACTION, UNSHARE_ACTION) or SUBJECT_ACTION.fullmatch(action) is not None
     if row is None or (action not in ("add", "undo") and not asked):
         return "Устарело"
     if msg_id is not None and row["bot_msg_id"] is not None and row["bot_msg_id"] != msg_id:
@@ -530,8 +545,9 @@ async def press(ctx: AppContext, capture_id: int, action: str, *, chat_id: int, 
         toast = _refusal(row, action, msg_id)  # read again under the lock: a concurrent press may have decided it
         if toast is not None:
             return toast
-        if action == SHARE_ACTION:
-            return await _share_press(ctx, row, chat_id=chat_id, msg_id=msg_id, html=html, kb=kb)
+        if action in (SHARE_ACTION, UNSHARE_ACTION):
+            return await _share_press(ctx, row, action == SHARE_ACTION, chat_id=chat_id, msg_id=msg_id, html=html,
+                                      kb=kb)
         if action not in ("add", "undo"):
             return await _asked_press(ctx, row, action, chat_id=chat_id, msg_id=msg_id)
         if action == "add":

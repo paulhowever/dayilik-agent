@@ -16,8 +16,8 @@ from typing import TYPE_CHECKING
 
 from planner.services import assistant, chat_actions, reminders, share, subjects
 from planner.services.capture import (
-    MANY_HINT, UNDONE, WHICH, answer_subject, asks, capture_row, edit_receipt, enabled, is_plain_note, kept_toast,
-    lock, owned_items, receipt_row, receipt_text, recorded_kb, set_share, undo_capture,
+    MANY_HINT, SHARED, UNDONE, WHICH, answer_subject, asks, capture_row, edit_receipt, enabled, is_plain_note,
+    kept_toast, lock, owned_items, receipt_row, receipt_text, recorded_kb, set_share, undo_capture,
 )
 from planner.services.replies import UNDO_WORDS, claim, mark_handled, reply_to_card
 from planner.text.dates import parse_date_input, parse_time_input
@@ -153,8 +153,9 @@ async def _share_reply(ctx: AppContext, msg: IncomingMessage, reply_id: int) -> 
         if row is None or not owned:
             await ctx.tg.send("Уже убрал." if row is None else await kept_toast(ctx) + ".", **where)
             return True
-        if not await set_share(ctx, row, True):
-            await ctx.tg.send(NOT_STUDY, **where)
+        said = await set_share(ctx, row, True)
+        if said != SHARED:
+            await ctx.tg.send(f"{said}." if said else NOT_STUDY, **where)
             return True
         await ctx.metrics.note("capture", "share")
         owned = await owned_items(ctx, row)

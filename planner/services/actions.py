@@ -308,7 +308,8 @@ class Actions:
                 current = await self.ctx.items.get(entry.item_id)
                 if entry.before is None:
                     if current is not None:
-                        restored[entry.item_id] = await g.save(current, current.copy(status=ItemStatus.DROPPED), "undo")
+                        restored[entry.item_id] = await g.save(
+                            current, share.unmarked(current).copy(status=ItemStatus.DROPPED), "undo")
                     continue
                 target = Item.from_snapshot(entry.before)
                 if current is None:

@@ -28,6 +28,7 @@ DONE_SCORE = 0.5
 CLOSE_RE = re.compile(r"(?<![\wё])(?:закр\w*|сдал\w*|залил\w*|полностью)", re.IGNORECASE)
 _NOT_CLOSE_RE = re.compile(rf"(?<![\wё])не\s+(?:[\wё]+\s+)?{CLOSE_RE.pattern}", re.IGNORECASE)  # «не надо закрывать»
 CLOSE_MARK = ":close"
+_NUMBER_RE = re.compile(r"\d+")
 
 
 def _words(text: str) -> list[str]:
@@ -54,6 +55,11 @@ def _score(words: list[str], title: str) -> float:
     return sum(real) / len(real) + 0.01 * sum(hit for _, hit in found) / len(found)
 
 
+def numbers_missed(words: str, title: str) -> int:
+    """How many numbers of the words are not in the title: «лаба 2» misses one in «лаба 1» (_score drops one digit)."""
+    return len(set(_NUMBER_RE.findall(words)) - set(_NUMBER_RE.findall(title)))
+
+
 def _nearness(ctx: AppContext, item: Item, now: datetime) -> tuple[int, int, float]:
     if item.start_at is None:
         return 3, 0, 0.0
@@ -78,8 +84,9 @@ async def items_matched(ctx: AppContext, words: str, *, overdue_first: bool = Tr
         if score >= DONE_SCORE:
             group, *near = _nearness(ctx, item, now)
             group = group if overdue_first else int(item.start_at is None)
-            scored.append((-score, (group, *near), item.id or 0, item))
-    return [item for *_, item in sorted(scored, key=lambda s: s[:3])]
+            missed = numbers_missed(words, item.title)
+            scored.append((-score, missed, (group, *near), item.id or 0, item))
+    return [item for *_, item in sorted(scored, key=lambda s: s[:4])]
 
 
 def done_question(item: Item, line: str, *, close: bool = False) -> str:
@@ -255,12 +262,11 @@ async def _named_by_model(ctx: AppContext, arg: str, quoted: Quoted) -> list[Ite
     said: Counter[frozenset[str]] = Counter()
     for words in arg.split(";"):
         wanted = _words(words)
-        numbers = _numbers(words)
-        deed = frozenset(wanted) | numbers
+        deed = frozenset(wanted + _NUMBER_RE.findall(words))
         said[deed] += 1
 
-        def fits(item: Item, wanted: list[str] = wanted, numbers: set[str] = numbers) -> tuple[bool, float]:
-            return numbers <= _numbers(item.title), max(
+        def fits(item: Item, words: str = words, wanted: list[str] = wanted) -> tuple[int, float]:
+            return -numbers_missed(words, item.title), max(
                 _score(wanted, item.title), _score(wanted, f"{item.subject or ''} {item.title}"))
 
         of_line = sum(_line_says(words, title) for title in quoted.titles)
@@ -270,10 +276,6 @@ async def _named_by_model(ctx: AppContext, arg: str, quoted: Quoted) -> list[Ite
         if not any(i.id in ids for i in fit) or 0 < of_line < said[deed]:
             found += [i for i in fit if i.id not in ids and i not in found][:1]
     return found
-
-
-def _numbers(text: str) -> set[str]:
-    return {w for w in _WORD_RE.findall(text) if w.isdigit()}
 
 
 async def prepare(ctx: AppContext, p: Proposed, question: str) -> Prepared:

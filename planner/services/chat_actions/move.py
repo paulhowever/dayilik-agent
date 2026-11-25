@@ -11,7 +11,7 @@ from aiogram.types import InlineKeyboardButton
 from planner.models import Item, ItemStatus
 from planner.services import capture
 from planner.services.chat_actions.base import _WORD_RE, Prepared, Proposed
-from planner.services.chat_actions.done import _score, _words, items_matched
+from planner.services.chat_actions.done import _score, _words, items_matched, numbers_missed
 from planner.text.dates import fmt_day, month_index, parse_date_input, weekday_index
 from planner.text.ru import clip
 from planner.topics import ALIASES, PLAN_ROLES
@@ -218,7 +218,8 @@ async def move_question(ctx: AppContext, p: Proposed, question: str = "") -> tup
                 f"квитанцию {reply}."), None
     if day is not None or word == WHEN:  # of equally good matches the dated one, not its undated twin
         wanted = _words(words)
-        found = sorted(found, key=lambda i: (-_score(wanted, i.title), i.start_at is None))
+        found = sorted(found, key=lambda i: (-_score(wanted, i.title), numbers_missed(words, i.title),
+                                             i.start_at is None))
     item = found[0]
     if word == WHEN:
         return await _ask_when(ctx, item, topic, roles), None

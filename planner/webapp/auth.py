@@ -28,6 +28,8 @@ def sign_init_data(fields: dict[str, str], bot_token: str) -> str:
 
 def verify_init_data(init_data: str, bot_token: str, *, now: float, max_age: int = 3600) -> int:
     """The Telegram user id initData was signed for; AuthError for anything else."""
+    if not init_data.isascii():  # Telegram's is percent-encoded; a raw byte would fail in encode() below
+        raise AuthError("not ascii")
     try:
         pairs = parse_qsl(init_data, strict_parsing=True, keep_blank_values=True)
     except ValueError as exc:
@@ -36,7 +38,7 @@ def verify_init_data(init_data: str, bot_token: str, *, now: float, max_age: int
     if len(fields) != len(pairs):
         raise AuthError("a key twice")
     given = fields.get("hash", "")
-    if not given or not bot_token or not hmac.compare_digest(given, _hash(fields, bot_token)):
+    if not given or not bot_token or not hmac.compare_digest(given.encode(), _hash(fields, bot_token).encode()):
         raise AuthError("bad signature")
     try:
         signed_at = int(fields["auth_date"])

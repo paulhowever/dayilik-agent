@@ -70,12 +70,12 @@ async def prepare(ctx: AppContext, p: Proposed, question: str) -> Prepared:
     fresh = [i for i in study if share.offered(i) and not share.marked(i)]
     if not fresh:
         return Prepared(f"«{escape(study[0].title)}» и так у группы.")
-    lines = [capture.line(ctx, i, topic=False) for i in fresh]
     if len(fresh) > 1:
-        return Prepared("Подходят несколько:\n" + "\n".join(
-            f"• {x}" + (f" ({escape(i.subject)})" if i.subject else "") for x, i in list(zip(lines, fresh))[:SEVERAL])
+        named = [capture.line(ctx, i, topic=False) + (f" ({escape(i.subject)})" if i.subject else "") for i in fresh]
+        return Prepared("Подходят несколько:\n" + "\n".join(f"• {x}" for x in named[:SEVERAL])
                         + "\nНапиши, какое из них.")
-    return Prepared(proposed=Proposed("share", str(fresh[0].id)), closing=f"<b>Отправить группе?</b> {lines[0]}")
+    return Prepared(proposed=Proposed("share", str(fresh[0].id)),
+                    closing=f"<b>Отправить группе?</b> {capture.line(ctx, fresh[0], topic=False)}")
 
 
 async def apply(ctx: AppContext, p: Proposed) -> str:

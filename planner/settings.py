@@ -231,8 +231,8 @@ def _int_in(low: int, high: int, reason: str) -> Callable[[Any], int]:
 
 
 MARKET_LIST = 50
-TICKER = re.compile(r"[A-Za-z0-9-]{1,12}")  # a share or a currency; ASCII: a Cyrillic letter takes 6 bytes of the URL
-COIN = re.compile(r"[a-z0-9._-]{1,50}")
+TICKER = re.compile(r"[A-Za-z0-9_-]{1,12}")  # a share or a currency; ASCII: a Cyrillic letter takes 6 bytes of the URL
+COIN = re.compile(r"[a-z0-9._-]{1,64}")
 
 
 def _market_list(normalize: Callable[[str], str], symbol: re.Pattern[str] = TICKER) -> Callable[[Any], list[str]]:

@@ -407,7 +407,8 @@ async def _asked_press(ctx: AppContext, row: Any, action: str, *, chat_id: int, 
 
 
 async def set_share(ctx: AppContext, row: Any, on: bool) -> list[Item]:
-    study = [i for i in await owned_items(ctx, row) if share.can(i)]
+    study = [i for i in (await owned_items(ctx, row) if on else await _all_owned(ctx, row))
+             if (share.can(i) if on else share.marked(i))]
     if not study or not await share.by_button(ctx):
         return []
     change = share.share if on else share.unshare
@@ -459,8 +460,13 @@ def _src(row: Any) -> IncomingMessage:
 
 async def owned_items(ctx: AppContext, row: Any) -> list[Item]:
     """The receipt's items still recorded under its message (a twin pinned later in summary took the rest)."""
+    return [i for i in await _all_owned(ctx, row) if i.is_open]
+
+
+async def _all_owned(ctx: AppContext, row: Any) -> list[Item]:
+    """The closed ones too."""
     items = [await ctx.items.get(int(i)) for i in json.loads(row["item_ids"] or "[]")]
-    return [i for i in items if i is not None and i.is_open
+    return [i for i in items if i is not None
             and (i.source_chat_id, i.source_msg_id) == (row["chat_id"], row["src_msg_id"])]
 
 

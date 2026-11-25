@@ -64,10 +64,6 @@ def _nearness(ctx: AppContext, item: Item, now: datetime) -> tuple[int, int, flo
 
 
 async def items_matched(ctx: AppContext, words: str) -> list[Item]:
-    return [item for _, item in await _scored(ctx, words)]
-
-
-async def _scored(ctx: AppContext, words: str) -> list[tuple[float, Item]]:
     wanted = _words(words)
     if not wanted:
         return []
@@ -79,7 +75,7 @@ async def _scored(ctx: AppContext, words: str) -> list[tuple[float, Item]]:
         score = _score(wanted, item.title)
         if score >= DONE_SCORE:
             scored.append((-score, _nearness(ctx, item, now), item.id or 0, item))
-    return [(-s[0], s[3]) for s in sorted(scored, key=lambda s: s[:3])]
+    return [item for *_, item in sorted(scored, key=lambda s: s[:3])]
 
 
 def done_question(item: Item, line: str, *, close: bool = False) -> str:
@@ -233,15 +229,29 @@ def _line_says(words: str, title: str) -> bool:
 
 
 async def _named_by_model(ctx: AppContext, arg: str, quoted: Quoted) -> list[Item]:
+    if not quoted.titles:
+        return [hit[0] for words in arg.split(";") if (hit := await items_matched(ctx, words))]
     ids = {i.id for i in quoted.items}
     found = []
     for words in arg.split(";"):
-        scored = await _scored(ctx, words)
-        if any(_line_says(words, title) for title in quoted.titles):
-            scored = [(score, i) for score, i in scored if i.id not in quoted.refused]
-        if scored and not any(i.id in ids for score, i in scored if score == scored[0][0]):
-            found.append(scored[0][1])
+        wanted = _words(words)
+        numbers = _numbers(words)
+
+        def fits(item: Item, wanted: list[str] = wanted, numbers: set[str] = numbers) -> tuple[bool, float]:
+            return numbers <= _numbers(item.title), max(
+                _score(wanted, item.title), _score(wanted, f"{item.subject or ''} {item.title}"))
+
+        of_line = any(_line_says(words, title) for title in quoted.titles)
+        matched = [i for i in await items_matched(ctx, words) if not (of_line and i.id in quoted.refused)]
+        best = max(map(fits, matched), default=None)
+        fit = [i for i in matched if fits(i) == best]
+        if fit and not any(i.id in ids for i in fit):
+            found.append(fit[0])
     return found
+
+
+def _numbers(text: str) -> set[str]:
+    return {w for w in _WORD_RE.findall(text) if w.isdigit()}
 
 
 async def prepare(ctx: AppContext, p: Proposed, question: str) -> Prepared:

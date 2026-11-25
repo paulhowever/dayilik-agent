@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
 DONE_SCORE = 0.5
 CLOSE_RE = re.compile(r"(?<![\wё])(?:закр\w*|сдал\w*|залил\w*|полностью)", re.IGNORECASE)
+_NOT_CLOSE_RE = re.compile(rf"(?<![\wё])не\s+(?:[\wё]+\s+)?{CLOSE_RE.pattern}", re.IGNORECASE)  # «не надо закрывать»
 CLOSE_MARK = ":close"
 
 
@@ -128,9 +129,15 @@ def plan_line(line: str) -> PlanLine | None:
     return PlanLine(title, m["left"], " ".join([m["before"], *said]))
 
 
+def says_close(text: str) -> bool:
+    """«закрой», «сдал» in his own words: not a pasted line's title («закрыть долг»), not «не закрывай»."""
+    said = " ".join(pasted.own if (pasted := plan_line(line)) else line for line in text.splitlines())
+    return bool(CLOSE_RE.search(_NOT_CLOSE_RE.sub(" ", said)))
+
+
 def pasted_close(question: str) -> bool:
     """He pasted a plan line («• title · day») and said «закрой»: closing by code needs no word from the model."""
-    return bool(CLOSE_RE.search(question)) and any(plan_line(line) for line in question.splitlines())
+    return says_close(question) and any(plan_line(line) for line in question.splitlines())
 
 
 def _line_day(when: str, today: date) -> tuple[date, bool] | None:
@@ -200,6 +207,8 @@ async def quoted_items(ctx: AppContext, text: str) -> Quoted:
     for line in text.splitlines():
         if (pasted := plan_line(line)) is None:
             continue
+        if _NOT_CLOSE_RE.search(pasted.own) and not says_close(line):
+            continue  # «а это не закрывай • …»
         quoted.titles.append(pasted.title)
         named = await _line_items(ctx, pasted.title, quoted.refused)
         if not named:
@@ -268,7 +277,7 @@ async def prepare(ctx: AppContext, p: Proposed, question: str) -> Prepared:
         return Prepared(f"Не нашёл в плане «{escape(p.arg)}». Напиши, как дело названо в плане, или "
                         "закрой его вечером кнопкой «Сделано».")
     before = "".join(note + "\n" for note in quoted.notes)
-    close = bool(CLOSE_RE.search(question))
+    close = says_close(question)
     items = list(found.values())
     mark = CLOSE_MARK if close else ""
     proposed = Proposed("done", ",".join(str(i.id) for i in items) + mark)

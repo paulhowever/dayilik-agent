@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from pathlib import Path
 
 from aiogram import Bot
@@ -39,6 +40,7 @@ def setup_logging() -> None:
 
 
 async def main() -> None:
+    os.umask(0o077)  # first: every folder and file the bot makes from here is its own user's only (700 / 600)
     setup_logging()
     settings = Settings()
     if not settings.bot_token:

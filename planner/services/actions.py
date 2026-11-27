@@ -19,6 +19,7 @@ from planner.text.deadlines import deadline_kind, task_title
 
 if TYPE_CHECKING:
     from planner.context import AppContext
+    from planner.repo.journal import JournalEntry
 
 log = logging.getLogger(__name__)
 
@@ -323,9 +324,25 @@ class Actions:
                 target.source_thread_id, target.source_line_hash = current.source_thread_id, current.source_line_hash
                 keep_sync_meta(target, current)
                 share.keep(target, current, entry)  # who sees it: changed by its own action only
+                _keep_course_words(target, current, entry)
                 restored[entry.item_id] = await g.save(current, target, "undo")
             await self.ctx.journal.mark_undone_entries([e.id for e in entries])
             await self.ctx.plan_events.forget_group(gid, item_id)  # the week's numbers must not keep them
         for key in dict.fromkeys(settings):
             await apply_setting(self.ctx, key)  # the jobs and the hooks follow the old value, as on a save
         return list(restored.values()), list(dict.fromkeys(settings)), list(dict.fromkeys(stale))
+
+
+COURSE_WORDS = ("title", "due", "done")  # the homework sync's words on a glued line
+
+
+def _keep_course_words(target: Item, current: Item, entry: JournalEntry) -> None:
+    """/undo of his own change to a glued line: the course's words on it stay the site's latest, not of its time."""
+    was, now = target.meta.get("hw"), current.meta.get("hw")
+    by_entry = ((entry.before or {}).get("meta") or {}).get("hw"), ((entry.after or {}).get("meta") or {}).get("hw")
+    if not was or not now or was.get("uid") != now.get("uid"):
+        return
+    if any((h or {}).get("uid") != now["uid"] for h in by_entry):
+        return
+    target.meta = {**target.meta, "hw": {**{k: v for k, v in was.items() if k not in COURSE_WORDS},
+                                         **{k: now[k] for k in COURSE_WORDS if k in now}}}

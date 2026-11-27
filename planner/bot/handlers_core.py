@@ -11,7 +11,7 @@ from html import escape
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandObject
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
 
 from planner.bot import handlers_tickets
 from planner.bot.convert import resolve_topic, thread_of
@@ -26,7 +26,8 @@ from planner.text.glossary import parse_glossary
 from planner.models import ItemStatus
 from planner.text.dates import fmt_day, fmt_when, parse_date_input
 from planner.text.ru import with_count
-from planner.webapp.menu import current_url
+from planner.webapp.menu import OWNER_COMMANDS, current_url
+from planner.webapp.menu import TEXT as SETTINGS_LABEL
 from planner.topics import NO_LLM_ROLES, topic_role
 
 log = logging.getLogger(__name__)
@@ -73,10 +74,16 @@ def _prefixed(line: str) -> tuple[str, str]:
     return prefix, line.removeprefix(prefix).strip()
 
 
-async def guest_map(ctx: AppContext, feature_lines: list[str]) -> list[str]:
+async def _times(ctx: AppContext) -> dict[str, object]:
     kv = ctx.kv
     quiet = str(await kv.get("quiet_hours") or "").replace("-", "–")
-    times = {"morning": await kv.get("morning_time"), "deadlines": await kv.get("deadlines_time"), "quiet": quiet}
+    return {"morning": await kv.get("morning_time"), "deadlines": await kv.get("deadlines_time"), "quiet": quiet}
+
+
+async def guest_map(ctx: AppContext, feature_lines: list[str]) -> list[str]:
+    """His full map («Все команды»): the five sections with his own times; a feature's line lands by its prefix, else
+    by its command."""
+    times = await _times(ctx)
     sections = {name: [line.format(**times) for line in lines] for name, lines in GUEST_MAP.items()}
     for line in feature_lines:
         prefix, line = _prefixed(line)
@@ -87,6 +94,15 @@ async def guest_map(ctx: AppContext, feature_lines: list[str]) -> list[str]:
         sections[name].append(line)
     return [part for name, lines in sections.items() for part in (f"\n{name}" if name != SELF_DOING else name,
             *(f"• {line}" for line in lines))]
+
+
+# /help first is a map on one screen: a guest's three lines with his times, the owner's
+# six commands of his «/» menu; «Все команды» edits the same message into the full map (full_help)
+GUEST_SHORT = ("Пиши как в «Избранное»: дела, сроки, фото расписания. Покажу, что записал; не то — жми «Не то».\n\n"
+               "Сам пришлю: план дня в {morning}, сроки в {deadlines}, напоминания («напомни в 18:00 …»). "
+               "Молчу {quiet}.\nСпросить можно словами: «что завтра?», «какие сроки на неделе?»")
+ALL_COMMANDS = "Все команды"
+HELP_ALL = "help:all"
 
 
 MAIN_ONLY = ("topic", "topics", "settings", "q", "status", "mute", "unmute", "users",
@@ -183,6 +199,17 @@ async def help_(message: Message, command: CommandObject, ctx: AppContext, bot: 
             await ctx.access.ask_again(ctx)
         return
     if ctx.runs_instance:
+        text = "\n".join(f"/{name} — {about}" for name, about in OWNER_COMMANDS)
+    else:
+        text = GUEST_SHORT.format(**await _times(ctx))
+    settings = await app_entry(message, ctx, bot, SETTINGS_LABEL)  # none without the app's address
+    row = [*(settings.inline_keyboard[0] if settings else []),
+           InlineKeyboardButton(text=ALL_COMMANDS, callback_data=HELP_ALL)]
+    await message.reply(escape(text), reply_markup=InlineKeyboardMarkup(inline_keyboard=[row]))
+
+
+async def full_help(ctx: AppContext) -> str:
+    if ctx.runs_instance:
         lines = list(CORE_HELP)
         for feature in ctx.features:
             lines += feature.help()
@@ -193,7 +220,19 @@ async def help_(message: Message, command: CommandObject, ctx: AppContext, bot: 
             feature_lines += [line for line in await feature.guest_help(ctx)
                               if _command_of(_prefixed(line)[1]) not in MAIN_ONLY]
         lines = await guest_map(ctx, feature_lines)
-    await message.reply("\n".join(escape(line) for line in lines))
+    return "\n".join(escape(line) for line in lines)
+
+
+async def on_help_all(query: CallbackQuery, ctx: AppContext) -> None:
+    await query.answer()
+    shown = query.message if isinstance(query.message, Message) else None
+    if shown is None:
+        return
+    kept = [[b for b in row if b.callback_data != HELP_ALL]
+            for row in (shown.reply_markup.inline_keyboard if shown.reply_markup else [])]
+    kept = [row for row in kept if row]
+    markup = InlineKeyboardMarkup(inline_keyboard=kept) if kept else None
+    await shown.edit_text(await full_help(ctx), reply_markup=markup)
 
 
 async def bind_topic(message: Message, command: CommandObject, ctx: AppContext) -> None:
@@ -316,17 +355,18 @@ OPEN_SETTINGS = "…"
 APP_UNAVAILABLE = "приложение сейчас недоступно"
 
 
-async def app_entry(message: Message, ctx: AppContext, bot: Bot) -> InlineKeyboardMarkup | None:
+async def app_entry(message: Message, ctx: AppContext, bot: Bot,
+                    label: str = OPEN_SETTINGS) -> InlineKeyboardMarkup | None:
     url = await current_url(ctx.settings)
     if url is None:
         return None
     if message.chat.type == "private":
-        button = InlineKeyboardButton(text=OPEN_SETTINGS, web_app=WebAppInfo(url=url))
+        button = InlineKeyboardButton(text=label, web_app=WebAppInfo(url=url))
     else:
         name = (await bot.me()).username
         if not name:
             return None
-        button = InlineKeyboardButton(text=OPEN_SETTINGS, url=f"https://t.me/{name}?start=settings")
+        button = InlineKeyboardButton(text=label, url=f"https://t.me/{name}?start=settings")
     return InlineKeyboardMarkup(inline_keyboard=[[button]])
 
 
@@ -519,6 +559,7 @@ def build_router() -> Router:
     router.message.register(not_yours, Command(*MAIN_ONLY), _not_main)
     router.message.register(whoami, Command("whoami"))
     router.message.register(help_, Command("help", "start"))
+    router.callback_query.register(on_help_all, F.data == HELP_ALL)
     router.message.register(bind_topic, Command("topic"))
     router.message.register(list_topics, Command("topics"))
     router.message.register(undo, Command("undo"))

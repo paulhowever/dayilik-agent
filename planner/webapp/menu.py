@@ -20,6 +20,15 @@ log = logging.getLogger("planner.webapp.menu")
 MENU = "webapp:menu"  # the MenuButtons on the owner's extras (decisions.revoke finds it there)
 TEXT = "…"
 TIMEOUT = 5.0
+# The «/» menu of each one's private chat: a few lines; the rest of the commands still work
+GUEST_COMMANDS = [("day", "сегодня и завтра"), ("week", "неделя вперёд"), ("undo", "отменить последнее"),
+                  ("help", "что я умею")]
+OWNER_COMMANDS = [("day", "сегодня и завтра"), ("dd", "дедлайны, дела без даты и заметки"), ("pairs", "пары группы"),
+                  ("markets", "рынки сейчас"), ("undo", "отменить последнее"), ("help", "что я умею")]
+
+
+class CommandsTg(Protocol):
+    async def set_commands(self, commands: list[tuple[str, str]], *, chat_id: int) -> None: ...
 
 
 class MenuBot(Protocol):
@@ -57,6 +66,19 @@ class MenuButtons:
     def __init__(self, bot: MenuBot) -> None:
         self.bot = bot
         self.placed: dict[int, str] = {}
+        self.commanded: set[int] = set()  # whose «/» menu is set; a restart sets everyone's once again
+
+    async def sync_commands(self, tg: CommandsTg, owner_id: int | None, uids: Iterable[int]) -> None:
+        """The «/» menu of each one's private chat, once: the owner's six lines, a guest's four."""
+        for uid in uids:
+            if uid in self.commanded:
+                continue
+            try:
+                await tg.set_commands(OWNER_COMMANDS if uid == owner_id else GUEST_COMMANDS, chat_id=uid)
+            except Exception as exc:  # noqa: BLE001 - he blocked the bot, a flood wait: the next run tries again
+                log.warning("webapp: commands not set for %s (%s)", log_tag(uid), type(exc).__name__)
+                continue
+            self.commanded.add(uid)
 
     async def sync(self, url: str | None, uids: Iterable[int]) -> int:
         if url is None:
@@ -79,6 +101,7 @@ class MenuButtons:
 
     async def reset(self, uid: int) -> None:
         self.placed.pop(uid, None)
+        self.commanded.discard(uid)  # back in: his menu is set again
         try:
             await self.bot.set_chat_menu_button(chat_id=uid, menu_button=MenuButtonDefault())
         except Exception as exc:  # noqa: BLE001 - a nicety, never the revoke's failure
@@ -88,6 +111,7 @@ class MenuButtons:
 async def _menu_job(ctx: AppContext) -> None:
     menu = ctx.extras.get(MENU)
     if menu is not None:
+        await menu.sync_commands(ctx.tg, ctx.owner.id, people(ctx))
         await menu.sync(await current_url(ctx.settings), people(ctx))
 
 

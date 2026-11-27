@@ -1,3 +1,8 @@
+"""The questions after «Согласен»: the welcome's «Начать», then one message in his chat that the
+answers edit in place — the answers pile up above as lines, one question under them, its buttons and «Пропустить»; the
+last edit is the summary (services/access/decisions). A feature's onboarding step (ctx.onboarding) returns a Question
+and what its answer does; the core keeps the step in his own base, shows the questions in their order and takes the
+buttons (bot/handlers_access, «wiz:»)."""
 
 from __future__ import annotations
 
@@ -12,6 +17,7 @@ from aiogram.types import InlineKeyboardMarkup
 from planner.services.access import kb
 from planner.services.notify import in_quiet_hours
 from planner.storage import log_tag
+from planner.text.ru import plural
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -19,17 +25,27 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("planner.services.access")
 
-WIZARD = "state:wizard"
-ASKED = "state:wizard_asked"
+WIZARD = "state:wizard"  # BEGIN, the step he is on (Question.key), DONE; no row: he agreed before the wizard existed
+ASKED = "state:wizard_asked"  # the step that is on his screen (DONE: the summary or the morning): not again
+LINES = "state:wizard_lines"
+MSG = "state:wizard_msg"  # the id of the one message the questions are in; none: the one he pressed, or a new one
+BEGIN = "begin"  # the welcome is out, its «Начать» (wiz:begin:go) not pressed
+GO = "go"
 DONE = "done"
 SKIP = "skip"
-SKIPPED = "…"
+INVITE = "Теперь кинь первое дело или фото расписания."
+CHANGE_APP = "…"
+CHANGE_WORDS = "Поменять — словами: «утро в 8»."
+NOTHING = "Оставил всё как было."
+
+type Then = Callable[[AppContext], Awaitable[tuple[str, InlineKeyboardMarkup | None] | None]]
 
 
 class Reply(NamedTuple):
-    text: str
-    markup: InlineKeyboardMarkup | None = None
-    after: Callable[[AppContext], Awaitable[object]] | None = None
+    line: str = ""
+    said: str = ""
+    note: str = ""
+    after: Callable[[AppContext], Awaitable[object]] | None = None  # run once the next question is out, no lock held
 
 
 @dataclass(frozen=True)
@@ -39,6 +55,7 @@ class Question:
     text: str  # {owner}: the owner's name
     options: tuple[tuple[str, str], ...]  # (button, choice)
     answer: Callable[[AppContext, str], Awaitable[Reply]]
+    then: Then | None = None
 
     def markup(self) -> InlineKeyboardMarkup:
         return kb(*([(label, f"wiz:{self.key}:{choice}")] for label, choice in (*self.options, ("Пропустить", SKIP))))
@@ -58,39 +75,97 @@ async def questions(ctx: AppContext) -> list[Question]:
     return sorted(found, key=lambda q: q.order)
 
 
-async def start(ctx: AppContext) -> None:
+async def start(ctx: AppContext) -> bool:
+    """His step after «Согласен»: the welcome's «Начать» when there are questions (True), else the end."""
     steps = await questions(ctx)
-    await ctx.kv.set(WIZARD, steps[0].key if steps else DONE)
+    await ctx.kv.set(LINES, [])
+    await ctx.kv.set(WIZARD, BEGIN if steps else DONE)
+    return bool(steps)
+
+
+def begin_markup(n: int) -> InlineKeyboardMarkup:
+    return kb([(f"Начать · {n} {plural(n, 'вопрос', 'вопроса', 'вопросов')}", f"wiz:{BEGIN}:{GO}")])
 
 
 def lock(ctx: AppContext) -> asyncio.Lock:
+    """One thing at a time for him: an answer stored, a question shown (a double tap waits and finds it done)."""
     return ctx.extras.setdefault("wizard:lock", asyncio.Lock())
 
 
 async def answer(ctx: AppContext, key: str, choice: str) -> Reply | None:
+    """His press: the answer stored and the step moved on; None when this step is not the one he is on (a second tap,
+    an old button) or has no such choice. SKIP stores nothing and leaves no line."""
     async with lock(ctx):
         if await ctx.kv.get(WIZARD) != key:
             return None
         steps = await questions(ctx)
+        if key == BEGIN:
+            if choice != GO:
+                return None
+            await ctx.kv.set(WIZARD, steps[0].key if steps else DONE)
+            return Reply()
         n = next((i for i, q in enumerate(steps) if q.key == key), None)
         if n is None or choice not in {SKIP, *(c for _, c in steps[n].options)}:
             return None
-        reply = Reply("") if choice == SKIP else await steps[n].answer(ctx, choice)
+        reply = Reply() if choice == SKIP else await steps[n].answer(ctx, choice)
+        if reply.line or reply.said or reply.note:
+            await ctx.kv.set(LINES, [*(await ctx.kv.get(LINES) or []), [reply.line, reply.said, reply.note]])
         await ctx.kv.set(WIZARD, steps[n + 1].key if n + 1 < len(steps) else DONE)
         return reply
 
 
-async def ask(acc: Access, ctx: AppContext, step: str, *, resumed: bool) -> bool:
-    question = next((q for q in await questions(ctx) if q.key == step), None)
-    return question is not None and await tell(acc, ctx, question.text, question.markup(), resumed=resumed)
+async def page(ctx: AppContext, step: str) -> tuple[str, InlineKeyboardMarkup] | None:
+    """The wizard's message at that step: his answers so far, then «2 из 3. <question>»."""
+    steps = await questions(ctx)
+    n = next((i for i, q in enumerate(steps) if q.key == step), None)
+    if n is None:
+        return None
+    head = "\n".join(line for line, _, _ in await ctx.kv.get(LINES) or [] if line)
+    ask = f"{n + 1} из {len(steps)}. {steps[n].text}"
+    return (f"{head}\n\n{ask}" if head else ask), steps[n].markup()
+
+
+async def summary(ctx: AppContext, *, app: bool, invite: bool) -> str:
+    """The last edit: one line of what changed, the notes, how to change it, the invitation to the first deed."""
+    lines = await ctx.kv.get(LINES) or []
+    said = [s for _, s, _ in lines if s]
+    text = "\n".join([f"Настроил: {' · '.join(said)}." if said else NOTHING, *(n for _, _, n in lines if n),
+                      CHANGE_APP if app else CHANGE_WORDS])
+    return f"{text}\n\n{INVITE}" if invite else text
+
+
+async def show(acc: Access, ctx: AppContext, text: str, markup: InlineKeyboardMarkup | None, *, resumed: bool,
+               msg_id: int | None) -> bool:
+    """The wizard's one message: edited in place (an edit makes no sound: quiet hours or not); none yet, or Telegram
+    lost it — a new one, remembered for the next edit. False: nothing on his screen and nothing waits."""
+    uid = ctx.owner.id
+    if uid is not None and msg_id is not None:
+        try:
+            await acc.main.tg.edit(msg_id, await acc.named_text(text), kb=markup, chat_id=uid)
+            await ctx.kv.set(MSG, msg_id)
+            return True
+        except Exception as exc:  # noqa: BLE001 - gone, too old, the network: a new message instead
+            log.warning("the wizard's message of %s was not edited (%s)", log_tag(uid), type(exc).__name__)
+    sent, new_id = await deliver(acc, ctx, text, markup, resumed=resumed)
+    if new_id is not None:
+        await ctx.kv.set(MSG, new_id)
+    return sent
 
 
 async def tell(acc: Access, ctx: AppContext, text: str, markup: InlineKeyboardMarkup | None = None, *,
                resumed: bool) -> bool:
+    return (await deliver(acc, ctx, text, markup, resumed=resumed))[0]
+
+
+async def deliver(acc: Access, ctx: AppContext, text: str, markup: InlineKeyboardMarkup | None = None, *,
+                  resumed: bool) -> tuple[bool, int | None]:
+    """A new message of the wizard's: at once when he pressed something; after a restart (resumed) in his quiet hours
+    it waits them out in the outbox. (False, None): it neither went out nor waits; the id: it went out now."""
     uid = ctx.owner.id
     if uid is None:
-        return False
+        return False, None
     if resumed and in_quiet_hours(ctx.clock.now(), await ctx.kv.get("quiet_hours")):
         _, why = await ctx.notifier.send_why("wizard", await acc.named_text(text), topic="bot", kb=markup)
-        return why == "quiet_hours"
-    return await acc._tell(uid, text, markup=markup) is not None
+        return why == "quiet_hours", None
+    msg_id = await acc._tell(uid, text, markup=markup)
+    return msg_id is not None, msg_id

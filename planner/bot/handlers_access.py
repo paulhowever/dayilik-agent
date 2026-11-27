@@ -10,8 +10,7 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command
 from aiogram.types import BufferedInputFile, CallbackQuery, Message
 
-from planner.services.access import BLOCKED_HEAD, FORGET_ASK, FORGETTING, USERS_HEAD, kb
-from planner.services.access.wizard import SKIPPED
+from planner.services.access import BLOCKED_HEAD, FORGET_ASK, FORGETTING, USERS_HEAD, kb, wizard
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -168,12 +167,8 @@ def build_router() -> Router:
         except TelegramAPIError as exc:
             log.debug("a wizard press was not answered (%s)", type(exc).__name__)
         reply = await access.wizard_press(ctx, key, choice)
-        if reply is not None and isinstance(cb.message, Message):
-            try:
-                await cb.message.edit_text(reply.text or f"{cb.message.html_text}\n{SKIPPED}",
-                                           reply_markup=reply.markup)
-            except TelegramAPIError as exc:
-                log.warning("a wizard question was not edited (%s)", type(exc).__name__)
+        if reply is not None and key != wizard.BEGIN and isinstance(cb.message, Message):
+            await ctx.kv.set(wizard.MSG, cb.message.message_id)
         await access.go_on(ctx)
         if reply is not None and reply.after is not None:
             await reply.after(ctx)

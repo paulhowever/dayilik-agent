@@ -20,7 +20,6 @@ from planner.features.proactive.evening import run_evening
 from planner.features.proactive.handlers import build_router
 from planner.features.proactive.morning import MORNING_DAY, run_morning
 from planner.features.proactive.weekly import run_weekly
-from planner.text import guest_settings
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -32,16 +31,14 @@ log = logging.getLogger(__name__)
 
 async def onboarding(_ctx: AppContext) -> Question:
     """The wizard's last question: the morning's time."""
-    return Question("morning", 3, "…",
+    return Question("morning", 3, "Во сколько присылать план дня?",
                     tuple((f"{hour}:00", hour) for hour in ("08", "09", "10")), wizard_answer)
 
 
 async def wizard_answer(ctx: AppContext, hour: str) -> Reply:
-    values: dict[str, object] = {"morning_time": f"{hour}:00", "deadlines_time": f"{hour}:05"}
-    lines = [(guest_settings.unchanged if await ctx.kv.get(key) == value else guest_settings.changed)(key, str(value))
-             for key, value in values.items()]
-    await save_settings(ctx, values)
-    return Reply("\n".join(lines))
+    """The deadlines follow the morning: five minutes later, as by default. A line for the wizard's summary."""
+    await save_settings(ctx, {"morning_time": f"{hour}:00", "deadlines_time": f"{hour}:05"})
+    return Reply(f"План дня: в {hour}:00", f"утро в {hour}:00")
 
 
 async def morning_job(ctx: AppContext) -> None:

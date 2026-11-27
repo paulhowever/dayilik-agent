@@ -40,7 +40,6 @@ ASK = ("…"
 WIZARD_ASK = "…"
 WIZARD_GROUP = "…"
 OTHER_GROUP = "…"
-NO_STUDY = "…"
 OFF = "…"
 NOT_JOINED = "…"
 OWNER_OFF = "…"
@@ -234,13 +233,21 @@ async def onboarding(ctx: AppContext) -> Question:
     if not offered(ctx):
         return Question("study", 1, WIZARD_ASK, (("…", "other"), ("Нет", "no")), wizard_answer)
     return Question("study", 1, WIZARD_ASK + WIZARD_GROUP, (
-        ("…", "group"), ("…", "other"), ("Нет", "no")), wizard_answer)
+        ("…", "group"), ("…", "other"), ("Нет", "no")), wizard_answer,
+        then=wizard_subjects)
 
 
 async def wizard_answer(ctx: AppContext, choice: str) -> Reply:
+    if choice == "no":
+        return Reply("…")
     if choice != "group":
-        return Reply(OTHER_GROUP if choice == "other" else NO_STUDY)
-    return Reply(*await answer_group(ctx, True), after=tell_owner)
+        return Reply("…" if offered(ctx) else "…", note=OTHER_GROUP)
+    await save_setting(ctx, JOINED, True)
+    return Reply("…", "пары группы", after=tell_owner)
+
+
+async def wizard_subjects(ctx: AppContext) -> tuple[str, InlineKeyboardMarkup | None] | None:
+    return await joined_view(ctx) if await ctx.kv.get(JOINED) is True else None
 
 
 async def resume(ctx: AppContext) -> None:
@@ -255,8 +262,10 @@ async def resume(ctx: AppContext) -> None:
 
 async def answer_group(ctx: AppContext, yes: bool) -> tuple[str, InlineKeyboardMarkup | None]:
     await save_setting(ctx, JOINED, yes)
-    if not yes:
-        return OFF, None
+    return await joined_view(ctx) if yes else (OFF, None)
+
+
+async def joined_view(ctx: AppContext) -> tuple[str, InlineKeyboardMarkup | None]:
     if layer(ctx) is None:
         return f"…{NO_LAYER}", None
     return await hide_text(ctx, ""), await hide_buttons(ctx)

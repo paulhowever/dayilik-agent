@@ -38,7 +38,7 @@ async def onboarding(_ctx: AppContext) -> Question:
 async def wizard_answer(ctx: AppContext, hour: str) -> Reply:
     """The deadlines follow the morning: five minutes later, as by default. A line for the wizard's summary."""
     await save_settings(ctx, {"morning_time": f"{hour}:00", "deadlines_time": f"{hour}:05"})
-    return Reply(f"План дня: в {hour}:00", f"утро в {hour}:00")
+    return Reply(f"План дня: в {hour}:00", f"утро в {hour}:00", key="morning_time", value=f"{hour}:00")
 
 
 async def morning_job(ctx: AppContext) -> None:

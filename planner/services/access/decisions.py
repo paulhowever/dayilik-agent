@@ -172,7 +172,8 @@ async def hello(ctx: AppContext) -> str:
 async def go_on(acc: Access, ctx: AppContext, *, again: bool = False, resumed: bool = False) -> None:
     async with wizard.lock(ctx):
         step = await ctx.kv.get(wizard.WIZARD)
-        if step is None or (await ctx.kv.get(wizard.ASKED) == step and not (again and step != wizard.DONE)):
+        if step is None or (await ctx.kv.get(wizard.ASKED) == step
+                            and not (again and step not in (wizard.DONE, wizard.BEGIN))):
             return
         target = None if again else await ctx.kv.get(wizard.MSG)
         if step == wizard.BEGIN:

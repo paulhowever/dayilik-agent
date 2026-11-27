@@ -243,7 +243,7 @@ async def wizard_answer(ctx: AppContext, choice: str) -> Reply:
     if choice != "group":
         return Reply("…" if offered(ctx) else "…", note=OTHER_GROUP)
     await save_setting(ctx, JOINED, True)
-    return Reply("…", "пары группы", after=tell_owner)
+    return Reply("…", "пары группы", after=tell_owner, key=JOINED, value=True)
 
 
 async def wizard_subjects(ctx: AppContext) -> tuple[str, InlineKeyboardMarkup | None] | None:

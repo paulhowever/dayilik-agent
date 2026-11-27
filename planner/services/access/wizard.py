@@ -46,6 +46,8 @@ class Reply(NamedTuple):
     said: str = ""
     note: str = ""
     after: Callable[[AppContext], Awaitable[object]] | None = None  # run once the next question is out, no lock held
+    key: str = ""  # the setting the answer wrote, and its value: an /undo since takes the line out
+    value: object = None
 
 
 @dataclass(frozen=True)
@@ -109,7 +111,8 @@ async def answer(ctx: AppContext, key: str, choice: str) -> Reply | None:
             return None
         reply = Reply() if choice == SKIP else await steps[n].answer(ctx, choice)
         if reply.line or reply.said or reply.note:
-            await ctx.kv.set(LINES, [*(await ctx.kv.get(LINES) or []), [reply.line, reply.said, reply.note]])
+            row = [reply.line, reply.said, reply.note, reply.key, reply.value]
+            await ctx.kv.set(LINES, [*(await ctx.kv.get(LINES) or []), row])
         await ctx.kv.set(WIZARD, steps[n + 1].key if n + 1 < len(steps) else DONE)
         return reply
 
@@ -120,14 +123,23 @@ async def page(ctx: AppContext, step: str) -> tuple[str, InlineKeyboardMarkup] |
     n = next((i for i, q in enumerate(steps) if q.key == step), None)
     if n is None:
         return None
-    head = "\n".join(line for line, _, _ in await ctx.kv.get(LINES) or [] if line)
+    head = "\n".join(line for line, _, _ in await kept(ctx) if line)
     ask = f"{n + 1} из {len(steps)}. {steps[n].text}"
     return (f"{head}\n\n{ask}" if head else ask), steps[n].markup()
 
 
+async def kept(ctx: AppContext) -> list[tuple[str, str, str]]:
+    found = []
+    for line, said, note, *setting in await ctx.kv.get(LINES) or []:
+        key, value = (setting + ["", None])[:2]
+        if not key or await ctx.kv.get(key) == value:
+            found.append((line, said, note))
+    return found
+
+
 async def summary(ctx: AppContext, *, app: bool, invite: bool) -> str:
     """The last edit: one line of what changed, the notes, how to change it, the invitation to the first deed."""
-    lines = await ctx.kv.get(LINES) or []
+    lines = await kept(ctx)
     said = [s for _, s, _ in lines if s]
     text = "\n".join([f"Настроил: {' · '.join(said)}." if said else NOTHING, *(n for _, _, n in lines if n),
                       CHANGE_APP if app else CHANGE_WORDS])

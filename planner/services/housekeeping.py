@@ -1,3 +1,9 @@
+"""Daily clean-up of tables that only grow. Privacy more than size: an old question of a stranger
+has no reason to live forever.
+
+Never touched: messages, message_edits (+ the full-text index of the history questions), plan_events, items, cards,
+outbox (drained by the notifier). journal (/undo) and segments: the owner keeps them, another person for 30 days and
+his dialog for one day."""
 
 from __future__ import annotations
 
@@ -6,6 +12,7 @@ import logging
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
+from planner.services import rights
 from planner.services.metrics import KEEP
 from planner.text.links import sheet_id
 
@@ -23,6 +30,7 @@ HANDLED_REPLIES = timedelta(days=90)  # judged by the date of the message itself
 USAGE_EVENTS = KEEP  # the metrics' own retention (services/metrics)
 SEEN_UPDATES = timedelta(days=1)  # a copy comes again within minutes of the first (bot/middleware.SeenUpdates)
 CAPTURES = timedelta(days=90)  # receipts of «бот» news: «Не то» and replies to one this old no longer matter
+PERSON_LINES = timedelta(days=30)  # another person's segments and journal; an older edit: Intake.forgotten
 
 
 async def housekeeping(ctx: AppContext) -> dict[str, int]:
@@ -38,8 +46,17 @@ async def housekeeping(ctx: AppContext) -> dict[str, int]:
             removed[name] = int(n)
 
     async with ctx.db.transaction():
-        if n := await ctx.turns.prune(ctx.owner.chats, now - GUEST_TURNS, now - OWNER_TURNS):
+        person = rights.is_person(ctx)  # his own dialog: the last 3 hours are read, a ticket takes the last 24
+        if n := await ctx.turns.prune(ctx.owner.chats, now - GUEST_TURNS,
+                                      now - (GUEST_TURNS if person else OWNER_TURNS)):
             removed["assistant_turns"] = n
+        if person:
+            old = ((now - PERSON_LINES).isoformat(),)
+            await run("segments",  # by the message's last edit: a snapshot lives while he edits it
+                      "segments WHERE NOT EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = segments.chat_id"
+                      " AND m.msg_id = segments.msg_id AND COALESCE(m.edited_date, m.date) >= ?)", old)
+            await run("journal",  # whole groups only: /undo never meets half of one
+                      "journal WHERE group_id NOT IN (SELECT group_id FROM journal WHERE ts >= ?)", old)
         await run("reminders", "reminders WHERE sent = 1 AND due_at < ?", ((now - SENT_REMINDERS).isoformat(),))
         await run("pending_inputs", "pending_inputs WHERE created_at < ?", ((now - PENDING_INPUTS).isoformat(),))
         await run("proactive_log", "proactive_log WHERE day < ?", ((now - PROACTIVE_LOG).date().isoformat(),))

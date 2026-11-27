@@ -48,6 +48,9 @@ EDIT_LOCKS = 100  # «Не то» on items a pinned line took over (or already c
 # reason and when to try again (assistant.GUEST_DOWN); a date or a time under the receipt is read by code meanwhile
 EDIT_DOWN = ("Правку не разобрал — {why}. Пункт прежний: поправь сообщение {later} или ответь на квитанцию датой или "
              "временем.")
+# Another person's edit of a message older than his line snapshot (housekeeping, 30 days): nothing is read again
+EDIT_OLD = ("Этому сообщению больше 30 дней — правку не разбираю, план прежний. Дату или время поменяет ответ на "
+            "квитанцию.")
 
 
 # --- an edit of a recorded message --------------------------------------------------------------------------
@@ -74,7 +77,8 @@ def _edit_lock(ctx: AppContext, msg: IncomingMessage) -> asyncio.Lock:
     return locks.setdefault((msg.chat_id, msg.msg_id), asyncio.Lock())
 
 
-async def _tell_edit_down(ctx: AppContext, msg: IncomingMessage, down: assistant.Down) -> None:
+async def _tell_once(ctx: AppContext, msg: IncomingMessage, said: str) -> None:
+    """`said` under the edited message, once per message (quick edits one after another say it once)."""
     told: dict[tuple[int, int], None] = ctx.extras.setdefault("edit_down_told", {})
     key = (msg.chat_id, msg.msg_id)
     if key in told:
@@ -82,7 +86,6 @@ async def _tell_edit_down(ctx: AppContext, msg: IncomingMessage, down: assistant
     told[key] = None
     while len(told) > EDIT_LOCKS:
         del told[next(iter(told))]
-    said = EDIT_DOWN.format(why=assistant.why_down(down.reason), later=assistant.later_of(down.reason))
     await ctx.tg.send(said, thread_id=msg.thread_id, reply_to=msg.msg_id, chat_id=msg.chat_id)
 
 
@@ -92,6 +95,9 @@ async def _reparse(ctx: AppContext, msg: IncomingMessage, capture_id: int) -> bo
         return True
     if " ".join(msg.text.split()) == " ".join(str(row["text"]).split()):
         return True
+    if await ctx.intake.forgotten(msg):
+        await _tell_once(ctx, msg, EDIT_OLD)
+        return True
     topic = row["topic"]
     if topic in NOTE_ROLES and is_plain_note(msg.text, msg.text):  # an edit that adds a date asks the model again
         lines = msg.text
@@ -99,7 +105,8 @@ async def _reparse(ctx: AppContext, msg: IncomingMessage, capture_id: int) -> bo
         own = frozenset(i.id for i in await ctx.items.by_source(msg.chat_id, msg.msg_id) if i.id is not None)
         wanted = await assistant.capture_again(ctx, msg, own)
         if isinstance(wanted, assistant.Down):  # another person's edit the model could not read: the item stays
-            await _tell_edit_down(ctx, msg, wanted)
+            why, later = assistant.why_down(wanted.reason), assistant.later_of(wanted.reason)
+            await _tell_once(ctx, msg, EDIT_DOWN.format(why=why, later=later))
             return True
         if wanted is None or not wanted.lines:
             log.info("edited message %s is not news any more: the plan is left as it is", msg.msg_id)

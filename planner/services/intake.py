@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
+from planner.services import rights
 from planner.services.bus import ItemEvent, LinesClosed
 from planner.models import STAGE_LABELS, IncomingMessage, Item, ItemStatus, ItemType, PlanEventKind
 from planner.services.dedupe import find_twin, fuller
@@ -116,6 +117,12 @@ class Intake:
             else:
                 await self._edit(msg)
 
+    async def forgotten(self, msg: IncomingMessage) -> bool:
+        """Another person's message whose line snapshot is gone (housekeeping, 30 days) while its items are here:
+        read again, each of its lines would be a new item beside them."""
+        return (rights.is_person(self.ctx) and not await self.ctx.messages.segments(msg.chat_id, msg.msg_id)
+                and bool(await self.ctx.items.by_source(msg.chat_id, msg.msg_id)))
+
     # --- one pipeline for a new message and an edit ----------------------------------------------
 
     async def _new(self, msg: IncomingMessage) -> list[Item]:
@@ -132,7 +139,7 @@ class Intake:
         retract: a removed line drops its items (the chat: «не то»), never closes them as done.
         chat: news from the chat with the bot filed in msg.topic (capture reads «бот», not the topic).
         twins_in: an added line matches only an item it takes."""
-        if msg.topic in IGNORED_ROLES:
+        if msg.topic in IGNORED_ROLES or (not new_message and await self.forgotten(msg)):
             return Recorded()
         msg, consumed = await self._store_and_consume(msg, chat=chat)
         if consumed:

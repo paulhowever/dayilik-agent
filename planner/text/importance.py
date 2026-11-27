@@ -10,14 +10,30 @@ LOW: Level = "low"
 KEY = "importance"  # Item.meta[KEY]; an ordinary deed has no key
 
 _NOT_RU = r"(?<![а-яё])"
-_END_RU = r"(?![а-яё])"
-_LOW_RE = re.compile(_NOT_RU + r"…"
-                     + _END_RU, re.I)
-_HIGH_RE = re.compile(_NOT_RU + r"…" + _END_RU, re.I)
-_LEAD_RE = re.compile(r"^\s*!+\s*")
-_TAIL_RE = re.compile(r"\s*!{2,}\s*$")
-_KIND_RE = re.compile(_NOT_RU + r"…"
-                      r"…" + _END_RU, re.I)
+_END_RU = r"(?![а-яё-])"
+_HIGH_WORDS = r"(?:важно|срочно|обязательно|критично|приоритет)"
+_LOW_WORDS = (r"(?:не\s+горит|не\s+срочно|не\s*важно(?:,?\s+когда)?|не\s+обязательно|если\s+успею|когда-нибудь|"
+              r"по\s+возможности|низкий\s+приоритет)")
+_MARKS = r"(?:❗️?|‼️?|🔥)"
+
+
+def _start(words: str) -> re.Pattern[str]:
+    return re.compile(r"^\s*" + words + _END_RU + r"(?!\s+ли" + _END_RU + r")\s*[:,—–-]?\s*", re.I)
+
+
+def _end(words: str) -> re.Pattern[str]:
+    return re.compile(r"\s*[,:;—–]\s*(?:это\s+)?" + words + _END_RU + r"[\s!.]*$", re.I)
+
+
+_LOW_START, _LOW_END = _start(_LOW_WORDS), _end(_LOW_WORDS)
+_HIGH_START, _HIGH_END = _start(_HIGH_WORDS), _end(_HIGH_WORDS)
+_LEAD_RE = re.compile(r"^\s*(?:!+|" + _MARKS + r")\s*")
+_TAIL_RE = re.compile(r"\s*(?:!{2,}|" + _MARKS + r")\s*$")
+_URL_END_RE = re.compile(r"\S*(?:https?://|www\.|t\.me/)\S*$", re.I)
+_KIND_RE = re.compile(
+    r"^\s*(?:(?:сегодня|завтра|послезавтра|сдать|сдавать|написать|писать|пройти|в\s+(?:пн|вт|ср|чт|пт|сб|вс))\s+)*"
+    r"…"
+    r"…" + _END_RU, re.I)
 
 _REPLY_HIGH = {"важно", "!", "!!", "срочно", "обязательно", "важное"}
 _REPLY_LOW = {"не горит", "не срочно", "неважно", "не важно", "если успею", "не обязательно"}
@@ -33,16 +49,24 @@ def _tidy(text: str) -> str:
 
 def split(text: str) -> tuple[Level | None, str]:
     """(the level the line says, the line without the word); no level: the line as it is."""
-    levels: tuple[tuple[Level, re.Pattern[str]], ...] = ((LOW, _LOW_RE), (HIGH, _HIGH_RE))
+    levels: tuple[tuple[Level, re.Pattern[str]], ...] = (
+        (LOW, _LOW_START), (LOW, _LOW_END), (HIGH, _HIGH_START), (HIGH, _HIGH_END))
     for level, rx in levels:
         m = rx.search(text)
         if m:
-            return level, _tidy(_TAIL_RE.sub("", text[:m.start()] + " " + text[m.end():]))
+            return level, _tidy(_cut_tail(text[:m.start()] + " " + text[m.end():]))
     if _LEAD_RE.match(text) and _LEAD_RE.sub("", text).strip():
-        return HIGH, _tidy(_TAIL_RE.sub("", _LEAD_RE.sub("", text)))
-    if _TAIL_RE.search(text) and _TAIL_RE.sub("", text).strip():
-        return HIGH, _tidy(_TAIL_RE.sub("", text))
+        return HIGH, _tidy(_cut_tail(_LEAD_RE.sub("", text)))
+    if (cut := _cut_tail(text)) != text and cut.strip():
+        return HIGH, _tidy(cut)
     return None, text
+
+
+def _cut_tail(text: str) -> str:
+    """«!!» or a mark at the end goes, unless it ends a link («https://ex.com/a!!»)."""
+    if _URL_END_RE.search(text.rstrip()):
+        return text
+    return _TAIL_RE.sub("", text)
 
 
 def of_kind(text: str) -> Level | None:

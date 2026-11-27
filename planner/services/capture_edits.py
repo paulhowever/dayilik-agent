@@ -20,6 +20,7 @@ from planner.services.capture import (
     kept_toast, lock, owned_items, receipt_row, receipt_text, recorded_kb, set_share, undo_capture,
 )
 from planner.services.replies import UNDO_WORDS, claim, mark_handled, reply_to_card
+from planner.models import ItemType
 from planner.text import importance
 from planner.text.dates import parse_date_input, parse_time_input
 from planner.topics import NOTE_ROLES
@@ -166,6 +167,7 @@ async def _share_reply(ctx: AppContext, msg: IncomingMessage, reply_id: int) -> 
     return True
 
 
+NOTE_NO_LEVEL = "У заметки нет важности: она не дело и в списки не попадает."
 LEVEL_SAID = {importance.HIGH: "Отметил: важное.", importance.LOW: "Отметил: не горит.", "": "Отметил: обычное."}
 
 
@@ -257,6 +259,9 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
         assert item.id is not None
         if moved is not None and not chat_actions.moves(item, *moved):
             await ctx.tg.send(f"Уже {chat_actions.where(*moved)}: ничего не менял.", **where)
+            return True
+        if level is not None and item.type == ItemType.NOTE:  # a note is no deed: it has no level
+            await ctx.tg.send(NOTE_NO_LEVEL, **where)
             return True
         if level is not None:
             await set_level(ctx, item, level)

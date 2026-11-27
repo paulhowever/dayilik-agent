@@ -295,3 +295,17 @@ async def send_silently(tg: Messenger, text: str, *, thread_id: int | None = Non
     if isinstance(tg, BotMessenger):
         return await tg.send_silent(text, thread_id=thread_id)
     return await tg.send(text, thread_id=thread_id)
+
+
+async def set_profile(bot: Bot, description: str, short: str) -> list[str]:
+    """The bot's description (the empty chat before /start) and short description (its profile page, a link's
+    preview): set at start, each only when Telegram has another text, so a restart costs two reads and no write.
+    Returns the fields it set."""
+    changed: list[str] = []
+    if (await bot.get_my_description()).description != description:
+        await bot.set_my_description(description=description)
+        changed.append("description")
+    if (await bot.get_my_short_description()).short_description != short:
+        await bot.set_my_short_description(short_description=short)
+        changed.append("short_description")
+    return changed

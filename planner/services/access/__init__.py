@@ -39,9 +39,16 @@ BLOCKED_HEAD = "Заблокированы"  # the first words of the blocked li
 BLOCKED_PAGE = 20  # rows of the blocked list per message: /users itself shows them as a count
 OLD_GUESTS = "state:allowed_users_moved"  # ALLOWED_USERS turned into requests once, not after every /forget
 
+PROFILE = "Кидай сюда дела как в „Избранное“ — разложу по дням и напомню вовремя.\nВход по заявке."
+PROFILE_SHORT = "…"
+
 # {owner}: the owner_name setting, one form of it (blank: «владелец»), so every text names him in the nominative
-REQUEST_SENT = "…"
-ALREADY = "…"
+REQUEST_SENT = (  # a stranger's /start: what this is, and that the request went — one message
+    "Это планер в Telegram: пишешь дела, сроки и кидаешь фото своими словами — он раскладывает по дням и "
+    "напоминает.\n\n"
+    "Вход по заявке. Я её отправил: пустит {owner} — напишу сюда."
+)
+ALREADY = "Заявка уже ушла. Напишу, когда {owner} пустит."  # his repeat, once a THROTTLE; then silence
 CLOSED = "сейчас заявки не принимаются"
 ASK_START = "напиши /start, чтобы попросить доступ"
 REJECTED = "{owner} пока не пустил"

@@ -19,11 +19,11 @@ from planner.context import AppContext, build_context, build_tenant
 from planner.db import Database
 from planner.lifecycle import shutdown
 from planner.scheduler import CORE_JOBS, Scheduler
-from planner.services.access import COMMON_DB, Access
+from planner.services.access import COMMON_DB, PROFILE, PROFILE_SHORT, Access
 from planner.storage import prepare_owner
 from planner.packs import guest_features
 from planner.tenants import Tenants
-from planner.tg import BotMessenger
+from planner.tg import BotMessenger, set_profile
 
 log = logging.getLogger("planner")
 
@@ -57,6 +57,10 @@ async def main() -> None:
         except Exception:  # noqa: BLE001 - the line is a bonus, the start goes on
             log.warning("could not report the storage problem")
 
+    try:  # the profile a stranger sees before /start; its picture the owner sets in BotFather
+        await set_profile(bot, PROFILE, PROFILE_SHORT)
+    except Exception:  # noqa: BLE001 - the profile is a bonus, the start goes on
+        log.warning("could not set the bot's profile")
     install_session_middlewares(bot, ctx)
     liveness.install(bot, settings.data_dir)  # the heartbeat follows real Bot API successes, 409 leaves a marker
     ctx.tenants = Tenants(ctx)  # the approved people's contexts join it (start_access)

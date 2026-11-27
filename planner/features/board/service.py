@@ -51,6 +51,7 @@ class Section:
     lines: list[str]
     empty: str | None = None  # shown when there are no lines; None leaves the section out
     hidden: int = 0
+    tight: bool = False  # the head follows the previous block without an empty line
 
 
 def _render(head: str, sections: list[Section], tail: str | None = None) -> str:
@@ -60,7 +61,8 @@ def _render(head: str, sections: list[Section], tail: str | None = None) -> str:
         if not lines and s.empty is None:
             continue
         body = "\n".join(lines or [s.empty or ""])
-        text += f"\n{body}" if s.head is None else f"\n\n{s.head}\n{body}"
+        gap = "\n" if s.tight else "\n\n"
+        text += f"\n{body}" if s.head is None else f"{gap}{s.head}\n{body}"
     return f"{text}\n\n{tail}" if tail else text
 
 
@@ -154,25 +156,27 @@ def itmo_text(ctx: AppContext, study: list[Item], names: Naming | None = None) -
     return fit("🎓 <b>Учёба</b>", sections, None, cut=[3, 2, 1])
 
 
-def _url(item: Item) -> str | None:
+def _url(item: Item, own: bool) -> str | None:
+    """Where a line of the plan leads: the class's online link (class_links or my.itmo's, the myitmo feature),
+    the work's page, his own message the item came from (own: in the group only)."""
     link = item.meta.get("link")
     if isinstance(link, str) and link.startswith(("https://", "http://")):
         return link
-    return work_url(item) or source_link(item)
+    return work_url(item) or (source_link(item) if own else None)
 
 
-def _label(item: Item, names: Naming | None) -> str:
+def _label(item: Item, names: Naming | None, own: bool) -> str:
     title = study_title(item, names) if item.topic == "itmo" else " ".join(item.title.split())
-    return linked(title, _url(item))
+    return linked(title, _url(item, own))
 
 
-def _dated(ctx: AppContext, item: Item, names: Naming | None, mark: str = "") -> str:
+def _dated(ctx: AppContext, item: Item, label: str, mark: str = "") -> str:
     """«• ⚠️ ср, 14 окт, 18:00 · ⏳ отчёт»: a line of «Позже» or of overdue work, its day said."""
     assert item.start_at is not None
     day = fmt_day(ctx.clock.local(item.start_at), ctx.clock.today())
     time = hhmm(ctx, item)
     deadline = "⏳ " if item.type == ItemType.DEADLINE else ""
-    return f"• {mark}{day}{f', {time}' if time else ''} · {deadline}{_label(item, names)}"
+    return f"• {mark}{day}{f', {time}' if time else ''} · {deadline}{label}"
 
 
 def _day_head(day: date, today: date) -> str:
@@ -181,14 +185,26 @@ def _day_head(day: date, today: date) -> str:
     return head + (" · сегодня" if day == today else "")
 
 
+def _counts(later: int, undated: int) -> str | None:
+    """«Позже: 4 · без даты: 2 — /week, /dd», only the counts there are."""
+    said = [(f"{word}: {n}", command) for word, n, command in
+            (("позже", later, "/week"), ("без даты", undated, "/dd")) if n]
+    if not said:
+        return None
+    text = " · ".join(part for part, _ in said)
+    return f"{text[0].upper()}{text[1:]} — {', '.join(command for _, command in said)}"
+
+
 def _shows(item: Item) -> bool:
     """A line of the summary: not a match (counted instead), not a topic the bot ignores."""
     return item.topic not in NON_PLAN_TOPICS and item.topic not in IGNORED_ROLES
 
 
-async def summary_text(ctx: AppContext, names: Naming | None = None) -> str:
+async def summary_text(ctx: AppContext, names: Naming | None = None, *, window: int | None = None) -> str:
+    own = window is None
+    count = DAYS if window is None else window
     today = ctx.clock.today()
-    by_day = await days.by_day(ctx, today, DAYS)
+    by_day = await days.by_day(ctx, today, count)
     overdue: list[str] = []
     extra: dict[date, list[str]] = {day: [] for day in by_day}
     later, undated = Section("<b>Позже</b>", []), Section("<b>Без даты</b>", [])
@@ -196,30 +212,35 @@ async def summary_text(ctx: AppContext, names: Naming | None = None) -> str:
         if not _shows(item):
             continue
         if item.start_at is None:
-            undated.lines.append(f"• {_label(item, names)}")
+            undated.lines.append(f"• {_label(item, names, own)}")
             continue
         start = local_day(ctx, item.start_at)
         last = local_day(ctx, item.end_at) if item.type == ItemType.EVENT and item.end_at else start
         for day in extra:  # its first day in view is by_day's, unless it began before today
             if max(start + timedelta(days=1), today) <= day <= last:
-                extra[day].append(f"• {_label(item, names)}")
+                extra[day].append(f"• {_label(item, names, own)}")
         if item.meta.get("schedule_key"):
             continue  # a class is on its day or nowhere
         if start < today and item.type != ItemType.EVENT:
-            overdue.append(_dated(ctx, item, names, "⚠️ "))
-        elif start >= today + timedelta(days=DAYS):
-            later.lines.append(_dated(ctx, item, names))
+            overdue.append(_dated(ctx, item, _label(item, names, own), "⚠️ "))
+        elif start >= today + timedelta(days=count):
+            later.lines.append(_dated(ctx, item, _label(item, names, own)))
     sections = []
     for day, items in by_day.items():
         lines = (overdue if day == today else []) + extra[day] + [
-            days.line(ctx, i, _label(i, names)) for i in items if _shows(i)]
+            days.line(ctx, i, _label(i, names, own)) for i in items if _shows(i)]
         matches = sum(1 for i in items if i.topic in NON_PLAN_TOPICS)
         if matches:
             lines.append(f"• ⚽ {matches} {plural(matches, 'матч', 'матча', 'матчей')}")
-        sections.append(Section(_day_head(day, today), lines, "—"))
-    sections += [later, undated]
-    cut = [DAYS, DAYS + 1, *range(DAYS - 1, -1, -1)]
-    return fit("🗂 <b>План</b>", sections, None, cut=cut)
+        if not own:
+            for section in ctx.day_sections:
+                lines += await section(ctx, day)
+        sections.append(Section(_day_head(day, today), lines, "—", tight=not own and day != today))
+    head, cut = "🗂 <b>План</b>", list(range(count - 1, -1, -1))
+    if own:
+        return fit(head, [*sections, later, undated], None, cut=[count, count + 1, *cut])
+    head += f" · сегодня {len(sections[0].lines)}, завтра {len(sections[1].lines)}"
+    return fit(head, sections, _counts(len(later.lines), len(undated.lines)), cut=cut)
 
 
 # --- the messages --------------------------------------------------------------------------------------------

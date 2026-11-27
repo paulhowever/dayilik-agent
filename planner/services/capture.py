@@ -27,6 +27,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from planner.models import IncomingMessage, Item, ItemType
 from planner.services import hints, parse_misses, plan_input, share, subjects
+from planner.text import importance
 from planner.text.dates import WEEKDAY_SHORT
 from planner.text.deeds import _ASK_TASK_RE, mentions_when
 from planner.text.ru import clip
@@ -48,6 +49,7 @@ CAPTION_WORDS = {"зал": "gym", "универ": "itmo", "вуз": "itmo"}  # b
 CAPTION_MARKERS = ("в", "во")  # «скан в итмо»
 TAG_ONLY = ("it", "me")  # English words in a caption: a topic only as #it, #me
 RECEIPT_LINES = 5
+LOW_MARK = "не горит"  # a low deed in the receipt; lists show it by its place
 TITLE_CHARS = 60
 LINES_CHARS = 1500  # the model's lines for one message: a few deeds, not a plan of the month
 OFFER_TEXT = "Похоже на дело. Записать в план?"
@@ -240,12 +242,15 @@ def line(ctx: AppContext, item: Item, *, topic: bool = True, topic_name: bool = 
         return " · ".join([title, *([when] if when else [])])
     if item.type == ItemType.NOTE:
         return f"📝 в {role}: «{title}»" if role else f"📝 заметка: «{title}»"
+    level = item.meta.get(importance.KEY)
+    title = f"! {title}" if level == importance.HIGH else title  # «!» before the name
+    low = [LOW_MARK] if level == importance.LOW else []
     if item.meta.get("fallback"):  # another person's dated by his reply: the day shows (the owner's as it was)
         dated = [when] if when and not ctx.forum else []
-        return f"📌 как есть: «{title}»" + "".join(f" · {x}" for x in [*dated, *([role] if role else [])])
+        return f"📌 как есть: «{title}»" + "".join(f" · {x}" for x in [*dated, *([role] if role else []), *low])
     said = (shorts or {}).get(item.subject or "")
     subject = [escape(said)] if said and said.lower() not in item.title.lower() else []  # «📌 яз · дз 2 · …»
-    return "📌 " + " · ".join([*subject, title, *([when] if when else []), *([role] if role else [])])
+    return "📌 " + " · ".join([*subject, title, *([when] if when else []), *([role] if role else []), *low])
 
 
 def strays(kept: list[Item], topic: str) -> list[Item]:

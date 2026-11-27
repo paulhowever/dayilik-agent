@@ -40,7 +40,7 @@ from planner.text.deeds import (
     names_day,
     user_words_title,
 )
-from planner.text import deadlines
+from planner.text import deadlines, importance
 from planner.text.glossary import glossary_prompt
 from planner.text.repeat import parse_repeat, strip_repeat
 from planner.text.segment import Segment
@@ -76,11 +76,12 @@ PARSE_SCHEMA: dict[str, Any] = {
                     "topic_guess": {"type": "string"},
                     "subject": _NULLABLE_STR,
                     "stage": {"anyOf": [{"type": "string", "enum": ["do", "defend", "upload"]}, {"type": "null"}]},
+                    "importance": {"anyOf": [{"type": "string", "enum": ["high", "low"]}, {"type": "null"}]},
                     "confidence": {"type": "number"},
                 },
                 "required": [
                     "segment", "type", "title", "date", "start_time", "end_date", "end_time",
-                    "topic_guess", "subject", "stage", "confidence",
+                    "topic_guess", "subject", "stage", "importance", "confidence",
                 ],
                 "additionalProperties": False,
             },
@@ -111,6 +112,8 @@ SYSTEM_PROMPT = """Ты разбираешь сообщения из лично�
 - topic_guess: одна из ролей summary, itmo, gym, work, it, fam, me или роль текущего топика;
 - subject: полное название учебного предмета по словарю сокращений (для учёбы), иначе null;
 - stage: для учебных задач стадия «сделать» = do, «задефать/защитить» = defend, «залить/загрузить» = upload, иначе null;
+- importance: high, только если в тексте прямо сказано, что дело важное или срочное; low — если сказано, что оно не \
+горит; иначе null. По содержанию дела не выводи;
 - confidence: от 0 до 1, насколько ты уверен в типе и дате.
 
 Правила дат:
@@ -386,6 +389,7 @@ class Parser:
             self.apply_repeat(msg, seg, item)
             self._training_defaults(msg, item, roles)
             drafts.append(Draft(seg, item, 0.0))
+        self._importance(drafts)
         return drafts
 
     def _training_defaults(self, msg: IncomingMessage, item: Item, roles: tuple[str, ...] = PLAN_ROLES) -> None:
@@ -472,6 +476,8 @@ class Parser:
             except (TypeError, ValueError):
                 confidence = 0.5
             item.meta["confidence"] = round(confidence, 2)
+            if raw.get("importance") in (importance.HIGH, importance.LOW):
+                item.meta[importance.KEY] = raw["importance"]  # the model's word: only when the code found none
             if start_t is not None and item.start_at is not None:
                 item.title = strip_trailing_time(item.title)
             self.apply_repeat(msg, seg, item, start_t, end_t)
@@ -488,7 +494,27 @@ class Parser:
             if key not in seen:
                 seen.add(key)
                 drafts.append(Draft(seg, item, confidence))
+        self._importance(drafts)
         return self._drop_pieces(drafts)
+
+    @staticmethod
+    def _importance(drafts: list[Draft]) -> None:
+        for d in drafts:
+            item, seg = d.item, d.segment
+            if item.type == ItemType.NOTE:
+                item.meta.pop(importance.KEY, None)
+                continue
+            level = importance.split(seg.text)[0]
+            if level is None and seg.context and seg.day is None:
+                level = importance.split(seg.context)[0]
+            level = level or item.meta.get(importance.KEY) or importance.of_kind(seg.text)
+            word, title = importance.split(item.title)
+            if word is not None and title:
+                item.title = title
+            if level is None:
+                item.meta.pop(importance.KEY, None)
+            else:
+                item.meta[importance.KEY] = level
 
     @staticmethod
     def _named_type(seg: Segment, item: Item, *, notes: bool = False) -> None:

@@ -14,6 +14,7 @@ from planner.services.bus import ItemEvent, LinesClosed
 from planner.models import STAGE_LABELS, IncomingMessage, Item, ItemStatus, ItemType, PlanEventKind
 from planner.services.dedupe import find_twin, fuller
 from planner.services.parse import Draft
+from planner.text import importance
 from planner.text.diff import diff_segments
 from planner.text.glossary import is_glossary_message, parse_glossary
 from planner.text.segment import Segment, segment_message
@@ -158,6 +159,8 @@ class Intake:
                 # a groupmate's line (quiet) is written only as the model dated it: never «как есть», undated
                 if quiet and (d.item.start_at is None or d.item.meta.get("fallback")):
                     continue
+                if quiet:  # a groupmate's word is his, not the owner's level
+                    d.item.meta.pop(importance.KEY, None)
                 drafts_by_seg.setdefault(d.segment.idx, []).append(d)
 
         new_items: list[Item] = []
@@ -406,6 +409,8 @@ class Intake:
                 )
                 updated.meta["confidence"] = d.meta.get("confidence")
                 updated.meta.pop("fallback", None)
+                if d.meta.get(importance.KEY):  # a word added in the edit; one edited out keeps the level he set
+                    updated.meta[importance.KEY] = d.meta[importance.KEY]
                 if d.meta.get("rrule"):
                     updated.meta.update(rrule=d.meta["rrule"], routine=True)
                 elif updated.meta.get("routine"):  # the «каждую ...» was edited out: back to a one-off

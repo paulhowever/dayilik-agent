@@ -20,12 +20,13 @@ from planner.services.capture import (
     kept_toast, lock, owned_items, receipt_row, receipt_text, recorded_kb, set_share, undo_capture,
 )
 from planner.services.replies import UNDO_WORDS, claim, mark_handled, reply_to_card
+from planner.text import importance
 from planner.text.dates import parse_date_input, parse_time_input
 from planner.topics import NOTE_ROLES
 
 if TYPE_CHECKING:
     from planner.context import AppContext
-    from planner.models import IncomingMessage
+    from planner.models import IncomingMessage, Item
 
 log = logging.getLogger(__name__)
 
@@ -165,6 +166,19 @@ async def _share_reply(ctx: AppContext, msg: IncomingMessage, reply_id: int) -> 
     return True
 
 
+LEVEL_SAID = {importance.HIGH: "Отметил: важное.", importance.LOW: "Отметил: не горит.", "": "Отметил: обычное."}
+
+
+async def set_level(ctx: AppContext, item: Item, level: str) -> None:
+    """The item's level in the journal (/undo puts the old one back); "": ordinary, the key goes."""
+    assert item.id is not None
+    meta = {k: v for k, v in item.meta.items() if k != importance.KEY}
+    if level:
+        meta[importance.KEY] = level
+    if meta != item.meta:
+        await ctx.actions.update(item.id, action="importance", meta=meta)
+
+
 async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
     """A reply to a receipt: with one item a date, a time or «отмена» works as on a card, a topic («в itmo», «это
     учёба») moves it there and «без даты» takes its date off, a subject of his classes («это по общему
@@ -184,14 +198,16 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
     if SHARE_RE.fullmatch(text) and await share.by_button(ctx):
         return await _share_reply(ctx, msg, reply_id)
     undo = text in UNDO_WORDS
-    dated = parse_date_input(text, ctx.clock.today()) is not None or parse_time_input(text) is not None
-    moved = None if undo or dated else chat_actions.move_asked(text)
+    level = None if undo else importance.answer(text)  # «важно», «не горит», «обычное»
+    dated = level is None and (parse_date_input(text, ctx.clock.today()) is not None
+                               or parse_time_input(text) is not None)
+    moved = None if undo or dated or level is not None else chat_actions.move_asked(text)
     # another person's chat: a topic he does not have (ctx.plan_roles) moves nothing, «без даты» with it still works
     stray = moved is not None and moved[0] is not None and moved[0] not in await ctx.plan_roles()
     if stray and moved is not None:
         moved = (None, True) if moved[1] else None
     short = len(text.split()) <= SUBJECT_WORDS
-    plain = short and not (undo or dated or moved or stray)
+    plain = short and not (undo or dated or moved or stray or level is not None)
     # «а это сложное?» under the question is a question for the model, not the subject
     asking = plain and "?" not in text and await asks(ctx, await owned_items(ctx, first))
     none = asking and text.strip(" .!") in NO_SUBJECT_WORDS  # typed as the button says
@@ -202,7 +218,7 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
         await mark_handled(ctx, msg)
         await ctx.tg.send(await chat_actions.no_topic(ctx), **where)
         return True
-    if not (undo or moved or dated or subject or none):
+    if not (undo or moved or dated or subject or none or level is not None):
         if asking and SUBJECT_FORM.search(text):
             await mark_handled(ctx, msg)
             await ctx.tg.send(ASK_AGAIN, **where)
@@ -242,7 +258,10 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
         if moved is not None and not chat_actions.moves(item, *moved):
             await ctx.tg.send(f"Уже {chat_actions.where(*moved)}: ничего не менял.", **where)
             return True
-        if subject is not None:
+        if level is not None:
+            await set_level(ctx, item, level)
+            await ctx.tg.send(LEVEL_SAID[level], **where)
+        elif subject is not None:
             if item.topic != subjects.STUDY_ROLE:
                 await chat_actions.move(ctx, item.id, subjects.STUDY_ROLE, False)
             await ctx.actions.update(item.id, subject=subject)

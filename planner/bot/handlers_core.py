@@ -223,6 +223,20 @@ async def full_help(ctx: AppContext) -> str:
     return "\n".join(escape(line) for line in lines)
 
 
+HELP_LIMIT = 3900  # a Telegram message is 4096 (UTF-16 units); the owner's full list with every feature is longer
+
+
+def _parts(text: str) -> list[str]:
+    """The text in messages under HELP_LIMIT, cut at whole lines."""
+    parts: list[str] = []
+    for line in text.split("\n"):
+        if parts and len(parts[-1]) + 1 + len(line) <= HELP_LIMIT:
+            parts[-1] += "\n" + line
+        else:
+            parts.append(line)
+    return parts
+
+
 async def on_help_all(query: CallbackQuery, ctx: AppContext) -> None:
     await query.answer()
     shown = query.message if isinstance(query.message, Message) else None
@@ -232,7 +246,15 @@ async def on_help_all(query: CallbackQuery, ctx: AppContext) -> None:
             for row in (shown.reply_markup.inline_keyboard if shown.reply_markup else [])]
     kept = [row for row in kept if row]
     markup = InlineKeyboardMarkup(inline_keyboard=kept) if kept else None
-    await shown.edit_text(await full_help(ctx), reply_markup=markup)
+    first, *rest = _parts(await full_help(ctx))
+    try:
+        await shown.edit_text(first, reply_markup=markup)
+    except TelegramBadRequest as exc:
+        if "message is not modified" in str(exc):  # pressed twice: the map is already there
+            return
+        raise
+    for part in rest:
+        await shown.answer(part)
 
 
 async def bind_topic(message: Message, command: CommandObject, ctx: AppContext) -> None:

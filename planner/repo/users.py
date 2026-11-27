@@ -25,6 +25,15 @@ CREATE TABLE IF NOT EXISTS users (
 """
 
 
+CHATS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS chats (
+    chat_id  INTEGER PRIMARY KEY,
+    user_id  INTEGER NOT NULL UNIQUE,
+    bound_at TEXT NOT NULL
+);
+"""
+
+
 @dataclass
 class User:
     user_id: int
@@ -127,3 +136,37 @@ class UsersRepo:
         if user is None:
             raise LookupError(f"no users row for {user_id}")
         return user
+
+
+@dataclass(frozen=True)
+class BoundChat:
+    chat_id: int
+    user_id: int
+    bound_at: str
+
+
+class ChatsRepo:
+    """The registry «chat → person» (data/common.db): whose group a group is."""
+
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    async def setup(self) -> None:
+        await self.db.apply_schema(CHATS_SCHEMA)
+
+    async def all(self) -> list[BoundChat]:
+        return [BoundChat(**dict(r)) for r in await self.db.fetchall("SELECT * FROM chats ORDER BY bound_at")]
+
+    async def chat_of(self, user_id: int) -> int | None:
+        return await self.db.fetchval("SELECT chat_id FROM chats WHERE user_id = ?", (user_id,))
+
+    async def bind(self, user_id: int, chat_id: int, at: datetime) -> None:
+        """His group (his earlier one let go in the same transaction); another person's group is an IntegrityError
+        and leaves his row as it was."""
+        async with self.db.transaction():
+            await self.db.execute("DELETE FROM chats WHERE user_id = ?", (user_id,))
+            await self.db.execute("INSERT INTO chats (chat_id, user_id, bound_at) VALUES (?, ?, ?)",
+                                  (chat_id, user_id, at.isoformat()))
+
+    async def unbind(self, user_id: int) -> None:
+        await self.db.execute("DELETE FROM chats WHERE user_id = ?", (user_id,))

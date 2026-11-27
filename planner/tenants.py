@@ -1,3 +1,10 @@
+"""Every person's context in the process: the owner's (main) and the approved people's, one each.
+
+The middleware picks a person's context by his private chat or his own group (bot/middleware.py; the registry
+«chat → person» in data/common.db, repo/users.ChatsRepo, kept here as a map); his jobs run on the owner's scheduler
+under ids `<uid>:<job>`; removing him stops them, shuts his features down and closes his base. Moving him to another
+chat (`move`) builds his context anew on the same base, without a restart.
+"""
 
 from __future__ import annotations
 
@@ -14,6 +21,10 @@ from planner.storage import log_tag
 if TYPE_CHECKING:
     from planner.context import AppContext
     from planner.repo.small import UsageRepo
+    from planner.repo.users import ChatsRepo
+
+    # builds his context (app.py: build_tenant on his chat from chat_of); a base given is the one to build on
+    Opener = Callable[..., Awaitable[AppContext]]
 
 log = logging.getLogger(__name__)
 
@@ -64,6 +75,11 @@ class Tenants:
         self._today_for: date | None = None
         self._today_total = 0
         self._joined = 0  # bumped by add() and remove(): a count that started before it is not kept
+        self.chats: ChatsRepo | None = None  # the registry «chat → person» (load_chats at start)
+        self._hosts: dict[int, int] = {}  # a person's own group → his id, the owner's row never in it
+        self._moving: dict[int, asyncio.Event] = {}  # a remove waits for his move to swap the context
+        self._target: dict[int, int | None] = {}  # his chat while his new context builds: chat_of only, not host
+        self.opener: Opener | None = None  # app.py: how his context is built (the access service's open_tenant)
 
     def get(self, user_id: int | None) -> AppContext | None:
         """An approved person's context (never the owner's: he is `main`)."""
@@ -78,6 +94,88 @@ class Tenants:
         if self.main.owner.is_owner(user_id):
             return self.main
         return self._people.get(user_id)
+
+    def host(self, chat_id: int | None) -> int | None:
+        """Whose own group this chat is (the registry), None for any other chat."""
+        return self._hosts.get(chat_id) if chat_id is not None else None
+
+    def chat_of(self, user_id: int) -> int | None:
+        """His own group, None while he lives in his private chat (during a move: the chat he moves to)."""
+        if user_id in self._target:
+            return self._target[user_id]
+        return next((c for c, u in self._hosts.items() if u == user_id), None)
+
+    async def load_chats(self, repo: ChatsRepo) -> None:
+        """The registry from data/common.db, before the people's contexts open (app.start_access). The owner's row
+        is his PLANNER_CHAT_ID (app.owner_chat), never a person's route."""
+        await repo.setup()
+        owner = self.main.owner.id
+        self.chats = repo
+        self._hosts = {c.chat_id: c.user_id for c in await repo.all() if c.user_id != owner}
+
+    def _refused(self, user_id: int, chat_id: int) -> str | None:
+        settings = self.main.settings
+        if chat_id >= 0:
+            return "not a group"
+        if chat_id in (settings.group_chat_id, self.main.owner.chat_id):
+            return "the owner's chat"
+        if self._hosts.get(chat_id, user_id) != user_id:
+            return "another person's group"
+        return None
+
+    async def move(self, user_id: int, chat_id: int | None) -> AppContext:
+        """His context to his own group (`chat_id`) or back to his private chat (None), with no restart: the
+        registry row first, then his context built anew on his open base; the next update gets it at once, while
+        what the old one was doing finishes there (its features shut down after it; the base stays open). A
+        refused chat is a ValueError, a failed build leaves him as he was (row, map, context, jobs)."""
+        if self.chats is None or self.opener is None:
+            raise RuntimeError("the chat registry is not loaded")
+        old = self._people.get(user_id)
+        if old is None or user_id in self._removing or user_id in self._moving:
+            raise LookupError(f"{log_tag(user_id)} is not here to move")
+        if chat_id is not None and (why := self._refused(user_id, chat_id)):
+            raise ValueError(f"refusing to bind {chat_id}: {why}")
+        was = self.chat_of(user_id)
+        if was == chat_id:
+            return old
+        moving = self._moving[user_id] = asyncio.Event()
+        try:
+            await self._write(user_id, chat_id)
+            self._target[user_id] = chat_id  # the opener builds on it; the middleware still routes by the old map
+            try:
+                new = await self.opener(user_id, old.db)
+            except BaseException:
+                await self._write(user_id, was)
+                raise
+            new.access = old.access
+            jobs = list(old.scheduler.jobs) if old.scheduler is not None else []  # the same jobs, on the new context
+            if old.scheduler is not None:
+                old.scheduler.shutdown()  # before his new jobs: they take the same ids
+            self._hosts = {c: u for c, u in self._hosts.items() if u != user_id}  # map and context in one step
+            if chat_id is not None:
+                self._hosts[chat_id] = user_id
+            self._people[user_id] = new
+            if jobs:
+                await self.schedule(new, jobs)
+        finally:
+            self._target.pop(user_id, None)
+            del self._moving[user_id]
+            moving.set()
+        log.info("%s moved to %s", log_tag(user_id), "his group" if chat_id is not None else "his private chat")
+        await self._settle(old, REMOVE_GRACE)  # his work in flight ends on the old context, the move's caller aside
+        for feature in old.features:
+            try:
+                await feature.on_shutdown(old)
+            except Exception:
+                log.exception("feature %s failed to shut down for a moved tenant", feature.name)
+        return new
+
+    async def _write(self, user_id: int, chat_id: int | None) -> None:
+        assert self.chats is not None
+        if chat_id is None:
+            await self.chats.unbind(user_id)
+        else:
+            await self.chats.bind(user_id, chat_id, self.main.clock.now())
 
     def contexts(self) -> list[AppContext]:
         return [self.main, *self._people.values()]
@@ -120,6 +218,8 @@ class Tenants:
         await ctx.scheduler.start(jobs)
 
     async def remove(self, user_id: int, *, grace: float | None = None) -> None:
+        if user_id in self._moving:  # his context is being swapped: the new one is what goes
+            await self._moving[user_id].wait()
         if user_id in self._removing:
             ctx, gone = self._removing[user_id]
             if asyncio.current_task() not in ctx.inflight:  # his own /forget is what the first waits for

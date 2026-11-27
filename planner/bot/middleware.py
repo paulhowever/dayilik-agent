@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from planner.tenants import Tenants
 
 log = logging.getLogger(__name__)
+DROP = object()  # _person: an update in a person's own group from someone else
 
 
 def is_allowed(
@@ -59,6 +60,9 @@ class AccessMiddleware(BaseMiddleware):
         message = getattr(event, "message", None) or getattr(event, "edited_message", None)
         text = getattr(message, "text", None) if message is not None else None
         person = self._person(user, chat)
+        if person is DROP:
+            log.debug("update in a person's group from someone else dropped")
+            return None
         if person is not None:
             if await self._before_consent(person, event):
                 return None
@@ -113,8 +117,14 @@ class AccessMiddleware(BaseMiddleware):
         return True
 
     def _person(self, user: Any, chat: Any) -> Any:
+        """An approved person writing in his own private chat or his own group: his context; DROP for anyone else
+        in his group; anywhere else he is nobody."""
         if self.tenants is None or self.settings.setup_mode or user is None or chat is None:
             return None
+        host = self.tenants.host(chat.id)
+        if host is not None:
+            ctx = self.tenants.get(host)
+            return ctx if host == user.id and ctx is not None else DROP
         if chat.type != "private" or chat.id != user.id:
             return None
         ctx = self.tenants.person(user.id)

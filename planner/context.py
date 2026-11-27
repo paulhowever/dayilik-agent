@@ -64,7 +64,7 @@ SHARED_EXTRAS = ("study_layer", "markets_hub")
 
 class AppContext:
     settings: Settings
-    person: Owner
+    person: Owner  # whom this context works for: the owner, or an approved person (his private chat, his own group)
     layout: Layout  # where this context's person keeps his files (planner/storage.py)
     db: Database
     clock: Clock
@@ -133,6 +133,8 @@ class AppContext:
 
     @property
     def owner(self) -> Owner:
+        """This context's person and his chats: the owner (OWNER_ID, PLANNER_CHAT_ID), or an approved person (his id,
+        his own group when he bound one). Read them here, not from settings."""
         return self.person
 
     @property
@@ -143,6 +145,8 @@ class AppContext:
 
     @property
     def forum(self) -> bool:
+        """This person has a planner group with topics (PLANNER_CHAT_ID, a guest's own group), so the forum's plan
+        roles; a guest without a group and the solo owner live in a private chat."""
         return self.person.chat_id is not None
 
     @property
@@ -329,7 +333,12 @@ async def build_tenant(
     features: list[Feature],
     llm: LLM | None = None,
     db: Database | None = None,
+    chat_id: int | None = None,
 ) -> AppContext:
+    """An approved person's context: his base and folder (data/users/<id>/), his own group (`chat_id`, the registry
+    in common.db: planner/tenants.py) or else his private chat as the chat, the features he has (an explicit list),
+    no calendar; the clock and the in-flight work are the process's. A `db` given stays open on a failure (a move
+    builds on the base the running context still uses)."""
     settings = main.settings
     layout = person_layout(settings, user_id)
     opened = db is None
@@ -345,7 +354,7 @@ async def build_tenant(
             counted = main.tenants.note_tokens if main.tenants is not None else None
             llm = tenant_llm(main, UsageRepo(db), user_id, group_today=group, on_tokens=counted)
         ctx = await build_context(settings, tg=tg, llm=llm, calendar_port=None, clock=main.clock, features=features,
-                                  db=db, layout=layout, person=Owner(user_id, None), inflight=main.inflight.child(),
+                                  db=db, layout=layout, person=Owner(user_id, chat_id), inflight=main.inflight.child(),
                                   extras={k: main.extras[k] for k in SHARED_EXTRAS if k in main.extras})
         if ctx.failed_features:
             try:

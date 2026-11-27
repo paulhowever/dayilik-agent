@@ -22,6 +22,7 @@ from planner.scheduler import CORE_JOBS, Scheduler
 from planner.services.access import COMMON_DB, PROFILE, PROFILE_SHORT, Access
 from planner.storage import prepare_owner
 from planner.packs import guest_features
+from planner.repo.users import ChatsRepo
 from planner.tenants import Tenants
 from planner.tg import BotMessenger, set_profile
 
@@ -48,6 +49,10 @@ async def main() -> None:
     )
     # Before any base is opened: the owner's data moves from data/ to data/users/<OWNER_ID>/ once (backup first).
     layout, problem = prepare_owner(settings, now=Clock(settings.tz).now())
+    try:
+        settings.planner_chat_id = await owner_chat(settings)
+    except Exception:  # the .env value as it is: the registry is a bonus at start
+        log.exception("reading the owner's chat from the registry failed")
     # Solo mode (no PLANNER_CHAT_ID): the owner's private chat is his only chat.
     ctx = await build_context(settings, tg=BotMessenger(bot, settings.planner_chat_id or settings.owner_id),
                               layout=layout)
@@ -100,13 +105,41 @@ async def main() -> None:
         await shutdown(ctx, close_session=bot.session.close())
 
 
+async def owner_chat(settings: Settings) -> int | None:
+    """His planner chat: his row in the registry «chat → person» (data/common.db) when there is one, else
+    PLANNER_CHAT_ID. No common.db yet (a first start): .env, and nothing is created."""
+    path = Path(settings.data_dir) / COMMON_DB
+    if settings.owner_id is None or not path.exists():
+        return settings.planner_chat_id
+    common = Database(str(path), core=False)
+    await common.connect()
+    try:
+        repo = ChatsRepo(common)
+        await repo.setup()
+        found = await repo.chat_of(settings.owner_id)
+    finally:
+        await common.close()
+    return found if found is not None else settings.planner_chat_id
+
+
 async def start_access(ctx: AppContext, bot: Bot) -> asyncio.Task | None:
     settings = ctx.settings
     common = Database(str(Path(settings.data_dir) / COMMON_DB), core=False)
     await common.connect()
 
-    async def open_tenant(user_id: int) -> AppContext:
-        return await build_tenant(ctx, user_id, tg=BotMessenger(bot, user_id), features=guest_features(ctx.features))
+    tenants = ctx.tenants
+    assert tenants is not None
+    try:  # before the people's contexts: each opens on his own group when he bound one
+        await tenants.load_chats(ChatsRepo(common))
+    except Exception:  # their groups stay silent until the next start, their private chats work
+        log.exception("loading the chat registry failed")
+
+    async def open_tenant(user_id: int, db: Database | None = None) -> AppContext:
+        chat = tenants.chat_of(user_id)
+        return await build_tenant(ctx, user_id, tg=BotMessenger(bot, chat or user_id), db=db, chat_id=chat,
+                                  features=guest_features(ctx.features))
+
+    tenants.opener = open_tenant
 
     async def member(user_id: int) -> bool | None:
         if settings.group_chat_id is None:

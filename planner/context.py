@@ -296,7 +296,7 @@ async def build_context(
     ctx.setting_hooks = {}
     ctx.capture_roles = []
     ctx.subject_sources = []
-    ctx.discover = list(hints.FIRST_DAY)
+    ctx.discover = [*hints.FIRST_DAY, *hints.CORE]
 
     if features is None:
         from planner.features import load_features

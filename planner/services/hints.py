@@ -9,7 +9,10 @@ from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from aiogram.types import InlineKeyboardButton
+
     from planner.context import AppContext
+    from planner.models import Item
 
 log = logging.getLogger(__name__)
 
@@ -25,12 +28,17 @@ WELCOMED_DAY = "state:welcomed_day"  # the day (ISO) of his «Согласен»
 SHOWN = "state:hint_last"  # the days (ISO) a limited hint showed, the last week's only
 PER_DAY, PER_WEEK = 1, 3
 USED = "used"  # a record's key once he uses the feature: its hint never shows
+REMIND_HINT = "<i>Нужен пинг ровно в срок — допиши «напомни в 18:00 …».</i>"
 
 
 @dataclass(frozen=True)
 class Occasion:
+    """What the message the hint rides on is about, for a record's trigger: his words, the items a receipt shows
+    and the message's kind (text, photo, doc…)."""
 
     text: str = ""
+    items: tuple[Item, ...] = ()
+    kind: str = "text"
 
 
 @dataclass(frozen=True)
@@ -43,11 +51,26 @@ class Discover:
     where: str
     trigger: Callable[[AppContext, Occasion], Awaitable[bool]] | None = None
     first_day: bool = False  # a guest's first steps: never the host's, outside the day's and the week's limit
+    guests: bool = False  # a guest's only (never the host's), within the limit
+    # the one button that does the whole job («Следить»), made once the hint is chosen; None: the line alone
+    button: Callable[[AppContext, Occasion], Awaitable[InlineKeyboardButton | None]] | None = None
 
 
 FIRST_DAY = (Discover("state:hint_receipt", FIRST_RECEIPT, "receipt", first_day=True),
              Discover("state:hint_answer", FIRST_ANSWER, "answer", first_day=True),
              Discover("state:hint_empty_morning", EMPTY_MORNING, "empty_morning", first_day=True))
+
+
+async def _timed_unreminded(ctx: AppContext, event: Occasion) -> bool:
+    """A receipt's item with a time today or tomorrow, and he has never had a reminder."""
+    today = ctx.clock.today()
+    if not any(i.start_at is not None and not i.all_day
+               and ctx.clock.local(i.start_at).date() in (today, today + timedelta(days=1)) for i in event.items):
+        return False
+    return not await ctx.db.fetchval("SELECT 1 FROM reminders LIMIT 1")
+
+
+CORE = (Discover("state:hint:remind", REMIND_HINT, "receipt", trigger=_timed_unreminded),)
 
 
 def _week(days: object, today: date) -> list[str]:
@@ -61,18 +84,32 @@ def _lock(ctx: AppContext) -> asyncio.Lock:
 
 async def offer(ctx: AppContext, where: str, event: Occasion) -> str:
     """The hint line for the message being sent at `where` (bare, the caller adds it), or "" when none is due."""
+    return (await hint(ctx, where, event))[0]
+
+
+async def hint(ctx: AppContext, where: str, event: Occasion) -> tuple[str, InlineKeyboardButton | None]:
+    """offer() with the record's button, for a message that can carry one (a receipt)."""
     async with _lock(ctx):
-        return await _offer(ctx, where, event)
+        record = await _pick(ctx, where, event)
+        if record is None:
+            return "", None
+        try:
+            button = await record.button(ctx, event) if record.button is not None else None
+        except Exception:  # the line alone, as without a button
+            log.exception("hint %s: the button failed", record.key)
+            button = None
+        return record.text, button
 
 
-async def _offer(ctx: AppContext, where: str, event: Occasion) -> str:
+async def _pick(ctx: AppContext, where: str, event: Occasion) -> Discover | None:
     if not await ctx.kv.get("hints"):
-        return ""
+        return None
     today = ctx.clock.today()
     shown = _week(await ctx.kv.get(SHOWN), today)
     limited = shown.count(today.isoformat()) >= PER_DAY or len(shown) >= PER_WEEK
     for record in ctx.discover:
-        if record.where != where or (record.first_day and ctx.runs_instance) or (limited and not record.first_day):
+        if (record.where != where or ((record.first_day or record.guests) and ctx.runs_instance)
+                or (limited and not record.first_day)):
             continue
         if await ctx.kv.get(record.key):
             continue
@@ -85,8 +122,8 @@ async def _offer(ctx: AppContext, where: str, event: Occasion) -> str:
         await ctx.kv.set(record.key, today.isoformat())
         if not record.first_day:
             await ctx.kv.set(SHOWN, [*shown, today.isoformat()])
-        return record.text
-    return ""
+        return record
+    return None
 
 
 async def used(ctx: AppContext, key: str) -> None:

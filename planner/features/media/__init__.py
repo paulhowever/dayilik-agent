@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -11,7 +12,7 @@ from planner.features.media.files import TOO_BIG, FileRef, caption_fallback, rep
 from planner.features.media.transcribe import Transcriber, shutdown_executor
 from planner.features.media.voice import handle_voice
 from planner.lifecycle import STOPPING
-from planner.services import capture, capture_edits
+from planner.services import capture, capture_edits, hints
 from planner.services.chat import chat_text
 from planner.topics import CHAT_ROLES, IGNORED_ROLES, NO_LLM_ROLES, reads
 
@@ -26,6 +27,20 @@ CHAT_HINT = ("Файлы в чате с ботом в план не попада
              "вопросы текстом или голосом.")
 FILES_HINT = "Отсюда в план беру фото и PDF. Таблицы и другие файлы кидай в summary или itmo."
 GUEST_HELP = "Фото, PDF и xlsx — кидай сюда, запишу в план"
+SCHEDULE_HINT = "<i>Расписание можно фото или PDF — разложу пары сам.</i>"
+SCHEDULE_KEY = "state:hint:media.schedule"
+TIMETABLE_LINE = re.compile(r"^\s*(?:пн|вт|ср|чт|пт|сб|вс|понедельник|вторник|сред[аы]|четверг|пятниц[аы]|суббот[аы]|"
+                            r"воскресенье)\b[\s,.:–-]*\d{1,2}[:.]\d{2}\s*\S", re.I | re.M)
+
+
+async def typed_timetable(ctx: AppContext, event: hints.Occasion) -> bool:
+    if event.kind != "text":
+        return False
+    if len(TIMETABLE_LINE.findall(event.text)) < 3 and "расписани" not in event.text.lower():
+        return False
+    if await ctx.kv.get("classes"):
+        return False
+    return not await ctx.db.fetchval("SELECT 1 FROM messages WHERE kind IN ('photo', 'doc') LIMIT 1")
 
 
 class MediaFeature(Feature):
@@ -64,6 +79,8 @@ class MediaFeature(Feature):
     async def on_startup(self, ctx: AppContext) -> None:
         await ctx.db.apply_schema(sheets.SCHEMA)
         ctx.extras[capture_edits.FILE_AGAIN] = vision.read_again  # «проверь ещё раз» under a file's answer
+        ctx.discover.append(hints.Discover(SCHEDULE_KEY, SCHEDULE_HINT, "receipt", trigger=typed_timetable,
+                                           guests=True))
         if ctx.runs_instance:  # one gate for everybody: a person who leaves does not close it
             ctx.extras.setdefault(STOPPING, []).append(lambda: vision.GATE.close())
 

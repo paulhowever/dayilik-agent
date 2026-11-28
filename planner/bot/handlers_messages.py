@@ -131,12 +131,19 @@ async def on_chat_action(query: CallbackQuery, ctx: AppContext) -> None:
     if message is None or len(parts) != 3 or not parts[1].isdigit():
         await query.answer("Устарело")
         return
-    result = await chat_actions.resolve(ctx, int(parts[1]), parts[2] == "y")
-    await query.answer()
-    # a move button under a receipt: its «Не то» and the other moves stay
     rows = message.reply_markup.inline_keyboard if message.reply_markup else []
+    # a move button under a receipt: its «Не то» and the other moves stay
     rest = [r for r in ([b for b in row if not (b.callback_data or "").startswith(f"ia:{parts[1]}:")] for row in rows)
             if r]
+    if parts[2] == "ask":  # a hint's «Следить»: the question and «Да / Нет» in its place, nothing changes yet
+        question = await chat_actions.asked(ctx, int(parts[1]))
+        await query.answer(None if question is not None else "Устарело")
+        if question is not None:
+            await ctx.tg.edit(message.message_id, f"{message.html_text}\n{question}", chat_id=message.chat.id,
+                              kb=InlineKeyboardMarkup(inline_keyboard=[*rest, chat_actions.yes_no(int(parts[1]))]))
+        return
+    result = await chat_actions.resolve(ctx, int(parts[1]), parts[2] == "y")
+    await query.answer()
     await ctx.tg.edit(message.message_id, f"{message.html_text}\n{result}", chat_id=message.chat.id,
                       kb=InlineKeyboardMarkup(inline_keyboard=rest) if rest else None)
 

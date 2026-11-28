@@ -208,6 +208,8 @@ def bundle_parts(p: Proposed) -> list[Proposed]:
 
 
 def describe(p: Proposed) -> str:
+    if p.kind in OWN:
+        return OWN[p.kind][1](p)
     if p.kind == "bundle":
         return "\n".join(f"{n}) {describe(q)}" for n, q in enumerate(bundle_parts(p), 1))
     if p.kind == "add_classes":
@@ -241,13 +243,33 @@ def describe(p: Proposed) -> str:
     return f"настройка {escape(key)} = {escape(value)}"
 
 
+def yes_no(action_id: int) -> list[InlineKeyboardButton]:
+    return [InlineKeyboardButton(text="✅ Да", callback_data=f"ia:{action_id}:y"),
+            InlineKeyboardButton(text="✖ Нет", callback_data=f"ia:{action_id}:n")]
+
+
+async def stored(ctx: AppContext, p: Proposed) -> int:
+    return await ctx.db.execute("INSERT INTO chat_actions (kind, arg, created_at) VALUES (?, ?, ?)",
+                                (p.kind, p.arg, ctx.clock.now().isoformat()))
+
+
 async def propose(ctx: AppContext, p: Proposed) -> InlineKeyboardMarkup:
-    action_id = await ctx.db.execute("INSERT INTO chat_actions (kind, arg, created_at) VALUES (?, ?, ?)",
-                                     (p.kind, p.arg, ctx.clock.now().isoformat()))
-    return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="✅ Да", callback_data=f"ia:{action_id}:y"),
-        InlineKeyboardButton(text="✖ Нет", callback_data=f"ia:{action_id}:n"),
-    ]])
+    return InlineKeyboardMarkup(inline_keyboard=[yes_no(await stored(ctx, p))])
+
+
+async def ask_button(ctx: AppContext, p: Proposed, text: str) -> InlineKeyboardButton:
+    """One button under a message that asks before «Да / Нет» (a hint's «Следить»): pressed, the question and «Да /
+    Нет» take its place (asked)."""
+    return InlineKeyboardButton(text=text, callback_data=f"ia:{await stored(ctx, p)}:ask")
+
+
+async def asked(ctx: AppContext, action_id: int) -> str | None:
+    """The question an ask button leads to («<b>Следить?</b> …»); None: decided already."""
+    row = await ctx.db.fetchone("SELECT kind, arg, state FROM chat_actions WHERE id = ?", (action_id,))
+    if row is None or row["state"] != "pending":
+        return None
+    p = Proposed(row["kind"], row["arg"])
+    return f"<b>{OWN[p.kind][2] if p.kind in OWN else 'Сделать?'}</b> {describe(p)}"
 
 
 async def resolve(ctx: AppContext, action_id: int, accept: bool) -> str:
@@ -291,6 +313,13 @@ async def _bundle(ctx: AppContext, p: Proposed) -> str:
 
 Apply = Callable[["AppContext", Proposed], Awaitable[str]]
 Prepare = Callable[["AppContext", Proposed, str], Awaitable[Prepared]]
+# A feature's own kinds (registered from its on_startup, never offered to the model): kind → (what «Да» does, how
+# the question names it, the question's word)
+OWN: dict[str, tuple[Apply, Callable[[Proposed], str], str]] = {}
+
+
+def register(kind: str, apply: Apply, named: Callable[[Proposed], str], question: str = "Сделать?") -> None:
+    OWN[kind] = (apply, named, question)
 
 # «Да»: what each kind does; any other kind is a setting.
 APPLY: dict[str, Apply] = {
@@ -354,6 +383,8 @@ PREPARE: dict[str, Prepare] = {
 
 
 async def _apply(ctx: AppContext, p: Proposed) -> str:
+    if p.kind in OWN:
+        return await OWN[p.kind][0](ctx, p)
     return await APPLY.get(p.kind, _setting)(ctx, p)
 
 

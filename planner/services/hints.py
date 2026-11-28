@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -54,8 +55,17 @@ def _week(days: object, today: date) -> list[str]:
     return [d for d in days if isinstance(d, str) and d >= since] if isinstance(days, list) else []
 
 
+def _lock(ctx: AppContext) -> asyncio.Lock:
+    return ctx.extras.setdefault("hints.lock", asyncio.Lock())
+
+
 async def offer(ctx: AppContext, where: str, event: Occasion) -> str:
     """The hint line for the message being sent at `where` (bare, the caller adds it), or "" when none is due."""
+    async with _lock(ctx):
+        return await _offer(ctx, where, event)
+
+
+async def _offer(ctx: AppContext, where: str, event: Occasion) -> str:
     if not await ctx.kv.get("hints"):
         return ""
     today = ctx.clock.today()

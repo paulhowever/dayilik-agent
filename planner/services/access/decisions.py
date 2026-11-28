@@ -25,6 +25,7 @@ from planner.services.access import (
     RESTORED,
     REVOKED,
     WIPED,
+    entry,
     kb,
     wizard,
 )
@@ -63,11 +64,13 @@ async def decide(acc: Access, uid: int, action: str) -> tuple[str | None, str]:
             acc.users[uid] = await acc.repo.decide(uid, "approved", acc.owner_id, now)
         log.info("access granted to %s", log_tag(uid))
         await acc._tell(uid, CONSENT, markup=kb([("Согласен", "acc:yes")]))
+        await entry.request_done(acc, uid)
         return f"✅ пустил {stamp}", "пустил"
     if action == "no":
         acc.users[uid] = await acc.repo.decide(uid, "blocked", acc.owner_id, now,
                                                until=now + timedelta(days=REJECT_DAYS))
         await acc._tell(uid, REJECTED)
+        await entry.request_done(acc, uid)
         return f"❌ отклонено {stamp}", "отклонил"
     if action == "ban":
         acc.users[uid] = await acc.repo.decide(uid, "blocked", acc.owner_id, now)
@@ -183,19 +186,27 @@ async def _greet(acc: Access, ctx: AppContext, text: str, markup: InlineKeyboard
     Any other failure ends it (what was sent may have reached him: no second copy), go_on brings it later."""
     uid = ctx.owner.id
     if uid is None or (resumed and in_quiet_hours(ctx.clock.now(), await ctx.kv.get("quiet_hours"))):
-        return await wizard.tell(acc, ctx, text, markup, resumed=resumed)
+        return await _as_text(acc, ctx, text, markup, resumed=resumed)
     caption = await acc.named_text(text)
     for method, name in COVERS:
         try:
             data = (ASSETS / name).read_bytes()
-            await getattr(acc.main.tg, method)(data, filename=name, caption=caption, kb=markup, chat_id=uid)
+            msg_id = await getattr(acc.main.tg, method)(data, filename=name, caption=caption, kb=markup, chat_id=uid)
+            await entry.replace(acc, ctx, "welcome", msg_id)  # a lost one sent again: the copy before goes
             return True
         except (OSError, TelegramBadRequest, TelegramEntityTooLarge) as exc:
             log.warning("%s did not go to %s (%s)", name, log_tag(uid), type(exc).__name__)
         except Exception as exc:  # noqa: BLE001 - e.g. Forbidden, the network
             log.warning("could not write to %s (%s)", log_tag(uid), type(exc).__name__)
             return False
-    return await wizard.tell(acc, ctx, text, markup, resumed=resumed)
+    return await _as_text(acc, ctx, text, markup, resumed=resumed)
+
+
+async def _as_text(acc: Access, ctx: AppContext, text: str, markup: InlineKeyboardMarkup | None, *,
+                   resumed: bool) -> bool:
+    sent, msg_id = await wizard.deliver(acc, ctx, text, markup, resumed=resumed)
+    await entry.replace(acc, ctx, "welcome", msg_id)
+    return sent
 
 
 async def go_on(acc: Access, ctx: AppContext, *, again: bool = False, resumed: bool = False) -> None:
@@ -221,10 +232,14 @@ async def _finish(acc: Access, ctx: AppContext, *, resumed: bool, msg_id: int | 
     steps = await wizard.questions(ctx)
     deeds = await ctx.items.open_items()
     if not steps:
-        return await _morning(ctx) if deeds else await wizard.tell(acc, ctx, INVITE, resumed=resumed)
+        done = await _morning(ctx) if deeds else await wizard.tell(acc, ctx, INVITE, resumed=resumed)
+        if done:
+            await entry.clear(acc, ctx, "welcome")
+        return done
     text = await wizard.summary(ctx, app=await _app(acc), invite=not deeds)
     if not await wizard.show(acc, ctx, text, None, resumed=resumed, msg_id=msg_id) or not await _morning(ctx):
         return False
+    await entry.clear(acc, ctx, "welcome")
     uid = ctx.owner.id
     for question in steps:
         try:

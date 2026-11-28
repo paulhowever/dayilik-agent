@@ -117,7 +117,7 @@ def _iso(value: str | None) -> datetime | None:
 
 
 # the work, after the texts and helpers above that it imports from here
-from planner.services.access import decisions, lifetime, requests, views, wizard  # noqa: E402
+from planner.services.access import decisions, entry, lifetime, requests, views, wizard  # noqa: E402
 from planner.services.access.lifetime import export_bytes  # noqa: E402
 
 
@@ -322,6 +322,9 @@ class Access:
 
     async def ask_again(self, ctx: AppContext) -> None:
         await decisions.go_on(self, ctx, again=True)
+
+    async def start_copy(self, ctx: AppContext, msg_id: int) -> None:
+        await entry.replace(self, ctx, "start", msg_id)
 
     async def go_on(self, ctx: AppContext) -> None:
         await decisions.go_on(self, ctx)

@@ -24,6 +24,7 @@ from planner.services.access import (
     kb,
     who,
 )
+from planner.services.access import entry
 from planner.storage import log_tag
 
 if TYPE_CHECKING:
@@ -64,7 +65,7 @@ async def outsider(acc: Access, user: Any, text: str | None) -> None:
         return
     if known is not None and known.status == "pending":
         if not acc._throttled(uid):
-            await acc._tell(uid, ALREADY)
+            await entry.request_sent(acc, uid, await acc._tell(uid, ALREADY))
         return
     if command != "/start":
         if not acc._throttled(uid):
@@ -79,7 +80,7 @@ async def outsider(acc: Access, user: Any, text: str | None) -> None:
                                             getattr(user, "username", None), now)
     acc._told[uid] = acc.monotonic()
     log.info("access request from %s", log_tag(uid))
-    await acc._tell(uid, REQUEST_SENT)
+    await entry.request_sent(acc, uid, await acc._tell(uid, REQUEST_SENT))
     await acc._card(acc.users[uid])
 
 

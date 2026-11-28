@@ -22,6 +22,11 @@ CREATE TABLE IF NOT EXISTS users (
     last_seen      TEXT,
     warned_at      TEXT
 );
+…
+CREATE TABLE IF NOT EXISTS request_lines (
+    user_id INTEGER PRIMARY KEY,
+    msg_id  INTEGER NOT NULL
+);
 """
 
 
@@ -130,6 +135,21 @@ class UsersRepo:
 
     async def delete(self, user_id: int) -> None:
         await self.db.execute("DELETE FROM users WHERE user_id = ?", (user_id,))
+        await self.db.execute("DELETE FROM request_lines WHERE user_id = ?", (user_id,))
+
+    async def request_line(self, user_id: int) -> int | None:
+        row = await self.db.fetchone("SELECT msg_id FROM request_lines WHERE user_id = ?", (user_id,))
+        return int(row["msg_id"]) if row is not None else None
+
+    async def set_request_line(self, user_id: int, msg_id: int) -> None:
+        await self.db.execute("INSERT INTO request_lines (user_id, msg_id) VALUES (?, ?) "
+                              "ON CONFLICT(user_id) DO UPDATE SET msg_id = excluded.msg_id", (user_id, msg_id))
+
+    async def take_request_line(self, user_id: int) -> int | None:
+        found = await self.request_line(user_id)
+        if found is not None:
+            await self.db.execute("DELETE FROM request_lines WHERE user_id = ?", (user_id,))
+        return found
 
     async def _must(self, user_id: int) -> User:
         user = await self.get(user_id)

@@ -194,8 +194,9 @@ async def help_(message: Message, command: CommandObject, ctx: AppContext, bot: 
         await reply_with_entry(message, ctx, bot, "Настройки")
         return
     if command.command == "start" and not ctx.runs_instance:  # a guest already in: the map is /help's
-        await message.reply(START)
+        sent = await message.reply(START)
         if ctx.access is not None:
+            await ctx.access.start_copy(ctx, sent.message_id)
             await ctx.access.ask_again(ctx)
         return
     if ctx.runs_instance:

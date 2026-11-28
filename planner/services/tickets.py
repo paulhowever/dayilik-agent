@@ -143,12 +143,21 @@ async def _captures(ctx: AppContext, now: datetime) -> list[str]:
             for r in reversed(rows)]
 
 
-def _of_memory(value: str | None) -> bool:
+def _setting_key(value: str | None) -> str | None:
+    """The setting a journal side holds ({"key", "value"}: a setting's or its /undo's), else None."""
     try:
         side = json.loads(value or "null")
     except ValueError:
-        return False
-    return isinstance(side, dict) and side.get("key") in MEMORY
+        return None
+    return str(side["key"]) if isinstance(side, dict) and "key" in side else None
+
+
+def _journal_side(value: str | None) -> str:
+    """One side of a journal row as the ticket shows it: a secret setting's value masked, as in the settings."""
+    key = _setting_key(value)
+    if key is not None and SECRET_KEY.search(key):
+        return json.dumps({"key": key, "value": MASK}, ensure_ascii=False)
+    return _one(value or "-", 200)
 
 
 async def _journal(ctx: AppContext, now: datetime) -> list[str]:
@@ -160,11 +169,11 @@ async def _journal(ctx: AppContext, now: datetime) -> list[str]:
             "SELECT ts, action, item_id, before, after, actor, undone FROM journal WHERE group_id = ? ORDER BY id",
             (g["group_id"],))
         for r in rows:
-            if _of_memory(r["before"]) or _of_memory(r["after"]):
+            if {_setting_key(r["before"]), _setting_key(r["after"])} & MEMORY:
                 continue
             undone = " (откачено)" if r["undone"] else ""
             out.append(f"- {_row_time(r['ts'])} {r['actor']} {r['action']} #{r['item_id']}{undone}: "
-                       f"{_one(r['before'] or '-', 200)} → {_one(r['after'] or '-', 200)}")
+                       f"{_journal_side(r['before'])} → {_journal_side(r['after'])}")
     return out
 
 

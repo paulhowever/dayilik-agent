@@ -30,6 +30,21 @@
   var NO_PAIRS = "Пар пока нет. Кинь боту фото или PDF расписания — поставлю сам и спрошу „Да“.";
   var STUDY_ROW = { group: "пары группы", own: "свои пары", empty: "пар пока нет" };  // a guest's row, by /api/access
   var FROM_FILE_GUEST = "Не хочешь вбивать руками — кинь боту фото или PDF расписания: разложу сам и спрошу «Да»";
+  var FILE = "/api/study/file", MB = 1048576, PDF = "application/pdf", FILE_TYPES = ["image/jpeg", "image/png", PDF];
+  var FILE_SAYS = {
+    type: ["Формат не читаю: нужно фото, PNG, JPEG или PDF", 1],
+    too_big: ["Картинка больше 5 МБ: сделай скрин или сохрани в PDF", 1],
+    pdf_big: ["Файл больше 10 МБ: сохрани нужные страницы отдельно", 1],
+    unreadable: ["Не прочитал файл", 1],
+    failed: ["Модель сейчас недоступна, попробуй позже", 2],
+    budget: ["На сегодня лимит чтения кончился, завтра прочитаю", 0],
+    busy: ["Сейчас читаю много файлов, попробуй через пару минут", 2],
+    often: ["Слишком часто, подожди немного", 2],
+    empty: ["В файле не нашёл ни пар, ни ссылок", 1],
+    gone: ["Не дождался ответа, загрузи ещё раз", 1],
+    lost: ["Не загрузилось", 2]
+  };
+  var file = { got: null, sent: null, error: "", sending: false, guest: false, timer: null };
   var STUDY_SECTIONS = [["my.itmo", ["myitmo_hide"]], ["Ссылки", ["class_links"]], ["Своё", ["study_hide", "lab_day"]]];
   var SPORT = {
     gym_days: ["Дни", "по каким дням тренировки", "Зал"],
@@ -68,12 +83,12 @@
     return parent;
   }
 
-  function api(path, body) {
+  function api(path, body, type) {  // type: the body is a file sent as it is, under its own type
     var opts = { headers: { Authorization: "tma " + initData } };
     if (body !== undefined) {
       opts.method = "POST";
-      opts.headers["Content-Type"] = "application/json";
-      opts.body = JSON.stringify(body);
+      opts.headers["Content-Type"] = type || "application/json";
+      opts.body = type ? body : JSON.stringify(body);
     }
     return fetch(path, opts).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (data) {
@@ -186,17 +201,130 @@
   }
 
 
+
+  function fileState() {
+    return api(FILE).then(function (res) {
+      file.got = res.ok ? res.data : null;
+      return { ok: res.ok || res.status === 404 };  // 404: no block, the screen itself is in order
+    });
+  }
+
+  function weight(n) {  // «340 КБ», «1,2 МБ»: the file's size stands for its name, which goes nowhere
+    return n < MB ? Math.max(1, Math.round(n / 1024)) + "\u00a0КБ" : (n / MB).toFixed(1).replace(".", ",") + "\u00a0МБ";
+  }
+
+  function dated(n, tail) { return el("p", "under", "Ещё в файле " + n + " " + many(n, ["срок", "срока", "сроков"]) + tail); }
+
+  function fileBlock() {
+    var box = app.querySelector(".file"), got = file.got || {}, parts, section = el("div", "section");
+    clearTimeout(file.timer);
+    if (!box || state.screen !== "study") return;
+    var pick = el("input");
+    pick.type = "file";
+    pick.accept = FILE_TYPES.join(",");
+    pick.hidden = true;
+    pick.addEventListener("change", function () { if (pick.files[0]) send(pick.files[0]); });
+    var choose = function () { pick.click(); };
+    var word = file.error || (got.state === "failed" ? got.error || "lost" : "");
+    if (file.sending || (!file.error && got.state === "reading")) {
+      add(section, row("Читаю файл", null, file.sent ? el("div", "value", weight(file.sent.size)) : null),
+        el("div", "row skel"), el("div", "row skel"));
+      parts = [el("div", "head", "Из файла"), section,
+        el("p", "under", "Обычно до минуты. Можно закрыть — результат будет здесь")];
+      if (!file.sending) file.timer = setTimeout(poll, 2000);
+    } else if (word) {
+      var says = FILE_SAYS[word] || FILE_SAYS.lost, again = says[1] === 2 && file.sent;
+      var act = says[1] ? el("button", null, again ? "Повторить" : "Выбрать другой") : null;
+      if (act) act.addEventListener("click", again ? function () { send(file.sent); } : choose);
+      add(section, add(el("div", "row"), el("div", "label", says[0])), act ? add(el("div", "row"), act) : null);
+      parts = [el("div", "head", "Из файла"), section,
+        !file.error && word === "empty" && got.dated ? dated(got.dated, " — кинь его в чат") : null];
+    } else if (got.state === "ready" && got.add) {
+      var yes = el("button", "strong", "Добавить " + got.lines.length), no = el("button", null, "…");
+      got.lines.forEach(function (l) { add(section, row(l.head, l.text, null, "found")); });
+      yes.addEventListener("click", function () { yes.disabled = no.disabled = true; settle(true, got.lines); });
+      no.addEventListener("click", function () { yes.disabled = no.disabled = true; settle(false, got.lines); });
+      add(section, add(el("div", "row"), yes), add(el("div", "row"), no));
+      parts = [el("div", "head", "Нашёл в файле"), section];
+    } else {
+      var go = row("Загрузить расписание", file.guest ? "фото или PDF расписания" : "фото, скрин или PDF",
+        add(el("div", "value more"), el("span", "arrow", "›")), "go pick");
+      go.addEventListener("click", choose);
+      parts = [el("div", "head", "Из файла"), add(section, go),
+        el("p", "under", "Прочитаю, проверю каждую строку и спрошу. Сам файл не храню"),
+        el("p", "under", file.guest ? "Удобнее в чате — кинь файл боту: разложу так же" :
+          "Удобнее в чате — кинь файл боту: там возьму и сроки со страницы курса")];
+    }
+    if (!word && got.state === "ready") {  // what the code says of the file besides its rows
+      (got.notes || []).forEach(function (n) { parts.push(el("p", "under em", n)); });
+      if (got.dated) parts.push(dated(got.dated, " — их кинь в чат, там они уйдут в план"));
+    }
+    box.replaceChildren.apply(box, [pick].concat(parts.filter(Boolean)));
+  }
+
+  function send(f) {  // the size and the type are checked here first: a file the server would refuse stays on the phone
+    file.error = FILE_TYPES.indexOf(f.type) < 0 ? "type" : f.size > (f.type === PDF ? 10 : 5) * MB ?
+      (f.type === PDF ? "pdf_big" : "too_big") : "";
+    file.sent = file.error ? null : f;
+    file.sending = !file.error;
+    fileBlock();
+    if (file.error) return;
+    api(FILE, f, f.type).then(function (res) {
+      file.sending = false;
+      if (res.status === 404) file.got = null;
+      if (res.status === 404) return studyScreen();
+      if (res.status === 409) { file.sent = null; say("Уже читаю файл"); }
+      if (res.status === 202 || res.status === 409) file.got = { state: "reading" };
+      else file.error = { 413: f.type === PDF ? "pdf_big" : "too_big", 415: "type", 429: "often" }[res.status] || "lost";
+      fileBlock();
+    }, function (e) {
+      if (e && e.message === "stop") return;
+      file.sending = false;
+      file.error = "lost";
+      fileBlock();
+    });
+  }
+
+  function poll() {  // one question in 2 s, only while the screen is open; no answer — the same question again
+    if (state.screen !== "study") return;
+    api(FILE).then(function (res) {
+      if (!res.ok || state.screen !== "study") return;
+      if (res.data.state === "none") file.error = "gone";  // the server restarted: it holds no reading of his
+      file.got = res.data;
+    }).then(fileBlock, function (e) { if (!e || e.message !== "stop") fileBlock(); });
+  }
+
+  function settle(yes, lines) {
+    file.sent = null;  // decided: the tab lets the file go
+    api(FILE + "/apply", { add: yes }).then(function (res) {
+      if (!res.ok && res.status !== 409) { say("Не получилось, попробуй ещё раз"); return fileBlock(); }
+      return reload().then(studyScreen).then(function () {
+        var pairs = lines.some(function (l) { return l.kind === "class"; });
+        if (!res.ok) say("Это уже решено");
+        else if (yes) say("Добавил " + lines.length + (pairs ? " — пары в плане по неделям" : ""));
+      });
+    }).catch(function (e) { if (!e || e.message !== "stop") { say("Нет связи"); fileBlock(); } });
+  }
+
+  function studyOpen() {  // from the main screen: a refusal the server does not keep is not shown again
+    file.error = "";
+    return studyScreen();
+  }
+
   function studyRow() {  // the owner: no key of the screen among his (the instance has no study feature) — no row
-    if (!state.me.owner) return state.access.study ? goRow("📚 Учёба", STUDY_ROW[state.access.study], studyScreen) : null;
+    if (!state.me.owner) return state.access.study ? goRow("📚 Учёба", STUDY_ROW[state.access.study], studyOpen) : null;
     if (!state.fields.some(function (f) { return f.screen === "study"; })) return null;
-    return goRow("📚 Учёба", "пары, ссылки, скрытое", studyScreen);
+    return goRow("📚 Учёба", "пары, ссылки, скрытое", studyOpen);
   }
 
   function studyScreen() {
-    return opened("study", "Учёба", function () { return api("/api/schema?screen=study"); }, function (res) {
-      var mine = {}, page = [el("h1", null, "Учёба")];
-      (res.data.fields || []).forEach(function (f) { mine[f.key] = f; });
-      if (!state.me.owner && state.access.study === "empty") page.push(el("p", "note", NO_PAIRS));
+    var load = function () { return Promise.all([api("/api/schema?screen=study"), fileState()]); };
+    return opened("study", "Учёба", load, function (all) {
+      var mine = {}, page = [el("h1", null, "Учёба")], empty = !state.me.owner && state.access.study === "empty";
+      (all[0].data.fields || []).forEach(function (f) { mine[f.key] = f; });
+      file.guest = !mine.class_links;
+      if (file.got) page.push(empty ? el("p", "note", "Пар пока нет") : null, el("div", "file"));  // the file's block
+      else if (empty) page.push(el("p", "note", NO_PAIRS));
       else if (mine.class_links) page.push(el("p", "note", FROM_FILE));
       else if (mine.study_hide || !state.me.owner) page.push(el("p", "note", FROM_FILE_GUEST));
       STUDY_SECTIONS.forEach(function (part) {
@@ -206,7 +334,8 @@
         keys.forEach(function (k) { add(section, field(mine[k])); });
         page.push(el("div", "head", part[0]), section);
       });
-      app.replaceChildren.apply(app, page);
+      app.replaceChildren.apply(app, page.filter(Boolean));
+      fileBlock();
       window.scrollTo(0, 0);
     });
   }

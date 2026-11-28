@@ -166,7 +166,7 @@ input.toggle:checked::after { left: calc(100% - 28px); }
 .x { flex: none; width: 44px; height: 44px; margin-right: -16px; padding-right: 16px; text-align: right; color: var(--muted); }
 .rows .add input[type="text"] { flex: 1; min-width: 0; width: 0; text-align: left; color: var(--text); }
 
-.row button.danger, .row .acts button { font-weight: 600; }
+.row button.danger, .row .acts button, .row button.strong { font-weight: 600; }
 .row button.danger { color: var(--error-ink); }
 .row .acts { display: flex; gap: 24px; flex-basis: 100%; margin-bottom: -12px; }
 .section.gap { margin-top: 8px; }
@@ -192,3 +192,8 @@ input.toggle:checked::after { left: calc(100% - 28px); }
 .row.skel:nth-child(3)::before { width: 35%; }
 .row.name .label { min-width: 0; }
 .row.name .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.row.pick .title { color: var(--accent-ink); font-weight: 400; }
+.row.found .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.under.em { font-style: italic; }
+button:disabled { opacity: 0.45; }

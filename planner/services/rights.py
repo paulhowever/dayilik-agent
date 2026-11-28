@@ -15,6 +15,7 @@ SETTINGS_ALLOWED = {
     "ping_stickers": "пак стикеров к пингам записи (имя пака или off)",
     "praise": "похвала за вычеркнутые пункты (true/false)",
     "praise_sound": "звук после похвалы (true/false)",
+    "markets_on": "рынки: курсы валют и крипты в утре, алерт и /markets (true/false)",
     "market_morning": "рынки в утреннем плане (true/false)",
     "market_alert_pct": "порог алерта по акциям в процентах",
     "market_alert_crypto_pct": "порог алерта по крипте в процентах",

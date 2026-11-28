@@ -293,7 +293,7 @@ async def _setting(ctx: AppContext, p: Proposed) -> str:
     key, _, raw = p.arg.partition(" ")
     value = validate_setting(key, _setting_value(raw))  # checked again: the list or the rules may have changed
     if rights.in_his_words(ctx, key):  # another person: in his words (text/guest_settings)
-        said = guest_settings.shown(value) if isinstance(value, list) else str(value)
+        said = guest_settings.shown(value) if isinstance(value, list | bool) else str(value)  # «вкл», never «True»
         if await ctx.kv.get(key) == value:
             return f"<i>{escape(guest_settings.unchanged(key, said, inline=True))}</i>"
         await save_setting(ctx, key, value)
@@ -351,7 +351,11 @@ async def _prepare_setting(ctx: AppContext, p: Proposed, question: str) -> Prepa
     key, _, raw = p.arg.partition(" ")
     if not rights.in_his_words(ctx, key):
         return Prepared(proposed=p)
-    value = str(_setting_value(raw))
+    flag = _setting_value(raw)
+    if isinstance(flag, bool):  # «рынки — вкл», never «True»
+        return Prepared(proposed=Proposed("setting", f"{key} {json.dumps(flag)}"),
+                        closing=f"<b>Поменять?</b> {escape(guest_settings.asked(key, guest_settings.shown(flag)))}")
+    value = str(flag)
     if key in guest_settings.TIMES:
         timed = guest_settings.time_of_day(value)
         if timed is None:

@@ -12,10 +12,10 @@ from planner.services import chat_actions, rights, subjects
 from planner.services.chat_actions import classes
 from planner.services.chat_actions.base import Proposed
 from planner.services.chat_actions.memory import class_key, class_titles, lessons_matched
-from planner.text.dates import WEEKDAY_KEYS
+from planner.text.dates import WEEKDAY_KEYS, WEEKDAY_SHORT
 from planner.text.ru import clip, with_count
 from planner.text.schedule import parse_classes
-from planner.text.study import is_myitmo
+from planner.text.study import is_myitmo, link_label
 
 if TYPE_CHECKING:
     from aiogram.types import InlineKeyboardMarkup
@@ -103,6 +103,35 @@ async def proposals(ctx: AppContext, study: Any) -> tuple[list[Proposed], list[s
     if day in WEEKDAY_KEYS and rights.can_edit(ctx, "lab_day") and await ctx.kv.get("lab_day") != day:
         found.append(Proposed("setting", f"lab_day {json.dumps(day)}"))
     return found[:MAX_LINES], notes
+
+
+async def lines(ctx: AppContext, found: list[Proposed]) -> list[dict[str, str]]:
+    """The Mini App's rows of the proposals: one per class, link, hidden word or
+    the lab day, its kind then its value, plain text (the screen escapes it). A groupmate's study_hide is his whole
+    new list: only the words he does not hide yet are rows."""
+    hidden = {str(w) for w in await ctx.kv.get("study_hide") or []}
+    out: list[dict[str, str]] = []
+    for p in found:
+        if p.kind == "class_link":
+            url, _, key = p.arg.partition(" ")
+            out.append({"kind": "link", "head": f"Ссылка · {link_label(url)}", "text": key})
+        elif p.kind == "add_classes":
+            out += [{"kind": "class", "text": c["title"],
+                     "head": f"Пара · {_day(c['day'])} {c['start']}–{c['end']}"} for c in json.loads(p.arg)]
+        elif p.kind == "hide_lessons":
+            out.append({"kind": "hide", "head": "Скрыть", "text": p.arg})
+        elif p.kind == "setting":
+            key, _, raw = p.arg.partition(" ")
+            value = json.loads(raw)
+            if key == "lab_day":
+                out.append({"kind": "lab_day", "head": f"День лаб · {_day(value)}", "text": ""})
+            elif key == "study_hide":
+                out += [{"kind": "hide", "head": "Скрыть", "text": str(w)} for w in value if str(w) not in hidden]
+    return out
+
+
+def _day(key: str) -> str:
+    return WEEKDAY_SHORT[WEEKDAY_KEYS.index(key)]
 
 
 async def _hides(ctx: AppContext, raws: list[Any]) -> list[Proposed]:

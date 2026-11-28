@@ -6,9 +6,10 @@ import base64
 import hashlib
 import logging
 import traceback
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, replace
 from datetime import date
-from html import escape
+from html import escape, unescape
 from typing import TYPE_CHECKING, Any
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -26,8 +27,8 @@ from planner.features.media.files import (
 from planner.features.media import gate, study_files
 from planner.features.media.transcribe import media_state
 from planner.llm.base import BudgetExceeded, LLMError, ProviderUnavailable
-from planner.models import Item, ItemStatus, ItemType, stage_label
-from planner.services import capture, capture_edits, subjects
+from planner.models import IncomingMessage, Item, ItemStatus, ItemType, stage_label
+from planner.services import capture, capture_edits, chat_actions, subjects
 from planner.services.parse import PARSE_SCHEMA
 from planner.text import deadlines
 from planner.text.dates import calendar_block, fmt_when, message_stamp, week_monday
@@ -39,7 +40,6 @@ from planner.text.ru import clip
 
 if TYPE_CHECKING:
     from planner.context import AppContext
-    from planner.models import IncomingMessage
     from planner.repo.small import PendingInput
     from planner.services.parse import Draft
 
@@ -119,6 +119,9 @@ BUSY = "Сейчас читаю много файлов, до этого оче�
 UNSUPPORTED = "Этот формат не читаю (GIF, WebP и прочие): пришли фото, PNG, JPEG или PDF."
 WIDE = "широкий скрин: лучше пришли как файл (без сжатия)"
 IMAGE_TOO_BIG = "Картинка больше 5 МБ: пришли её как фото (Telegram сожмёт) или в PDF."
+# the Mini App's word for each notice (webapp/upload): the screen says it in its own words
+WORDS = {FAILED: "failed", UNREADABLE: "unreadable", BUDGET: "budget", BUSY: "busy", UNSUPPORTED: "type",
+         IMAGE_TOO_BIG: "too_big"}
 
 
 def _btn(text: str, data: str) -> InlineKeyboardButton:
@@ -207,7 +210,12 @@ async def _fetch(ctx: AppContext, file: FileRef) -> tuple[dict[str, Any], str] |
     except Exception as exc:  # noqa: BLE001 - any Telegram/network failure ends with a short notice
         log.warning("file download failed: %s", type(exc).__name__)
         return DOWNLOAD_FAILED
-    declared = file.mime if file.mime in VISION_IMAGE_TYPES or file.mime == PDF else None
+    return checked(data, file.mime if file.mime in VISION_IMAGE_TYPES or file.mime == PDF else None)
+
+
+def checked(data: bytes, declared: str | None) -> tuple[dict[str, Any], str] | str:
+    """(the model's block, media type) of a file's bytes, or the notice why they are not read: the first bytes say
+    the type, the declared one only fills in where they say nothing."""
     media_type = sniff_media_type(data) or declared
     if media_type not in VISION_IMAGE_TYPES and media_type != PDF:
         return UNSUPPORTED
@@ -253,22 +261,37 @@ async def _read(ctx: AppContext, msg: IncomingMessage, files: list[FileRef]) -> 
         weight += _weight(file)
     if not taken:
         return notice
+
+    async def load() -> Loaded | str:
+        failed = notice
+        blocks: list[dict[str, Any]] = []
+        used: list[FileRef] = []
+        pdf = True
+        for file in taken:
+            got = await _fetch(ctx, file)
+            if isinstance(got, str):
+                failed = got
+                continue
+            blocks.append(got[0])
+            used.append(file)
+            pdf = pdf and got[1] == PDF
+        return (blocks, used, pdf) if blocks else failed
+
+    return await _ask(ctx, msg, weight, load)
+
+
+Loaded = tuple[list[dict[str, Any]], list[FileRef], bool]  # the model's blocks, their files, all of them PDFs
+
+
+async def _ask(ctx: AppContext, msg: IncomingMessage, weight: int,
+               load: Callable[[], Awaitable[Loaded | str]]) -> FileAnswer | str:
     try:
         async with GATE.place(ctx.owner.id, weight):
             await _check_budget(ctx)
-            blocks: list[dict[str, Any]] = []
-            used: list[FileRef] = []
-            pdf = True
-            for file in taken:
-                got = await _fetch(ctx, file)
-                if isinstance(got, str):
-                    notice = got
-                    continue
-                blocks.append(got[0])
-                used.append(file)
-                pdf = pdf and got[1] == PDF
-            if not blocks:
-                return notice
+            got = await load()
+            if isinstance(got, str):
+                return got
+            blocks, used, pdf = got
             open_items = await open_items_for(ctx, msg)
             content = [*blocks, {"type": "text", "text": await build_prompt_text(ctx, msg, used, open_items)}]
             result = await ctx.llm.complete(TASK, FILE_SCHEMA, "text", system=SYSTEM_PROMPT, content=content,
@@ -286,6 +309,28 @@ async def _read(ctx: AppContext, msg: IncomingMessage, files: list[FileRef]) -> 
         traceback.clear_frames(exc.__traceback__)
         # LLMRefused or a 4xx (the provider rejected this file) is not an outage: say so honestly.
         return FAILED if isinstance(exc, ProviderUnavailable) else UNREADABLE
+
+
+async def read_bytes(ctx: AppContext, data: bytes, media_type: str) -> FileAnswer | str:
+    file = FileRef("", "document" if media_type == PDF else "photo", len(data), media_type)
+    msg = IncomingMessage(chat_id=ctx.chat_id, msg_id=0, thread_id=None, date=ctx.clock.now(), text="",
+                          kind="miniapp")
+
+    async def load() -> Loaded | str:
+        got = checked(data, None) if sniff_media_type(data) == media_type else UNSUPPORTED
+        return got if isinstance(got, str) else ([got[0]], [file], got[1] == PDF)
+
+    return await _ask(ctx, msg, len(data), load)
+
+
+async def study_file(ctx: AppContext, data: bytes, media_type: str) -> dict[str, Any] | str:
+    got = await read_bytes(ctx, data, media_type)
+    if isinstance(got, str):
+        return WORDS.get(got, "failed")
+    found, notes = await study_files.proposals(ctx, got.result.get("study"))
+    action = await chat_actions.stored(ctx, chat_actions.bundle(found)) if found else None
+    return {"action": action, "lines": await study_files.lines(ctx, found), "notes": [unescape(n) for n in notes],
+            "dated": sum(isinstance(raw, dict) for raw in got.result.get("items") or [])}
 
 
 async def handle_file(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> None:

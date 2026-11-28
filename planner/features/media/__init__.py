@@ -79,6 +79,7 @@ class MediaFeature(Feature):
     async def on_startup(self, ctx: AppContext) -> None:
         await ctx.db.apply_schema(sheets.SCHEMA)
         ctx.extras[capture_edits.FILE_AGAIN] = vision.read_again  # «проверь ещё раз» under a file's answer
+        ctx.study_file = vision.study_file  # a file of the Mini App's «Учёба» screen (webapp/upload)
         ctx.discover.append(hints.Discover(SCHEDULE_KEY, SCHEDULE_HINT, "receipt", trigger=typed_timetable,
                                            guests=True))
         if ctx.runs_instance:  # one gate for everybody: a person who leaves does not close it

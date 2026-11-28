@@ -139,6 +139,10 @@ class AppContext:
     # discover: the hints by occasion (services/hints.Discover), the core's first-day ones first; a feature appends
     # its own in on_startup, the engine (hints.offer) keeps the once, the limit and the switch
     discover: list[Discover]
+    # study_file: async (ctx, data, media_type) -> dict | str, a file of the Mini App's «Учёба» screen read in memory
+    # (the media feature's, webapp/upload; None without it): {"action": chat_actions id | None, "lines": [{kind, head,
+    # text}], "notes": [...], "dated": n} or the failure's word (budget, busy, failed, unreadable, type, too_big)
+    study_file: Callable[[AppContext, bytes, str], Awaitable[dict[str, Any] | str]] | None
 
     @property
     def owner(self) -> Owner:
@@ -297,6 +301,7 @@ async def build_context(
     ctx.capture_roles = []
     ctx.subject_sources = []
     ctx.discover = [*hints.FIRST_DAY, *hints.CORE]
+    ctx.study_file = None
 
     if features is None:
         from planner.features import load_features

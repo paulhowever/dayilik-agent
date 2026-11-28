@@ -133,6 +133,11 @@ async def used(ctx: AppContext, key: str) -> None:
 
 
 async def take_back(ctx: AppContext, key: str) -> None:
+    async with _lock(ctx):  # the same lock as hint(): neither overwrites the other's SHOWN
+        await _take_back(ctx, key)
+
+
+async def _take_back(ctx: AppContext, key: str) -> None:
     day = await ctx.kv.get(key)
     await ctx.kv.set(key, False)
     if any(d.first_day for d in ctx.discover if d.key == key):

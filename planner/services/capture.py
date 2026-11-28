@@ -351,7 +351,9 @@ async def send_receipt(ctx: AppContext, src: IncomingMessage, rec: Recorded, *, 
     if await asks(ctx, rec.created):
         text += f"\n{WHICH}"
         rows = [*await question_rows(ctx, data=lambda a: f"cap:{capture_id}:{a}"), *rows]
-    line, button = await hints.hint(ctx, "receipt", hints.Occasion(src.text or "", tuple(rec.created), src.kind))
+    # a hint is his own: never spent on a groupmate's message recorded for him (to: a receipt away from src)
+    line, button = (await hints.hint(ctx, "receipt", hints.Occasion(src.text or "", tuple(rec.created), src.kind))
+                    if to is None else ("", None))
     if line:
         text += f"\n\n{line}"
     if button is not None:

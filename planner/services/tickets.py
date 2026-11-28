@@ -1,3 +1,14 @@
+"""A person's ticket: his /bug becomes a file in his own folder and a card with
+that file in the owner's private chat.
+
+Everything in the file comes from the context of the one who complains: his complaint, the bot's message he complains
+about, his last turns with the assistant, receipts, journal, proactive log, errors, settings that differ from the
+defaults (secrets masked) and his own tagged log lines. Nothing of the owner's base or another person's, and nothing
+of what he told the bot to remember (MEMORY). A person other than the owner first sees what the file carries and picks
+«Отправить» or «Только жалобу» (the header and the complaint); until then nothing leaves, the complaint waits in his
+own pending_inputs. The file names him by his log tag; his id is only in the card. The card goes through ping_owner;
+in the owner's quiet hours it waits (state:tickets:waiting in the owner's base) and goes after them. Logs carry the
+tag and the number, never the complaint."""
 
 from __future__ import annotations
 
@@ -40,6 +51,7 @@ TIMER = "tickets.waiting"  # the scheduler job that sends the held cards when hi
 RETRY = timedelta(minutes=5)  # a card Telegram refused outside the quiet hours: tried again this soon
 SECRET_KEY = re.compile(r"(^|_)(token|password|pass|secret|cookie|session|caldav|ical|calendar|url|links?)($|_)")
 MASK = "•••"
+MEMORY = frozenset({"memory_facts", "memory_refused"})  # what the bot remembers about him: never in a ticket
 
 ASK = "Опиши текстом, одним сообщением, что не так, — ответом на это."
 ENOUGH = "На сегодня хватит, владелец уже читает пять. Завтра — снова можно."
@@ -49,6 +61,11 @@ LATER = "Записал (тикет {n}), владельцу передам чу
 IS_IT = "Это жалоба на сообщение бота?"
 NOT_IT = "Понял, не жалоба."
 PENDING = "ticket"  # pending_inputs kind: the answer to ASK
+PREVIEW = "…"
+STALE = "Устарело, пришли /bug ещё раз."
+# pending_inputs kind, keyed by the preview's message; no pending handler, so a text reply to it goes its usual way
+HELD_BACK = "ticket_preview"
+SEND, ONLY = "tk:send", "tk:only"  # the preview's buttons
 NO_TEXT = "(без текста)"
 REPLY = "ticket_reply"  # pending_inputs kind: the owner's answer to a ticket, payload {"n"}
 ANSWER, CLOSE, QUIET = "tk:r:", "tk:c:", "tk:q:"  # the card's buttons + the ticket number
@@ -125,6 +142,14 @@ async def _captures(ctx: AppContext) -> list[str]:
             for r in reversed(rows)]
 
 
+def _of_memory(value: str | None) -> bool:
+    try:
+        side = json.loads(value or "null")
+    except ValueError:
+        return False
+    return isinstance(side, dict) and side.get("key") in MEMORY
+
+
 async def _journal(ctx: AppContext) -> list[str]:
     groups = await ctx.db.fetchall(
         "SELECT group_id FROM journal GROUP BY group_id ORDER BY MAX(id) DESC LIMIT 10")
@@ -134,6 +159,8 @@ async def _journal(ctx: AppContext) -> list[str]:
             "SELECT ts, action, item_id, before, after, actor, undone FROM journal WHERE group_id = ? ORDER BY id",
             (g["group_id"],))
         for r in rows:
+            if _of_memory(r["before"]) or _of_memory(r["after"]):
+                continue
             undone = " (откачено)" if r["undone"] else ""
             out.append(f"- {_row_time(r['ts'])} {r['actor']} {r['action']} #{r['item_id']}{undone}: "
                        f"{_one(r['before'] or '-', 200)} → {_one(r['after'] or '-', 200)}")
@@ -160,7 +187,7 @@ async def _settings(ctx: AppContext) -> list[str]:
     out: list[str] = []
     for r in await ctx.db.fetchall("SELECT key, value FROM settings ORDER BY key"):
         key = r["key"]
-        if key.startswith(STATE):
+        if key.startswith(STATE) or key in MEMORY:
             continue
         try:
             value = json.loads(r["value"])
@@ -177,19 +204,12 @@ def _section(title: str, lines: list[str]) -> list[str]:
     return [f"## {title}", *(lines or ["- нет"]), ""]
 
 
-async def render(ctx: AppContext, n: int, complaint: Complaint, now: datetime) -> str:
+async def _diagnostics(ctx: AppContext, complaint: Complaint, now: datetime) -> list[str]:
     tag = log_tag(ctx.owner.id)
-    text = complaint.text
-    if len(text) > CHARS:
-        text = text[:CHARS] + f"\n…[обрезано: было {len(complaint.text)} знаков]"
     buffer = logtag.BUFFER.tail(tag)
     since = (now - timedelta(minutes=30)).strftime("%Y-%m-%d %H:%M")
     until = (now + timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M")
-    lines = [
-        "---", "state: open", f"opened: {now.strftime('%Y-%m-%d %H:%M')}", f"version: {_version(ctx)}",
-        "fixed_in:", f"author: {tag}", "---", "", f"# Тикет {n} · {tag}", "",
-        "## Жалоба", text, *(f"фото: {p}" for p in complaint.photos), "",
-        *_section("Сообщение бота", [complaint.quoted] if complaint.quoted else []),
+    return [
         *_section("Обороты с ассистентом, 24 ч", await _turns(ctx, now)),
         *_section("Квитанции, последние 5", await _captures(ctx)),
         *_section("Журнал, 10 групп", await _journal(ctx)),
@@ -200,6 +220,22 @@ async def render(ctx: AppContext, n: int, complaint: Complaint, now: datetime) -
         "…", "```",
         f'journalctl CONTAINER_NAME=planner-bot --since "{since}" --until "{until}" | grep {tag}', "```", "",
     ]
+
+
+async def render(ctx: AppContext, n: int, complaint: Complaint, now: datetime, *, only: bool = False) -> str:
+    tag = log_tag(ctx.owner.id)
+    text = complaint.text
+    if len(text) > CHARS:
+        text = text[:CHARS] + f"\n…[обрезано: было {len(complaint.text)} знаков]"
+    lines = [
+        "---", "state: open", f"opened: {now.strftime('%Y-%m-%d %H:%M')}", f"version: {_version(ctx)}",
+        "fixed_in:", f"author: {tag}", "---", "", f"# Тикет {n} · {tag}", "",
+        "## Жалоба", text, *(f"фото: {p}" for p in complaint.photos), "",
+    ]
+    if complaint.quoted or not only:
+        lines += _section("Сообщение бота", [complaint.quoted] if complaint.quoted else [])
+    if not only:
+        lines += await _diagnostics(ctx, complaint, now)
     return "\n".join(lines)
 
 
@@ -222,7 +258,7 @@ def card(ctx: AppContext, n: int, complaint: Complaint, now: datetime) -> str:
     return "\n".join(lines)
 
 
-async def write(ctx: AppContext, complaint: Complaint) -> tuple[int, Path] | None:
+async def write(ctx: AppContext, complaint: Complaint, *, only: bool = False) -> tuple[int, Path] | None:
     complaint.text = redact(complaint.text)  # cards and codes, as before the model
     main = _main(ctx)
     now = ctx.clock.now()
@@ -235,15 +271,15 @@ async def write(ctx: AppContext, complaint: Complaint) -> tuple[int, Path] | Non
         await main.kv.set(NEXT, n)
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / f"{n}.md"
-        path.write_text(await render(ctx, n, complaint, now), encoding="utf-8")
+        path.write_text(await render(ctx, n, complaint, now, only=only), encoding="utf-8")
     log.info("%s: ticket %d filed", log_tag(ctx.owner.id), n)
     return n, path
 
 
-async def file(ctx: AppContext, complaint: Complaint) -> str:
+async def file(ctx: AppContext, complaint: Complaint, *, only: bool = False) -> str:
     """His complaint as a ticket: the file in his folder, the card to the owner (now, or after his quiet hours).
     Returns the line he is answered with."""
-    written = await write(ctx, complaint)
+    written = await write(ctx, complaint, only=only)
     if written is None:
         return ENOUGH
     n, path = written
@@ -257,6 +293,40 @@ async def file(ctx: AppContext, complaint: Complaint) -> str:
         await _hold(main, entry, soon=True)
         return LATER.format(n=n)
     return SENT.format(n=n)
+
+
+# --- a person's preview: nothing leaves before his button ---
+
+def preview_buttons() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Отправить", callback_data=SEND),
+                                                  InlineKeyboardButton(text="Только жалобу", callback_data=ONLY)]])
+
+
+async def hold_back(ctx: AppContext, chat_id: int, msg_id: int, complaint: Complaint) -> None:
+    """The complaint waits in his own base under the preview's message, so the button works after a restart too."""
+    payload = {"text": redact(complaint.text), "quoted": complaint.quoted, "photos": complaint.photos}
+    await ctx.pending.add(chat_id, msg_id, HELD_BACK, payload=payload)
+
+
+async def take_back(ctx: AppContext, chat_id: int, msg_id: int) -> Complaint | None:
+    """The complaint under that preview, once: a second tap, or one after it was cleaned away, gets None."""
+    async with _lock(_main(ctx)):
+        pending = await ctx.pending.get(chat_id, msg_id)
+        if pending is None or pending.kind != HELD_BACK:
+            return None
+        await ctx.pending.delete(pending.id)
+    return Complaint(**pending.payload)
+
+
+async def submit(ctx: AppContext, complaint: Complaint, *, chat_id: int, thread_id: int | None,
+                 reply_to: int) -> None:
+    """His complaint, as a reply: the owner's is filed at once; another person gets the preview first."""
+    if ctx.runs_instance:
+        await ctx.tg.send(await file(ctx, complaint), chat_id=chat_id, thread_id=thread_id, reply_to=reply_to)
+        return
+    shown = await ctx.tg.send(PREVIEW, chat_id=chat_id, thread_id=thread_id, reply_to=reply_to,
+                              kb=preview_buttons())
+    await hold_back(ctx, chat_id, shown, complaint)
 
 
 async def _quiet(main: AppContext) -> bool:
@@ -334,8 +404,8 @@ async def flush(main: AppContext) -> int:
 async def handle_pending(ctx: AppContext, pending: PendingInput, msg: IncomingMessage) -> None:
     """His answer to ASK (a bare /bug): that text is the complaint."""
     await ctx.pending.delete(pending.id)
-    answer = await file(ctx, Complaint(msg.text or NO_TEXT))
-    await ctx.tg.send(answer, chat_id=msg.chat_id, thread_id=msg.thread_id, reply_to=msg.msg_id)
+    await submit(ctx, Complaint(msg.text or NO_TEXT), chat_id=msg.chat_id, thread_id=msg.thread_id,
+                 reply_to=msg.msg_id)
 
 
 def buttons(n: int) -> InlineKeyboardMarkup:

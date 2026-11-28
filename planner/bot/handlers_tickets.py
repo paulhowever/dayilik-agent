@@ -50,8 +50,8 @@ async def on_bug(message: Message, command: CommandObject, ctx: AppContext, bot:
                                    reply_to=message.message_id, kb=ForceReply(selective=True))
         await ctx.pending.add(message.chat.id, prompt, tickets.PENDING)
         return
-    answer = await tickets.file(ctx, tickets.Complaint(text or tickets.NO_TEXT, quoted, photos))
-    await message.reply(answer)
+    await tickets.submit(ctx, tickets.Complaint(text or tickets.NO_TEXT, quoted, photos), chat_id=message.chat.id,
+                         thread_id=thread_of(message), reply_to=message.message_id)
 
 
 async def is_bot_forward(message: Message, bot: Bot) -> bool:
@@ -75,7 +75,24 @@ async def on_forward_button(query: CallbackQuery, ctx: AppContext, bot: Bot) -> 
             await ctx.tg.edit(question.message_id, tickets.NOT_IT, chat_id=question.chat.id)
         return
     await query.answer()
-    answer = await tickets.file(ctx, tickets.Complaint(tickets.NO_TEXT, quoted))
+    complaint = tickets.Complaint(tickets.NO_TEXT, quoted)
+    if ctx.runs_instance:
+        answer = await tickets.file(ctx, complaint)
+        await ctx.tg.edit(question.message_id, answer, chat_id=question.chat.id)
+        return
+    await tickets.hold_back(ctx, question.chat.id, question.message_id, complaint)  # the question becomes the preview
+    await ctx.tg.edit(question.message_id, tickets.PREVIEW, chat_id=question.chat.id, kb=tickets.preview_buttons())
+
+
+async def on_preview_button(query: CallbackQuery, ctx: AppContext) -> None:
+    """«Отправить» / «Только жалобу» under a person's preview: once; a late or a second tap only gets a toast."""
+    question = query.message if isinstance(query.message, Message) else None
+    complaint = await tickets.take_back(ctx, question.chat.id, question.message_id) if question is not None else None
+    if question is None or complaint is None:
+        await query.answer(tickets.STALE)
+        return
+    await query.answer()
+    answer = await tickets.file(ctx, complaint, only=query.data == tickets.ONLY)
     await ctx.tg.edit(question.message_id, answer, chat_id=question.chat.id)
 
 

@@ -351,7 +351,8 @@ async def send_receipt(ctx: AppContext, src: IncomingMessage, rec: Recorded, *, 
     if await asks(ctx, rec.created):
         text += f"\n{WHICH}"
         rows = [*await question_rows(ctx, data=lambda a: f"cap:{capture_id}:{a}"), *rows]
-    text += await hints.once(ctx, hints.FIRST_RECEIPT)
+    if line := await hints.offer(ctx, "receipt", hints.Occasion(src.text or "")):
+        text += f"\n\n{line}"
     msg_id = await ctx.tg.send(text, kb=InlineKeyboardMarkup(inline_keyboard=rows), **where)
     await ctx.db.execute("UPDATE captures SET bot_msg_id = ? WHERE id = ?", (msg_id, capture_id))
     return msg_id

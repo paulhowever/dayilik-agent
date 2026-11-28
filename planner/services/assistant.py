@@ -611,7 +611,8 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
             more = f"\n…и ещё {len(caught) - 3}" if len(caught) > 3 else ""
             text += "\nПопадут:\n" + "\n".join(f"• {escape(c)}" for c in caught[:3]) + more
     elif msg is not None and text and not isinstance(text, Down):  # «ответить не могу» is no answer to hint at
-        text += await hints.once(ctx, hints.FIRST_ANSWER)
+        if line := await hints.offer(ctx, "answer", hints.Occasion(question)):
+            text += f"\n\n{line}"
     news = ""
     if wanted is not None and msg is not None:
         item_id = re.match(r"\d+", proposed.arg) if proposed is not None and proposed.kind in WITH_NEWS else None

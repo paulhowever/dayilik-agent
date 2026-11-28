@@ -39,7 +39,7 @@ from planner.repo.vault import VaultIndex
 from planner.services.actions import Actions
 from planner.services.bus import Event, EventBus, ItemEvent
 from planner.services.cards import CardService
-from planner.services import subjects
+from planner.services import hints, subjects
 from planner.services.replies import CORE_PENDING, PendingHandler
 from planner.services.intake import Intake
 from planner.services.metrics import Metrics
@@ -50,6 +50,7 @@ from planner.tg import Messenger
 from planner.topics import NOTE_ROLES, PLAN_ROLES
 
 if TYPE_CHECKING:
+    from planner.services.hints import Discover
     from planner.llm.base import LLM
     from planner.scheduler import Scheduler
     from planner.services.access import Access
@@ -130,6 +131,9 @@ class AppContext:
     # subject_sources: async (ctx) -> subjects.Source | None, another person's subjects when they are not his own
     # classes (study: the group's names, abbreviations and teachers once he joined); the first one given is his
     subject_sources: list[Callable[[AppContext], Awaitable[Source | None]]]
+    # discover: the hints by occasion (services/hints.Discover), the core's first-day ones first; a feature appends
+    # its own in on_startup, the engine (hints.offer) keeps the once, the limit and the switch
+    discover: list[Discover]
 
     @property
     def owner(self) -> Owner:
@@ -284,6 +288,7 @@ async def build_context(
     ctx.setting_hooks = {}
     ctx.capture_roles = []
     ctx.subject_sources = []
+    ctx.discover = list(hints.FIRST_DAY)
 
     if features is None:
         from planner.features import load_features

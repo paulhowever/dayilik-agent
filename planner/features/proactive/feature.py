@@ -54,12 +54,12 @@ async def _empty_morning_line(ctx: AppContext) -> None:
     today = ctx.clock.today().isoformat()
     if ctx.runs_instance or await ctx.kv.get(MORNING_EMPTY_DAY) != today or await ctx.kv.get(WELCOMED_DAY) == today:
         return
-    line = (await hints.once(ctx, hints.EMPTY_MORNING)).strip()
+    line = await hints.offer(ctx, "empty_morning", hints.Occasion())
     if not line:
         return
     sent, why = await deliver_why(ctx, "morning", line)
     if not sent and why != "quiet_hours":  # nothing went out and nothing waits: the line is still his
-        await ctx.kv.set(hints.KEYS[hints.EMPTY_MORNING], False)
+        await hints.take_back(ctx, next(d.key for d in ctx.discover if d.text == line))
 
 
 async def deadlines_job(ctx: AppContext) -> None:

@@ -110,6 +110,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "plan_source": "board",
     # The instance owner's name in the texts other people get («Аня посмотрит заявку»); blank: «владелец»
     "owner_name": "",
+    "hints": True,
 }
 
 
@@ -128,7 +129,7 @@ _NOT_EDITABLE = {
 }
 _FLAGS = {"ask_mood", "markets_on", "market_morning", "confirm_cards",
           "evening_check", "sport", "sport_ucl", "rhythm", "busy_calendar", "asks_capture",
-          "vault_out", "mail_watch"}
+          "vault_out", "mail_watch", "hints"}
 _RU_WEEKDAYS: dict[str, str] = dict(zip(WEEKDAY_SHORT, WEEKDAY_KEYS, strict=True))
 
 
@@ -478,6 +479,7 @@ _CORE_TEXTS = {
     "confirm_cards": ("…", "…"),
     "history_daily_tokens": ("Токены на историю в день", "второй вызов модели в ответах по истории и /q"),
     "history_topics": ("Топики для вопросов по истории", "где бот ищет сообщения и пункты, docs — никогда"),
+    "hints": ("Подсказки о возможностях", "строка под квитанцией или ответом, не чаще раза в день и трёх в неделю"),
     "lab_day": ("День лаб", "день недели, когда делаешь лабы; пусто — день ИТМО"),
     "markets_on": ("Рынки", "котировки в утре, алерт и /markets; выкл — молчат"),
     "ping_stickers": ("Стикеры к пингам записи", "имя публичного пака или off"),
@@ -487,7 +489,7 @@ _CORE_TEXTS = {
 }
 CORE_GROUP = "Основное"
 _SCREENS = {
-    **dict.fromkeys(_TIME_SCREEN, "time"),
+    **dict.fromkeys((*_TIME_SCREEN, "hints"), "time"),
     **dict.fromkeys(("class_links", "myitmo_hide", "lab_day"), "study"),
     **dict.fromkeys(("gym_days", "training_time", "gym_goal_date", "sport", "sport_ucl", "sport_teams", "sport_days",
                      "sport_time"), "sport"),

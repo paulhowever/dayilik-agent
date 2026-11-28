@@ -1,7 +1,10 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
+
 from aiogram import Bot
+from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import CommandObject
 from aiogram.types import (
     CallbackQuery,
@@ -91,7 +94,8 @@ async def on_preview_button(query: CallbackQuery, ctx: AppContext) -> None:
     if question is None or complaint is None:
         await query.answer(tickets.STALE)
         return
-    await query.answer()
+    with suppress(TelegramAPIError):  # a press handled late: the complaint is already taken, it must be filed
+        await query.answer()
     answer = await tickets.file(ctx, complaint, only=query.data == tickets.ONLY)
     await ctx.tg.edit(question.message_id, answer, chat_id=question.chat.id)
 

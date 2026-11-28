@@ -85,17 +85,33 @@ async def streak_text(ctx: AppContext, item: Item, today: date, weeks: int = 4) 
     return f"{done}/{len(days)} за {weeks} нед."
 
 
+async def last_done(db: Database, item_id: int) -> date | None:
+    row = await db.fetchone("SELECT MAX(day) FROM routine_days WHERE item_id = ? AND status = 'done'", (item_id,))
+    return date.fromisoformat(row[0]) if row and row[0] else None
+
+
+async def _last_text(ctx: AppContext, item: Item, today: date) -> str:
+    day = await last_done(ctx.db, item.id or 0)
+    if day is None:
+        return "ещё не было"
+    ago = (today - day).days  # «Сделано» under an older evening card may be today or before it, never later
+    return f"последний раз {ago} дн. назад" if ago > 0 else "последний раз сегодня"
+
+
 async def listing(ctx: AppContext) -> str:
     items = await routines(ctx)
     if not items:
         return ("Рутин пока нет. Напиши строку в плане: «каждую сб купить воду», «по пн и чт разобрать почту», "
-                "…")
+                "«раз в 2 недели сменить фильтр», «раз в 2 недели стрижка».")
     today = ctx.clock.today()
     lines = ["🔁 <b>Рутины</b>"]
     for n, item in enumerate(items, 1):
-        extra = await streak_text(ctx, item, today) if item.type in MARKABLE else "без отметок"
+        if item.type in MARKABLE:
+            extra = " · ".join(filter(None, (await streak_text(ctx, item, today), await _last_text(ctx, item, today))))
+        else:
+            extra = "без отметок"
         lines.append(f"{n}. {escape(one_line(item.title))} — {describe(str(item.meta['rrule']))}"
-                     + (f" · {extra}" if extra else ""))
+                     f" · {extra}")
     lines.append("\n<i>Убрать: /routines rm 2</i>")
     return "\n".join(lines)
 

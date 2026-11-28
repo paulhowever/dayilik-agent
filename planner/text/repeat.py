@@ -23,9 +23,19 @@ _DAY_STEMS = (("понедельник", 0), ("вторник", 1), ("сред",
               ("воскресень", 6), ("пн", 0), ("вт", 1), ("ср", 2), ("чт", 3), ("пт", 4), ("сб", 5), ("вс", 6))
 _DAY_LIST = re.compile(
     rf"{_NO_CYR}(?:кажд\w+|по){_END}\s+((?:{_DAY})(?:\s*(?:,|/|и по|и)\s*(?:{_DAY}))*)", re.IGNORECASE)
-_NUMBERS = {"1": 1, "2": 2, "3": 3, "4": 4, "одну": 1, "два": 2, "две": 2, "три": 3, "четыре": 4}
-_EVERY_N_WEEKS = re.compile(
-    rf"{_NO_CYR}…{_END}", re.IGNORECASE)
+_WORDS = ("один", "два", "три", "четыре", "пять", "шесть", "семь", "восемь", "девять", "десять", "одиннадцать",
+          "двенадцать")
+_NUMBERS = {"одну": 1, "две": 2, **{word: n for n, word in enumerate(_WORDS, 1)}}
+_N = rf"(\d{{1,3}}|{'|'.join(_NUMBERS)})"
+_EVERY_N_WEEKS = re.compile(rf"{_NO_CYR}(?:раз в|кажд\w+)\s+{_N}?\s*недел\w*{_END}", re.IGNORECASE)
+_EVERY_N_DAYS = re.compile(rf"{_NO_CYR}(?:раз в|кажд\w+)\s+{_N}\s+(?:день|дня|дней){_END}", re.IGNORECASE)
+# «в сб», «по вторникам и пт» — only the exact forms of a day: «в среднем» is no Wednesday
+_DAY_FORM = (
+    r"(?:понедельник(?:ам|и)?|вторник(?:ам|и)?|сред(?:ам|у|а|ы)|четверг(?:ам|и)?|пятниц(?:ам|у|а|ы)|"
+    rf"суббот(?:ам|у|а|ы)|воскресень(?:ям|е|я)|пн|вт|ср|чт|пт|сб|вс){_END}"
+)
+_ON_DAYS = re.compile(
+    rf"{_NO_CYR}(?:во|в|по)\s+({_DAY_FORM}(?:\s*(?:,|/|и по|и)\s*{_DAY_FORM})*)", re.IGNORECASE)
 _DAILY = re.compile(rf"{_NO_CYR}(?:каждый день|ежедневно|кажд\w+ (?:утро|вечер)){_END}", re.IGNORECASE)
 _MONTHLY = re.compile(rf"{_NO_CYR}(?:раз в месяц|ежемесячно|каждый месяц){_END}", re.IGNORECASE)
 _WEEKDAYS = re.compile(rf"{_NO_CYR}(?:по будням|каждый будний день){_END}", re.IGNORECASE)
@@ -72,6 +82,11 @@ def _days_in(text: str) -> tuple[int, ...]:
     return tuple(sorted(d for d in found if d is not None))
 
 
+def _number(token: str | None) -> int:
+    token = (token or "1").lower()
+    return int(token) if token.isdigit() else _NUMBERS[token]
+
+
 def parse_repeat(text: str) -> Repeat | None:
     """The recurrence a line asks for, or None for an ordinary one-off line."""
     if _MONTHLY.search(text):
@@ -82,11 +97,13 @@ def parse_repeat(text: str) -> Repeat | None:
         return Repeat("WEEKLY", (0, 1, 2, 3, 4))
     if _WEEKENDS.search(text):
         return Repeat("WEEKLY", (5, 6))
+    in_days = _EVERY_N_DAYS.search(text)
+    if in_days and (interval := _number(in_days.group(1))):
+        return Repeat("DAILY", interval=interval)
     every = _EVERY_N_WEEKS.search(text)
     listed = _DAY_LIST.search(text)
     days = _days_in(listed.group(1)) if listed else ()
-    if every:
-        interval = _NUMBERS.get((every.group(1) or "1").lower(), 1)
+    if every and (interval := _number(every.group(1))):
         return Repeat("WEEKLY", days or _days_in(text), interval)
     if listed and days:
         return Repeat("WEEKLY", days)
@@ -95,11 +112,17 @@ def parse_repeat(text: str) -> Repeat | None:
     return None
 
 
-_PHRASES = (_MONTHLY, _DAILY, _WEEKDAYS, _WEEKENDS, _EVERY_N_WEEKS, _DAY_LIST, _WEEKLY)
+_PHRASES = (_MONTHLY, _DAILY, _WEEKDAYS, _WEEKENDS, _EVERY_N_DAYS, _EVERY_N_WEEKS, _DAY_LIST, _WEEKLY)
 
 
-def strip_repeat(title: str) -> str:
+def strip_repeat(title: str, rep: Repeat | None = None) -> str:
+    """'каждую сб купить воду' -> 'купить воду': the rule lives in meta.rrule, the title keeps the action.
+    rep: the rule of the whole line; «в сб» leaves the title when the rule took its day from those words."""
     cleaned = title
+    rep = rep or parse_repeat(title)
+    if rep and rep.freq == "WEEKLY" and rep.days and not _DAY_LIST.search(title):
+        cleaned = _ON_DAYS.sub(
+            lambda m: " " if set(_days_in(m.group(1))) <= set(rep.days) else m.group(0), cleaned)
     for pattern in _PHRASES:
         cleaned = pattern.sub(" ", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,;:-–—")

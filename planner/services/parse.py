@@ -155,6 +155,10 @@ def model_down(reason: str) -> Iterator[None]:
         MODEL_DOWN.reset(token)
 
 
+def _worth_parsing(text: str) -> bool:
+    return mentions_when(text) or parse_repeat(text) is not None
+
+
 @dataclass
 class Draft:
     segment: Segment
@@ -245,7 +249,7 @@ class Parser:
         targets = [s for s in targets if not s.struck and not s.heading]
         if not targets or msg.topic in NO_LLM_ROLES:  # docs content never reaches an LLM, whoever calls
             return ParseResult([])
-        if msg.topic in NOTE_ROLES and not any(mentions_when(s.text) for s in targets):
+        if msg.topic in NOTE_ROLES and not any(_worth_parsing(s.text) for s in targets):
             return ParseResult(self.note_drafts(msg, targets))
         glossary, known = await self._terms()
         links: dict[int, str] = {}  # segment idx -> the link line right under it
@@ -370,7 +374,7 @@ class Parser:
         if item.type == ItemType.NOTE:
             item.type = ItemType.TASK
         item.meta.update(rrule=rep.rrule(first), routine=True)
-        item.title = strip_repeat(item.title)[:200]
+        item.title = strip_repeat(item.title, rep)[:200]
 
     def fallback_drafts(self, msg: IncomingMessage, targets: list[Segment], *,
                         roles: tuple[str, ...] = PLAN_ROLES) -> list[Draft]:
@@ -423,7 +427,7 @@ class Parser:
             if seg is None or seg.heading:  # «сделать:», «эта неделя»: context for the lines below, never an item
                 continue
             notes = msg.topic in NOTE_ROLES and seg.day is None
-            if notes and not mentions_when(seg.text):
+            if notes and not _worth_parsing(seg.text):
                 # A pasted letter or an idea names no day: one note as written, whatever the model made of it.
                 drafts += self._one_note(msg, seg, noted)
                 continue

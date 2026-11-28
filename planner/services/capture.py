@@ -30,6 +30,7 @@ from planner.services import hints, parse_misses, plan_input, share, subjects
 from planner.text import importance
 from planner.text.dates import WEEKDAY_SHORT
 from planner.text.deeds import _ASK_TASK_RE, mentions_when
+from planner.text.repeat import describe
 from planner.text.ru import clip
 from planner.text.subjects import named_in
 from planner.topics import ALIASES, NOTE_ROLES, PLAN_ROLES
@@ -237,7 +238,12 @@ def line(ctx: AppContext, item: Item, *, topic: bool = True, topic_name: bool = 
     title = escape(clip(item.title, TITLE_CHARS, squash=True))
     named = ctx.owner.chat_id is not None and topic_name
     role = escape(item.topic or DEFAULT_ROLE) if named else ""
+    rule = str(item.meta.get("rrule") or "")
     when = _when(ctx, item)
+    if rule:  # a series says how often, not the date it starts at
+        at = ctx.clock.local(item.start_at) if item.start_at and not item.all_day else None
+        when = describe(rule) + (f" {at:%H:%M}" if at else "")
+        title = title if item.type == ItemType.NOTE or not topic else f"🔁 {title}"
     if not topic:
         return " · ".join([title, *([when] if when else [])])
     if item.type == ItemType.NOTE:
@@ -246,7 +252,7 @@ def line(ctx: AppContext, item: Item, *, topic: bool = True, topic_name: bool = 
     title = f"! {title}" if level == importance.HIGH else title  # «!» before the name
     low = [LOW_MARK] if level == importance.LOW else []
     if item.meta.get("fallback"):  # another person's dated by his reply: the day shows (the owner's as it was)
-        dated = [when] if when and not ctx.forum else []
+        dated = [when] if when and (rule or not ctx.forum) else []
         return f"📌 как есть: «{title}»" + "".join(f" · {x}" for x in [*dated, *([role] if role else []), *low])
     said = (shorts or {}).get(item.subject or "")
     subject = [escape(said)] if said and said.lower() not in item.title.lower() else []  # «📌 яз · дз 2 · …»

@@ -476,7 +476,7 @@
     var control = controlOf(f, value, function (v, input) { save(f.key, v, input, err); });
     var pair = control.querySelectorAll && control.querySelectorAll('input[type="time"]').length === 2;
     var under = f.kind === "json" || f.kind === "days" || f.kind === "rows" || f.kind === "weekdays" ||
-      !!(control.querySelector && control.querySelector(".days .days"));
+      !!(control.querySelector && control.querySelector(".days .week"));
     var small = f.kind === "flag" || f.kind === "int" || f.kind === "time";
     var r = row(words[0], all ? null : words[1], control, under ? "wrap" : pair ? "pair" : small ? "ctl" : "");
     var label = r.querySelector(".label");

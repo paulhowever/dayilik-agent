@@ -17,14 +17,15 @@
   --accent-ink: color-mix(in srgb, var(--accent) 80%, var(--text));   /* can be changed: a time, a number, a day */
   --error-ink: color-mix(in srgb, var(--error) 80%, var(--text));
   --warn-ink: color-mix(in srgb, var(--warn) 80%, var(--text));
-  --tint: color-mix(in srgb, var(--accent) 15%, var(--section));
+  --tint: color-mix(in srgb, var(--accent) 15%, var(--section));      /* a chosen chip: its ground */
+  --tint-ink: color-mix(in srgb, var(--accent) 80%, var(--text));     /* and its text */
   --track: color-mix(in srgb, var(--text) 20%, var(--section));       /* a toggle that is off, the rest of a bar */
   --toast-ink: color-mix(in srgb, var(--accent) 45%, var(--bg));      /* «Отменить» on the toast's inverted ground */
 }
 @supports not (color: color-mix(in srgb, red, blue)) {
   :root {
-    --muted: var(--hint); --faint: var(--hint); --accent-ink: var(--accent); --error-ink: var(--error);
-    --warn-ink: var(--warn); --tint: var(--bg); --track: var(--line); --toast-ink: var(--bg);
+    --muted: var(--text); --faint: var(--text); --accent-ink: var(--accent); --error-ink: var(--error);
+    --warn-ink: var(--warn); --tint: var(--button); --tint-ink: var(--button-text); --track: var(--line); --toast-ink: var(--bg);
   }
 }
 
@@ -105,7 +106,7 @@ input.toggle:checked::after { left: calc(100% - 28px); }
 .chip { position: relative; min-width: 44px; height: 36px; min-height: 0; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); color: var(--text); }
 .row .chip { min-height: 0; }
 .chip::after { content: ""; position: absolute; inset: -5px -1px; }  /* from the padding box: 4 px past the frame */
-.chip.on { background: var(--tint); color: var(--accent-ink); border-color: var(--accent); }
+.chip.on { background: var(--tint); color: var(--tint-ink); border-color: var(--accent); }
 .week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; flex: 1 1 100%; }
 .week .chip { min-width: 0; padding: 0; }
 .row .chips { padding: 8px 0 0; }

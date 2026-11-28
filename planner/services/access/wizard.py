@@ -85,6 +85,19 @@ async def start(ctx: AppContext) -> bool:
     return bool(steps)
 
 
+async def step(ctx: AppContext) -> str | None:
+    found = await ctx.kv.get(WIZARD)
+    if found in (None, BEGIN, DONE):
+        return found
+    steps = await questions(ctx)
+    if any(q.key == found for q in steps):
+        return found
+    moved = steps[0].key if steps else DONE
+    log.info("wizard step %s of %s is gone, now %s", found, log_tag(ctx.owner.id), moved)
+    await ctx.kv.set(WIZARD, moved)
+    return moved
+
+
 def begin_markup(n: int) -> InlineKeyboardMarkup:
     return kb([(f"Начать · {n} {plural(n, 'вопрос', 'вопроса', 'вопросов')}", f"wiz:{BEGIN}:{GO}")])
 
@@ -98,7 +111,7 @@ async def answer(ctx: AppContext, key: str, choice: str) -> Reply | None:
     """His press: the answer stored and the step moved on; None when this step is not the one he is on (a second tap,
     an old button) or has no such choice. SKIP stores nothing and leaves no line."""
     async with lock(ctx):
-        if await ctx.kv.get(WIZARD) != key:
+        if await step(ctx) != key:
             return None
         steps = await questions(ctx)
         if key == BEGIN:

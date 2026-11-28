@@ -211,7 +211,7 @@ async def _as_text(acc: Access, ctx: AppContext, text: str, markup: InlineKeyboa
 
 async def go_on(acc: Access, ctx: AppContext, *, again: bool = False, resumed: bool = False) -> None:
     async with wizard.lock(ctx):
-        step = await ctx.kv.get(wizard.WIZARD)
+        step = await wizard.step(ctx)
         if step is None or (await ctx.kv.get(wizard.ASKED) == step
                             and not (again and step not in (wizard.DONE, wizard.BEGIN))):
             return

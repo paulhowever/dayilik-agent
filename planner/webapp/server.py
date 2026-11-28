@@ -20,7 +20,7 @@ from planner.services.chat_actions import memory
 from planner.services.setting_save import save_setting
 from planner.settings import REGISTRY, default_of, kind_of, validate_setting
 from planner.storage import log_tag
-from planner.webapp import schema
+from planner.webapp import schema, upload
 from planner.webapp.auth import AuthError, verify_init_data
 
 if TYPE_CHECKING:
@@ -60,7 +60,10 @@ def _consented(main: AppContext, ctx: AppContext) -> bool:
 
 @web.middleware
 async def _guard(request: web.Request, handler: Handler) -> web.StreamResponse:
-    if request.method == "POST" and request.content_type != "application/json":
+    route = request.match_info.route  # the route the router chose, not the raw path: the two cannot disagree
+    where = (route.method, route.resource.canonical if route.resource is not None else "")
+    # JSON only, but the file of the «Учёба» screen: its handler checks its type, after the signature and the consent
+    if request.method == "POST" and request.content_type != "application/json" and where != ("POST", upload.PATH):
         return _error(415, "application/json only")
     if not request.path.startswith("/api/"):
         return await handler(request)
@@ -73,8 +76,7 @@ async def _guard(request: web.Request, handler: Handler) -> web.StreamResponse:
     except AuthError as exc:
         log.info("webapp: refused (%s)", exc)
         return _error(401, REOPEN)
-    route = request.match_info.route  # the route the router chose, not the raw path: the two cannot disagree
-    if (route.method, route.resource.canonical if route.resource is not None else "") in STRANGER_ROUTES:
+    if where in STRANGER_ROUTES:
         return await _stranger(request, handler, uid)
     ctx = main.tenants.person(uid) if main.tenants is not None else (main if main.owner.is_owner(uid) else None)
     if ctx is None or not _consented(main, ctx):
@@ -366,6 +368,7 @@ def build_app(main: AppContext, *, now: Callable[[], float] = time.time) -> web.
     app.router.add_post("/api/intro", _intro)
     app.router.add_get("/api/status", _status)
     app.router.add_post("/api/consent", _consent)
+    upload.add_routes(app)  # the «Учёба» screen's file
     return app
 
 

@@ -1,0 +1,163 @@
+
+from __future__ import annotations
+
+import asyncio
+import html
+import logging
+import re
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+from aiohttp import web
+
+from planner.services import chat_actions
+from planner.storage import log_tag
+from planner.webapp import server
+
+if TYPE_CHECKING:
+    from planner.context import AppContext
+
+log = logging.getLogger(__name__)
+
+PATH = "/api/study/file"
+APPLY_PATH = "/api/study/file/apply"
+PDF = "application/pdf"
+MAGIC = {"image/jpeg": b"\xff\xd8\xff", "image/png": b"\x89PNG\r\n\x1a\n", PDF: b"%PDF"}
+TYPES = frozenset(MAGIC)
+MB = 1024 * 1024
+CAPS = {PDF: 10 * MB}
+IMAGE_CAP = 5 * MB
+KEEP_SECONDS = 15 * 60
+CHUNK = 64 * 1024
+STATE = "webapp.study_file"  # his ctx.extras: his one reading
+LIMITS: web.AppKey[server.Limits] = web.AppKey("study_file_limits")
+_TAG = re.compile(r"<[^>]+>")
+
+
+@dataclass
+class Reading:
+    at: float
+    size: int
+    task: asyncio.Task[None] | None = None
+    found: dict[str, Any] | None = None
+    error: str | None = None
+    dated: int = 0
+    decided: bool = False
+
+    @property
+    def reading(self) -> bool:
+        return self.found is None and self.error is None
+
+
+def _current(ctx: AppContext, now: float) -> Reading | None:
+    found: Reading | None = ctx.extras.get(STATE)
+    if found is not None and not found.reading and now - found.at > KEEP_SECONDS:
+        ctx.extras.pop(STATE, None)
+        return None
+    return found
+
+
+async def _body(request: web.Request, cap: int) -> bytes | None:
+    """The body, or None once it grows past the cap (client_max_size is the JSON routes': not read through here)."""
+    data = bytearray()
+    async for chunk in request.content.iter_chunked(CHUNK):
+        data += chunk
+        if len(data) > cap:
+            return None
+    return bytes(data)
+
+
+def _refused(ctx: AppContext, kind: str, why: str, status: int, text: str) -> web.Response:
+    log.info("webapp: %s study file %s refused:%s", log_tag(ctx.owner.id), kind, why)
+    return server._error(status, text)
+
+
+async def start(request: web.Request) -> web.Response:
+    ctx: AppContext = request[server.CTX]
+    if ctx.study_file is None:
+        return server._error(404, "загрузки файла здесь нет")
+    now = request.app[server.NOW]()
+    was = _current(ctx, now)
+    if was is not None and was.reading:
+        return server._error(409, "Уже читаю файл")
+    kind = request.content_type
+    if kind not in TYPES:
+        return _refused(ctx, "other", "type", 415, "нужно фото, PNG, JPEG или PDF")
+    cap = CAPS.get(kind, IMAGE_CAP)
+    if (request.content_length or 0) > cap:
+        return _refused(ctx, kind, "size", 413, "файл больше предела")
+    if not request.app[LIMITS].allow(ctx.owner.id or 0, now):
+        return _refused(ctx, kind, "often", 429, "слишком часто, подожди немного")
+    data = await _body(request, cap)
+    if data is None:
+        return _refused(ctx, kind, "size", 413, "файл больше предела")
+    if not data.startswith(MAGIC[kind]):
+        return _refused(ctx, kind, "type", 415, "формат не тот")
+    reading = Reading(now, len(data))
+    ctx.extras[STATE] = reading
+    reading.task = asyncio.create_task(ctx.inflight.run(_read(ctx, reading, data, kind)), name="webapp:study_file")
+    return web.json_response({"state": "reading"}, status=202)
+
+
+async def _read(ctx: AppContext, reading: Reading, data: bytes, kind: str) -> None:
+    hook = ctx.study_file
+    try:
+        got: dict[str, Any] | str = await hook(ctx, data, kind) if hook is not None else "failed"
+    except Exception:  # a failure nobody foresaw: the screen says so, the log has its trace (never the file)
+        log.exception("webapp: study file reading failed")
+        got = "failed"
+    del data
+    if isinstance(got, str):
+        reading.error = got
+    elif not got["lines"] and not got["notes"]:
+        reading.error, reading.dated = "empty", int(got["dated"])
+    else:
+        reading.found = got
+    log.info("webapp: %s study file %s %d KB %s", log_tag(ctx.owner.id), kind, reading.size // 1024,
+             reading.error or "read")
+
+
+async def state(request: web.Request) -> web.Response:
+    ctx: AppContext = request[server.CTX]
+    if ctx.study_file is None:
+        return server._error(404, "загрузки файла здесь нет")
+    reading = _current(ctx, request.app[server.NOW]())
+    if reading is None or reading.decided:
+        return web.json_response({"state": "none"})
+    if reading.reading:
+        return web.json_response({"state": "reading"})
+    if reading.found is None:
+        return web.json_response({"state": "failed", "error": reading.error, "dated": reading.dated})
+    found = reading.found
+    return web.json_response({"state": "ready", "lines": found["lines"], "notes": found["notes"],
+                              "dated": found["dated"], "add": found["action"] is not None})
+
+
+async def apply(request: web.Request) -> web.Response:
+    """«Добавить» / «Не добавлять»: chat_actions.resolve of the stored offer, its one transaction deciding a double
+    tap or two tabs. The screen sends only the yes or no: nothing it says reaches the settings."""
+    ctx: AppContext = request[server.CTX]
+    try:
+        body = await request.json()
+    except ValueError:
+        return server._error(400, "не JSON")
+    add = body.get("add") if isinstance(body, dict) else None
+    if not isinstance(add, bool):
+        return server._error(400, "нужно add: true или false")
+    reading = _current(ctx, request.app[server.NOW]())
+    action = reading.found["action"] if reading is not None and reading.found is not None else None
+    if reading is None or action is None:
+        return server._error(409, "нечего добавлять")
+    reading.decided = True
+    answer = await chat_actions.resolve(ctx, action, add)
+    if "уже решено" in answer:
+        return server._error(409, "уже решено")
+    log.info("webapp: %s study file %s", log_tag(ctx.owner.id), "added" if add else "declined")
+    return web.json_response({"done": html.unescape(_TAG.sub("", answer))})
+
+
+def add_routes(app: web.Application) -> None:
+    app[LIMITS] = server.Limits(gap=10.0, hourly=20)
+    app.router.add_post(PATH, start)
+    app.router.add_get(PATH, state)
+    app.router.add_post(APPLY_PATH, apply)

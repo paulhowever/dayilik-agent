@@ -6,7 +6,10 @@ from datetime import date, timedelta
 from html import escape
 from typing import TYPE_CHECKING, Any
 
+from contextlib import suppress
+
 from aiogram import F, Router
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandObject
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
@@ -14,9 +17,8 @@ from planner.features.base import Feature
 from planner.features.group import pairs, relay
 from planner.features.group.layer import STUDY_LAYER, StudyLayer
 from planner.features.study import deeds
-from planner.services.access import named, who
+from planner.services.access import named
 from planner.services.agenda import local_day
-from planner.services.access.wizard import WIZARD, Question, Reply
 from planner.services.assistant import PLAN_DAYS
 from planner.services.setting_save import save_setting
 from planner.services.subjects import STUDY_ROLE, Source
@@ -34,18 +36,13 @@ log = logging.getLogger(__name__)
 
 NO_LAYER = "Расписания группы сейчас нет: попробуй через пару минут."  # a reply, a paragraph, after «Подключил.»
 JOINED = "study_group"
-ASKED = "state:study_asked"
-ASK = ("…"
-       "…")
-WIZARD_ASK = "…"
-WIZARD_GROUP = "…"
-OTHER_GROUP = "…"
-OFF = "…"
-NOT_JOINED = "…"
-OWNER_OFF = "…"
-OUTSIDER = "…"
-GONE = "…"
-STUDY_LINE = "…"
+NOT_JOINED = "Пары и дедлайны группы тут включает {owner} — попроси, если вы учитесь вместе."
+ON_NOW = "Пары и дедлайны группы у тебя включены: /pairs, /dd."  # his /study once he is in
+OFF = "Пары и дедлайны группы выключил. Твои дела на месте."  # his own «Выключить»
+OWNER_ON = "Теперь тут пары и дедлайны вашей группы: /pairs, /dd. Скрыть предмет — /hide."  # the owner's st:on
+OWNER_OFF = "Пары и дедлайны группы выключены. Твои дела на месте."  # the owner's st:off
+GONE = "этого человека уже нет"  # the owner's toast: revoked, forgotten, wiped
+STUDY_LINE = "/study — пары и дедлайны группы: их включает {owner}"  # his /help before the owner adds him
 DD_LINE = "/dd — твои дедлайны, дела без даты и заметки"  # his /help: /dd is his own list first (deeds)
 # his chat model, once he joined (assistant_section)
 TOLD = "Учёба его группы (пары и дедлайны группы, не его дела: не записывай, не переноси и не удаляй их):"
@@ -218,83 +215,39 @@ async def hide_buttons(ctx: AppContext) -> InlineKeyboardMarkup | None:
     return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
 
 
-def ask_buttons() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="…", callback_data="st:g:y"),
-        InlineKeyboardButton(text="Нет", callback_data="st:g:n")]])
+def off_button() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Выключить", callback_data="st:g:n")]])
 
 
-async def ask(ctx: AppContext) -> None:
-    await ctx.tg.send(await named_text(ctx, ASK), chat_id=ctx.owner.dm_chat, kb=ask_buttons())
-    await ctx.kv.set(ASKED, True)
-
-
-async def onboarding(ctx: AppContext) -> Question:
-    if not offered(ctx):
-        return Question("study", 1, WIZARD_ASK, (("…", "other"), ("Нет", "no")), wizard_answer)
-    return Question("study", 1, WIZARD_ASK + WIZARD_GROUP, (
-        ("…", "group"), ("…", "other"), ("Нет", "no")), wizard_answer,
-        then=wizard_subjects)
-
-
-async def wizard_answer(ctx: AppContext, choice: str) -> Reply:
-    if choice == "no":
-        return Reply("…")
-    if choice != "group":
-        return Reply("…" if offered(ctx) else "…", note=OTHER_GROUP)
-    await save_setting(ctx, JOINED, True)
-    return Reply("…", "пары группы", after=tell_owner, key=JOINED, value=True)
-
-
-async def wizard_subjects(ctx: AppContext) -> tuple[str, InlineKeyboardMarkup | None] | None:
-    return await joined_view(ctx) if await ctx.kv.get(JOINED) is True else None
-
-
-async def resume(ctx: AppContext) -> None:
-    if not offered(ctx) or await ctx.kv.has(JOINED) or await ctx.kv.get(ASKED) or await ctx.kv.get(WIZARD):
-        return
+async def person_button(ctx: AppContext) -> tuple[str, str] | None:
+    """His row on the owner's /users (ctx.person_buttons, run in his context): add him to the group's layer, or take
+    him off it; None without the layer on the instance and him not in it."""
     uid = ctx.owner.id
-    if ctx.access is not None and uid is not None and await ctx.access.in_group(uid):
-        await ctx.kv.set(JOINED, True)
-        return
-    await ask(ctx)
+    if uid is None:
+        return None
+    if await joined(ctx):
+        return "🎓 убрать пары группы", f"st:off:{uid}"
+    return ("🎓 дать пары группы", f"st:on:{uid}") if offered(ctx) else None
 
 
-async def answer_group(ctx: AppContext, yes: bool) -> tuple[str, InlineKeyboardMarkup | None]:
-    await save_setting(ctx, JOINED, yes)
-    return await joined_view(ctx) if yes else (OFF, None)
-
-
-async def joined_view(ctx: AppContext) -> tuple[str, InlineKeyboardMarkup | None]:
-    if layer(ctx) is None:
-        return f"…{NO_LAYER}", None
-    return await hide_text(ctx, ""), await hide_buttons(ctx)
-
-
-async def tell_owner(ctx: AppContext) -> None:
-    uid, access = ctx.owner.id, ctx.access
-    if access is None or uid is None or await access.in_group(uid) is not False:
-        return
-    user = access.users.get(uid)
-    text = OUTSIDER.format(who=who(user) if user is not None else f"<code>{uid}</code>")
-    await access.to_owner(text, InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="…", callback_data=f"st:off:{uid}")]]))
-
-
-async def owner_off(ctx: AppContext, uid: int | None) -> str:
+async def owner_turn(ctx: AppContext, uid: int | None, on: bool) -> str:
+    """The owner's st:on or st:off (his context): that guest's study_group in his own base, one line to him when it
+    changed; the toast for the owner."""
     guest = ctx.tenants.get(uid) if ctx.tenants is not None else None
     if guest is None:  # revoked, forgotten, wiped: his base is closed
         return GONE
 
-    async def off() -> None:
-        await guest.kv.set(JOINED, False)
+    async def turn() -> None:
+        if bool(await guest.kv.get(JOINED)) == on:  # a second tap: no second line
+            return
+        await guest.kv.set(JOINED, on)
         try:
-            await guest.tg.send(await named_text(guest, OWNER_OFF), chat_id=guest.owner.dm_chat)
-        except Exception:  # noqa: BLE001 - e.g. he blocked the bot: the layer is off all the same
-            log.warning("could not tell %s the study layer is off", log_tag(uid))
+            await guest.tg.send(OWNER_ON if on else OWNER_OFF, chat_id=guest.owner.dm_chat)
+        except Exception:  # noqa: BLE001 - e.g. he blocked the bot: the layer is turned all the same
+            log.warning("could not tell %s the study layer is %s", log_tag(uid), "on" if on else "off")
 
-    await guest.inflight.run(off())  # in his registry too: removing him waits for it before his base closes
-    return "отключил"
+    await guest.inflight.run(turn())  # in his registry too: removing him waits for it before his base closes
+    return "добавил" if on else "отключил"
 
 
 async def unhide_text(ctx: AppContext, args: str) -> str:
@@ -309,8 +262,8 @@ class StudyFeature(Feature):
     def settings(self) -> list[SettingSpec]:
         return [SettingSpec("study_hide", [], _words, doc="пары с этими словами не показывать (свои предметы)",
                             kind="rows", screen="study", row="text"),
-                SettingSpec(JOINED, False, parse_flag, doc="…",
-                            editable=False)]
+                SettingSpec(JOINED, False, parse_flag, doc="пары и дедлайны группы владельца (включает владелец)",
+                            editable=False)]  # the owner's /users turns it on; /settings never lists it
 
     def help(self) -> list[str]:  # the owner's /help, as it was
         return ["/pairs [завтра|неделя] — пары группы; /day — сегодня и завтра; /dd — дедлайны по учёбе",
@@ -320,10 +273,12 @@ class StudyFeature(Feature):
         if await joined(ctx):  # his /day is the core's, with the group's lines in it
             return ["/pairs [завтра|неделя] — пары группы",
                     f"{DD_LINE}, потом дедлайны группы; /dd стата — по предмету", self.help()[1],
-                    "…"]
+                    "/study — выключить пары и дедлайны группы"]
         return [DD_LINE, *([await named_text(ctx, STUDY_LINE)] if offered(ctx) else [])]
 
     def router(self) -> Router:
+        """The guest's commands and buttons (`_not_main`), and the owner's st:on and st:off on his /users rows (his
+        own context only)."""
         root = Router(name="study")
         router = Router(name="study.guest")
         router.message.filter(F.chat.type == "private", _not_main)
@@ -343,13 +298,16 @@ class StudyFeature(Feature):
             asked = (command.args or "").strip()
             await message.reply(await pairs.dd_text(ctx, asked) if asked else deeds.fit(await deeds.deeds_text(ctx)))
 
-        @owner.callback_query(F.data.startswith("st:off:"))
-        async def _off(cb: CallbackQuery, ctx: AppContext) -> None:
-            raw = (cb.data or "").rsplit(":", 1)[-1]
-            answer = await owner_off(ctx, int(raw) if raw.isdigit() else None)
+        @owner.callback_query(F.data.startswith(("st:on:", "st:off:")))
+        async def _turn(cb: CallbackQuery, ctx: AppContext) -> None:
+            _, action, raw = (cb.data or "").split(":", 2)
+            answer = await owner_turn(ctx, int(raw) if raw.isdigit() else None, action == "on")
             await cb.answer(answer)
-            if answer != GONE and isinstance(cb.message, Message):
-                await cb.message.edit_text(f"{cb.message.html_text}…", reply_markup=None)
+            if answer == GONE or not isinstance(cb.message, Message) or ctx.access is None:
+                return
+            text, markup = await ctx.access.users_view()  # the list again, the row's button turned
+            with suppress(TelegramBadRequest):  # «message is not modified»: a second tap
+                await cb.message.edit_text(text, reply_markup=markup)
 
         async def _closed(message: Message, ctx: AppContext) -> bool:
             """Not his (he did not join) or no layer now: one line instead."""
@@ -381,21 +339,23 @@ class StudyFeature(Feature):
 
         @router.message(Command("study"))
         async def _study(message: Message, ctx: AppContext) -> None:
-            if not offered(ctx) and not await joined(ctx):
+            if await joined(ctx):
+                await message.reply(ON_NOW, reply_markup=off_button())
+            elif offered(ctx):
+                await message.reply(await named_text(ctx, NOT_JOINED))
+            else:
                 await message.reply("Учёбы группы в этом боте сейчас нет.")
-                return
-            now = "…" if await joined(ctx) else "…"
-            await message.reply(f"{await named_text(ctx, ASK)}\n<i>{now}</i>", reply_markup=ask_buttons())
 
         @router.callback_query(F.data.in_({"st:g:y", "st:g:n"}))
         async def _group_button(cb: CallbackQuery, ctx: AppContext) -> None:
-            yes, was = cb.data == "st:g:y", await joined(ctx)
-            text, kb = await answer_group(ctx, yes)
+            """His «Выключить»; a «Да» (st:g:y) left in his chat from before joins nothing."""
+            if cb.data == "st:g:y":
+                await cb.answer(await named_text(ctx, NOT_JOINED) if not await joined(ctx) else None)
+                return
+            await save_setting(ctx, JOINED, False)
             await cb.answer()
             if isinstance(cb.message, Message):
-                await cb.message.edit_text(text, reply_markup=kb)
-            if yes and not was:
-                await tell_owner(ctx)
+                await cb.message.edit_text(OFF, reply_markup=None)
 
         @router.message(Command("hide"))
         async def _hide(message: Message, command: CommandObject, ctx: AppContext) -> None:
@@ -431,8 +391,7 @@ class StudyFeature(Feature):
             ctx.morning_sections.append(morning_section)
             ctx.day_sections.append(day_section)
             ctx.assistant_sections.append(assistant_section)
-            ctx.onboarding.append(onboarding)
-            ctx.resume.append(resume)
+            ctx.person_buttons.append(person_button)
             ctx.capture_roles.append(capture_roles)
             ctx.subject_sources.append(subject_source)
 

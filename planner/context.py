@@ -121,7 +121,12 @@ class AppContext:
     # onboarding: async (ctx) -> Question | None, a feature's question to another person after his «Согласен»
     # (services/access/wizard: the core orders, sends and stores the step); built anew at every step, sends nothing
     onboarding: list[Callable[[AppContext], Awaitable[object]]]
+    # resume: async (ctx) -> None, run in another person's context opened for someone who agreed earlier (at start,
+    # after «Разблокировать»), never after «Согласен»: a feature catches up on an onboarding step he never had
     resume: list[Callable[[AppContext], Awaitable[object]]]
+    # person_buttons: async (ctx) -> (text, callback_data) | None, run in another person's context: a button of a
+    # feature on his row of the owner's /users, the person's name added (study: add him to the group's layer)
+    person_buttons: list[Callable[[AppContext], Awaitable[tuple[str, str] | None]]]
     # setting_hooks[key]: async (ctx) -> Any, run after save_setting stored that key (classes: the plan follows now);
     # a str it returns is added to the answer (a warning); an exception reaches the command as before
     setting_hooks: dict[str, list[Callable[[AppContext], Awaitable[object]]]]
@@ -285,6 +290,7 @@ async def build_context(
     ctx.day_sections = []
     ctx.onboarding = []
     ctx.resume = []
+    ctx.person_buttons = []
     ctx.setting_hooks = {}
     ctx.capture_roles = []
     ctx.subject_sources = []

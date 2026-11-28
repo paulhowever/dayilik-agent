@@ -3,15 +3,20 @@ texts and the facade)."""
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
 
 from aiogram.types import InlineKeyboardMarkup
 
 from planner.repo.users import User
 from planner.services.access import BLOCKED_HEAD, BLOCKED_PAGE, NOT_LOADED, USERS_HEAD, _iso, kb, who
+from planner.storage import log_tag
 
 if TYPE_CHECKING:
+    from planner.context import AppContext
     from planner.services.access import Access
+
+log = logging.getLogger("planner.services.access")
 
 
 def since_day(user: User) -> str:
@@ -27,6 +32,22 @@ async def month_tokens(acc: Access, uid: int) -> int | None:
         return None
     today = acc.main.clock.today()
     return sum(p + c for p, c in (await ctx.usage.tokens_between(today.replace(day=1), today)).values())
+
+
+async def person_buttons(ctx: AppContext | None) -> list[tuple[str, str]]:
+    """The features' buttons for his /users row (ctx.person_buttons); a failing one is a log line, not the list."""
+    if ctx is None:
+        return []
+    found = []
+    for hook in ctx.person_buttons:
+        try:
+            button = await hook(ctx)
+        except Exception:
+            log.exception("a /users button failed for %s", log_tag(ctx.owner.id))
+            continue
+        if button is not None:
+            found.append(button)
+    return found
 
 
 async def users_view(acc: Access) -> tuple[str, InlineKeyboardMarkup | None]:
@@ -51,6 +72,7 @@ async def users_view(acc: Access) -> tuple[str, InlineKeyboardMarkup | None]:
                 lines.append(f"   {usage}")
             rows.append([(f"Отозвать {label}", f"acc:rv:{user.user_id}"),
                          ("…и стереть", f"acc:wp:{user.user_id}")])
+            rows += [[(f"{text} {label}", data)] for text, data in await person_buttons(ctx)]
         elif user.status == "pending":
             lines.append(f"• {who(user)} — ждёт решения {day}")
             let_in = (f"Пустить {label}", f"acc:ok:{user.user_id}") if room \

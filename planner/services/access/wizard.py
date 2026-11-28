@@ -42,9 +42,9 @@ type Then = Callable[[AppContext], Awaitable[tuple[str, InlineKeyboardMarkup | N
 
 
 class Reply(NamedTuple):
-    line: str = ""
-    said: str = ""
-    note: str = ""
+    line: str = ""  # the row his answer leaves above the next question: «Курсы в утре: да»
+    said: str = ""  # its words in the summary «Настроил: …»: «курсы в утре»; blank: not there
+    note: str = ""  # a sentence under the summary
     after: Callable[[AppContext], Awaitable[object]] | None = None  # run once the next question is out, no lock held
     key: str = ""  # the setting the answer wrote, and its value: an /undo since takes the line out
     value: object = None
@@ -57,7 +57,7 @@ class Question:
     text: str  # {owner}: the owner's name
     options: tuple[tuple[str, str], ...]  # (button, choice)
     answer: Callable[[AppContext, str], Awaitable[Reply]]
-    then: Then | None = None
+    then: Then | None = None  # a message of its own after the summary, or None
 
     def markup(self) -> InlineKeyboardMarkup:
         return kb(*([(label, f"wiz:{self.key}:{choice}")] for label, choice in (*self.options, ("Пропустить", SKIP))))

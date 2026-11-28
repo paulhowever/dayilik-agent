@@ -16,11 +16,12 @@ import asyncio
 import json
 import logging
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from html import escape
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import ForceReply, InlineKeyboardButton, InlineKeyboardMarkup
@@ -61,7 +62,7 @@ LATER = "Записал (тикет {n}), владельцу передам чу
 IS_IT = "Это жалоба на сообщение бота?"
 NOT_IT = "Понял, не жалоба."
 PENDING = "ticket"  # pending_inputs kind: the answer to ASK
-PREVIEW = "…"
+PREVIEW = "Владельцу уйдёт: {full}.\n«Только жалобу»: {only}."  # both lists come from _outline, as the file does
 STALE = "Устарело, пришли /bug ещё раз."
 # pending_inputs kind, keyed by the preview's message; no pending handler, so a text reply to it goes its usual way
 HELD_BACK = "ticket_preview"
@@ -136,7 +137,7 @@ async def _turns(ctx: AppContext, now: datetime) -> list[str]:
             for r in reversed(rows)]
 
 
-async def _captures(ctx: AppContext) -> list[str]:
+async def _captures(ctx: AppContext, now: datetime) -> list[str]:
     rows = await ctx.db.fetchall("SELECT text, lines, state, created_at FROM captures ORDER BY id DESC LIMIT 5")
     return [f"- {_row_time(r['created_at'])} [{r['state']}] «{_one(r['text'])}» → {_one(r['lines'], 500)}"
             for r in reversed(rows)]
@@ -150,7 +151,7 @@ def _of_memory(value: str | None) -> bool:
     return isinstance(side, dict) and side.get("key") in MEMORY
 
 
-async def _journal(ctx: AppContext) -> list[str]:
+async def _journal(ctx: AppContext, now: datetime) -> list[str]:
     groups = await ctx.db.fetchall(
         "SELECT group_id FROM journal GROUP BY group_id ORDER BY MAX(id) DESC LIMIT 10")
     out: list[str] = []
@@ -182,7 +183,7 @@ async def _errors(ctx: AppContext, now: datetime) -> list[str]:
     return [f"- {_row_time(r['at'])} {r['key']}" for r in reversed(rows)]
 
 
-async def _settings(ctx: AppContext) -> list[str]:
+async def _settings(ctx: AppContext, now: datetime) -> list[str]:
     """His settings that differ from the defaults; a secret's value (token, password, a calendar or a link) masked."""
     out: list[str] = []
     for r in await ctx.db.fetchall("SELECT key, value FROM settings ORDER BY key"):
@@ -204,38 +205,66 @@ def _section(title: str, lines: list[str]) -> list[str]:
     return [f"## {title}", *(lines or ["- нет"]), ""]
 
 
-async def _diagnostics(ctx: AppContext, complaint: Complaint, now: datetime) -> list[str]:
-    tag = log_tag(ctx.owner.id)
-    buffer = logtag.BUFFER.tail(tag)
+async def _log_lines(ctx: AppContext, now: datetime) -> list[str]:
+    buffer = logtag.BUFFER.tail(log_tag(ctx.owner.id))
+    return ["```", *buffer, "```"] if buffer else []
+
+
+async def _server_command(ctx: AppContext, now: datetime) -> list[str]:
     since = (now - timedelta(minutes=30)).strftime("%Y-%m-%d %H:%M")
     until = (now + timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M")
-    return [
-        *_section("Обороты с ассистентом, 24 ч", await _turns(ctx, now)),
-        *_section("Квитанции, последние 5", await _captures(ctx)),
-        *_section("Журнал, 10 групп", await _journal(ctx)),
-        *_section("Проактив, 48 ч", await _proactive(ctx, now)),
-        *_section("Ошибки, 24 ч", await _errors(ctx, now)),
-        *_section("Настройки не по умолчанию", await _settings(ctx)),
-        *_section("Лог процесса, 30 мин (UTC)", ["```", *buffer, "```"] if buffer else []),
-        "…", "```",
-        f'journalctl CONTAINER_NAME=planner-bot --since "{since}" --until "{until}" | grep {tag}', "```", "",
-    ]
+    return ["```", f'journalctl CONTAINER_NAME=planner-bot --since "{since}" --until "{until}" | '
+            f"grep {log_tag(ctx.owner.id)}", "```"]
+
+
+class Section(NamedTuple):
+    title: str  # «## title» in the file
+    word: str  # what the preview calls it
+    lines: Callable[[AppContext, datetime], Awaitable[list[str]]] | None = None  # None: from the complaint itself
+
+
+COMPLAINT = Section("Жалоба", "жалоба")
+QUOTED = Section("Сообщение бота", "то сообщение бота")
+DIAGNOSTICS = (
+    Section("Обороты с ассистентом, 24 ч", "диалог за сутки", _turns),
+    Section("Квитанции, последние 5", "последние 5 квитанций", _captures),
+    Section("Журнал, 10 групп", "журнал изменений (было и стало)", _journal),
+    Section("Проактив, 48 ч", "что бот писал сам за 48 часов", _proactive),
+    Section("Ошибки, 24 ч", "ошибки за сутки", _errors),
+    Section("Настройки не по умолчанию", "настройки не по умолчанию", _settings),
+    Section("Лог процесса, 30 мин (UTC)", "строки лога о тебе за 30 минут", _log_lines),
+    Section("Для сервера", "команда поиска в логе сервера", _server_command),
+)
+
+
+def _outline(complaint: Complaint, *, only: bool) -> list[Section]:
+    """The sections the file of this complaint carries, in order: render writes them, preview names them."""
+    return [COMPLAINT, *([QUOTED] if complaint.quoted else []), *(() if only else DIAGNOSTICS)]
+
+
+def preview(complaint: Complaint) -> str:
+    """What each button of a person's preview would send."""
+    full, only = (", ".join(s.word for s in _outline(complaint, only=o)) for o in (False, True))
+    return PREVIEW.format(full=full, only=only)
 
 
 async def render(ctx: AppContext, n: int, complaint: Complaint, now: datetime, *, only: bool = False) -> str:
+    """The ticket file: a header (state, opened, version, fixed_in), then _outline's sections; `only` is «Только
+    жалобу»: the complaint and the bot's message he pointed at."""
     tag = log_tag(ctx.owner.id)
     text = complaint.text
     if len(text) > CHARS:
         text = text[:CHARS] + f"\n…[обрезано: было {len(complaint.text)} знаков]"
-    lines = [
-        "---", "state: open", f"opened: {now.strftime('%Y-%m-%d %H:%M')}", f"version: {_version(ctx)}",
-        "fixed_in:", f"author: {tag}", "---", "", f"# Тикет {n} · {tag}", "",
-        "## Жалоба", text, *(f"фото: {p}" for p in complaint.photos), "",
-    ]
-    if complaint.quoted or not only:
-        lines += _section("Сообщение бота", [complaint.quoted] if complaint.quoted else [])
-    if not only:
-        lines += await _diagnostics(ctx, complaint, now)
+    lines = ["---", "state: open", f"opened: {now.strftime('%Y-%m-%d %H:%M')}", f"version: {_version(ctx)}",
+             "fixed_in:", f"author: {tag}", "---", "", f"# Тикет {n} · {tag}", ""]
+    for section in _outline(complaint, only=only):
+        if section.lines is not None:
+            body = await section.lines(ctx, now)
+        elif section is COMPLAINT:
+            body = [text, *(f"фото: {p}" for p in complaint.photos)]
+        else:
+            body = [complaint.quoted or ""]
+        lines += _section(section.title, body)
     return "\n".join(lines)
 
 
@@ -324,7 +353,7 @@ async def submit(ctx: AppContext, complaint: Complaint, *, chat_id: int, thread_
     if ctx.runs_instance:
         await ctx.tg.send(await file(ctx, complaint), chat_id=chat_id, thread_id=thread_id, reply_to=reply_to)
         return
-    shown = await ctx.tg.send(PREVIEW, chat_id=chat_id, thread_id=thread_id, reply_to=reply_to,
+    shown = await ctx.tg.send(preview(complaint), chat_id=chat_id, thread_id=thread_id, reply_to=reply_to,
                               kb=preview_buttons())
     await hold_back(ctx, chat_id, shown, complaint)
 

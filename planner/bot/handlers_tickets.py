@@ -84,7 +84,8 @@ async def on_forward_button(query: CallbackQuery, ctx: AppContext, bot: Bot) -> 
         await ctx.tg.edit(question.message_id, answer, chat_id=question.chat.id)
         return
     await tickets.hold_back(ctx, question.chat.id, question.message_id, complaint)  # the question becomes the preview
-    await ctx.tg.edit(question.message_id, tickets.PREVIEW, chat_id=question.chat.id, kb=tickets.preview_buttons())
+    await ctx.tg.edit(question.message_id, tickets.preview(complaint), chat_id=question.chat.id,
+                      kb=tickets.preview_buttons())
 
 
 async def on_preview_button(query: CallbackQuery, ctx: AppContext) -> None:

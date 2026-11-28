@@ -95,13 +95,23 @@
 
   function hours(v) { return String(v || "").replace("-", "–"); }
 
+  function pct(n) { return n + "\u00a0%"; }
+
+  function goRow(words, value, open) {
+    var cut = words.indexOf(" ");
+    var r = row(words.slice(cut + 1), null, add(el("div", "value"), el("span", null, value), el("span", "arrow", " ›")), "go");
+    r.insertBefore(el("div", "icon", words.slice(0, cut)), r.firstChild);
+    r.addEventListener("click", open);
+    return r;
+  }
+
   function shown(key, v) {
     if (typeof v === "boolean") return v ? "вкл" : "выкл";
     if (v !== null && typeof v === "object" && !(Array.isArray(v) && typeof v[0] !== "object")) return "обновлено";
     var day = {};
     DAYS.forEach(function (d) { day[d[0]] = d[1]; });
     if (Array.isArray(v)) return v.map(function (d) { return d === 0 ? "в день" : day[d] || d; }).join(", ") || "нет";
-    if (key === "quiet_hours") return hours(v).replace("–", " – ");
+    if (key === "quiet_hours") return hours(v);
     return String(v);
   }
 
@@ -112,14 +122,10 @@
     var me = state.me, v = state.values;
     var page = [el("p", "note", "…")];
     if (me.intro) page.push(intro());
-    var time = row("⏰ Время", null, add(el("div", "value"), el("span", null,
-      "утро " + v.morning_time + " · …" + hours(v.quiet_hours)), el("span", "arrow", " ›")), "go");
-    time.addEventListener("click", timeScreen);
+    var time = goRow("⏰ Время", "утро " + v.morning_time + " · …" + hours(v.quiet_hours), timeScreen);
     var a = state.access;
-    var access = row("🔑 …", null, add(el("div", "value"), el("span", null, a.kind === "owner" ?
-      "сегодня " + a.calls_today + " из " + a.calls_limit + " вызовов" : "…" + a.today_pct + " %"),
-      el("span", "arrow", " ›")), "go");
-    access.addEventListener("click", accessScreen);
+    var access = goRow("🔑 …", a.kind === "owner" ?
+      "сегодня " + a.calls_today + " из " + a.calls_limit + " вызовов" : "…" + pct(a.today_pct), accessScreen);
     page.push(el("div", "head", "Основное"), add(el("div", "section"), time, access, memoryRow(), studyRow(), sportRow()));
     if (me.owner) {
       page.push(el("div", "head", "…"),
@@ -133,10 +139,7 @@
 
   function studyRow() {
     if (!state.fields.some(function (f) { return f.screen === "study"; })) return null;
-    var r = row("📚 Учёба", null, add(el("div", "value"), el("span", null, "…"),
-      el("span", "arrow", " ›")), "go");
-    r.addEventListener("click", studyScreen);
-    return r;
+    return goRow("📚 Учёба", "…", studyScreen);
   }
 
   function studyScreen() {
@@ -168,16 +171,8 @@
 
   function sportRow() {
     if (!state.fields.some(function (f) { return f.screen === "sport" || f.screen === "money"; })) return null;
-    if (!ownSport()) {
-      var m = row("📈 Рынки", null, add(el("div", "value"), el("span", null, state.values.markets_on ? "вкл" : "выкл"),
-        el("span", "arrow", " ›")), "go");
-      m.addEventListener("click", sportScreen);
-      return m;
-    }
-    var r = row("🏋️ …", null, add(el("div", "value"), el("span", null, "…"),
-      el("span", "arrow", " ›")), "go");
-    r.addEventListener("click", sportScreen);
-    return r;
+    if (!ownSport()) return goRow("📈 Рынки", state.values.markets_on ? "вкл" : "выкл", sportScreen);
+    return goRow("🏋️ …", "…", sportScreen);
   }
 
   function sportScreen() {
@@ -216,11 +211,8 @@
 
   function peopleRow() {
     var a = state.access;
-    var r = row("👥 Люди", null, add(el("div", "value"), el("span", null,
-      "…" + a.places_used + " из " + a.places + (a.pending > 0 ? " · ждут " + a.pending : "")),
-      el("span", "arrow", " ›")), "go");
-    r.addEventListener("click", peopleScreen);
-    return r;
+    return goRow("👥 Люди", "…" + a.places_used + " из " + a.places + (a.pending > 0 ? " · ждут " + a.pending : ""),
+      peopleScreen);
   }
 
   function peopleScreen() {
@@ -280,10 +272,7 @@
 
 
   function memoryRow() {
-    var r = row("🧠 Память", null, add(el("div", "value"), el("span", null, "…"),
-      el("span", "arrow", " ›")), "go");
-    r.addEventListener("click", function () { state.unfolded = {}; memoryScreen(); });
-    return r;
+    return goRow("🧠 Память", "…", function () { state.unfolded = {}; memoryScreen(); });
   }
 
   function memoryScreen() {
@@ -307,7 +296,7 @@
       m.facts.forEach(function (f) {
         var cross = el("button", "x", "✕");
         cross.addEventListener("click", function () { forget(f.n, f.text); });
-        add(facts, row(f.n + ". " + f.text, (f.inferred ? "…" : "") + f.at, cross));
+        add(facts, row(f.n + ". " + f.text, (f.inferred ? "…" : "") + f.at, cross, "ctl"));
       });
       page.push(el("div", "head", "…"), facts, wipe());
     }
@@ -346,7 +335,8 @@
     box.open = !!state.unfolded[section.id];
     box.addEventListener("toggle", function () { state.unfolded[section.id] = box.open; });
     return [add(box, add(el("summary", "row"), add(el("div", "label"), el("div", "title", section.title)),
-      el("div", "value", count + " " + many(count, ["…", "…", "…"]))), el("p", "note pre", text))];
+      add(el("div", "value"), el("span", null, count + " " + many(count, ["…", "…", "…"])),
+        el("span", "arrow", " ›"))), el("p", "note pre", text))];
   }
 
   function wipe() {  // «Забыть всё» is two steps: the question, then the deed
@@ -388,10 +378,7 @@
 
   function allRow() {
     var n = state.fields.length;
-    var r = row("⚙️ Все настройки", null, add(el("div", "value"), el("span", null,
-      n + " " + many(n, ["настройка", "…", "…"]) + ", …"), el("span", "arrow", " ›")), "go");
-    r.addEventListener("click", allScreen);
-    return r;
+    return goRow("⚙️ Все настройки", n + " " + many(n, ["настройка", "…", "…"]) + ", …", allScreen);
   }
 
   function intro() {
@@ -445,8 +432,8 @@
     } else {
       page.push(add(el("div", "card"), el("div", "title", "🎟 …")),
         el("div", "head", "Модель"), add(el("div", "section"), row(a.model || "нет", null, null)),
-        el("div", "head", "…"), add(el("div", "section"), meter("Сегодня", a.today_pct + "%", a.today_pct),
-          meter("…", a.month_pct + "%", a.month_pct)),
+        el("div", "head", "…"), add(el("div", "section"), meter("Сегодня", pct(a.today_pct), a.today_pct),
+          meter("…", pct(a.month_pct), a.month_pct)),
         el("p", "under", "Кончился лимит — бот работает без модели: план, напоминания, утро и команды остаются, " +
           "новость сохраняется пунктом как есть."));
     }
@@ -490,7 +477,8 @@
     var pair = control.querySelectorAll && control.querySelectorAll('input[type="time"]').length === 2;
     var under = f.kind === "json" || f.kind === "days" || f.kind === "rows" || f.kind === "weekdays" ||
       !!(control.querySelector && control.querySelector(".days .days"));
-    var r = row(words[0], all ? null : words[1], control, under ? "wrap" : pair ? "pair" : "");
+    var small = f.kind === "flag" || f.kind === "int" || f.kind === "time";
+    var r = row(words[0], all ? null : words[1], control, under ? "wrap" : pair ? "pair" : small ? "ctl" : "");
     var label = r.querySelector(".label");
     if (all && f.title !== f.key) label.appendChild(el("div", "sub key", f.key));
     label.appendChild(err);
@@ -512,6 +500,11 @@
     var i = el("input");
     i.type = type;
     i.value = value === null || value === undefined ? "" : value;
+    if (type === "text") {
+      var fit = function () { i.style.setProperty("--signs", Math.max(3, Math.min(12, i.value.length))); };
+      i.addEventListener("input", fit);
+      fit();
+    }
     i.addEventListener("change", function () { onChange(i.value, i); });
     return i;
   }
@@ -541,7 +534,7 @@
         day.addEventListener("change", function () { on = [day.value]; whole(null, day); });
         return add(el("div"), day, el("span", null, " "), at);
       }
-      var picks = el("div", "days");  // several days (…'s order
+      var picks = el("div", "week");  // several days (…'s order
       DAYS.forEach(function (d) {
         var chip = el("button", "chip" + (on.indexOf(d[0]) >= 0 ? " on" : ""), d[1]);
         chip.addEventListener("click", function () {
@@ -637,7 +630,7 @@
 
   function weekdaysOf(f, value, err) {
     var on = Array.isArray(value) ? value : [];
-    var box = el("div", "full chips");
+    var box = el("div", "full chips week");
     DAYS.forEach(function (d) {
       var chip = el("button", "chip" + (on.indexOf(d[0]) >= 0 ? " on" : ""), d[1]);
       chip.addEventListener("click", function () {

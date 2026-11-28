@@ -785,6 +785,14 @@
     });
   }
 
+  function unveil() {
+    var splash = document.getElementById("splash");
+    if (!splash) return;
+    if (getComputedStyle(splash).opacity === "0") return splash.remove();
+    splash.classList.add("out");
+    setTimeout(function () { splash.remove(); }, 200);
+  }
+
   if (tg) {
     tg.ready();
     tg.expand();
@@ -796,5 +804,5 @@
     return reload();
   }).then(main).catch(function (e) {
     if (e && e.message !== "stop") app.replaceChildren(el("p", "note", "сервер не ответил"));
-  });
+  }).then(unveil);
 })();

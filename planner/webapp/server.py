@@ -8,6 +8,7 @@ import logging
 import time
 from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable
+from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -249,37 +250,36 @@ async def _undo(request: web.Request) -> web.Response:
                               "items": [i.title for i in restored]})
 
 
-HABIT_KEYS = ("gym_days", "training_time", "lab_day", "classes", "class_links", "myitmo_hide")
 SEEN_ALWAYS = ("постоянное расписание (пары, тренировки)", "то, что просил запомнить",
                f"план на {assistant.PLAN_DAYS} дней", "последние заметки")
 
 
+def _day(at: object, today: date) -> str:
+    try:
+        day = date.fromisoformat(str(at)[:10])
+    except ValueError:
+        return ""
+    return f"{day:%d.%m}" + (f".{day.year}" if day.year != today.year else "")
+
+
 async def _memory(request: web.Request) -> web.Response:
     ctx = request[CTX]
+    today = ctx.clock.today()
     facts = memory.kept(await ctx.kv.get("memory_facts"))  # his own words first, then what the bot noticed
-    numbered = [{"n": n, "text": str(f["text"]), "at": str(f.get("at", "")), "inferred": memory.is_inferred(f)}
+    numbered = [{"n": n, "text": str(f["text"]), "at": _day(f.get("at", ""), today), "inferred": memory.is_inferred(f)}
                 for n, f in enumerate(facts, 1)]
     links = len(await ctx.kv.get("class_links") or {})
     person = rights.is_person(ctx)
-    open_keys = set(await schema.keys_of(ctx))
-    habits = []
-    for key in HABIT_KEYS:
-        spec = REGISTRY.get(key)
-        value = await ctx.kv.get(key)
-        if spec is None or key not in open_keys or not value or value == default_of(key):
-            continue
-        if not spec.screen and person:
-            continue
-        habits.append({"key": key, "title": spec.title, "screen": spec.screen or "all"})
     notes = await assistant.notes_text(ctx, full=True)
     lines = notes.splitlines()[1:] if notes else []
-    sections: list[dict[str, Any]] = [{"id": "facts", "title": "Просил запомнить", "facts": numbered}]
+    sections: list[dict[str, Any]] = [
+        {"id": "facts", "title": "Просил запомнить", "facts": [f for f in numbered if not f["inferred"]]},
+        {"id": "noticed", "title": "Заметил сам", "facts": [f for f in numbered if f["inferred"]]}]
     if not person:
         profile = assistant.about_text(ctx)
         sections.append({"id": "profile", "title": "Профиль", "text": profile})
         log.info("webapp: %s memory, profile %d chars", log_tag(ctx.owner.id), len(profile))
-    sections += [{"id": "habits", "title": "…", "items": habits, "links": links},
-                 {"id": "notes", "title": "Заметки за 90 дней", "lines": lines},
+    sections += [{"id": "notes", "title": "Заметки за 90 дней", "lines": lines},
                  {"id": "sees", "title": "Что бот видит каждый раз",
                   "lines": ["роль бота", *([] if person else ["профиль"]), *SEEN_ALWAYS]}]
     return web.json_response({"facts": numbered, "links": links, "sections": sections})

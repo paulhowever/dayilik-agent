@@ -335,54 +335,38 @@
   function drawMemory() {
     var m = state.memory, page = [el("h1", null, "Память")], by = {};
     (m.sections || []).forEach(function (s) { by[s.id] = s; });
-    if (!m.facts.length) {
-      page.push(el("p", "note", "…"));
-    } else {
-      var facts = el("div", "section rows");
-      m.facts.forEach(function (f) {
+    page.push(add(el("div", "section map"), el("p", null, "…" +
+      (m.facts.length < 3 ? ". …" : ""))));
+    if (!m.facts.length) page.push(add(el("div", "section gap"), row("…")));
+    [by.facts, by.noticed].forEach(function (s) {
+      if (!s || !s.facts.length) return;
+      var facts = el("div", "section");
+      s.facts.forEach(function (f) {
         var cross = el("button", "x", "✕");
         cross.addEventListener("click", function () { forget(f.n, f.text); });
-        add(facts, row(f.n + ". " + f.text, (f.inferred ? "…" : "") + f.at, cross, "ctl"));
+        add(facts, row(f.text, null, add(el("div", "side"), el("span", "value", f.at), cross), "ctl fact"));
       });
-      page.push(el("div", "head", "…"), facts, wipe());
-    }
-    if (by.profile) {
-      var filled = (by.profile.text || "").split("\n").filter(function (l) { return l.trim(); }).length;
-      page.push.apply(page, long(by.profile, by.profile.text, filled, "…"));
-    }
-    if (by.habits && (by.habits.items.length || m.links)) {
-      var habits = el("div", "section rows"), screens = { study: studyScreen, sport: sportScreen, money: marketsScreen, all: allScreen };
-      by.habits.items.forEach(function (h) {
-        var r = row(h.title, null, el("div", "value", "…"), "go");
-        r.addEventListener("click", function () { (screens[h.screen] || allScreen)(); });
-        add(habits, r);
-      });
-      if (m.links) {
-        var links = row("Ссылки на пары", null, el("div", "value", "…"), "go");
-        links.addEventListener("click", studyScreen);
-        add(habits, links);
-      }
-      page.push(el("div", "head", by.habits.title), habits);
-    }
-    if (by.notes) {
-      page.push.apply(page, long(by.notes, by.notes.lines.join("\n"), by.notes.lines.length, "пока нет"));
-    }
-    if (by.sees) {
-      page.push(el("div", "head", by.sees.title), el("p", "note", by.sees.lines.join(", ")));
-    }
-    page.push(el("p", "under", "…"));
+      page.push(el("div", "head", s.title), facts);
+    });
+    var parts = [];
+    if (by.profile) parts.push([by.profile.title, by.profile.text || "…"]);
+    if (by.notes) parts.push([by.notes.title, by.notes.lines.join("\n") || "…"]);
+    if (by.sees) parts.push(["…", by.sees.lines.join(", ")]);
+    if (by.sees) page.push(fold("sees", by.sees.title, parts));
+    if (m.facts.length) page.push(wipe());
     app.replaceChildren.apply(app, page);
     window.scrollTo(0, 0);
   }
 
-  function long(section, text, count, empty) {
-    if (!text) return [el("div", "head", section.title), el("p", "note", empty)];
-    var box = el("details", "section fold");
-    box.open = !!state.unfolded[section.id];
-    box.addEventListener("toggle", function () { state.unfolded[section.id] = box.open; });
-    return [add(box, add(el("summary", "row"), add(el("div", "label"), el("div", "title", section.title)),
-      add(el("div", "value more"), el("span", null, count + " " + many(count, ["…", "…", "…"])),
-        el("span", "arrow", " ›"))), el("p", "note pre", text))];
+  function fold(id, title, parts) {
+    var box = el("details", "section fold"), n = parts.length;
+    box.open = !!state.unfolded[id];
+    box.addEventListener("toggle", function () { state.unfolded[id] = box.open; });
+    add(box, add(el("summary", "row"), add(el("div", "label"), el("div", "title", title)),
+      add(el("div", "value more"), el("span", null, n + " " + many(n, ["…", "…", "…"])),
+        el("span", "arrow", " ›"))));
+    parts.forEach(function (p) { add(box, add(el("div", "part"), el("div", "head", p[0]), el("p", "note pre", p[1]))); });
+    return box;
   }
 
   function wipe() {  // «Забыть всё» is two steps: the question, then the deed

@@ -177,8 +177,15 @@ input.toggle:checked::after { left: calc(100% - 28px); }
 .fold summary { cursor: pointer; list-style: none; }
 .fold summary::-webkit-details-marker { display: none; }
 .fold .arrow { display: inline-block; }
-.fold[open] .arrow { transform: rotate(90deg); }
-.fold .note { margin: 0; padding: 12px 16px; border-top: 0.5px solid var(--line); overflow-wrap: anywhere; }
+.fold .arrow { width: 20px; text-align: right; }
+.fold[open] .arrow { transform: translateY(-6px) rotate(90deg); }
+.fold .part { padding: 12px 16px; border-top: 0.5px solid var(--line); }
+.fold .part .head { margin: 0 0 4px; }
+.fold .part .note { margin: 0; overflow-wrap: anywhere; }
+.section.map { padding: 16px; color: var(--muted); }
+.section.map p { margin: 0; }
+.row.fact { align-items: flex-start; align-content: flex-start; padding-top: 14px; padding-bottom: 14px; }
+.row.fact .side { display: flex; align-items: center; gap: 4px; height: 20px; }
 
 .row.skel::before { content: ""; width: 45%; height: 16px; border-radius: 4px; background: var(--track); }
 .row.skel:nth-child(2)::before { width: 60%; }

@@ -8,7 +8,7 @@
   var toastTimer = null;
 
   var TIME = {
-    morning_time: ["Утро", "утренний план в «бот»"],
+    morning_time: ["Утро", "утренний план в «бот»", "утренний план"],
     deadlines_time: ["Сроки", "напоминания о сроках, сразу после утра"],
     evening_time: ["Вечер", "вечерняя проверка плана"],
     weekly_time: ["Неделя", "итог недели"],
@@ -27,6 +27,8 @@
   };
   var FROM_FILE = "Не хочешь вбивать руками — кинь боту фото или PDF расписания, ссылок на пары или страницы курса: " +
     "разложу сам и спрошу «Да»";
+  var NO_PAIRS = "Пар пока нет. Кинь боту фото или PDF расписания — поставлю сам и спрошу „Да“.";
+  var STUDY_ROW = { group: "пары группы", own: "свои пары", empty: "пар пока нет" };  // a guest's row, by /api/access
   var FROM_FILE_GUEST = "Не хочешь вбивать руками — кинь боту фото или PDF расписания: разложу сам и спрошу «Да»";
   var STUDY_SECTIONS = [["my.itmo", ["myitmo_hide"]], ["Ссылки", ["class_links"]], ["Своё", ["study_hide", "lab_day"]]];
   var SPORT = {
@@ -48,9 +50,9 @@
     dividends: ["Дивиденды", "ближайшие по твоим акциям"]
   };
   var SPORT_SECTIONS = [["Зал", ["gym_days", "training_time", "gym_goal_date"]],
-    ["Футбол", ["sport", "sport_ucl", "sport_teams", "sport_days", "sport_time"]],
-    ["Рынки", ["markets_on", "market_morning", "market_crypto", "market_currencies", "market_shares", "market_alert_pct",
-      "market_alert_crypto_pct", "dividends"]]];
+    ["Футбол", ["sport", "sport_ucl", "sport_teams", "sport_days", "sport_time"]]];
+  var MARKET_SECTIONS = [["", ["markets_on", "market_morning", "market_crypto", "market_currencies", "market_shares",
+    "market_alert_pct", "market_alert_crypto_pct", "dividends"]]];
   var FOOTBALL = ["sport_ucl", "sport_teams", "sport_days", "sport_time"];  // grey while «Матчи в сводке» is off
   var PEOPLE = { in: "в планере", agreeing: "ещё не согласился", pending: "ждёт решения" };  // as /users says them
 
@@ -115,43 +117,88 @@
     return String(v);
   }
 
+  // --- a screen's states: the title at once over three still grey rows, the answer takes their
+  // place; a lost answer is «Не загрузилось» there with «Повторить», and «Назад» works all along -----------------------
+
+  function opened(name, title, load, draw) {
+    var again = state.screen === name;  // a redraw after a save: what he sees stays until the new answer
+    state.screen = name;
+    if (tg) tg.BackButton.show();
+    if (!again) {
+      app.replaceChildren(el("h1", null, title),
+        add(el("div", "section"), el("div", "row skel"), el("div", "row skel"), el("div", "row skel")));
+      window.scrollTo(0, 0);
+    }
+    var lost = function () {
+      if (state.screen !== name) return;
+      var retry = el("button", null, "Повторить");
+      retry.addEventListener("click", function () { state.screen = ""; opened(name, title, load, draw); });
+      app.replaceChildren(el("h1", null, title), el("p", "note", "Не загрузилось"),
+        add(el("div", "section"), add(el("div", "row"), retry)));
+    };
+    return load().then(function (all) {
+      if (state.screen !== name) return;
+      if ([].concat(all).some(function (res) { return !res.ok; })) return lost();
+      draw(all);
+    }, function (e) { if (!e || e.message !== "stop") lost(); });  // …
+  }
+
+  // --- main: the sections answer «когда пишу», «что знаю», «откуда беру», «кто здесь»; a row he lacks is not drawn
 
   function main() {
     state.screen = "main";
     if (tg) tg.BackButton.hide();
-    var me = state.me, v = state.values;
-    var page = [el("p", "note", "…")];
-    if (me.intro) page.push(intro());
-    var time = goRow("⏰ Время", "утро " + v.morning_time + " · …" + hours(v.quiet_hours), timeScreen);
-    var a = state.access;
-    var access = goRow("🔑 …", a.kind === "owner" ?
-      "сегодня " + a.calls_today + " из " + a.calls_limit + " вызовов" : "…" + pct(a.today_pct), accessScreen);
-    page.push(el("div", "head", "Основное"), add(el("div", "section"), time, access, memoryRow(), studyRow(), sportRow()));
+    var me = state.me, page = me.intro ? [intro()] : [];
+    var part = function (head, rows) {
+      rows = rows.filter(Boolean);
+      if (rows.length) page.push(el("div", "head", head), add.apply(null, [el("div", "section")].concat(rows)));
+    };
+    part("Когда пишу", [timeRow()]);
+    part("Что знаю", [memoryRow()]);
+    part("Откуда беру", [studyRow(), marketsRow(), sportRow()]);
     if (me.owner) {
-      page.push(el("div", "head", "…"),
-        add(el("div", "section"), allRow(), peopleRow()));
+      part("Кто здесь", [peopleRow(), accessRow()]);
+      part("Служебное", [allRow()]);
+    } else {
+      page.push.apply(page, limit());
     }
-    page.push(el("p", "under", me.owner ? "…" :
-      "…"));
+    page.push(el("p", "under", "Сохраняется сразу. Отменить — кнопкой под сохранением."));
     app.replaceChildren.apply(app, page);
   }
 
+  function has(screen) { return state.fields.some(function (f) { return f.screen === screen; }); }
 
-  function studyRow() {
+  function fit(words, sep) {
+    var out = "";
+    words.some(function (w) {
+      var next = out ? out + sep + w : String(w);
+      if (next.length > 22) return true;
+      out = next;
+      return false;
+    });
+    return out;
+  }
+
+  function timeRow() {  // «утро 10:00 · тихо до 08»: the end of the quiet hours, its minutes only when it has some
+    var v = state.values, end = /-(\d{1,2}):(\d{2})$/.exec(String(v.quiet_hours || ""));
+    var words = [v.morning_time ? "утро " + v.morning_time : "", end ? "тихо до " + end[1] + (end[2] === "00" ? "" : ":" + end[2]) : ""];
+    return goRow("⏰ Время", words.filter(Boolean).join(" · "), timeScreen);
+  }
+
+
+  function studyRow() {  // the owner: no key of the screen among his (the instance has no study feature) — no row
+    if (!state.me.owner) return state.access.study ? goRow("📚 Учёба", STUDY_ROW[state.access.study], studyScreen) : null;
     if (!state.fields.some(function (f) { return f.screen === "study"; })) return null;
-    return goRow("📚 Учёба", "…", studyScreen);
+    return goRow("📚 Учёба", "пары, ссылки, скрытое", studyScreen);
   }
 
   function studyScreen() {
-    state.screen = "study";
-    if (tg) tg.BackButton.show();
-    return api("/api/schema?screen=study").then(function (res) {
-      if (state.screen !== "study") return;
-      if (!res.ok) return say(res.data.error || "…");
+    return opened("study", "Учёба", function () { return api("/api/schema?screen=study"); }, function (res) {
       var mine = {}, page = [el("h1", null, "Учёба")];
       (res.data.fields || []).forEach(function (f) { mine[f.key] = f; });
-      if (mine.class_links) page.push(el("p", "note", FROM_FILE));
-      else if (mine.study_hide) page.push(el("p", "note", FROM_FILE_GUEST));
+      if (!state.me.owner && state.access.study === "empty") page.push(el("p", "note", NO_PAIRS));
+      else if (mine.class_links) page.push(el("p", "note", FROM_FILE));
+      else if (mine.study_hide || !state.me.owner) page.push(el("p", "note", FROM_FILE_GUEST));
       STUDY_SECTIONS.forEach(function (part) {
         var keys = part[1].filter(function (k) { return mine[k]; });
         if (!keys.length) return;
@@ -161,35 +208,41 @@
       });
       app.replaceChildren.apply(app, page);
       window.scrollTo(0, 0);
-    }).catch(function () { say("…"); });
+    });
   }
 
 
-  function ownSport() {
-    return state.fields.some(function (f) { return f.screen === "sport"; });
+  function marketsRow() {
+    if (!has("money")) return null;
+    var v = state.values, list = function (x) { return Array.isArray(x) ? x : []; };
+    if (v.markets_on === false) return goRow("📈 Рынки", "выкл", marketsScreen);
+    var codes = (list(v.market_crypto).length ? ["крипта"] : []).concat(list(v.market_currencies), list(v.market_shares));
+    return goRow("📈 Рынки", fit(codes, ", ") || "вкл", marketsScreen);
   }
 
-  function sportRow() {
-    if (!state.fields.some(function (f) { return f.screen === "sport" || f.screen === "money"; })) return null;
-    if (!ownSport()) return goRow("📈 Рынки", state.values.markets_on ? "вкл" : "выкл", sportScreen);
-    return goRow("🏋️ …", "…", sportScreen);
+  function sportRow() {  // «зал вт чт · матчи»; a guest has no gym and no football: no row
+    if (!has("sport")) return null;
+    var v = state.values, days = Array.isArray(v.gym_days) ? v.gym_days : [], name = {}, words = [];
+    DAYS.forEach(function (d) { name[d[0]] = d[1]; });
+    if (days.length > 3) words.push("зал " + days.length + " " + many(days.length, ["день", "дня", "дней"]));
+    else if (days.length) words.push("зал " + days.map(function (d) { return name[d] || d; }).join(" "));
+    if (v.sport) words.push("матчи");
+    return goRow("🏋️ Спорт", words.join(" · ") || "выкл", sportScreen);
   }
 
-  function sportScreen() {
-    state.screen = "sport";
-    if (tg) tg.BackButton.show();
+  function marketsScreen() { return keysScreen("markets", "Рынки", "/api/schema?screen=money", MARKET_SECTIONS); }
+
+  function sportScreen() { return keysScreen("sport", "Спорт", "/api/schema?screen=sport", SPORT_SECTIONS); }
+
+  function keysScreen(name, title, path, sections) {
     // his values again too: «Рынки» on opens a guest's market keys, whose values the first load did not have
-    var calls = [api("/api/schema?screen=sport"), api("/api/schema?screen=money"), api("/api/settings")];
-    return Promise.all(calls).then(function (all) {
-      if (state.screen !== "sport") return;
-      var bad = all.filter(function (res) { return !res.ok; })[0];
-      if (bad) return say(bad.data.error || "…");
-      var fresh = all[2].data.values || {};
+    return opened(name, title, function () { return Promise.all([api(path), api("/api/settings")]); }, function (all) {
+      var fresh = all[1].data.values || {};
       Object.keys(fresh).forEach(function (k) { state.values[k] = fresh[k]; });
-      var mine = {}, page = [el("h1", null, ownSport() ? "…" : "Рынки")];
-      if (!ownSport() && !state.values.markets_on) page.push(el("p", "note", "Курс и крипта строкой в утре"));
-      all.slice(0, 2).forEach(function (res) { (res.data.fields || []).forEach(function (f) { mine[f.key] = f; }); });
-      SPORT_SECTIONS.forEach(function (part) {
+      var mine = {}, page = [el("h1", null, title)];
+      if (name === "markets" && state.values.markets_on === false) page.push(el("p", "note", "Курс и крипта строкой в утре"));
+      (all[0].data.fields || []).forEach(function (f) { mine[f.key] = f; });
+      sections.forEach(function (part) {
         var keys = part[1].filter(function (k) { return mine[k]; });
         if (!keys.length) return;
         var section = el("div", "section");
@@ -201,35 +254,29 @@
           }
           add(section, r);
         });
-        page.push(el("div", "head", part[0]), section);
+        page.push(part[0] ? el("div", "head", part[0]) : null, section);
       });
-      app.replaceChildren.apply(app, page);
+      app.replaceChildren.apply(app, page.filter(Boolean));
       window.scrollTo(0, 0);
-    }).catch(function () { say("…"); });
+    });
   }
 
 
-  function peopleRow() {
+  function peopleRow() {  // «4 из 5 · ждёт 1»
     var a = state.access;
-    return goRow("👥 Люди", "…" + a.places_used + " из " + a.places + (a.pending > 0 ? " · ждут " + a.pending : ""),
-      peopleScreen);
+    var wait = a.pending > 0 ? " · " + many(a.pending, ["ждёт", "ждут", "ждут"]) + " " + a.pending : "";
+    return goRow("👥 Люди", a.places_used + " из " + a.places + wait, peopleScreen);
   }
 
   function peopleScreen() {
-    state.screen = "people";
-    if (tg) tg.BackButton.show();
-    return api("/api/people").then(function (res) {
-      if (state.screen !== "people") return;
-      if (!res.ok) return say(res.data.error || "…");
+    return opened("people", "Люди", function () { return api("/api/people"); }, function (res) {
       state.people = res.data;
       drawPeople();
-    }).catch(function () { say("…"); });
+    });
   }
 
   function guestTokens(a) {
-    return a.guests_tokens_limit >= 1000 && a.guests_tokens_limit < 1000000 && a.guests_tokens_today < 1000000 ?
-      Math.round(a.guests_tokens_today / 1000) + " из " + amount(a.guests_tokens_limit) :
-      amount(a.guests_tokens_today) + " из " + amount(a.guests_tokens_limit);
+    return amount(a.guests_tokens_today) + " из " + amount(a.guests_tokens_limit);
   }
 
   function drawPeople() {
@@ -237,7 +284,7 @@
     if (!p.loaded) page.push(el("p", "note", "таблица доступа не загрузилась: перезапусти бота"));
     page.push(el("div", "head", "Места"), add(el("div", "section"),
       row("Мест занято", null, el("div", "value", p.places_used + " из " + p.places)),
-      meter("…", guestTokens(p), 100 * p.guests_tokens_today / p.guests_tokens_limit)));
+      meter("Токены сегодня", guestTokens(p), 100 * p.guests_tokens_today / p.guests_tokens_limit)));
     var list = el("div", "section");
     p.people.forEach(function (one) {
       var sub = [PEOPLE[one.status] || one.status];
@@ -250,13 +297,13 @@
         no.addEventListener("click", function () { decide(one, "no"); });
         acts = add(el("div", "acts"), yes, no);
       }
-      add(list, row(one.name, sub.join(" · "), acts, acts ? "wrap" : ""));
+      add(list, row(one.name, sub.join(" · "), acts, acts ? "wrap name" : "name"));
     });
     [["Отозваны: ", p.revoked], ["Заблокированы: ", p.blocked]].forEach(function (c) {
       if (c[1]) add(list, row(c[0] + c[1] + " — /users", null, null));
     });
     if (list.childNodes.length) page.push(el("div", "head", "Люди"), list);
-    else page.push(el("p", "note", "…"));
+    else page.push(el("p", "note", "Кроме тебя в планере никого. Заявка придёт карточкой в личку."));
     page.push(el("p", "under", "…"));
     app.replaceChildren.apply(app, page);
     window.scrollTo(0, 0);
@@ -265,25 +312,24 @@
   function decide(p, action) {  // the card's own decide on the server: a second tap anywhere is «заявки уже нет»
     api("/api/people", { uid: p.uid, action: action }).then(function (res) {
       return reload().then(peopleScreen).then(function () {
-        say(res.ok ? (action === "ok" ? "Пустил: " : "Отклонил: ") + p.name : res.data.error || "…");
+        say(res.ok ? (action === "ok" ? "Пустил: " : "Отклонил: ") + p.name : res.data.error || "Не вышло");
       });
-    }).catch(function () { say("…"); });
+    }).catch(function () { say("Нет связи"); });
   }
 
 
-  function memoryRow() {
-    return goRow("🧠 Память", "…", function () { state.unfolded = {}; memoryScreen(); });
+  function memoryRow() {  // «3 факта»: the count is /api/access's, and the screen's own once he opened it
+    var n = state.access.facts;
+    return goRow("🧠 Память", n ? n + " " + many(n, ["факт", "факта", "фактов"]) : "пока пусто",
+      function () { state.unfolded = {}; memoryScreen(); });
   }
 
   function memoryScreen() {
-    state.screen = "memory";
-    if (tg) tg.BackButton.show();
-    return api("/api/memory").then(function (res) {
-      if (state.screen !== "memory") return;
-      if (!res.ok) return say(res.data.error || "…");
+    return opened("memory", "Память", function () { return api("/api/memory"); }, function (res) {
       state.memory = res.data;
+      state.access.facts = res.data.facts.length;
       drawMemory();
-    }).catch(function () { say("…"); });
+    });
   }
 
   function drawMemory() {
@@ -305,7 +351,7 @@
       page.push.apply(page, long(by.profile, by.profile.text, filled, "…"));
     }
     if (by.habits && (by.habits.items.length || m.links)) {
-      var habits = el("div", "section rows"), screens = { study: studyScreen, sport: sportScreen, all: allScreen };
+      var habits = el("div", "section rows"), screens = { study: studyScreen, sport: sportScreen, money: marketsScreen, all: allScreen };
       by.habits.items.forEach(function (h) {
         var r = row(h.title, null, el("div", "value", "…"), "go");
         r.addEventListener("click", function () { (screens[h.screen] || allScreen)(); });
@@ -357,16 +403,16 @@
   function forget(n, text) {
     api("/api/memory", { forget: n, text: text }).then(function (res) {
       if (res.status === 409) return memoryScreen().then(function () { say(res.data.error); });
-      if (!res.ok) return say(res.data.error || "…");
+      if (!res.ok) return say(res.data.error || "Не забыл");
       return memoryScreen().then(function () { say("Забыл: «" + short(text) + "»", undo); });
-    }).catch(function () { say("…"); });
+    }).catch(function () { say("Нет связи, не забыл"); });
   }
 
   function forgetAll() {
     api("/api/memory", { forget: "all" }).then(function (res) {
-      if (!res.ok) return say(res.data.error || "…");
+      if (!res.ok) return say(res.data.error || "Не забыл");
       return memoryScreen().then(function () { say("Забыл всё", undo); });
-    }).catch(function () { say("…"); });
+    }).catch(function () { say("Нет связи, не забыл"); });
   }
 
   function many(n, words) {  // [one, few, many]: 1 настройка, 2 настройки, 5 настроек
@@ -377,8 +423,7 @@
   }
 
   function allRow() {
-    var n = state.fields.length;
-    return goRow("⚙️ Все настройки", n + " " + many(n, ["настройка", "…", "…"]) + ", …", allScreen);
+    return goRow("⚙️ Все настройки", state.fields.length, allScreen);
   }
 
   function intro() {
@@ -401,6 +446,8 @@
     return card;
   }
 
+  // --- «Модель и лимиты» (the owner's, show only: the keys stay in the server's .env, the people in «Люди») and a
+  // guest's limit, a row of the main screen -------------------------------------------------------------------------
 
   function amount(n) {  // 182000 → «182 тыс.», 2100000 → «2,1 млн»
     if (n >= 1000000) return (n / 1000000).toFixed(1).replace(".", ",").replace(",0", "") + " млн";
@@ -414,31 +461,36 @@
     return add(r, add(el("div", "bar"), fill));
   }
 
+  function accessRow() {
+    return goRow("🔑 …", state.access.calls_today + " из " + state.access.calls_limit, accessScreen);
+  }
+
   function accessScreen() {
     state.screen = "access";
     if (tg) tg.BackButton.show();
-    var a = state.access, page = [el("h1", null, "…")];
-    if (a.kind === "owner") {
-      var sec = function (head, rows) { page.push(el("div", "head", head), add.apply(null, [el("div", "section")].concat(rows))); };
-      page.push(add(el("div", "card"), el("div", "title", "👑 …")));
-      sec("Модель", [row("Основная", null, el("div", "value", a.model || "нет")),
-        row("…", null, el("div", "value", a.fallbacks.length ? a.fallbacks.join(", ") : "нет"))]);
-      sec("Сегодня", [meter("…", a.calls_today + " из " + a.calls_limit, 100 * a.calls_today / a.calls_limit),
-        row("Токены", null, el("div", "value", amount(a.tokens_today)))]);
-      sec("…", [row("Токены", null, el("div", "value", amount(a.tokens_month)))]);
-      sec("…", [row("Мест занято", null, el("div", "value", a.places_used + " из " + a.places)),
-        meter("…", guestTokens(a), 100 * a.guests_tokens_today / a.guests_tokens_limit)]);
-      page.push(el("p", "under", "…"));
-    } else {
-      page.push(add(el("div", "card"), el("div", "title", "🎟 …")),
-        el("div", "head", "Модель"), add(el("div", "section"), row(a.model || "нет", null, null)),
-        el("div", "head", "…"), add(el("div", "section"), meter("Сегодня", pct(a.today_pct), a.today_pct),
-          meter("…", pct(a.month_pct), a.month_pct)),
-        el("p", "under", "Кончился лимит — бот работает без модели: план, напоминания, утро и команды остаются, " +
-          "новость сохраняется пунктом как есть."));
-    }
+    var a = state.access, page = [el("h1", null, "…"), el("p", "note", "Ключи моделей — в .env сервера")];
+    var sec = function (head, rows) { page.push(el("div", "head", head), add.apply(null, [el("div", "section")].concat(rows))); };
+    sec("Модель", [row("Основная", null, el("div", "value", a.model || "нет")),
+      row("…", null, el("div", "value", a.fallbacks.length ? a.fallbacks.join(", ") : "нет"))]);
+    sec("Сегодня", [meter("…", a.calls_today + " из " + a.calls_limit, 100 * a.calls_today / a.calls_limit),
+      row("Токены", null, el("div", "value", amount(a.tokens_today)))]);
+    sec("…", [row("Токены", null, el("div", "value", amount(a.tokens_month)))]);
     app.replaceChildren.apply(app, page);
     window.scrollTo(0, 0);
+  }
+
+  function limit() {  // a guest's «Твоё»: the day's limit with its bar; a tap says what happens when it is spent
+    var a = state.access, r = meter("Лимит на сегодня", pct(a.today_pct), a.today_pct);
+    var spent = el("p", "under", "Кончился лимит — бот работает без модели: план, напоминания, утро и команды остаются, " +
+      "новость сохраняется пунктом как есть.");
+    var turn = function () { spent.hidden = !spent.hidden; r.setAttribute("aria-expanded", String(!spent.hidden)); };
+    spent.hidden = true;
+    r.setAttribute("role", "button");
+    r.setAttribute("aria-expanded", "false");
+    r.tabIndex = 0;
+    r.addEventListener("click", turn);
+    r.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); turn(); } });
+    return [el("div", "head", "Твоё"), add(el("div", "section"), r), spent];
   }
 
   // --- «Время» ----------------------------------------------------------------------------------------------------
@@ -468,8 +520,10 @@
 
   function field(f) {
     var all = state.screen === "all";
+    var lists = state.screen === "sport" || state.screen === "markets";
     var words = all ? [f.title, ""] : state.screen === "study" ? STUDY[f.key] || [f.title, ""] :
-      state.screen === "sport" ? SPORT[f.key] || [f.title, ""] : TIME[f.key] || [f.title, ""];
+      lists ? SPORT[f.key] || [f.title, ""] : TIME[f.key] || [f.title, ""];
+    if (state.screen === "time" && !state.me.owner && words[2]) words = [words[0], words[2]];
     var value = state.values[f.key];
     var err = el("div", "err");
     if (state.notes[f.key]) { err.textContent = state.notes[f.key]; err.classList.add("warn"); }  // the key's hook
@@ -705,6 +759,7 @@
     else if (state.screen === "memory") memoryScreen();
     else if (state.screen === "study") studyScreen();
     else if (state.screen === "sport") sportScreen();
+    else if (state.screen === "markets") marketsScreen();
     else if (state.screen === "people") peopleScreen();
   }
 
@@ -713,9 +768,9 @@
   function save(key, value, inputEl, err) {
     api("/api/settings", { key: key, value: value }).then(function (res) {
       if (!res.ok) {
-        if (err) { err.textContent = res.data.error || "…"; err.classList.remove("warn"); }
+        if (err) { err.textContent = res.data.error || "Не сохранил"; err.classList.remove("warn"); }
         restore(inputEl, key);
-        if (!err) say(res.data.error || "…");
+        if (!err) say(res.data.error || "Не сохранил");
         return;
       }
       state.values[key] = res.data.value;
@@ -723,11 +778,11 @@
       rerender();
       var f = state.fields.filter(function (x) { return x.key === key; })[0];
       var words = (state.screen === "time" && TIME[key]) || (state.screen === "study" && STUDY[key]) ||
-        (state.screen === "sport" && SPORT[key]) || [f ? f.title : key];
-      say((words[2] || words[0]) + " → " + shown(key, res.data.value) + ", сохранено", undo);
+        ((state.screen === "sport" || state.screen === "markets") && SPORT[key]) || [f ? f.title : key];
+      say(((state.screen !== "time" && words[2]) || words[0]) + " → " + shown(key, res.data.value) + ", сохранено", undo);
     }).catch(function () {
       // no answer: the server kept the old value, so the control goes back to it (rerender would wipe the message)
-      if (err) { err.textContent = "…"; err.classList.remove("warn"); } else say("…");
+      if (err) { err.textContent = "Нет связи, не сохранил"; err.classList.remove("warn"); } else say("Нет связи, не сохранил");
       restore(inputEl, key);
     });
   }
@@ -754,7 +809,7 @@
         var stale = res.data.stale || [];
         say(stale.length ? "Не откатил: ключ уже поменяли" : "Отменено");
       });
-    }).catch(function () { say("…"); });
+    }).catch(function () { say("Нет связи, не отменил"); });
   }
 
   function say(text, onUndo, notes) {

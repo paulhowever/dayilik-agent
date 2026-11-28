@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from planner.services import rights
 from planner.services.access import views
+from planner.services.chat_actions import memory
 from planner.settings import REGISTRY, kind_of
 from planner.text import guest_settings
 from planner.tenants import DAILY_TOKENS, MONTHLY_TOKENS, group_daily_tokens
@@ -58,7 +59,21 @@ def _tokens(usage: dict[str, tuple[int, int]]) -> int:
     return sum(p + c for p, c in usage.values())
 
 
+NAME = 32
+
+
+async def study_of(ctx: AppContext) -> str | None:
+    """A guest's «Учёба» row of the main screen: the group's pairs, his own, or none yet — the
+    screen is there all the same, with its hint about a photo. None: the instance has no study at all."""
+    if not {"study_hide", "classes"} & set(rights.visible_keys(ctx)):
+        return None
+    if await ctx.kv.get("study_group"):
+        return "group"
+    return "own" if await ctx.kv.get("classes") else "empty"
+
+
 async def access_view(ctx: AppContext) -> dict[str, Any]:
+    facts = len(memory.kept(await ctx.kv.get("memory_facts")))
     order = ctx.llm.paid_order
     model = model_name(ctx, order[0]) if order else None
     today = ctx.clock.today()
@@ -67,12 +82,13 @@ async def access_view(ctx: AppContext) -> dict[str, Any]:
     if rights.is_person(ctx):
         ceiling = await ctx.llm.limits.day() if ctx.llm.limits is not None else DAILY_TOKENS  # the owner's setting
         return {"kind": "beta", "model": model, "today_pct": min(100, round(100 * day / max(1, ceiling))),
-                "month_pct": min(100, round(100 * month / MONTHLY_TOKENS))}
+                "month_pct": min(100, round(100 * month / MONTHLY_TOKENS)), "facts": facts,
+                "study": await study_of(ctx)}
     places = int(await ctx.kv.get("max_users") or 0)
     left = await ctx.access.places_left() if ctx.access is not None else places - 1
     guests = await ctx.tenants.tokens_today() if ctx.tenants is not None else 0
     waiting = sum(u.status == "pending" for u in list(ctx.access.users.values())) if ctx.access is not None else 0
-    return {"kind": "owner", "model": model, "fallbacks": [model_name(ctx, n) for n in order[1:]],
+    return {"kind": "owner", "facts": facts, "model": model, "fallbacks": [model_name(ctx, n) for n in order[1:]],
             "calls_today": await ctx.llm.paid_calls_today(), "calls_limit": ctx.settings.paid_daily_limit,
             "tokens_today": day, "tokens_month": month, "places_used": places - left, "places": places,
             "pending": waiting, "guests_tokens_today": guests, "guests_tokens_limit": await group_daily_tokens(ctx)}
@@ -95,7 +111,7 @@ async def people_view(ctx: AppContext) -> dict[str, Any]:
         else:
             view["revoked" if user.revoked_at else "blocked"] += 1
             continue
-        view["people"].append({"uid": user.user_id, "name": user.name[:12] or "без имени", "status": status,
+        view["people"].append({"uid": user.user_id, "name": user.name[:NAME] or "без имени", "status": status,
                                "since": views.since_day(user), "tokens_month": tokens})
     left = await acc.places_left()
     view.update(loaded=acc.loaded, places_used=places - left, room=left > 0)

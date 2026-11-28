@@ -179,3 +179,9 @@ input.toggle:checked::after { left: calc(100% - 28px); }
 .fold .arrow { display: inline-block; }
 .fold[open] .arrow { transform: rotate(90deg); }
 .fold .note { margin: 0; padding: 12px 16px; border-top: 0.5px solid var(--line); overflow-wrap: anywhere; }
+
+.row.skel::before { content: ""; width: 45%; height: 16px; border-radius: 4px; background: var(--track); }
+.row.skel:nth-child(2)::before { width: 60%; }
+.row.skel:nth-child(3)::before { width: 35%; }
+.row.name .label { min-width: 0; }
+.row.name .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

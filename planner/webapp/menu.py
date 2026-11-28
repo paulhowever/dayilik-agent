@@ -115,6 +115,13 @@ async def _menu_job(ctx: AppContext) -> None:
         await menu.sync(await current_url(ctx.settings), people(ctx))
 
 
+async def place(ctx: AppContext, uid: int) -> None:
+    menu = ctx.extras.get(MENU)
+    if menu is not None:
+        await menu.sync_commands(ctx.tg, ctx.owner.id, [uid])
+        await menu.sync(await current_url(ctx.settings), [uid])
+
+
 def install(ctx: AppContext, bot: MenuBot) -> JobSpec:
     """The owner's process: the buttons on his extras and the job that keeps them pointing at the address."""
     ctx.extras[MENU] = MenuButtons(bot)

@@ -118,6 +118,9 @@ async def unblock(acc: Access, uid: int) -> str:
         if ctx is not None:
             await acc._tell(uid, RESTORED)
             await acc._resume(ctx)
+            from planner.webapp import menu
+
+            await menu.place(acc.main, uid)  # he agreed before: his button is back at once
         return "вернул"
     await acc.repo.delete(uid)  # never let in, or nothing left: he may ask again
     acc.users.pop(uid, None)

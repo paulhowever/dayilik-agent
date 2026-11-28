@@ -104,6 +104,9 @@ async def consent(acc: Access, uid: int, data: str | None, msg_id: int | None) -
         return
     await acc._owner_line(f"✅ {who(acc.users[uid])} согласился и начал")
     await acc._welcome(ctx)
+    from planner.webapp import menu
+
+    await menu.place(acc.main, uid)  # after the welcome: a silent tunnel does not hold it back
 
 
 def room_for_request(acc: Access) -> bool:

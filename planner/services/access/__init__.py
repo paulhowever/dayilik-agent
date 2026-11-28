@@ -40,7 +40,7 @@ BLOCKED_PAGE = 20  # rows of the blocked list per message: /users itself shows t
 OLD_GUESTS = "state:allowed_users_moved"  # ALLOWED_USERS turned into requests once, not after every /forget
 
 PROFILE = "Кидай сюда дела как в „Избранное“ — разложу по дням и напомню вовремя.\nВход по заявке."
-PROFILE_SHORT = "…"
+PROFILE_SHORT = ""
 
 # {owner}: the owner_name setting, one form of it (blank: «владелец»), so every text names him in the nominative
 REQUEST_SENT = (  # a stranger's /start: what this is, and that the request went — one message

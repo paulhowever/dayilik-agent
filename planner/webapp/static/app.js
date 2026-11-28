@@ -99,7 +99,7 @@
 
   function goRow(words, value, open) {
     var cut = words.indexOf(" ");
-    var r = row(words.slice(cut + 1), null, add(el("div", "value"), el("span", null, value), el("span", "arrow", " ›")), "go");
+    var r = row(words.slice(cut + 1), null, add(el("div", "value more"), el("span", null, value), el("span", "arrow", " ›")), "go");
     r.insertBefore(el("div", "icon", words.slice(0, cut)), r.firstChild);
     r.addEventListener("click", open);
     return r;
@@ -335,7 +335,7 @@
     box.open = !!state.unfolded[section.id];
     box.addEventListener("toggle", function () { state.unfolded[section.id] = box.open; });
     return [add(box, add(el("summary", "row"), add(el("div", "label"), el("div", "title", section.title)),
-      add(el("div", "value"), el("span", null, count + " " + many(count, ["…", "…", "…"])),
+      add(el("div", "value more"), el("span", null, count + " " + many(count, ["…", "…", "…"])),
         el("span", "arrow", " ›"))), el("p", "note pre", text))];
   }
 

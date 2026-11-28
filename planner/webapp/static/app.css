@@ -59,7 +59,10 @@ h1 { font-size: 28px; line-height: 32px; margin: 8px 0 12px; }
 .row .sub.key { font-family: ui-monospace, Menlo, monospace; }
 .row > .value, .row > :last-child:not(.label):not(.full):not(:first-child) { flex-shrink: 0; margin-left: auto; white-space: nowrap; }
 .row .value { color: var(--muted); text-align: right; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.row .arrow { color: var(--faint); }
+/* a value with …'s width, the text gives way and is cut with …
+.row .value.more { display: flex; min-width: 0; }
+.row .value.more > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.row .arrow { flex: none; white-space: pre; color: var(--faint); }
 .row .icon { flex: none; width: 28px; margin-right: -12px; }
 .row .icon ~ .label { max-width: calc(100% - 28px); }
 

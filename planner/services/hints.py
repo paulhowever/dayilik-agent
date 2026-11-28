@@ -98,6 +98,8 @@ async def used(ctx: AppContext, key: str) -> None:
 async def take_back(ctx: AppContext, key: str) -> None:
     day = await ctx.kv.get(key)
     await ctx.kv.set(key, False)
+    if any(d.first_day for d in ctx.discover if d.key == key):
+        return
     shown = await ctx.kv.get(SHOWN)
     if isinstance(day, str) and isinstance(shown, list) and day in shown:
         shown.remove(day)

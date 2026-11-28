@@ -16,6 +16,7 @@ from planner.text.schedule import parse_classes
 DOCS = {"morning_time": "утренний план",
         "deadlines_time": "напоминания о сроках, в своё время: утро его не сдвигает",
         "quiet_hours": "тихие часы: в них бот молчит, сообщения придут после",
+        "hints": "подсказки о возможностях: строка под квитанцией или ответом, не чаще раза в день",
         "study_hide": "пары с этими словами не показывать, как /hide; off — показывать все",
         "classes": "постоянные пары, из фото расписания; off — убрать все",
         "markets_on": "рынки: котировки в утре, алерт о сильных движениях и /markets",
@@ -25,12 +26,13 @@ DOCS = {"morning_time": "утренний план",
         "market_shares": "акции Мосбиржи через запятую",
         "market_alert_pct": "порог алерта по акциям, %",
         "market_alert_crypto_pct": "порог алерта по крипте, %"}
-EXAMPLES = {"morning_time": "09:00", "deadlines_time": "09:05", "quiet_hours": "00:00-08:00",
+EXAMPLES = {"morning_time": "09:00", "deadlines_time": "09:05", "quiet_hours": "00:00-08:00", "hints": "off",
             "study_hide": "английский физра", "classes": "off", "markets_on": "on", "market_morning": "off",
             "market_crypto": "bitcoin,ethereum", "market_currencies": "USD,CNY", "market_shares": "TEST1,TEST2",
             "market_alert_pct": "5", "market_alert_crypto_pct": "8"}
 FORMATS = {"morning_time": "время в формате 08:30", "deadlines_time": "время в формате 08:30",
-           "quiet_hours": "тихие часы в формате 23:30-08:00", "study_hide": "слова через пробел, например физра",
+           "quiet_hours": "тихие часы в формате 23:30-08:00", "hints": "on или off",
+           "study_hide": "слова через пробел, например физра",
            "classes": "off — убрать все; добавить — кинь фото расписания",
            "markets_on": "on или off", "market_morning": "on или off",
            "market_crypto": "монеты через запятую, например bitcoin,ethereum",
@@ -39,7 +41,8 @@ FORMATS = {"morning_time": "время в формате 08:30", "deadlines_time
            "market_alert_crypto_pct": "число процентов, например 8"}
 # key → (its name at the start of a sentence, the word before its value)
 _NAMES = {"morning_time": ("Утро", "в "), "deadlines_time": ("Напоминания о сроках", "в "),
-          "quiet_hours": ("Тихие часы", ""), "study_hide": ("Скрытые слова", ""), "classes": ("Постоянные пары", ""),
+          "quiet_hours": ("Тихие часы", ""), "hints": ("Подсказки", ""),
+          "study_hide": ("Скрытые слова", ""), "classes": ("Постоянные пары", ""),
           "markets_on": ("Рынки", ""),
           "market_morning": ("Рынки в утре", ""), "market_crypto": ("Монеты", ""),
           "market_currencies": ("Валюты", ""), "market_shares": ("Акции", ""),

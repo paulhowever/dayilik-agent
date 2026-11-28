@@ -18,7 +18,7 @@ from planner.features.base import Feature
 from planner.lifecycle import InFlight
 from planner.migrations import migrate
 from planner.settings import register
-from planner.storage import Layout, owner_layout, person_layout
+from planner.storage import Layout, ensure_backup_key, log_tag, owner_layout, person_layout
 from planner.models import Item
 from planner.repo import (
     CardsRepo,
@@ -359,6 +359,10 @@ async def build_tenant(
         db = Database(layout.db)
         await db.connect()
     try:
+        try:
+            ensure_backup_key(layout.root)
+        except OSError as exc:  # deploy/localbackup.sh makes it that night: his start goes on
+            log.warning("no backup key for %s yet (%s)", log_tag(user_id), type(exc).__name__)
         if llm is None:
             from planner.repo import UsageRepo
             from planner.tenants import tenant_llm

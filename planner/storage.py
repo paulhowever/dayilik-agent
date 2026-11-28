@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import secrets
 import shutil
 import sqlite3
 from contextlib import closing
@@ -17,6 +18,7 @@ log = logging.getLogger(__name__)
 
 USERS = "users"
 DB_NAME = "planner.db"
+BACKUP_KEY = "backup.key"  # a person's own key for his backup copies (ensure_backup_key)
 OWNER_FILES = ("about.md", "itmo_tokens.json", "course_site_session.json")
 TWO_BASES_SEEN = ".two_bases_reported"  # in data/backups/: the old base's mtime the owner was last told about
 
@@ -56,6 +58,20 @@ def person_layout(settings: Settings, user_id: int) -> Layout:
     """Anyone else's folder: everything of his in it, his vault too (he has none in v1)."""
     root = user_dir(settings.data_dir, user_id)
     return Layout(root, str(root / DB_NAME), root / "vault", root / "vault_out")
+
+
+def ensure_backup_key(root: Path) -> Path:
+    path = root / BACKUP_KEY
+    if path.exists():
+        return path
+    root.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:  # made a moment ago by another start or by the backup
+        return path
+    with os.fdopen(fd, "w", encoding="ascii") as out:
+        out.write(secrets.token_hex(32) + "\n")
+    return path
 
 
 def table_counts(path: str | Path) -> dict[str, int]:

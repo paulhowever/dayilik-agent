@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
+
+from dateutil.rrule import rrulestr
 
 from planner.text.dates import WEEKDAY_SHORT
 
@@ -43,6 +45,10 @@ _WEEKENDS = re.compile(rf"{_NO_CYR}(?:по выходным|каждые вых�
 _WEEKLY = re.compile(rf"{_NO_CYR}(?:еженедельно|каждую неделю){_END}", re.IGNORECASE)
 
 
+MAX_DAYS, MAX_WEEKS = 365, 52  # a year: a longer interval is a slip, not a routine
+NOTE_DEED_WORDS = 4  # in a notes topic: the words a line may hold besides its «раз в N …»
+
+
 @dataclass(frozen=True)
 class Repeat:
     freq: str  # DAILY | WEEKLY | MONTHLY
@@ -56,6 +62,15 @@ class Repeat:
             if (start + timedelta(days=offset)).weekday() in self.days:
                 return start + timedelta(days=offset)
         return start
+
+    def skips_today(self, day: date) -> date:
+        """The first time of a rule that names no day and was made on `day`: the next one, so the evening never asks
+        about it the day it is written. A daily one is for today too."""
+        if self.days or (self.freq == "DAILY" and self.interval == 1):
+            return self.first_on_or_after(day)
+        start = datetime.combine(day, time())
+        following = rrulestr(self.rrule(day), dtstart=start).after(start)
+        return following.date() if following else day
 
     def rrule(self, first: date) -> str:
         parts = [f"FREQ={self.freq}"]
@@ -97,19 +112,34 @@ def parse_repeat(text: str) -> Repeat | None:
         return Repeat("WEEKLY", (0, 1, 2, 3, 4))
     if _WEEKENDS.search(text):
         return Repeat("WEEKLY", (5, 6))
-    in_days = _EVERY_N_DAYS.search(text)
-    if in_days and (interval := _number(in_days.group(1))):
-        return Repeat("DAILY", interval=interval)
+    if in_days := _EVERY_N_DAYS.search(text):
+        interval = _number(in_days.group(1))
+        return Repeat("DAILY", interval=interval) if 0 < interval <= MAX_DAYS else None
     every = _EVERY_N_WEEKS.search(text)
     listed = _DAY_LIST.search(text)
     days = _days_in(listed.group(1)) if listed else ()
-    if every and (interval := _number(every.group(1))):
-        return Repeat("WEEKLY", days or _days_in(text), interval)
+    if every:
+        interval = _number(every.group(1))
+        return Repeat("WEEKLY", days or _days_in(text), interval) if 0 < interval <= MAX_WEEKS else None
     if listed and days:
         return Repeat("WEEKLY", days)
     if _WEEKLY.search(text):
         return Repeat("WEEKLY", _days_in(text))
     return None
+
+
+def is_interval_deed(text: str) -> bool:
+    """Whether a line of a notes topic with no date is a routine and not a musing: one line, an interval said with a
+    number («раз в 2 недели», not «по выходным» or «каждый день»), at most NOTE_DEED_WORDS words besides it, no
+    second sentence."""
+    line = text.strip().rstrip(".!")
+    phrase = _EVERY_N_DAYS.search(line) or _EVERY_N_WEEKS.search(line)
+    if phrase is None or phrase.group(1) is None or parse_repeat(line) is None:
+        return False
+    before, after = line[:phrase.start()], line[phrase.end():]
+    if "\n" in line or re.search(r"[.!?…;]", before + after) or re.search(r":|\s[—–-]\s", after):
+        return False
+    return len(re.findall(r"\w+", f"{before} {after}")) <= NOTE_DEED_WORDS
 
 
 _PHRASES = (_MONTHLY, _DAILY, _WEEKDAYS, _WEEKENDS, _EVERY_N_DAYS, _EVERY_N_WEEKS, _DAY_LIST, _WEEKLY)

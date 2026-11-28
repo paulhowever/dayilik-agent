@@ -42,7 +42,7 @@ from planner.text.deeds import (
 )
 from planner.text import deadlines, importance
 from planner.text.glossary import glossary_prompt
-from planner.text.repeat import parse_repeat, strip_repeat
+from planner.text.repeat import is_interval_deed, parse_repeat, strip_repeat
 from planner.text.segment import Segment
 from planner.text.subjects import canonical, named_in
 from planner.text.subjects import prompt_part as subjects_prompt
@@ -156,7 +156,7 @@ def model_down(reason: str) -> Iterator[None]:
 
 
 def _worth_parsing(text: str) -> bool:
-    return mentions_when(text) or parse_repeat(text) is not None
+    return mentions_when(text) or is_interval_deed(text)
 
 
 @dataclass
@@ -367,6 +367,8 @@ class Parser:
         msg_day = self.clock.local(msg.when).date()
         base = item.start_at.astimezone(self.clock.tz).date() if item.start_at else msg_day
         first = rep.first_on_or_after(max(base, msg_day))
+        if base <= msg_day and not names_day(seg.text):  # no day said: the model's «today» is not one
+            first = rep.skips_today(msg_day)
         item.start_at = datetime.combine(first, start_t or time(), tzinfo=self.clock.tz)
         item.all_day = start_t is None
         item.end_at = datetime.combine(first, end_t, tzinfo=self.clock.tz) if start_t and end_t and end_t > start_t \

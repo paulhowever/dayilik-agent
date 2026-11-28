@@ -18,7 +18,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import date, datetime
 from html import escape
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
@@ -223,11 +223,15 @@ async def _subjects_from_text(ctx: AppContext, rec: Recorded, text: str, origin:
 # --- the receipt -----------------------------------------------------------------------------------------
 
 
+def _day_text(day: date) -> str:
+    return f"{WEEKDAY_SHORT[day.weekday()]} {day:%d.%m}"
+
+
 def _when(ctx: AppContext, item: Item) -> str | None:
     if item.start_at is None:
         return None
     local = ctx.clock.local(item.start_at)
-    day = f"{WEEKDAY_SHORT[local.weekday()]} {local:%d.%m}"
+    day = _day_text(local)
     if item.type == ItemType.DEADLINE:
         return f"до {day}"
     return day if item.all_day else f"{day} {local:%H:%M}"
@@ -243,6 +247,9 @@ def line(ctx: AppContext, item: Item, *, topic: bool = True, topic_name: bool = 
     if rule:  # a series says how often, not the date it starts at
         at = ctx.clock.local(item.start_at) if item.start_at and not item.all_day else None
         when = describe(rule) + (f" {at:%H:%M}" if at else "")
+        first, today = (ctx.clock.local(item.start_at).date() if item.start_at else None), ctx.clock.today()
+        if topic and first and first >= today:  # a receipt says when it starts; a question about a series does not
+            when += " · первый раз " + ("сегодня" if first == today else _day_text(first))
         title = title if item.type == ItemType.NOTE or not topic else f"🔁 {title}"
     if not topic:
         return " · ".join([title, *([when] if when else [])])

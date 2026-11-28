@@ -131,7 +131,13 @@ class Messenger(Protocol):
     ) -> None: ...
 
     async def send_photo(
-        self, photo: bytes, *, caption: str = "", thread_id: int | None = None, chat_id: int | None = None
+        self, photo: bytes, *, caption: str = "", thread_id: int | None = None, chat_id: int | None = None,
+        kb: Markup = None, filename: str = "month.png",
+    ) -> int: ...
+
+    async def send_animation(
+        self, animation: bytes, *, caption: str = "", thread_id: int | None = None, chat_id: int | None = None,
+        kb: Markup = None, filename: str = "animation.mp4",
     ) -> int: ...
 
     async def send_clip(self, kind: str, file_id: str, *, thread_id: int | None = None,
@@ -194,11 +200,22 @@ class BotMessenger:
         return msg.message_id
 
     async def send_photo(
-        self, photo: bytes, *, caption: str = "", thread_id: int | None = None, chat_id: int | None = None
+        self, photo: bytes, *, caption: str = "", thread_id: int | None = None, chat_id: int | None = None,
+        kb: Markup = None, filename: str = "month.png",
     ) -> int:
         msg = await paced(lambda: self.bot.send_photo(
-            chat_id=self._chat(chat_id), photo=BufferedInputFile(photo, filename="month.png"), caption=caption or None,
-            message_thread_id=thread_id,
+            chat_id=self._chat(chat_id), photo=BufferedInputFile(photo, filename=filename), caption=caption or None,
+            message_thread_id=thread_id, reply_markup=kb,
+        ))
+        return msg.message_id
+
+    async def send_animation(
+        self, animation: bytes, *, caption: str = "", thread_id: int | None = None, chat_id: int | None = None,
+        kb: Markup = None, filename: str = "animation.mp4",
+    ) -> int:
+        msg = await paced(lambda: self.bot.send_animation(
+            chat_id=self._chat(chat_id), animation=BufferedInputFile(animation, filename=filename),
+            caption=caption or None, message_thread_id=thread_id, reply_markup=kb,
         ))
         return msg.message_id
 

@@ -9,7 +9,11 @@ import logging
 import shutil
 from datetime import datetime, timedelta
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING
+
+from aiogram.exceptions import TelegramBadRequest, TelegramEntityTooLarge
+from aiogram.types import InlineKeyboardMarkup
 
 from planner.services.access import (
     CONSENT,
@@ -39,6 +43,9 @@ INVITE = wizard.INVITE
 WELCOME = ("Готово, это твой планер. Пиши сюда как в «Избранное»: «сдать отчёт до пятницы», «напомни в 18:00 "
            "позвонить», фото расписания. Покажу, что записал; не то понял — жми «Не то».\n\n"
            "Каждое утро в {time} пришлю план дня.")
+ASSETS = Path(__file__).parents[2] / "assets"
+# what the welcome comes in, best first: (the port's method, the file); then plain text
+COVERS = (("send_animation", "welcome.mp4"), ("send_photo", "welcome.jpg"))
 
 
 async def decide(acc: Access, uid: int, action: str) -> tuple[str | None, str]:
@@ -161,12 +168,34 @@ async def welcome(acc: Access, ctx: AppContext) -> None:
         return
     await ctx.kv.set(WELCOMED_DAY, ctx.clock.today().isoformat())
     if not await wizard.start(ctx):
-        await acc._tell(uid, await hello(ctx))
+        await _greet(acc, ctx, await hello(ctx), None, resumed=False)
     await go_on(acc, ctx)
 
 
 async def hello(ctx: AppContext) -> str:
     return WELCOME.replace("{time}", str(await ctx.kv.get("morning_time") or "10:00"))
+
+
+async def _greet(acc: Access, ctx: AppContext, text: str, markup: InlineKeyboardMarkup | None, *,
+                 resumed: bool) -> bool:
+    """The welcome: the animation with these words as its caption and the button under it; no file or Telegram refuses
+    it — the picture, then the text. After a restart in his quiet hours it waits as text (the outbox holds no media).
+    Any other failure ends it (what was sent may have reached him: no second copy), go_on brings it later."""
+    uid = ctx.owner.id
+    if uid is None or (resumed and in_quiet_hours(ctx.clock.now(), await ctx.kv.get("quiet_hours"))):
+        return await wizard.tell(acc, ctx, text, markup, resumed=resumed)
+    caption = await acc.named_text(text)
+    for method, name in COVERS:
+        try:
+            data = (ASSETS / name).read_bytes()
+            await getattr(acc.main.tg, method)(data, filename=name, caption=caption, kb=markup, chat_id=uid)
+            return True
+        except (OSError, TelegramBadRequest, TelegramEntityTooLarge) as exc:
+            log.warning("%s did not go to %s (%s)", name, log_tag(uid), type(exc).__name__)
+        except Exception as exc:  # noqa: BLE001 - e.g. Forbidden, the network
+            log.warning("could not write to %s (%s)", log_tag(uid), type(exc).__name__)
+            return False
+    return await wizard.tell(acc, ctx, text, markup, resumed=resumed)
 
 
 async def go_on(acc: Access, ctx: AppContext, *, again: bool = False, resumed: bool = False) -> None:
@@ -178,7 +207,7 @@ async def go_on(acc: Access, ctx: AppContext, *, again: bool = False, resumed: b
         target = None if again else await ctx.kv.get(wizard.MSG)
         if step == wizard.BEGIN:
             n = len(await wizard.questions(ctx))
-            sent = await wizard.tell(acc, ctx, await hello(ctx), wizard.begin_markup(n), resumed=resumed)
+            sent = await _greet(acc, ctx, await hello(ctx), wizard.begin_markup(n), resumed=resumed)
         elif step == wizard.DONE:
             sent = await _finish(acc, ctx, resumed=resumed, msg_id=target)
         else:

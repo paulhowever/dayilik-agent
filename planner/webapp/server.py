@@ -6,6 +6,7 @@ import contextlib
 import json
 import logging
 import time
+from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -13,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 from aiohttp import web
 
 from planner.services import assistant, rights
-from planner.services.access import NO_PLACE, NOT_LOADED
+from planner.services.access import CONSENT, NO_PLACE, NOT_LOADED, OWNER_WORD, requests
 from planner.services.chat_actions import memory
 from planner.services.setting_save import save_setting
 from planner.settings import REGISTRY, default_of, kind_of, validate_setting
@@ -35,6 +36,10 @@ SECURITY = {"Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff",
 MAIN: web.AppKey[Any] = web.AppKey("main")
 NOW: web.AppKey[Callable[[], float]] = web.AppKey("now")
 CTX: web.RequestKey[Any] = web.RequestKey("ctx")  # request: the asker's context
+UID: web.RequestKey[int] = web.RequestKey("uid")  # request: the signed uid on the status path (no context)
+LIMITS: web.AppKey[Limits] = web.AppKey("limits")
+# the only /api/* a signed person without a context reaches; the rest is 403 for him
+STRANGER_ROUTES = frozenset({("GET", "/api/status"), ("POST", "/api/consent")})
 
 Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
 
@@ -67,12 +72,109 @@ async def _guard(request: web.Request, handler: Handler) -> web.StreamResponse:
     except AuthError as exc:
         log.info("webapp: refused (%s)", exc)
         return _error(401, REOPEN)
-    ctx = main.tenants.person(uid) if main.tenants is not None else (main if main.owner.is_owner(uid) else None)
+    route = request.match_info.route  # the route the router chose, not the raw path: the two cannot disagree
+    if (route.method, route.resource.canonical if route.resource is not None else "") in STRANGER_ROUTES:
+        return await _stranger(request, handler, uid)
+    ctx =main.tenants.person(uid) if main.tenants is not None else (main if main.owner.is_owner(uid) else None)
     if ctx is None or not _consented(main, ctx):
         log.info("webapp: %s is nobody here", log_tag(uid))
         return _error(403, "нет доступа")
     request[CTX] = ctx
     return await ctx.inflight.run(handler(request))
+
+
+async def _stranger(request: web.Request, handler: Handler, uid: int) -> web.StreamResponse:
+    """The «только статус» path: a signed uid, no context. The limits count only
+    signed calls: a forged one is 401 before them and takes nothing from anyone."""
+    if not request.app[LIMITS].allow(uid, request.app[NOW]()):
+        log.info("webapp: %s over the status limit", log_tag(uid))
+        return _error(429, "слишком часто, подожди немного")
+    request[UID] = uid
+    return await request.app[MAIN].inflight.run(handler(request))
+
+
+class Limits:
+
+    def __init__(self, *, gap: float = 2.0, hourly: int = 30, per_minute: int = 60, max_people: int = 3600) -> None:
+        self.gap, self.hourly, self.per_minute, self.max_people = gap, hourly, per_minute, max_people
+        self.people: OrderedDict[int, deque[float]] = OrderedDict()
+        self.path: deque[float] = deque()
+
+    def allow(self, uid: int, now: float) -> bool:
+        stamps = self.people.get(uid)
+        if stamps is not None:
+            while stamps and now - stamps[0] >= 3600:
+                stamps.popleft()
+            if len(stamps) >= self.hourly or (stamps and now - stamps[-1] < self.gap):
+                return False
+        while self.path and now - self.path[0] >= 60:
+            self.path.popleft()
+        if len(self.path) >= self.per_minute:
+            return False
+        self.path.append(now)
+        if stamps is None:
+            stamps = self.people[uid] = deque()
+            while len(self.people) > self.max_people:
+                self.people.popitem(last=False)
+        else:
+            self.people.move_to_end(uid)
+        stamps.append(now)
+        return True
+
+
+def _status_of(main: AppContext, uid: int) -> str:
+    """From the access table in memory only, the way /start decides (services/access/requests.outsider): no base,
+    no context. No request, rejected, banned and revoked are all `none` (or all `closed`): nothing tells them apart."""
+    if main.owner.is_owner(uid):
+        return "in"
+    acc = main.access
+    if acc is None or not acc.loaded:
+        return "closed"
+    user = acc.users.get(uid)
+    if user is not None and not user.blocked_at(acc.now()):
+        if user.active:
+            return "in"
+        if user.status == "approved":
+            return "let_in"
+        if user.status == "pending":
+            return "pending"
+    return "none" if requests.room_for_request(acc) else "closed"
+
+
+async def _status(request: web.Request) -> web.Response:
+    main = request.app[MAIN]
+    found = _status_of(main, request[UID])
+    if found == "pending":
+        return web.json_response({"status": found, "owner": await _owner_name(main)})
+    if found == "let_in":
+        return web.json_response({"status": found, "consent": await main.access.named_text(CONSENT)})
+    return web.json_response({"status": found})
+
+
+async def _owner_name(main: AppContext) -> str:
+    return str(await main.kv.get("owner_name") or "").strip() or OWNER_WORD
+
+
+async def _consent(request: web.Request) -> web.Response:
+    """«Согласен» from the app: only from let_in, only {"yes": true}, and exactly the chat's button
+    (Access.outsider_button with acc:yes — its lock, its checks, his context, the owner's line, the welcome). Already
+    in: nothing happens. No request is ever made here: the one door is /start."""
+    main, uid = request.app[MAIN], request[UID]
+    found = _status_of(main, uid)
+    if found == "in":
+        return web.json_response({"status": found})
+    if found != "let_in":
+        log.info("webapp: %s consent refused (%s)", log_tag(uid), found)
+        return _error(403, "нет доступа")
+    try:
+        body = await request.json()
+    except ValueError:
+        return _error(400, "не JSON")
+    if not isinstance(body, dict) or set(body) != {"yes"} or body["yes"] is not True:
+        return _error(400, 'нужно {"yes": true}')
+    await main.access.outsider_button(uid, "acc:yes", None)
+    log.info("webapp: %s agreed in the app", log_tag(uid))
+    return web.json_response({"status": _status_of(main, uid)})
 
 
 async def _headers(request: web.Request, response: web.StreamResponse) -> None:
@@ -247,6 +349,7 @@ def build_app(main: AppContext, *, now: Callable[[], float] = time.time) -> web.
     app = web.Application(middlewares=[_guard], client_max_size=64 * 1024)
     app[MAIN] = main
     app[NOW] = now
+    app[LIMITS] = Limits()
     app.on_response_prepare.append(_headers)
     app.router.add_get("/", _index)
     app.router.add_static("/static/", STATIC)
@@ -261,6 +364,8 @@ def build_app(main: AppContext, *, now: Callable[[], float] = time.time) -> web.
     app.router.add_post("/api/people", _decide)
     app.router.add_post("/api/undo", _undo)
     app.router.add_post("/api/intro", _intro)
+    app.router.add_get("/api/status", _status)
+    app.router.add_post("/api/consent", _consent)
     return app
 
 

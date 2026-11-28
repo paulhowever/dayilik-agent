@@ -75,7 +75,7 @@ async def _guard(request: web.Request, handler: Handler) -> web.StreamResponse:
     route = request.match_info.route  # the route the router chose, not the raw path: the two cannot disagree
     if (route.method, route.resource.canonical if route.resource is not None else "") in STRANGER_ROUTES:
         return await _stranger(request, handler, uid)
-    ctx =main.tenants.person(uid) if main.tenants is not None else (main if main.owner.is_owner(uid) else None)
+    ctx = main.tenants.person(uid) if main.tenants is not None else (main if main.owner.is_owner(uid) else None)
     if ctx is None or not _consented(main, ctx):
         log.info("webapp: %s is nobody here", log_tag(uid))
         return _error(403, "нет доступа")

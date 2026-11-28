@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any
 
@@ -16,10 +17,18 @@ def text_hash(text: str) -> str:
 
 
 class MessagesRepo:
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database, keeps_raw: Callable[[], Awaitable[bool]] | None = None) -> None:
         self.db = db
+        # Whether this person's raw text is kept at all (services/rights.keeps_raw_text); None: always
+        self._keeps_raw = keeps_raw
 
     async def upsert(self, msg: IncomingMessage, *, source: str = "live", store_text: bool = True) -> None:
+        """store_text=False for no-LLM topics (docs): only times and hashes are kept. Another person's text and
+        transcript are never kept: every writer comes here, the photos and albums too, and
+        an empty row is not indexed (the search triggers, migrations.MESSAGES_FTS)."""
+        raw = self._keeps_raw is None or await self._keeps_raw()
+        text = msg.text if store_text and raw else None
+        transcript = msg.transcript if raw else None
         await self.db.execute(
             "INSERT INTO messages (chat_id, msg_id, thread_id, topic, date, edited_date, kind, text_hash,"
             " transcript, text, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
@@ -29,7 +38,7 @@ class MessagesRepo:
             (
                 msg.chat_id, msg.msg_id, msg.thread_id, msg.topic, msg.date.isoformat(),
                 msg.edited_date.isoformat() if msg.edited_date else None, msg.kind,
-                text_hash(msg.text), msg.transcript, msg.text if store_text else None, source,
+                text_hash(msg.text), transcript, text, source,
             ),
         )
         if msg.edited_date is not None:

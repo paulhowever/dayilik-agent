@@ -46,6 +46,10 @@ class Database:
 
         await migrate(self, "core", CORE_MIGRATIONS)
 
+    async def secure_delete(self) -> None:
+        async with self._guard():
+            await self.conn.execute("PRAGMA secure_delete = ON")
+
     async def close(self) -> None:
         if self._conn is not None:
             await self._conn.close()

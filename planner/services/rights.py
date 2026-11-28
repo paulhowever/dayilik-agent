@@ -37,6 +37,12 @@ def is_person(ctx: AppContext) -> bool:
     return not ctx.runs_instance
 
 
+async def keeps_raw_text(ctx: AppContext) -> bool:
+    """His messages keep their text and transcript (the history's search index reads them): the owner's always,
+    another person's only with store_raw_text, which he cannot change himself."""
+    return not is_person(ctx) or bool(await ctx.kv.get("store_raw_text"))
+
+
 def visible_keys(ctx: AppContext, *, chat: bool = False) -> list[str]:
     """The keys this context's person may change on that surface, as it lists them."""
     if is_person(ctx):

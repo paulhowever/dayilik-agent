@@ -39,7 +39,7 @@ from planner.repo.vault import VaultIndex
 from planner.services.actions import Actions
 from planner.services.bus import Event, EventBus, ItemEvent
 from planner.services.cards import CardService
-from planner.services import hints, subjects
+from planner.services import hints, rights, subjects
 from planner.services.replies import CORE_PENDING, PendingHandler
 from planner.services.intake import Intake
 from planner.services.metrics import Metrics
@@ -234,7 +234,9 @@ async def build_context(
     ctx.items = ItemsRepo(db, ctx.clock)
     ctx.cards_repo = CardsRepo(db, ctx.clock)
     ctx.journal = JournalRepo(db, ctx.clock)
-    ctx.messages = MessagesRepo(db)
+    if not ctx.runs_instance:  # another person's base: deleted text is zeroed, not left in the file
+        await db.secure_delete()
+    ctx.messages = MessagesRepo(db, keeps_raw=partial(rights.keeps_raw_text, ctx))
     ctx.glossary = GlossaryRepo(db)
     ctx.kv = KVSettings(db)
     if ctx.runs_instance:  # before the features start: they read their settings on startup

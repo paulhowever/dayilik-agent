@@ -126,6 +126,7 @@ _NOT_EDITABLE = {
     "memory_refused": [],  # the bot's guesses he took back with «Не то», 30 days (chat_actions/memory)
     # The history and vault tools in his chat (paid second calls): on in the owner's seed, off for a guest
     "history_tools": False,
+    "store_raw_text": False,
 }
 _FLAGS = {"ask_mood", "markets_on", "market_morning", "confirm_cards",
           "evening_check", "sport", "sport_ucl", "rhythm", "busy_calendar", "asks_capture",

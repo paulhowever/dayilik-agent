@@ -367,7 +367,7 @@ async def notes_text(ctx: AppContext, *, full: bool = False) -> str | None:
     limit, chars = (NOTES_LIMIT_FULL, NOTE_CHARS_FULL) if full else (NOTES_LIMIT, NOTE_CHARS)
     since = (ctx.clock.now() - timedelta(days=NOTES_DAYS)).isoformat()
     marks = ", ".join("?" for _ in NOTE_ROLES_SHOWN)
-    if ctx.forum:  # notes are messages of the note topics
+    if ctx.forum and await rights.keeps_raw_text(ctx):  # notes are messages of the note topics
         rows = await ctx.db.fetchall(
             f"SELECT topic, date, text FROM messages WHERE topic IN ({marks}) AND text IS NOT NULL AND text != ''"
             " AND date >= ? ORDER BY date DESC LIMIT ?", (*NOTE_ROLES_SHOWN, since, limit),

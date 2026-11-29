@@ -150,7 +150,8 @@ input.toggle:checked::after { left: calc(100% - 28px); }
 .splash i:nth-child(1) { width: 100%; animation-delay: 0.42s; }
 .splash i:nth-child(2) { width: 74%; opacity: 0.72; animation-delay: 0.54s; }
 .splash i:nth-child(3) { width: 48%; opacity: 0.46; animation-delay: 0.66s; }
-.splash.out { opacity: 1; visibility: visible; animation: splash-out 0.2s ease-out forwards; }
+/* leaving: the screen is drawn under it, so a tap goes through to that screen */
+.splash.out { opacity: 1; visibility: visible; pointer-events: none; animation: splash-out 0.2s ease-out forwards; }
 @keyframes splash-on { to { opacity: 1; visibility: visible; } }
 @keyframes splash-off { to { opacity: 0; visibility: hidden; } }
 @keyframes splash-out { to { opacity: 0; visibility: hidden; } }

@@ -112,6 +112,8 @@
 
   function hours(v) { return String(v || "").replace("-", "–"); }
 
+  function grouped(n) { return String(n).replace(/\B(?=(\d{3})+$)/g, "\u00a0"); }
+
   function pct(n) { return n + "\u00a0%"; }
 
   function goRow(words, value, open) {
@@ -129,7 +131,9 @@
     DAYS.forEach(function (d) { day[d[0]] = d[1]; });
     if (Array.isArray(v)) return v.map(function (d) { return d === 0 ? "в день" : day[d] || d; }).join(", ") || "нет";
     if (key === "quiet_hours") return hours(v);
-    return String(v);
+    if (typeof v === "number") return grouped(v);
+    if (v === null || v === "") return "не задан";
+    return day[v] || String(v);
   }
 
   // --- a screen's states: the title at once over three still grey rows, the answer takes their
@@ -644,8 +648,9 @@
     var pair = control.querySelectorAll && control.querySelectorAll('input[type="time"]').length === 2;
     var under = f.kind === "json" || f.kind === "days" || f.kind === "rows" || f.kind === "weekdays" ||
       !!(control.querySelector && control.querySelector(".days .week"));
-    var small = f.kind === "flag" || f.kind === "int" || f.kind === "time";
-    var r = row(words[0], all ? null : words[1], control, under ? "wrap" : pair ? "pair" : small ? "ctl" : "");
+    var small = f.kind === "flag" || f.kind === "int" || f.kind === "time" || f.kind === "weekday";
+    var roomy = control.tagName === "TEXTAREA" || (control.type === "text" && control.value.length > 12);  // under its title
+    var r = row(words[0], all ? null : words[1], control, under ? "wrap" : pair ? "pair" : small ? "ctl" : roomy ? "long" : "");
     var label = r.querySelector(".label");
     if (all && f.title !== f.key) label.appendChild(el("div", "sub key", f.key));
     label.appendChild(err);
@@ -663,12 +668,13 @@
     return r;
   }
 
-  function input(type, value, onChange) {
+  function input(type, value, onChange, hint) {
     var i = el("input");
     i.type = type;
     i.value = value === null || value === undefined ? "" : value;
+    if (hint) i.placeholder = hint;
     if (type === "text") {
-      var fit = function () { i.style.setProperty("--signs", Math.max(3, Math.min(12, i.value.length))); };
+      var fit = function () { i.style.setProperty("--signs", Math.max(3, Math.min(12, (i.value || hint || "").length))); };
       i.addEventListener("input", fit);
       fit();
     }
@@ -714,6 +720,23 @@
       });
       return add(el("div", "days"), picks, at);
     }
+    if (f.kind === "weekday") {
+      var pick = el("select"), none = el("option", null, "не задан");
+      none.value = "";
+      add(pick, none);
+      DAYS.forEach(function (d) { var o = el("option", null, d[1]); o.value = d[0]; add(pick, o); });
+      pick.value = (DAYS.filter(function (d) { return d[0] === value || d[1] === value; })[0] || [""])[0];
+      pick.addEventListener("change", function () { save(pick.value, pick); });
+      return pick;
+    }
+    if (f.kind === "int" && Math.abs(value) > 999) {
+      var big = input("text", grouped(value), function (text, from) {
+        var digits = text.replace(/\s/g, "");
+        save(/^\d+$/.test(digits) ? Number(digits) : text, from);  // not a number: the key's rule says why
+      });
+      big.inputMode = "numeric";
+      return big;
+    }
     if (f.kind === "int") {
       var n = el("span", null, value);
       var step = function (d) { return function () { save(Number(value) + d, null); }; };
@@ -733,16 +756,24 @@
   }
 
   function plain(value, save) {
-    if (!Array.isArray(value)) return input("text", value, save);
+    if (!Array.isArray(value)) return input("text", value, save, "пусто");
     // A list is shown joined and sent back as a list, never as text: a rule that splits a string on …
     // would keep …
     var semi = value.some(function (x) { return String(x).indexOf(",") >= 0; });
-    var box = input("text", value.join(semi ? "; " : ", "), function (text, from) {
+    var joined = value.join(semi ? "; " : ", "), box;
+    if (joined.length > 12) {
+      box = el("textarea", "line full");  // .full: under the row, as the chips and the rows are
+      box.value = joined;
+      box.rows = 2;  // where the field does not size itself by its text
+      box.addEventListener("change", function () { put(box.value, box); });
+      return box;
+    }
+    function put(text, from) {
       if (text.trim().toLowerCase() === "off") return save("off", from);  // …
       var sep = text.indexOf(";") >= 0 ? ";" : ",";
       save(text.split(sep).map(function (x) { return x.trim(); }).filter(Boolean), from);
-    });
-    return box;
+    }
+    return input("text", joined, put, "пусто");
   }
 
   function jsonBox(f, value, err) {  // a record list or object, as in /settings: text in, the server's rule decides
@@ -906,7 +937,7 @@
     inputEl.classList.add("bad");
     if (inputEl.dataset.keep) return;  // a row's «добавить»: what he typed stays, the error under it says why
     if (inputEl.type === "checkbox") { inputEl.checked = !!old; return; }
-    var text = Array.isArray(old) ? old.join(", ") : (old == null ? "" : String(old));
+    var text = Array.isArray(old) ? old.join(", ") : old == null ? "" : typeof old === "number" ? grouped(old) : String(old);
     var times = inputEl.type === "time" && inputEl.parentNode ? inputEl.parentNode.querySelectorAll('input[type="time"]') : [];
     var pair = /^(\d{1,2}:\d{2})-(\d{1,2}:\d{2})$/.exec(text);
     if (times.length === 2 && pair) { times[0].value = pair[1]; times[1].value = pair[2]; return; }

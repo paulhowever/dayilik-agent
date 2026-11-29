@@ -427,7 +427,9 @@ def register(*specs: SettingSpec, group: str = "") -> None:
     the core's rule (and kind, screen and row) unless it brings its own."""
     for spec in specs:
         if group and not spec.group:
-            spec = replace(spec, group=group)
+            spec = replace(spec, group=GROUPS.get(group, group))
+        if spec.key in _TITLES:
+            spec = replace(spec, title=_TITLES[spec.key])
         core = FALLBACK.get(spec.key)
         if core is not None:
             if spec.default != core.default or spec.editable != core.editable:
@@ -489,6 +491,36 @@ _CORE_TEXTS = {
     "vault_daily_tokens": ("Токены на заметки в день", "второй вызов модели при поиске по Obsidian"),
 }
 CORE_GROUP = "Основное"
+# «Все настройки»: a feature's group and a key's label as a person reads them — a word
+# and a short phrase; the doc stays the hint of /settings. Three features of study are one group.
+GROUPS = {"board": "План", "group": "Беседа", "homework": "Задания", "links": "Зал и день ИТМО", "mail": "Почта",
+          "markets": "Рынки", "myitmo": "Учёба", "praise": "Похвала", "proactive": "Сводки", "rhythm": "Ритм",
+          "schedule": "Учёба", "signup": "Запись", "sport": "Спорт", "study": "Учёба"}
+_TITLES = {
+    "plan_board": "Живой план в топиках",
+    "group_relay": "Пункты учёбы в беседу", "group_ask": "Модель отвечает на @бот",
+    "group_capture": "Переносы и дедлайны из беседы", "group_daily": "Сообщений в день",
+    "group_daily_tokens": "Токены беседы в день", "group_hide": "Скрыть пары в беседе",
+    "group_morning": "Утро в беседу", "group_praise": "Похвала в беседе", "group_quiet": "Тихие часы в беседе",
+    "share_default": "Мои дела учёбы группе",
+    "homework_docs": "Документы с заданиями", "homework_site": "Дисциплины сайта заданий",
+    "gym_days": "Дни зала", "gym_goal_date": "Дата цели по залу", "itmo_day": "День ИТМО",
+    "mail_time": "Сводка почты", "mail_watch": "Письма по откликам сразу",
+    "ai_radar": "AI-радар", "ai_radar_count": "Статей в AI-радаре", "ai_radar_time": "Время AI-радара",
+    "dividends": "Дивиденды", "market_alert_pct": "Порог алерта по акциям",
+    "market_alert_crypto_pct": "Порог алерта по крипте", "market_crypto": "Монеты",
+    "market_currencies": "Валюты ЦБ", "market_morning": "Рынки в утре", "market_shares": "Акции",
+    "myitmo_hide": "Скрыть пары my.itmo", "study_hide": "Скрыть пары по слову",
+    "praise": "Похвала за дела плана", "praise_sound": "Звук после похвалы",
+    "ask_mood": "Оценка дня вечером", "evening_check": "Вечер — проверка плана",
+    "vault_out": "Итоги в Obsidian",
+    "rhythm": "Вопросы Ритма", "rhythm_question_time": "Вопрос Ритма за день",
+    "weekly_rhythm_time": "Портрет недели Ритма",
+    "classes": "Постоянные пары", "classes_question_time": "Вопрос о нерегулярных парах",
+    "sport": "Футбол в плане", "sport_days": "Горизонт матчей, дней", "sport_teams": "Команды",
+    "sport_time": "Обновление матчей", "sport_ucl": "Вся Лига чемпионов",
+    "memory_extract": "Бот сам замечает факты",
+}
 _SCREENS = {
     **dict.fromkeys((*_TIME_SCREEN, "hints"), "time"),
     **dict.fromkeys(("class_links", "myitmo_hide", "lab_day"), "study"),

@@ -74,6 +74,8 @@ input::placeholder { color: var(--faint); opacity: 1; }
 .row > input, .row > select, .row > button, .row > div > input, .row > div > select, .row .stepper { margin-block: -12px; }
 input[type="time"], input[type="text"], select { text-align: right; min-width: 44px; }
 input[type="text"] { width: calc(var(--signs, 9) * 1ch + 1ch); text-overflow: ellipsis; }
+.row.long > input[type="text"] { flex: 1 1 100%; width: 0; min-width: 0; margin-block: 0 -12px; }
+.row > textarea.line { min-width: 0; margin: 0 0 -12px; padding: 12px 0; field-sizing: content; resize: none; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--accent-ink); }
 input[type="time"]::-webkit-calendar-picker-indicator { display: none; }
 input[type="time"]::-webkit-datetime-edit, input[type="time"]::-webkit-datetime-edit-fields-wrapper { padding: 0; }
 input[type="time"]::-webkit-datetime-edit-minute-field, input[type="time"]::-webkit-datetime-edit-hour-field { padding: 0; }

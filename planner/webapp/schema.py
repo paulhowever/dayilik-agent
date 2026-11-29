@@ -9,6 +9,7 @@ from planner.services.access import views
 from planner.services.chat_actions import memory
 from planner.settings import REGISTRY, kind_of
 from planner.text import guest_settings
+from planner.text.dates import WEEKDAY_KEYS
 from planner.tenants import DAILY_TOKENS, MONTHLY_TOKENS, group_daily_tokens
 
 if TYPE_CHECKING:
@@ -23,6 +24,8 @@ async def keys_of(ctx: AppContext) -> list[str]:
 
 
 HH_MM = re.compile(r"\d{1,2}:\d{2}")
+DAY_KEYS = {"itmo_day", "lab_day"}
+DAYS_AT = re.compile(rf"({'|'.join(WEEKDAY_KEYS)})(,({'|'.join(WEEKDAY_KEYS)}))* \d{{1,2}}:\d{{2}}")
 
 
 def fields_of(values: dict[str, Any], screen: str = "") -> list[dict[str, str]]:
@@ -34,6 +37,10 @@ def fields_of(values: dict[str, Any], screen: str = "") -> list[dict[str, str]]:
         kind = kind_of(spec)
         if kind == "time" and not HH_MM.fullmatch(str(values.get(key, ""))):
             kind = "text"
+        elif key in DAY_KEYS:
+            kind = "weekday"
+        elif kind == "text" and DAYS_AT.fullmatch(str(values.get(key, ""))):
+            kind = "schedule"  # a feature's own «sun 12:00» (ai_radar_time): the day and the time, as weekly_time
         out.append({"key": key, "title": spec.title, "kind": kind, "screen": spec.screen,
                     "group": spec.group, "doc": spec.doc, "row": spec.row})
     return out

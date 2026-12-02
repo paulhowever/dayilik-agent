@@ -183,6 +183,7 @@ async def run_morning(ctx: AppContext, target: Target | None = None) -> int | No
     if sent and target is None:  # the scheduled brief carries a sticker from the ping_stickers pack, if set
         from planner.services.stickers import send_random
 
-        await send_random(ctx, chat_id=sent[0], thread_id=await ctx.topics.thread_for("summary"))
+        await send_random(ctx, chat_id=sent[0], thread_id=await ctx.topics.thread_for("summary"),
+                          morning=True)
     return sent[1] if sent else None
 

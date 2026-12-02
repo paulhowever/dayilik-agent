@@ -29,8 +29,14 @@ async def _ids(ctx: AppContext, name: str) -> list[str]:
     return ids
 
 
-async def send_random(ctx: AppContext, *, chat_id: int | None = None, thread_id: int | None = None) -> int | None:
+GUEST_PACK = "hotcherry"  # what a guest's switch `morning_sticker` means
+
+
+async def send_random(ctx: AppContext, *, chat_id: int | None = None, thread_id: int | None = None,
+                      morning: bool = False) -> int | None:
     name = str(await ctx.kv.get("ping_stickers") or "").strip().removeprefix("https://t.me/addstickers/")
+    if not name and morning and await ctx.kv.get("morning_sticker"):  # a person's own switch, only for the morning
+        name = GUEST_PACK
     if name.lower() in OFF:
         return None
     try:

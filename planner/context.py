@@ -143,6 +143,9 @@ class AppContext:
     # (the media feature's, webapp/upload; None without it): {"action": chat_actions id | None, "lines": [{kind, head,
     # text}], "notes": [...], "dated": n} or the failure's word (budget, busy, failed, unreadable, type, too_big)
     study_file: Callable[[AppContext, bytes, str], Awaitable[dict[str, Any] | str]] | None
+    # portfolio_series: async (ctx, first, end) -> [(day, rubles)], the broker's snapshots in [first, end) with the
+    # money put in and taken out since the first one taken off (markets: portfolio.month_series; None without it)
+    portfolio_series: Callable[[AppContext, date, date], Awaitable[list[tuple[date, float]]]] | None
 
     @property
     def owner(self) -> Owner:
@@ -302,6 +305,7 @@ async def build_context(
     ctx.subject_sources = []
     ctx.discover = [*hints.FIRST_DAY, *hints.CORE]
     ctx.study_file = None
+    ctx.portfolio_series = None
 
     if features is None:
         from planner.features import load_features

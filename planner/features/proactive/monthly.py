@@ -48,6 +48,9 @@ class Month:
     portfolio: list[tuple[int, float]] = field(default_factory=list)  # (day of month, % to the first day)
     imoex: list[tuple[int, float]] = field(default_factory=list)
     prev_done: int | None = None  # closed in the month before, None when the bot did not run then
+    dated: int = 0
+    on_time: int = 0
+    dropped: int = 0
 
     @property
     def closed(self) -> int:
@@ -58,16 +61,20 @@ class Month:
         return sum(self.total)
 
     @property
+    def share(self) -> int | None:
+        """Per cent of the month's dated lines closed on time; None without dated lines."""
+        return round(100 * self.on_time / self.dated) if self.dated else None
+
+    @property
     def best_day(self) -> int | None:
         best = max(range(self.days), key=lambda i: (self.done[i], -self.total[i]), default=None)
         return best + 1 if best is not None and self.done[best] >= 2 else None
 
     @property
     def streak(self) -> int:
+        """Longest run of consecutive calendar days with something closed."""
         best = run = 0
-        for done, total in zip(self.done, self.total, strict=False):
-            if total == 0:
-                continue
+        for done in self.done:
             run = run + 1 if done else 0
             best = max(best, run)
         return best
@@ -100,6 +107,33 @@ async def _closed_by_day(ctx: AppContext, first: date, end: date) -> tuple[dict[
         by_day[when.day] = by_day.get(when.day, 0) + 1
         by_topic[topic] = by_topic.get(topic, 0) + 1
     return by_day, by_topic
+
+
+async def _dated(ctx: AppContext, first: date, end: date, today: date) -> tuple[int, int, int]:
+    """(dated, on time, dropped) over the plan lines dated in [first, end): a closed line is on time when its last
+    closing day is not after its date; an open one counts once its day has passed (still ahead: not yet)."""
+    lines = [i for i in await ctx.items.query(
+        statuses=(ItemStatus.ACTIVE, ItemStatus.DONE, ItemStatus.DROPPED), types=(ItemType.TASK, ItemType.DEADLINE),
+        start_from=day_start(ctx, first - timedelta(days=1)), start_before=day_start(ctx, end + timedelta(days=1)),
+        recurring=False) if _counted(i) and i.start_at and first <= ctx.clock.local(i.start_at).date() < end]
+    closed_on: dict[int, date] = {}
+    if ids := [i.id for i in lines if i.status == ItemStatus.DONE and i.id is not None]:
+        for r in await ctx.db.fetchall(
+                f"SELECT item_id, MAX(ts) AS ts FROM plan_events WHERE kind = 'day_closed' "
+                f"AND item_id IN ({', '.join('?' for _ in ids)}) GROUP BY item_id", ids):
+            closed_on[r["item_id"]] = ctx.clock.local(datetime.fromisoformat(r["ts"])).date()
+    dated = on_time = dropped = 0
+    for item in lines:
+        due = ctx.clock.local(item.start_at).date() if item.start_at else today
+        if item.status == ItemStatus.ACTIVE and due >= today:
+            continue
+        dated += 1
+        if item.status == ItemStatus.DROPPED:
+            dropped += 1
+        elif item.status == ItemStatus.DONE:
+            when = closed_on.get(item.id or 0) or (ctx.clock.local(item.updated_at).date() if item.updated_at else None)
+            on_time += when is not None and when <= due
+    return dated, on_time, dropped
 
 
 async def _trainings(ctx: AppContext, first: date, end: date, today: date) -> tuple[list[int], list[str]]:
@@ -135,7 +169,21 @@ def _pct(by_day: dict[str, dict[str, float]], qty: dict[str, float]) -> Series:
     return [(d, (v / values[0][1] - 1) * 100) for d, v in values]
 
 
+async def _broker(ctx: AppContext, first: date, end: date) -> Series:
+    """The broker's snapshots of the month (ctx.portfolio_series, the markets feature's) in % to the first one."""
+    if ctx.portfolio_series is None:
+        return []
+    try:
+        values = await ctx.portfolio_series(ctx, first, end)
+    except Exception:  # noqa: BLE001 - markets feature on, its tables not yet made
+        return []
+    if len(values) < 2 or values[0][1] <= 0:
+        return []
+    return [(d.day, (v / values[0][1] - 1) * 100) for d, v in values]
+
+
 async def _series(ctx: AppContext, first: date, end: date) -> tuple[Series, Series]:
+    broker = await _broker(ctx, first, end)
     try:
         positions = await ctx.db.fetchall("SELECT key, qty FROM portfolio_positions WHERE key LIKE 'share:%'")
     except Exception:  # noqa: BLE001 - markets feature off: no table
@@ -147,11 +195,11 @@ async def _series(ctx: AppContext, first: date, end: date) -> tuple[Series, Seri
             f"SELECT key, day, price FROM market_history WHERE key IN ({', '.join('?' for _ in keys)}) "
             "AND day >= ? AND day < ? ORDER BY day", (*keys, first.isoformat(), end.isoformat()))
     except Exception:  # noqa: BLE001
-        return [], []
+        return broker, []
     by_day: dict[str, dict[str, float]] = {}
     for r in rows:
         by_day.setdefault(r["day"], {})[r["key"]] = float(r["price"])
-    return (_pct(by_day, qty) if qty else []), _pct(by_day, {"index:IMOEX": 1.0})
+    return broker or (_pct(by_day, qty) if qty else []), _pct(by_day, {"index:IMOEX": 1.0})
 
 
 async def gather(ctx: AppContext, first: date) -> Month:
@@ -168,6 +216,7 @@ async def gather(ctx: AppContext, first: date) -> Month:
         open_by_day[d.day] = open_by_day.get(d.day, 0) + 1
     total = [done[d - 1] + open_by_day.get(d, 0) for d in range(1, days + 1)]
     month = Month(first, days, done, total, by_topic, carried=len(still_open))
+    month.dated, month.on_time, month.dropped = await _dated(ctx, first, end, today)
     month.trainings, month.week_labels = await _trainings(ctx, first, end, today)
     started = await ctx.db.fetchval("SELECT MIN(ts) FROM plan_events")
     if started:
@@ -207,9 +256,8 @@ def highlight(m: Month) -> str:
 def caption(m: Month) -> str:
     idx = m.first.month - 1
     head = f"Закрыто <b>{m.closed}</b> {plural(m.closed, 'пункт', 'пункта', 'пунктов')}"
-    pct = round(100 * m.closed / m.planned) if m.planned else None
-    if pct is not None and pct >= 50:  # a weak share is not shown: the absolute number speaks for itself
-        head += f" из {m.planned} ({pct}%)"
+    if m.share is not None and m.share >= 50:  # a weak share is not shown: the absolute number speaks for itself
+        head += f", в срок {m.on_time} из {m.dated} ({m.share}%)"
     if m.best_day:
         head += f". Лучший день — <b>{m.best_day:02d}.{m.first.month:02d}</b>: {m.done[m.best_day - 1]} закрыто"
     since = f" <i>(бот считает с {m.tracked_from:%d.%m})</i>" if m.tracked_from else ""
@@ -233,6 +281,8 @@ def caption(m: Month) -> str:
         details.append(line + (f" · IMOEX {signed(m.imoex[-1][1])}%" if m.imoex else ""))
     elif m.imoex:
         details.append(f"IMOEX: {signed(m.imoex[-1][1])}% за месяц")
+    if m.dropped:
+        details.append(f"Снято: {m.dropped}")
     if m.carried:
         details.append(f"В {MONTH_LOWER[(idx + 1) % 12]} переходит: {m.carried}")
     text = "\n".join(lines)
@@ -241,19 +291,24 @@ def caption(m: Month) -> str:
     return text if len(text) <= CAPTION_LIMIT else "\n".join(lines)[:CAPTION_LIMIT]
 
 
+def tiles(m: Month) -> list[tuple[str, str]]:
+    """The picture's big numbers: closed, the share on time of the dated lines, trainings, the month before."""
+    out = [(str(m.closed), "закрыто пунктов")]
+    if m.share is not None:
+        out.append((f"{m.share}%", "в срок"))
+    out.append((str(sum(m.trainings)), "тренировок"))
+    if m.prev_done is not None:
+        out.append((str(m.prev_done), f"в {MONTH_IN[m.first.month - 2]}"))
+    return out
+
+
 async def build_monthly(ctx: AppContext, first: date) -> tuple[bytes, str] | None:
     from planner.features.proactive.monthly_chart import ChartData, render
 
     m = await gather(ctx, first)
     if m.closed == 0 and sum(m.trainings) == 0:
         return None
-    tiles = [(str(m.closed), "закрыто пунктов")]
-    if m.planned:
-        tiles.append((f"{round(100 * m.closed / m.planned)}%", "…"))
-    tiles.append((str(sum(m.trainings)), "тренировок"))
-    if m.prev_done is not None:
-        tiles.append((str(m.prev_done), f"в {MONTH_IN[first.month - 2]}"))
-    data = ChartData(first.year, first.month, f"{MONTH_NAMES[first.month - 1]} {first.year}", tiles, m.done, m.total,
+    data = ChartData(first.year, first.month, f"{MONTH_NAMES[first.month - 1]} {first.year}", tiles(m), m.done, m.total,
                      m.best_day, m.trainings, len(await ctx.kv.get("gym_days") or []) or None, m.mood,
                      m.portfolio, m.imoex, m.week_labels)
     picture = await asyncio.to_thread(render, data)

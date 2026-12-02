@@ -133,7 +133,9 @@ async def month_text(ctx: AppContext, first: date) -> str | None:
     known = [s for s in m.mood if s]
     if not m.closed and not sum(m.trainings) and not known:
         return None
-    lines = [f"# {MONTH_NAMES[first.month - 1]} {first.year}", "", f"Закрыто: {m.closed} из {m.planned}"]
+    lines = [f"# {MONTH_NAMES[first.month - 1]} {first.year}", "", f"Закрыто: {m.closed}"]
+    if m.dated:
+        lines.append(f"В срок: {m.on_time} из {m.dated}" + (f" · снято: {m.dropped}" if m.dropped else ""))
     if m.tracked_from:
         lines.append(f"Бот считает с {m.tracked_from:%d.%m}")
     if m.best_day:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from difflib import SequenceMatcher
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from html import escape
@@ -24,7 +25,7 @@ from planner.topics import NO_LLM_ROLES
 if TYPE_CHECKING:
     from planner.context import AppContext
 
-DONE_SCORE = 0.5
+DONE_SCORE = 0.5  # of two or more significant words, more than this share must be in the title; one word, all of it
 CLOSE_RE = re.compile(r"(?<![\wё])(?:закр\w*|сдал\w*|залил\w*|полностью)", re.IGNORECASE)
 _NOT_CLOSE_RE = re.compile(rf"(?<![\wё])не\s+(?:[\wё]+\s+)?{CLOSE_RE.pattern}", re.IGNORECASE)  # «не надо закрывать»
 CLOSE_MARK = ":close"
@@ -45,13 +46,21 @@ def _same_word(a: str, b: str) -> bool:
     return common >= max(3, min(len(a), len(b)) - 2)
 
 
+def _near(word: str, glued: str) -> bool:
+    return len(word) >= 5 and SequenceMatcher(None, word, glued).ratio() >= 0.8
+
+
 def _score(words: list[str], title: str) -> float:
     have = _words(title)
-    found = [(w, any(_same_word(w, t) for t in have)) for w in words]
+    glued = [a + b for a, b in pairwise(have)]
+    found = [(w, any(_same_word(w, t) for t in have) or any(_near(w, g) for g in glued)) for w in words]
     real = [hit for w, hit in found if w not in _FILLER and not w.startswith("лаб")]
     if not any(real):
         return 0.0
-    return sum(real) / len(real) + 0.01 * sum(hit for _, hit in found) / len(found)
+    share = sum(real) / len(real)
+    if len(real) >= 2 and share <= DONE_SCORE:
+        return 0.0
+    return share + 0.01 * sum(hit for _, hit in found) / len(found)
 
 
 def _numbers(text: str) -> set[tuple[str, str]]:
@@ -89,7 +98,7 @@ async def items_matched(ctx: AppContext, words: str, *, overdue_first: bool = Tr
     for item in await ctx.items.query(statuses=[ItemStatus.ACTIVE]):
         if item.type == ItemType.NOTE or item.meta.get("rrule") or item.topic in NO_LLM_ROLES:
             continue
-        score = _score(wanted, item.title)
+        score = _score(wanted, f"{item.subject or ''} {item.title}")
         if score >= DONE_SCORE:
             group, *near = _nearness(ctx, item, now)
             group = group if overdue_first else int(item.start_at is None)

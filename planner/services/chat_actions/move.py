@@ -218,7 +218,7 @@ async def move_question(ctx: AppContext, p: Proposed, question: str = "") -> tup
                 f"квитанцию {reply}."), None
     if day is not None or word == WHEN:  # of equally good matches the dated one, not its undated twin
         wanted = _words(words)
-        found = sorted(found, key=lambda i: (-_score(wanted, i.title), numbers_missed(words, i.title),
+        found = sorted(found, key=lambda i: (-_score(wanted, i.title, said=words), numbers_missed(words, i.title),
                                              i.start_at is None))
     item = found[0]
     if word == WHEN:

@@ -46,7 +46,7 @@ async def routines_matched(ctx: AppContext, words: str) -> list[Item]:
     for item in await ctx.items.query(statuses=[ItemStatus.ACTIVE]):
         if not item.meta.get("rrule") or item.topic in NO_LLM_ROLES:
             continue
-        score = _score(wanted, item.title)
+        score = _score(wanted, item.title, said=words)
         if score >= DONE_SCORE:
             scored.append((-score, item.id or 0, item))
     return [item for *_, item in sorted(scored, key=lambda s: s[:2])]

@@ -50,7 +50,7 @@ def _near(word: str, glued: str) -> bool:
     return len(word) >= 5 and SequenceMatcher(None, word, glued).ratio() >= 0.8
 
 
-def _score(words: list[str], title: str, subject: str = "") -> float:
+def _score(words: list[str], title: str, subject: str = "", *, said: str = "") -> float:
     have, subj = _words(title), _words(subject)
     glued = [a + b for a, b in pairwise(have)]  # «вычгем» is «вч гему» spelled apart
 
@@ -64,10 +64,30 @@ def _score(words: list[str], title: str, subject: str = "") -> float:
     share = sum(hit for *_, hit in real) / len(real)
     if len(real) >= 2 and share <= DONE_SCORE:
         named = [t for t in have if t not in _FILLER and not t.startswith("лаб")]
-        met = sum(any(_same_word(w, t) or _near(w, t) for w, *_ in real) for t in named)
-        if met * 2 < len(named):
+        unsaid = [t for t in named if not any(_same_word(w, t) or _near(w, t) for w, *_ in real)]
+        if len(unsaid) * 2 > len(named):
             return 0.0  # «сдать реферат» names half of «реферат по истории»; «написать по практике», a third of a КР
+        about, own_about = _about(title), _about(said) if said else _about_words(words)  # said: «в», «к» kept
+        if any(t not in about for t in unsaid) or unsaid and any(w in own_about for w, _, hit in real if not hit):
+            return 0.0  # «купить молоко» is no «купить хлеб», «отчёт по истории» no «отчёт по практике»
     return share + 0.01 * sum(hit for _, _, hit in found) / len(found)
+
+
+# a title's deed comes before them, what it is about after: «реферат | по истории», «тренировка | в зале»
+_PREPOSITIONS = frozenset({"по", "в", "во", "на", "к", "ко", "для", "о", "об", "про", "с", "со", "за", "у", "из",
+                           "от", "до", "при"})
+
+
+def _about_words(words: list[str]) -> set[str]:
+    """The words after the first preposition («истории» of «реферат по истории»)."""
+    first = next((n for n, w in enumerate(words) if w in _PREPOSITIONS), len(words))
+    return set(words[first + 1:])
+
+
+def _about(title: str) -> set[str]:
+    """_about_words of a title, its one-letter prepositions («в», «к») too, which _words drops."""
+    raw = [w.replace("ё", "е") for w in _WORD_RE.findall(title.lower())]
+    return {WORD_SYNONYMS.get(w) or w for w in _about_words(raw)}
 
 
 def _numbers(text: str) -> set[tuple[str, str]]:
@@ -105,11 +125,11 @@ async def items_matched(ctx: AppContext, words: str, *, overdue_first: bool = Tr
     for item in await ctx.items.query(statuses=[ItemStatus.ACTIVE]):
         if item.type == ItemType.NOTE or item.meta.get("rrule") or item.topic in NO_LLM_ROLES:
             continue
-        score = _score(wanted, item.title, item.subject or "")
+        score = _score(wanted, item.title, item.subject or "", said=words)
         if score >= DONE_SCORE:
             group, *near = _nearness(ctx, item, now)
             group = group if overdue_first else int(item.start_at is None)
-            less = numbers_missed(words, item.title), -_score(wanted, item.title, item.subject or "")
+            less = numbers_missed(words, item.title), -_score(wanted, item.title, item.subject or "", said=words)
             scored.append((-score, less, (group, *near), item.id or 0, item))
     return [item for *_, item in sorted(scored, key=lambda s: s[:4])]
 

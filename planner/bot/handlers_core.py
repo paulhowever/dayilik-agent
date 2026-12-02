@@ -17,7 +17,7 @@ from planner.bot import handlers_tickets
 from planner.bot.convert import resolve_topic, thread_of
 from planner.context import AppContext
 from planner.packs import default_for
-from planner.services import groupchat, rights, tickets
+from planner.services import access_log, groupchat, rights, tickets
 from planner.services.access import START
 from planner.services.setting_save import save_setting
 from planner.settings import REGISTRY, default_of, validate_setting
@@ -568,7 +568,10 @@ async def unmute(message: Message, command: CommandObject, ctx: AppContext) -> N
 async def memory_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
     from planner.services.chat_actions import memory_command
 
-    await message.reply(await memory_command(ctx, command.args or ""))
+    text = await memory_command(ctx, command.args or "")
+    if rights.is_person(ctx) and not (command.args or "").strip():
+        text += "\n\n" + await access_log.summary(ctx)
+    await message.reply(text)
 
 
 def build_router() -> Router:

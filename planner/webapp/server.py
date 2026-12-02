@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
 
-from planner.services import assistant, memory_graph, rights
+from planner.services import access_log, assistant, memory_graph, rights
 from planner.services.access import CONSENT, NO_PLACE, NOT_LOADED, OWNER_WORD, requests
 from planner.services.chat_actions import memory
 from planner.services.setting_save import save_setting
@@ -281,6 +281,8 @@ async def _memory(request: web.Request) -> web.Response:
         profile = assistant.about_text(ctx)
         sections.append({"id": "profile", "title": "Профиль", "text": profile})
         log.info("webapp: %s memory, profile %d chars", log_tag(ctx.owner.id), len(profile))
+    if person:
+        sections.append({"id": "looked", "title": access_log.TITLE, "lines": await access_log.lines(ctx)})
     sections += [{"id": "notes", "title": "Заметки за 90 дней", "lines": lines},
                  {"id": "sees", "title": "Что бот видит каждый раз",
                   "lines": ["роль бота", *([] if person else ["профиль"]), *SEEN_ALWAYS]}]
@@ -329,7 +331,10 @@ async def _forget_point(ctx: AppContext, point: object) -> web.Response:
 
 
 async def _graph(request: web.Request) -> web.Response:
-    body = await memory_graph.build(request[CTX])
+    ctx = request[CTX]
+    body = await memory_graph.build(ctx)
+    if rights.is_person(ctx):
+        body["looked"] = {"title": access_log.TITLE, "lines": await access_log.lines(ctx)}
     log.info("webapp: %s graph, %d themes", log_tag(request[CTX].owner.id), len(body["themes"]))
     return web.json_response(body)
 

@@ -482,6 +482,11 @@
     } else {
       page.push(add(map, el("p", "guide", m.guide)), list);
     }
+    if (m.looked) {
+      var looked = el("div", "section");
+      (m.looked.lines.length ? m.looked.lines : ["Никто"]).forEach(function (l) { add(looked, row(l)); });
+      page.push(el("div", "head", m.looked.title), looked);
+    }
     if (kept(m)) page.push(wipe());
     app.replaceChildren.apply(app, page);
     if (leaves >= 3) {

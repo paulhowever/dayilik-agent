@@ -1,0 +1,75 @@
+
+from __future__ import annotations
+
+import logging
+from datetime import date, datetime, timedelta
+from html import escape
+from typing import TYPE_CHECKING, Any
+
+from planner.storage import log_tag
+
+if TYPE_CHECKING:
+    from planner.context import AppContext
+    from planner.db import Database
+
+log = logging.getLogger(__name__)
+
+DAYS = 90  # what /memory and the Mini App show
+WHO = {"owner": "владелец открыл", "maintainer": "сопровождающий по просьбе владельца открыл"}
+WHAT = {"base": "твою базу", "backup": "копию твоей базы"}
+TITLE = "Кто заглядывал"
+
+
+async def record(db: Database, at: datetime, *, who: str, what: str, why: str = "", ticket: int | None = None,
+                 told: bool = False) -> None:
+    await db.execute("INSERT INTO access_log (at, who, what, why, ticket, told) VALUES (?, ?, ?, ?, ?, ?)",
+                     (at.isoformat(), who, what, why, ticket, int(told)))
+
+
+async def ticket_sent(ctx: AppContext, n: int) -> None:
+    """His ticket's file leaves for the owner: he pressed the button himself, so he is not told again."""
+    await record(ctx.db, ctx.clock.now(), who="owner", what="ticket", ticket=n, told=True)
+    log.info("%s: access_log ticket %d", log_tag(ctx.owner.id), n)
+
+
+async def recent(ctx: AppContext, days: int = DAYS) -> list[Any]:
+    since = (ctx.clock.now() - timedelta(days=days)).isoformat()
+    return await ctx.db.fetchall("SELECT * FROM access_log WHERE at >= ? ORDER BY at DESC, id DESC", (since,))
+
+
+def _day(at: str) -> str:
+    try:
+        return f"{date.fromisoformat(at[:10]):%d.%m}"
+    except ValueError:
+        return ""
+
+
+def _deed(row: Any) -> str:
+    if row["what"] == "ticket":
+        return f"тикет {row['ticket']}: файл ушёл владельцу"
+    text = f"{WHO.get(row['who'], row['who'])} {WHAT.get(row['what'], row['what'])}"
+    if row["why"]:
+        text += f": {row['why']}"
+    if row["ticket"]:
+        text += f" (тикет {row['ticket']})"
+    return text
+
+
+def line(row: Any) -> str:
+    """One row as he reads it (plain text: the caller escapes for HTML)."""
+    return f"{_day(row['at'])} — {_deed(row)}"
+
+
+async def lines(ctx: AppContext) -> list[str]:
+    return [line(r) for r in await recent(ctx)]
+
+
+async def summary(ctx: AppContext) -> str:
+    """/memory's line (HTML): «за 90 дней: 2 раза, последний — 03.12, тикет 12», or nobody."""
+    rows = await recent(ctx)
+    if not rows:
+        return f"👀 <b>{TITLE}</b> за {DAYS} дней: никто."
+    word = "раз" if len(rows) % 10 not in (2, 3, 4) or len(rows) % 100 in (12, 13, 14) else "раза"
+    return (f"👀 <b>{TITLE}</b> за {DAYS} дней: {len(rows)} {word}, последний — {escape(line(rows[0]))}."
+            "\n<i>Список — в «Памяти» мини-приложения.</i>")
+

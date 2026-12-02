@@ -311,6 +311,10 @@ async def write(ctx: AppContext, complaint: Complaint, *, only: bool = False) ->
         path = folder / f"{n}.md"
         path.write_text(await render(ctx, n, complaint, now, only=only), encoding="utf-8")
     log.info("%s: ticket %d filed", log_tag(ctx.owner.id), n)
+    if not ctx.runs_instance:
+        from planner.services import access_log
+
+        await access_log.ticket_sent(ctx, n)
     return n, path
 
 

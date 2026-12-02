@@ -257,3 +257,16 @@ CREATE TABLE IF NOT EXISTS usage_events (
     key TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS usage_events_at ON usage_events (at);
+-- Who looked into this person's data: who, when, what kind and the owner's reason;
+-- never a text of his. In his own base, so /forget takes it; he sees it in /memory and the Mini App's «Память».
+-- told: the line «владелец открыл твою базу» went to him (a ticket he sent himself is told at once).
+CREATE TABLE IF NOT EXISTS access_log (
+    id INTEGER PRIMARY KEY,
+    at TEXT NOT NULL,
+    who TEXT NOT NULL CHECK (who IN ('owner', 'maintainer')),
+    what TEXT NOT NULL CHECK (what IN ('ticket', 'base', 'backup')),
+    why TEXT NOT NULL DEFAULT '',
+    ticket INTEGER,
+    told INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS access_log_at ON access_log (at);

@@ -17,6 +17,7 @@ from aiogram.types import InlineKeyboardMarkup
 
 from planner.services.access import (
     CONSENT,
+    consent_kb,
     KEEP_DAYS,
     NO_PLACE,
     NOT_LOADED,
@@ -26,7 +27,6 @@ from planner.services.access import (
     REVOKED,
     WIPED,
     entry,
-    kb,
     wizard,
 )
 from planner.services.hints import WELCOMED_DAY
@@ -63,7 +63,7 @@ async def decide(acc: Access, uid: int, action: str) -> tuple[str | None, str]:
                 return None, NO_PLACE
             acc.users[uid] = await acc.repo.decide(uid, "approved", acc.owner_id, now)
         log.info("access granted to %s", log_tag(uid))
-        await acc._tell(uid, CONSENT, markup=kb([("Согласен", "acc:yes")]))
+        await acc._tell(uid, CONSENT, markup=consent_kb())
         await entry.request_done(acc, uid)
         return f"✅ пустил {stamp}", "пустил"
     if action == "no":

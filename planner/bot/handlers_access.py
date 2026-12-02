@@ -152,7 +152,7 @@ def build_router() -> Router:
     async def forget(message: Message) -> None:
         await message.reply(FORGET_ASK, reply_markup=kb([("Да, удалить всё", "acc:fg"), ("Нет", "acc:fgno")]))
 
-    @person.callback_query(F.data == "acc:yes")
+    @person.callback_query(F.data.in_({"acc:yes", "acc:more"}))
     async def old_agree(cb: CallbackQuery) -> None:
         await cb.answer()  # he agreed long ago: the old button must not spin
 

@@ -207,11 +207,26 @@ async def help_(message: Message, command: CommandObject, ctx: AppContext, bot: 
     await short_help(message, ctx, bot)
 
 
+DD_IMPORTANT = "/dd важное — только важные дела, с «!»"
+
+
+async def dd_important(ctx: AppContext) -> str:
+    """The line for his short map: the owner's always lists /dd, a guest's only with a feature's /dd line."""
+    if ctx.runs_instance:
+        return DD_IMPORTANT
+    for feature in ctx.features:
+        if any(_command_of(_prefixed(line)[1]) == "dd" for line in await feature.guest_help(ctx)):
+            return DD_IMPORTANT
+    return ""
+
+
 async def short_help(message: Message, ctx: AppContext, bot: Bot) -> None:
     if ctx.runs_instance:
         text = "\n".join(f"/{name} — {about}" for name, about in OWNER_COMMANDS)
     else:
         text = GUEST_SHORT.format(**await _times(ctx))
+    if dd := await dd_important(ctx):
+        text += "\n" + dd
     text += await hints.not_tried_block(ctx)
     settings = await app_entry(message, ctx, bot, SETTINGS_LABEL)  # none without the app's address
     row = [*(settings.inline_keyboard[0] if settings else []),

@@ -176,19 +176,26 @@ input.toggle:checked::after { left: calc(100% - 28px); }
 
 .row.off .title, .row.off .rows, .row.off > :last-child { opacity: 0.45; }
 
-.section.fold { margin-top: 20px; }
-.fold summary { cursor: pointer; list-style: none; }
-.fold summary::-webkit-details-marker { display: none; }
-.fold .arrow { display: inline-block; }
-.fold .arrow { width: 20px; text-align: right; }
-.fold[open] .arrow { transform: translateY(-6px) rotate(90deg); }
-.fold .part { padding: 12px 16px; border-top: 0.5px solid var(--line); }
-.fold .part .head { margin: 0 0 4px; }
-.fold .part .note { margin: 0; overflow-wrap: anywhere; }
-.section.map { padding: 16px; color: var(--muted); }
+.section.map { padding: 16px; color: var(--muted); overflow: hidden; }
 .section.map p { margin: 0; }
-.row.fact { align-items: flex-start; align-content: flex-start; padding-top: 14px; padding-bottom: 14px; }
-.row.fact .side { display: flex; align-items: center; gap: 4px; height: 20px; }
+.section.map p.guide { margin-bottom: 8px; color: var(--text); }
+.graph { display: block; margin: 0 -16px -16px; max-width: none; }
+.graph .node { transition: transform 0.2s ease-out, opacity 0.2s ease-out; }
+.graph .edges { transition: opacity 0.2s ease-out; }
+.graph .edges path { fill: none; stroke: var(--line); stroke-width: 1; }
+.graph .you circle { fill: var(--track); }
+.graph .theme { cursor: pointer; outline: none; }
+.graph .theme circle { fill: var(--tint); stroke: var(--accent-ink); stroke-width: 1; }
+.graph .theme:focus-visible circle, .graph .theme.focus circle { stroke-width: 3; }
+.graph .theme.away { pointer-events: none; }
+.graph .theme.away text { opacity: 0; }
+.graph .count { fill: var(--tint-ink); font-size: 13px; font-weight: 600; }
+.graph .label { fill: var(--text); font-size: 12px; paint-order: stroke; stroke: var(--section); stroke-width: 4px; stroke-linejoin: round; }
+.graph .leaf circle { fill: var(--faint); }
+.graph .leaf.fact circle { fill: var(--accent-ink); }
+.graph .leaf.noticed circle { fill: none; stroke: var(--accent-ink); stroke-width: 1.5; }
+.row.point .title { overflow-wrap: anywhere; }
+.row.point[role="button"] { cursor: pointer; }
 
 .row.skel::before { content: ""; width: 45%; height: 16px; border-radius: 4px; background: var(--track); }
 .row.skel:nth-child(2)::before { width: 60%; }
@@ -200,3 +207,7 @@ input.toggle:checked::after { left: calc(100% - 28px); }
 .row.found .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .under.em { font-style: italic; }
 button:disabled { opacity: 0.45; }
+@media (prefers-reduced-motion: reduce) {
+  .graph .node { transition: none; }
+  .graph .edges { transition: none; }
+}

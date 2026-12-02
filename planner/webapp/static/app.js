@@ -4,7 +4,7 @@
   var initData = (tg && tg.initData) || new URLSearchParams(location.hash.slice(1)).get("tgWebAppData") || "";
   var app = document.getElementById("app");
   var toast = document.getElementById("toast");
-  var state = { me: null, fields: [], values: {}, access: null, screen: "main", query: "", notes: {}, unfolded: {} };
+  var state = { me: null, fields: [], values: {}, access: null, screen: "main", query: "", notes: {}, focus: null, point: null };
   var toastTimer = null;
 
   var TIME = {
@@ -451,55 +451,77 @@
   }
 
 
+  var MAP_EMPTY = "Здесь будет карта того, что я о тебе знаю. Пока знаю мало: напиши «запомни: …»";
+
   function memoryRow() {  // «3 факта»: the count is /api/access's, and the screen's own once he opened it
     var n = state.access.facts;
     return goRow("🧠 Память", n ? n + " " + many(n, ["факт", "факта", "фактов"]) : "пока пусто",
-      function () { state.unfolded = {}; memoryScreen(); });
+      function () { state.focus = null; state.point = null; memoryScreen(); });  // anew: the whole map
   }
 
   function memoryScreen() {
-    return opened("memory", "Память", function () { return api("/api/memory"); }, function (res) {
+    return opened("memory", "Память", function () { return api("/api/memory/graph"); }, function (res) {
       state.memory = res.data;
-      state.access.facts = res.data.facts.length;
+      state.access.facts = kept(res.data);
       drawMemory();
     });
   }
 
-  function drawMemory() {
-    var m = state.memory, page = [el("h1", null, "Память")], by = {};
-    (m.sections || []).forEach(function (s) { by[s.id] = s; });
-    page.push(add(el("div", "section map"), el("p", null, "…" +
-      (m.facts.length < 3 ? ". …" : ""))));
-    if (!m.facts.length) page.push(add(el("div", "section gap"), row("…")));
-    [by.facts, by.noticed].forEach(function (s) {
-      if (!s || !s.facts.length) return;
-      var facts = el("div", "section");
-      s.facts.forEach(function (f) {
-        var cross = el("button", "x", "✕");
-        cross.addEventListener("click", function () { forget(f.n, f.text); });
-        add(facts, row(f.text, null, add(el("div", "side"), el("span", "value", f.at), cross), "ctl fact"));
-      });
-      page.push(el("div", "head", s.title), facts);
-    });
-    var parts = [];
-    if (by.profile) parts.push([by.profile.title, by.profile.text || "…"]);
-    if (by.notes) parts.push([by.notes.title, by.notes.lines.join("\n") || "…"]);
-    if (by.sees) parts.push(["…", by.sees.lines.join(", ")]);
-    if (by.sees) page.push(fold("sees", by.sees.title, parts));
-    if (m.facts.length) page.push(wipe());
-    app.replaceChildren.apply(app, page);
-    window.scrollTo(0, 0);
+  function kept(m) {  // the facts he asked to keep and the ones the bot noticed: what «Забыть всё» takes
+    return (m.themes || []).reduce(function (n, t) { return n + (t.id === "facts" || t.id === "noticed" ? t.count : 0); }, 0);
   }
 
-  function fold(id, title, parts) {
-    var box = el("details", "section fold"), n = parts.length;
-    box.open = !!state.unfolded[id];
-    box.addEventListener("toggle", function () { state.unfolded[id] = box.open; });
-    add(box, add(el("summary", "row"), add(el("div", "label"), el("div", "title", title)),
-      add(el("div", "value more"), el("span", null, n + " " + many(n, ["…", "…", "…"])),
-        el("span", "arrow", " ›"))));
-    parts.forEach(function (p) { add(box, add(el("div", "part"), el("div", "head", p[0]), el("p", "note pre", p[1]))); });
-    return box;
+  function drawMemory() {
+    var m = state.memory, themes = m.themes || [], page = [el("h1", null, "Память")];
+    var leaves = themes.reduce(function (n, t) { return n + t.points.length; }, 0);
+    if (!themes.some(function (t) { return t.id === state.focus; })) state.focus = null;
+    var map = el("div", "section map"), list = el("div", "points");
+    if (leaves < 3) {
+      page.push(add(map, el("p", null, MAP_EMPTY)));
+      themes.forEach(function (t) { page.push.apply(page, pointsOf(t)); });
+    } else {
+      page.push(add(map, el("p", "guide", m.guide)), list);
+    }
+    if (kept(m)) page.push(wipe());
+    app.replaceChildren.apply(app, page);
+    if (leaves >= 3) {
+      var view = window.MemoryMap.draw(map, m, state.focus, function (id) {
+        state.focus = state.focus === id ? null : id;
+        state.point = null;
+        view.focus(state.focus);
+        drawPoints(list);
+      });
+      drawPoints(list);
+    }
+  }
+
+  function drawPoints(list) {  // under the map: the theme in focus, else the hint to tap one
+    var t = (state.memory.themes || []).filter(function (x) { return x.id === state.focus; })[0];
+    list.replaceChildren.apply(list, t ? pointsOf(t) : [el("p", "under", "Нажми на тему — покажу, что в ней")]);
+  }
+
+  function pointsOf(t) {  // the head, a row a point (up to four, by code), «ещё N» when the theme holds more
+    var box = el("div", "section");
+    t.points.forEach(function (p) {
+      var r = row(p.text, null, null, "point");
+      if (p.forget) {
+        r.setAttribute("role", "button");
+        r.tabIndex = 0;
+        var open = function () { state.point = state.point === p.id ? null : p.id; drawMemory(); };
+        r.addEventListener("click", function (e) { if (!e.target.closest("button")) open(); });
+        r.addEventListener("keydown", function (e) {
+          if (e.target === r && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); open(); }
+        });
+        if (state.point === p.id) {
+          var drop = el("button", "danger", "Забыть это");
+          drop.addEventListener("click", function () { forgetPoint(p); });
+          add(r, drop);
+        }
+      }
+      add(box, r);
+    });
+    var more = t.id === "notes" ? 0 : t.count - t.points.length;  // a note's point is a theme of several notes
+    return [el("div", "head", t.title), box, more > 0 ? el("p", "under", "ещё " + more) : null].filter(Boolean);
   }
 
   function wipe() {  // «Забыть всё» is two steps: the question, then the deed
@@ -517,17 +539,19 @@
 
   function short(text) { return text.length > 40 ? text.slice(0, 40) + "…" : text; }
 
-  function forget(n, text) {
-    api("/api/memory", { forget: n, text: text }).then(function (res) {
+  function forgetPoint(p) {  // by the point's id: a fact gone since (the chat, another tab) is a 409, the map redrawn
+    api("/api/memory", { point: p.id }).then(function (res) {
       if (res.status === 409) return memoryScreen().then(function () { say(res.data.error); });
       if (!res.ok) return say(res.data.error || "Не забыл");
-      return memoryScreen().then(function () { say("Забыл: «" + short(text) + "»", undo); });
+      state.point = null;
+      return memoryScreen().then(function () { say("Забыл: «" + short(p.text) + "»", undo); });
     }).catch(function () { say("Нет связи, не забыл"); });
   }
 
   function forgetAll() {
     api("/api/memory", { forget: "all" }).then(function (res) {
       if (!res.ok) return say(res.data.error || "Не забыл");
+      state.focus = null;
       return memoryScreen().then(function () { say("Забыл всё", undo); });
     }).catch(function () { say("Нет связи, не забыл"); });
   }

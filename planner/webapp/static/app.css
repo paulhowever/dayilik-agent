@@ -140,26 +140,46 @@ input.toggle:checked::after { left: calc(100% - 28px); }
   opacity: 0; visibility: hidden;
   animation: splash-on 0.12s ease-out 0.3s forwards, splash-off 0s 5s forwards;
 }
-.splash i {
+.splash i, .sign i {
   position: relative; display: block; height: 14px; border-radius: 7px; background: var(--button-text);
   animation: splash-line 0.12s ease-out backwards;
 }
-.splash i::before {  /* the line's mark: a plan is a list */
+.splash i::before, .sign i::before {  /* the line's mark: a plan is a list */
   content: ""; position: absolute; left: -28px; width: 14px; height: 14px; border-radius: 7px; background: var(--button-text);
 }
-.splash i:nth-child(1) { width: 100%; animation-delay: 0.42s; }
-.splash i:nth-child(2) { width: 74%; opacity: 0.72; animation-delay: 0.54s; }
-.splash i:nth-child(3) { width: 48%; opacity: 0.46; animation-delay: 0.66s; }
+.splash i:nth-child(1), .sign i:nth-child(1) { width: 100%; animation-delay: 0.42s; }
+.splash i:nth-child(2), .sign i:nth-child(2) { width: 74%; opacity: 0.72; animation-delay: 0.54s; }
+.splash i:nth-child(3), .sign i:nth-child(3) { width: 48%; opacity: 0.46; animation-delay: 0.66s; }
 /* leaving: the screen is drawn under it, so a tap goes through to that screen */
 .splash.out { opacity: 1; visibility: visible; pointer-events: none; animation: splash-out 0.2s ease-out forwards; }
 @keyframes splash-on { to { opacity: 1; visibility: visible; } }
 @keyframes splash-off { to { opacity: 0; visibility: hidden; } }
 @keyframes splash-out { to { opacity: 0; visibility: hidden; } }
 @keyframes splash-line { from { opacity: 0; transform: translateY(6px); } }
+
+.hero {
+  position: fixed; inset: 0; display: flex; flex-direction: column; overflow-y: auto; text-align: center;
+  background: linear-gradient(168deg, var(--button), var(--page) 76%);
+  background: linear-gradient(168deg, var(--button) 0%, color-mix(in srgb, var(--button) 78%, var(--page)) 38%,
+    color-mix(in srgb, var(--button) 24%, var(--page)) 58%, var(--page) 76%);
+}
+.sign {
+  position: absolute; inset: 0; display: grid; grid-template-columns: 128px; gap: 16px; justify-content: center;
+  align-content: center; padding: 0 0 18vh 28px; pointer-events: none;
+}
+.sign i { animation: none; }
+.hero .sheet { position: relative; margin-top: auto; padding-bottom: calc(16px + var(--tg-safe-area-inset-bottom, 0px)); background: var(--page); }
+.hero .sheet::before { content: ""; position: absolute; inset: -32px 0 100%; background: linear-gradient(transparent, var(--page)); }
+.hero h1 { margin: 0 16px 8px; text-wrap: balance; }
+.hero .note { margin: 0 32px; }
+.hero button { display: block; width: calc(100% - 64px); min-height: 48px; margin: 24px 32px 0; border-radius: 12px; background: var(--text); color: var(--page); font-size: 17px; font-weight: 600; }
+.hero.turn .sheet > * { animation: hero-in 0.15s ease-out; }
+@keyframes hero-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   .splash { animation-duration: 0s; }
   .splash i { animation: none; }
   .splash.out { display: none; animation: none; }
+  .hero.turn .sheet > * { animation: none; }
 }
 
 .row > .full.rows { min-width: 0; white-space: normal; flex-shrink: 1; margin-bottom: -12px; }

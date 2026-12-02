@@ -1015,16 +1015,87 @@
     setTimeout(function () { splash.remove(); }, 200);
   }
 
+  var WELCOME = ["Кидай дела — разложу по дням", "", "Дальше"];
+  var DOOR = {
+    pending: ["Заявка ушла", "Пустит {owner} — напишу в чат", "Обновить"],
+    let_in: ["Тебя пустили", "…", "В чат"],
+    none: ["Вход по заявке", "Напиши боту /start, чтобы попросить доступ", "В чат"],  // no request, refused, banned
+    closed: ["Вход по заявке", "Сейчас заявки не принимаются", "В чат"],
+    lost: ["Не загрузилось", "", "Повторить"]
+  };
+  var POLL = 30000, POLLS = 10, GAP = 2100;  // a look every 30 s, ten at most; the server takes one call in 2 s
+  var door = { got: null, at: 0, polls: 0, timer: null };
+
+  function status() {
+    door.at = Date.now();
+    return api("/api/status").then(function (res) {
+      if (res.ok) door.got = res.data;
+      return res;
+    });
+  }
+
+  function hero(words, said, act, turn) {
+    var sign = add(el("div", "sign"), el("i"), el("i"), el("i")), button = el("button", null, words[2]);
+    var line = [said, words[1]].filter(Boolean).join(". ");
+    sign.setAttribute("aria-hidden", "true");
+    button.addEventListener("click", act);
+    app.replaceChildren(add(el("div", "hero" + (turn ? " turn" : "")), sign,
+      add(el("div", "sheet"), el("h1", null, words[0]), line ? el("p", "note", line) : null, button)));
+  }
+
+  function step(said, turn) {
+    var got = door.got || { status: "lost" }, words = DOOR[got.status] || DOOR.lost;
+    var chat = words[2] === "В чат";  // the chat is under the app: closing it is the way there
+    hero([words[0], words[1].replace("{owner}", got.owner || "владелец"), words[2]], said,
+      chat ? function () { if (tg) tg.close(); } : function () { ask(true); }, turn);
+    clearTimeout(door.timer);
+    if (got.status !== "pending" || door.polls >= POLLS) return;
+    door.timer = setTimeout(function () { door.polls++; ask(false); }, POLL);
+  }
+
+  // «Обновить» greys until the answer and waits out the server's 2 s; the clock's look says nothing
+  function ask(byHand) {
+    var was = door.got && door.got.status, button = app.querySelector(".hero button");
+    clearTimeout(door.timer);
+    if (byHand && button) button.disabled = true;
+    setTimeout(function () {
+      status().then(function (res) {
+        if (res.ok && res.data.status === "in") return start();
+        var same = res.ok && res.data.status === was;
+        var said = res.status === 429 ? "Слишком часто, подожди немного" : !res.ok ? "Нет связи" : "";
+        step(byHand ? said || (same ? "Пока без ответа" : "") : "", byHand && res.ok && !same);
+      }).catch(function (e) { if (!e || e.message !== "stop") step(byHand ? "Нет связи" : ""); });
+    }, byHand ? Math.max(0, GAP - (Date.now() - door.at)) : 0);
+  }
+
+  function knock() {
+    return status().then(function (res) {
+      if (res.ok && res.data.status === "in") return boot();  // agreed a moment ago; door.got keeps it to one knock
+      hero(WELCOME, "", function () { return door.got ? step("", true) : ask(true); });  // no answer yet: ask now
+    });
+  }
+
+  // --- the start: everybody's page asks who he is; the one /api/me refuses goes to the door
+
+  function boot() {
+    return api("/api/me").then(function (res) {
+      if (res.status === 403 && !door.got) return knock();
+      if (!res.ok) fatal(res.data.error || "нет доступа");
+      state.me = res.data;
+      return reload().then(main);
+    });
+  }
+
+  function start() {
+    return boot().catch(function (e) {
+      if (e && e.message !== "stop") app.replaceChildren(el("p", "note", "сервер не ответил"));
+    }).then(unveil);
+  }
+
   if (tg) {
     tg.ready();
     tg.expand();
     tg.BackButton.onClick(main);
   }
-  api("/api/me").then(function (res) {
-    if (!res.ok) fatal(res.data.error || "нет доступа");
-    state.me = res.data;
-    return reload();
-  }).then(main).catch(function (e) {
-    if (e && e.message !== "stop") app.replaceChildren(el("p", "note", "сервер не ответил"));
-  }).then(unveil);
+  start();
 })();

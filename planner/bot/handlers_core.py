@@ -33,6 +33,7 @@ from planner.topics import NO_LLM_ROLES, topic_role
 log = logging.getLogger(__name__)
 
 CORE_HELP = [
+    "/week — неделя вперёд",
     "/whoami — chat_id, thread_id и user_id для настройки",
     "/topic <имя> — назначить текущему топику роль (summary, itmo, gym, …)",
     "/topics — известные топики",
@@ -105,8 +106,12 @@ ALL_COMMANDS = "Все команды"
 HELP_ALL = "help:all"
 
 
+# The owner's commands: his planner group's topics, his settings, history and the process status. Another person
+# (planner/tenants.py) gets one line instead; his /help does not list them, nor a feature's line for one of them.
+# /day and /week draw the update's own plan by code (services/days).
+# /memory is everyone's: it reads and edits the kv of the update's own context (a person's own base).
 MAIN_ONLY = ("topic", "topics", "settings", "q", "status", "mute", "unmute", "users",
-             "week", "month", "review", "routines")
+             "month", "review", "routines")
 NOT_YOURS = "эта команда пока только у владельца бота"
 
 
@@ -571,7 +576,7 @@ def build_router() -> Router:
     A fresh router per call: an aiogram router can be attached to one dispatcher only."""
     router = Router(name="core-commands")
     router.message.register(his_day, Command("day", "день"))
-    router.message.register(his_week, Command("week", "неделя"), _not_main)
+    router.message.register(his_week, Command("week", "неделя"))  # everyone's plan, seven days from today
     router.message.register(handlers_tickets.on_bug, Command("bug"))  # everyone's (services/tickets)
     router.message.register(handlers_tickets.on_tickets, Command("tickets"))  # his own; the owner's: all open
     router.callback_query.register(handlers_tickets.on_ticket_button, F.data.regexp(r"^tk:[rcq]:\d+$"))

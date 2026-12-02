@@ -1,3 +1,4 @@
+"""Commands /today, /review, /routines, /month and the p:* buttons."""
 
 from __future__ import annotations
 
@@ -13,7 +14,6 @@ from planner.features.proactive.buttons import press
 from planner.features.proactive.common import Target
 from planner.features.proactive.evening import run_evening
 from planner.features.proactive.morning import run_morning
-from planner.features.proactive.weekly import run_weekly
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -56,10 +56,6 @@ def build_router() -> Router:
             await message.reply(await routines.remove(ctx, int(args[1])))
             return
         await message.reply(await routines.listing(ctx))
-
-    @router.message(Command("week"))
-    async def week(message: Message, ctx: AppContext) -> None:
-        await run_weekly(ctx, target_of(message))
 
     @router.message(Command("month"))
     async def month(message: Message, ctx: AppContext) -> None:

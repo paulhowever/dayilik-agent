@@ -73,3 +73,27 @@ async def summary(ctx: AppContext) -> str:
     return (f"👀 <b>{TITLE}</b> за {DAYS} дней: {len(rows)} {word}, последний — {escape(line(rows[0]))}."
             "\n<i>Список — в «Памяти» мини-приложения.</i>")
 
+
+async def tell(ctx: AppContext) -> int:
+    """The looks he was not told about yet (deploy/peek.sh writes them with told = 0): one silent line with each
+    reason, outside his quiet hours (send_silent: None then, the next run tries again). Returns how many."""
+    rows = await ctx.db.fetchall("SELECT * FROM access_log WHERE told = 0 ORDER BY at, id")
+    if not rows:
+        return 0
+    text = "\n".join(escape(_deed(r)[:1].upper() + _deed(r)[1:]) + "." for r in rows)
+    if await ctx.notifier.send_silent("access_log", text + "\nСписок — /memory.", topic="bot") is None:
+        return 0
+    await ctx.db.execute(f"UPDATE access_log SET told = 1 WHERE id IN ({','.join('?' * len(rows))})",
+                         [r["id"] for r in rows])
+    log.info("%s: told of %d looks", log_tag(ctx.owner.id), len(rows))
+    return len(rows)
+
+
+async def tell_all(main: AppContext) -> int:
+    told = 0
+    for ctx in main.tenants.contexts()[1:] if main.tenants is not None else []:
+        try:
+            told += await tell(ctx)
+        except Exception as exc:  # noqa: BLE001 - one person's failure leaves the others; the next run retries
+            log.warning("%s: looks not told (%s)", log_tag(ctx.owner.id), type(exc).__name__)
+    return told

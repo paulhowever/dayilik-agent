@@ -190,7 +190,7 @@ input.toggle:checked::after { left: calc(100% - 28px); }
 .graph .theme.away { pointer-events: none; }
 .graph .theme.away text { opacity: 0; }
 .graph .count { fill: var(--tint-ink); font-size: 13px; font-weight: 600; }
-.graph .label { fill: var(--text); font-size: 12px; paint-order: stroke; stroke: var(--section); stroke-width: 4px; stroke-linejoin: round; }
+.graph .label { fill: var(--text); font-size: 13px; paint-order: stroke; stroke: var(--section); stroke-width: 4px; stroke-linejoin: round; }
 .graph .leaf circle { fill: var(--faint); }
 .graph .leaf.fact circle { fill: var(--accent-ink); }
 .graph .leaf.noticed circle { fill: none; stroke: var(--accent-ink); stroke-width: 1.5; }

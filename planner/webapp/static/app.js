@@ -508,17 +508,18 @@
         r.setAttribute("role", "button");
         r.tabIndex = 0;
         var open = function () { state.point = state.point === p.id ? null : p.id; drawMemory(); };
-        r.addEventListener("click", function (e) { if (!e.target.closest("button")) open(); });
+        r.setAttribute("aria-expanded", state.point === p.id ? "true" : "false");
+        r.addEventListener("click", open);
         r.addEventListener("keydown", function (e) {
-          if (e.target === r && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); open(); }
+          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
         });
-        if (state.point === p.id) {
-          var drop = el("button", "danger", "Забыть это");
-          drop.addEventListener("click", function () { forgetPoint(p); });
-          add(r, drop);
-        }
       }
       add(box, r);
+      if (p.forget && state.point === p.id) {  // its own row under it: no button inside a button
+        var drop = el("button", "danger", "Забыть это");
+        drop.addEventListener("click", function () { forgetPoint(p); });
+        add(box, add(el("div", "row"), drop));
+      }
     });
     var more = t.id === "notes" ? 0 : t.count - t.points.length;  // a note's point is a theme of several notes
     return [el("div", "head", t.title), box, more > 0 ? el("p", "under", "ещё " + more) : null].filter(Boolean);

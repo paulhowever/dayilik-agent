@@ -50,17 +50,24 @@ def _near(word: str, glued: str) -> bool:
     return len(word) >= 5 and SequenceMatcher(None, word, glued).ratio() >= 0.8
 
 
-def _score(words: list[str], title: str) -> float:
-    have = _words(title)
-    glued = [a + b for a, b in pairwise(have)]
-    found = [(w, any(_same_word(w, t) for t in have) or any(_near(w, g) for g in glued)) for w in words]
-    real = [hit for w, hit in found if w not in _FILLER and not w.startswith("лаб")]
-    if not any(real):
-        return 0.0
-    share = sum(real) / len(real)
+def _score(words: list[str], title: str, subject: str = "") -> float:
+    have, subj = _words(title), _words(subject)
+    glued = [a + b for a, b in pairwise(have)]  # «вычгем» is «вч гему» spelled apart
+
+    def in_title(w: str) -> bool:
+        return any(_same_word(w, t) for t in have) or any(_near(w, g) for g in glued)
+
+    found = [(w, in_title(w), in_title(w) or any(_same_word(w, t) for t in subj)) for w in words]
+    real = [(w, t, hit) for w, t, hit in found if w not in _FILLER and not w.startswith("лаб")]
+    if not any(t for _, t, _ in real):
+        return 0.0  # «дз» alone, or only the subject, names nothing
+    share = sum(hit for *_, hit in real) / len(real)
     if len(real) >= 2 and share <= DONE_SCORE:
-        return 0.0
-    return share + 0.01 * sum(hit for _, hit in found) / len(found)
+        named = [t for t in have if t not in _FILLER and not t.startswith("лаб")]
+        met = sum(any(_same_word(w, t) or _near(w, t) for w, *_ in real) for t in named)
+        if met * 2 < len(named):
+            return 0.0  # «сдать реферат» names half of «реферат по истории»; «написать по практике», a third of a КР
+    return share + 0.01 * sum(hit for _, _, hit in found) / len(found)
 
 
 def _numbers(text: str) -> set[tuple[str, str]]:
@@ -98,11 +105,11 @@ async def items_matched(ctx: AppContext, words: str, *, overdue_first: bool = Tr
     for item in await ctx.items.query(statuses=[ItemStatus.ACTIVE]):
         if item.type == ItemType.NOTE or item.meta.get("rrule") or item.topic in NO_LLM_ROLES:
             continue
-        score = _score(wanted, f"{item.subject or ''} {item.title}")
+        score = _score(wanted, item.title, item.subject or "")
         if score >= DONE_SCORE:
             group, *near = _nearness(ctx, item, now)
             group = group if overdue_first else int(item.start_at is None)
-            less = numbers_missed(words, item.title), -_score(wanted, f"{item.subject or ''} {item.title}")
+            less = numbers_missed(words, item.title), -_score(wanted, item.title, item.subject or "")
             scored.append((-score, less, (group, *near), item.id or 0, item))
     return [item for *_, item in sorted(scored, key=lambda s: s[:4])]
 

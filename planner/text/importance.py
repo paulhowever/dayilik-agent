@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from typing import Literal
 
 Level = Literal["high", "low"]
@@ -84,3 +85,18 @@ def answer(reply: str) -> Level | Literal[""] | None:
     if said in _REPLY_PLAIN:
         return ""
     return None
+
+
+def rank(meta: Mapping[str, object]) -> int:
+    """Within one place of a list (a day's undated deeds, one time): high first, low last."""
+    level = meta.get(KEY)
+    return 0 if level == HIGH else 2 if level == LOW else 1
+
+
+def mark(meta: Mapping[str, object]) -> str:
+    """«! » before the name of a high deed in his own lists; never in the groupmates' chat."""
+    return "! " if meta.get(KEY) == HIGH else ""
+
+
+def is_low(meta: Mapping[str, object]) -> bool:
+    return meta.get(KEY) == LOW

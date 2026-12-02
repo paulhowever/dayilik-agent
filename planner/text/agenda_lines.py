@@ -5,6 +5,7 @@ from html import escape
 from typing import TYPE_CHECKING
 
 from planner.models import ItemType
+from planner.text import importance
 from planner.text.dates import MONTH_SHORT, WEEKDAY_SHORT
 from planner.text.links import linked
 from planner.text.ru import plural
@@ -68,7 +69,8 @@ def mark(d: date, today: date) -> str:
     return text + (f" {d.year}" if d.year != today.year else "")
 
 
-def dated_lines(clock: Clock, rows: list[tuple[date, Item]], countdown: bool = True) -> list[str]:
+def dated_lines(clock: Clock, rows: list[tuple[date, Item]], countdown: bool = True, marked: bool = False
+                ) -> list[str]:
     today = clock.today()
     marks = [mark(d, today) for d, _ in rows]
     width = max(map(len, marks), default=0)
@@ -76,7 +78,8 @@ def dated_lines(clock: Clock, rows: list[tuple[date, Item]], countdown: bool = T
     for text, (due, item) in zip(marks, rows, strict=True):
         notes = [n for n in (time_note(clock, item), soon(today, due) if countdown else "") if n]
         tail = f" <i>· {' · '.join(notes)}</i>" if notes else ""
-        lines.append(f"<code>{text.ljust(width)}</code> {title(item)}{tail}")
+        flag = importance.mark(item.meta) if marked else ""
+        lines.append(f"<code>{text.ljust(width)}</code> {flag}{title(item)}{tail}")
     return lines
 
 

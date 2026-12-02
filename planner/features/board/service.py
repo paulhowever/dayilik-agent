@@ -5,7 +5,7 @@ import asyncio
 import hashlib
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from html import unescape
 from typing import TYPE_CHECKING, Any
@@ -14,6 +14,7 @@ from planner.models import Item, ItemStatus, ItemType
 from planner.services import days, plan_input, subjects
 from planner.services.dedupe import unique
 from planner.services.agenda import DAY_TYPES, hhmm, local_day
+from planner.text import importance
 from planner.text.dates import MONTH_SHORT, WEEKDAY_SHORT, fmt_day
 from planner.text.links import linked, source_link
 from planner.text.study import when as study_when, work_url
@@ -52,6 +53,7 @@ class Section:
     empty: str | None = None  # shown when there are no lines; None leaves the section out
     hidden: int = 0
     tight: bool = False  # the head follows the previous block without an empty line
+    low: list[str] = field(default_factory=list)
 
 
 def _render(head: str, sections: list[Section], tail: str | None = None) -> str:
@@ -66,13 +68,23 @@ def _render(head: str, sections: list[Section], tail: str | None = None) -> str:
     return f"{text}\n\n{tail}" if tail else text
 
 
+def _section(head: str | None, rows: list[tuple[str, Item]], empty: str | None = None, **kw: Any) -> Section:
+    return Section(head, [line for line, _ in rows], empty,
+                   low=[line for line, i in rows if importance.is_low(i.meta)], **kw)
+
+
 def fit(head: str, sections: list[Section], tail: str | None, cut: list[int]) -> str:
+    """The text under LIMIT: the «не горит» lines of the sections in `cut` go first, then their tails in `cut`
+    order, each with «…показано N из M»."""
     text = _render(head, sections, tail)
     while visible_len(text) > LIMIT:
-        section = next((sections[i] for i in cut if sections[i].lines), None)
-        if section is None:
+        section = next((sections[i] for i in cut if sections[i].low), None)
+        if section is not None:
+            section.lines.remove(section.low.pop())
+        elif (section := next((sections[i] for i in cut if sections[i].lines), None)) is not None:
+            section.lines.pop()
+        else:
             break
-        section.lines.pop()
         section.hidden += 1
         text = _render(head, sections, tail)
     return text
@@ -147,12 +159,14 @@ def _overdue(ctx: AppContext, item: Item) -> bool:
 
 
 def itmo_text(ctx: AppContext, study: list[Item], names: Naming | None = None) -> str:
-    def lines(deadline: bool) -> list[str]:
-        return [f"• {'⚠️ ' if _overdue(ctx, i) else ''}{study_line(ctx, i, names=names)}" for i in study
-                if i.start_at and (i.type == ItemType.DEADLINE) == deadline]
-    undated = [f"• {study_line(ctx, i, names=names)}" for i in study if not i.start_at]
-    sections = [Section(None, [], "открытого нет" if not study else None), Section("<b>События</b>", lines(False)),
-                Section("<b>Дедлайны</b>", lines(True)), Section("<b>Без даты</b>", undated)]
+    def line(i: Item) -> tuple[str, Item]:
+        return f"• {'⚠️ ' if _overdue(ctx, i) else ''}{importance.mark(i.meta)}{study_line(ctx, i, names=names)}", i
+
+    def dated(deadline: bool) -> list[tuple[str, Item]]:
+        return [line(i) for i in study if i.start_at and (i.type == ItemType.DEADLINE) == deadline]
+    undated = [line(i) for i in sorted(study, key=lambda i: importance.rank(i.meta)) if not i.start_at]
+    sections = [Section(None, [], "открытого нет" if not study else None), _section("<b>События</b>", dated(False)),
+                _section("<b>Дедлайны</b>", dated(True)), _section("<b>Без даты</b>", undated)]
     return fit("🎓 <b>Учёба</b>", sections, None, cut=[3, 2, 1])
 
 
@@ -175,7 +189,7 @@ def _dated(ctx: AppContext, item: Item, label: str, mark: str = "") -> str:
     assert item.start_at is not None
     day = fmt_day(ctx.clock.local(item.start_at), ctx.clock.today())
     time = hhmm(ctx, item)
-    deadline = "⏳ " if item.type == ItemType.DEADLINE else ""
+    deadline = ("⏳ " if item.type == ItemType.DEADLINE else "") + importance.mark(item.meta)
     return f"• {mark}{day}{f', {time}' if time else ''} · {deadline}{label}"
 
 
@@ -205,42 +219,47 @@ async def summary_text(ctx: AppContext, names: Naming | None = None, *, window: 
     count = DAYS if window is None else window
     today = ctx.clock.today()
     by_day = await days.by_day(ctx, today, count)
-    overdue: list[str] = []
-    extra: dict[date, list[str]] = {day: [] for day in by_day}
-    later, undated = Section("<b>Позже</b>", []), Section("<b>Без даты</b>", [])
+    overdue: list[tuple[str, Item]] = []
+    extra: dict[date, list[tuple[str, Item]]] = {day: [] for day in by_day}  # a long event's days after its first
+    later: list[tuple[str, Item]] = []
+    undated: list[tuple[str, Item]] = []
     for item in await ctx.items.query(statuses=[ItemStatus.ACTIVE], types=DAY_TYPES, recurring=False):  # by date
         if not _shows(item):
             continue
+        label = _label(item, names, own)
         if item.start_at is None:
-            undated.lines.append(f"• {_label(item, names, own)}")
+            undated.append((f"• {importance.mark(item.meta)}{label}", item))
             continue
         start = local_day(ctx, item.start_at)
         last = local_day(ctx, item.end_at) if item.type == ItemType.EVENT and item.end_at else start
         for day in extra:  # its first day in view is by_day's, unless it began before today
             if max(start + timedelta(days=1), today) <= day <= last:
-                extra[day].append(f"• {_label(item, names, own)}")
+                extra[day].append((f"• {importance.mark(item.meta)}{label}", item))
         if item.meta.get("schedule_key"):
             continue  # a class is on its day or nowhere
         if start < today and item.type != ItemType.EVENT:
-            overdue.append(_dated(ctx, item, _label(item, names, own), "⚠️ "))
+            overdue.append((_dated(ctx, item, label, "⚠️ "), item))
         elif start >= today + timedelta(days=count):
-            later.lines.append(_dated(ctx, item, _label(item, names, own)))
+            later.append((_dated(ctx, item, label), item))
+    undated.sort(key=lambda row: importance.rank(row[1].meta))
     sections = []
     for day, items in by_day.items():
-        lines = (overdue if day == today else []) + extra[day] + [
-            days.line(ctx, i, _label(i, names, own)) for i in items if _shows(i)]
+        rows = (overdue if day == today else []) + extra[day] + [
+            (days.line(ctx, i, _label(i, names, own)), i) for i in items if _shows(i)]
+        section = _section(_day_head(day, today), rows, "—", tight=not own and day != today)
         matches = sum(1 for i in items if i.topic in NON_PLAN_TOPICS)
         if matches:
-            lines.append(f"• ⚽ {matches} {plural(matches, 'матч', 'матча', 'матчей')}")
+            section.lines.append(f"• ⚽ {matches} {plural(matches, 'матч', 'матча', 'матчей')}")
         if not own:
-            for section in ctx.day_sections:
-                lines += await section(ctx, day)
-        sections.append(Section(_day_head(day, today), lines, "—", tight=not own and day != today))
+            for lines in ctx.day_sections:
+                section.lines += await lines(ctx, day)
+        sections.append(section)
     head, cut = "🗂 <b>План</b>", list(range(count - 1, -1, -1))
     if own:
-        return fit(head, [*sections, later, undated], None, cut=[count, count + 1, *cut])
+        return fit(head, [*sections, _section("<b>Позже</b>", later), _section("<b>Без даты</b>", undated)], None,
+                   cut=[count, count + 1, *cut])
     head += f" · сегодня {len(sections[0].lines)}, завтра {len(sections[1].lines)}"
-    return fit(head, sections, _counts(len(later.lines), len(undated.lines)), cut=cut)
+    return fit(head, sections, _counts(len(later), len(undated)), cut=cut)
 
 
 # --- the messages --------------------------------------------------------------------------------------------

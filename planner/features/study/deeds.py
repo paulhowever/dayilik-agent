@@ -17,6 +17,7 @@ from planner.features.group.pairs import current, week_blocks
 from planner.models import ItemStatus, ItemType
 from planner.services.agenda import hhmm, local_day, occurrences
 from planner.services.dedupe import unique
+from planner.text import importance
 from planner.topics import IGNORED_ROLES, NON_PLAN_TOPICS
 
 if TYPE_CHECKING:
@@ -26,6 +27,8 @@ if TYPE_CHECKING:
     from planner.models import Item
 
 EMPTY_DD = "⏳ Дедлайнов и дел без даты нет"
+EMPTY_IMPORTANT = "Важных дел нет. Пометить: «важно» в начале строки или ответом на квитанцию"
+IMPORTANT = frozenset({"важное", "важно", "важные", "!"})  # «/dd важное»: his high deeds only
 NOTES = 5
 NOTE_CHARS = 100
 ARTICLE_CHARS = 140  # an article's title and gist
@@ -69,19 +72,34 @@ async def _deadlines(ctx: AppContext) -> list[tuple[date, Item]]:
     return sorted([(d, i) for d, i in found if id(i) in kept], key=lambda r: (r[0], hhmm(ctx, r[1]) or ""))
 
 
-async def deeds_text(ctx: AppContext) -> str:
+def asks_important(asked: str) -> bool:
+    return " ".join(asked.lower().split()) in IMPORTANT
+
+
+async def deeds_text(ctx: AppContext, *, important: bool = False) -> str:
+    """His deadlines, then his deeds without a date (high first, low last), then his latest notes; EMPTY_DD when he
+    has none of them. «!» marks a high deed. The owner's «me» is wishes, not deeds: it never shows here (a guest's
+    «me» is his own and stays). important: his high deeds only, no notes (EMPTY_IMPORTANT when none)."""
+    def kept(item: Item) -> bool:
+        return not important or importance.rank(item.meta) == 0
+
     skip = _SKIP | {"me"} if ctx.forum else _SKIP  # the forum's «me» topic
     blocks = []
     dated = await _deadlines(ctx)
     events = [(local_day(ctx, i.start_at), i) for i in await relay.open_items(ctx)
               if i.type == ItemType.EVENT and i.start_at is not None]  # his study events (not my.itmo's classes)
-    dated = current(ctx.clock, sorted([*dated, *events], key=lambda r: (r[0], hhmm(ctx, r[1]) or "")))
+    dated = current(ctx.clock, sorted([r for r in [*dated, *events] if kept(r[1])],
+                                      key=lambda r: (r[0], hhmm(ctx, r[1]) or "", importance.rank(r[1].meta))))
     if dated:
-        blocks.append("\n\n".join([f"📚 <b>Твоё по неделям</b> · {len(dated)}", *week_blocks(ctx.clock, dated)]))
+        blocks.append("\n\n".join([f"📚 <b>Твоё по неделям</b> · {len(dated)}",
+                                    *week_blocks(ctx.clock, dated, marked=True)]))
     undated = [i for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE], undated=True)
-               if i.type != ItemType.NOTE and i.topic not in skip]
+               if i.type != ItemType.NOTE and i.topic not in skip and kept(i)]
     if undated:
-        blocks.append("📝 <b>Без даты</b>\n" + "\n".join(f"• {_name(i)}" for i in unique(ctx, undated)))
+        undated = sorted(unique(ctx, undated), key=lambda i: importance.rank(i.meta))
+        blocks.append("📝 <b>Без даты</b>\n" + "\n".join(f"• {importance.mark(i.meta)}{_name(i)}" for i in undated))
+    if important:
+        return "\n\n".join(blocks) or EMPTY_IMPORTANT
     now = ctx.clock.now()
     since = now - FRESH
     notes = sorted([i for i in await ctx.items.query(statuses=[ItemStatus.PROPOSED, ItemStatus.ACTIVE],

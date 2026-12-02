@@ -296,7 +296,10 @@ class StudyFeature(Feature):
         @owner.message(Command("dd", "дд"))
         async def _his_dd(message: Message, command: CommandObject, ctx: AppContext) -> None:
             asked = (command.args or "").strip()
-            await message.reply(await pairs.dd_text(ctx, asked) if asked else deeds.fit(await deeds.deeds_text(ctx)))
+            if asked and not deeds.asks_important(asked):
+                await message.reply(await pairs.dd_text(ctx, asked))
+                return
+            await message.reply(deeds.fit(await deeds.deeds_text(ctx, important=bool(asked))))
 
         @owner.callback_query(F.data.startswith(("st:on:", "st:off:")))
         async def _turn(cb: CallbackQuery, ctx: AppContext) -> None:
@@ -327,6 +330,9 @@ class StudyFeature(Feature):
             """His own deadlines, deeds and notes without a date (deeds), then the group's work once he joined;
             «/dd стата», «/dd до пт» read the group's work only (a subject or days of it)."""
             asked = (command.args or "").strip()
+            if deeds.asks_important(asked):  # his own high deeds: the group's work has no level
+                await message.reply(deeds.fit(await deeds.deeds_text(ctx, important=True)))
+                return
             group = ""
             if await joined(ctx):
                 group = NO_LAYER if layer(ctx) is None else await pairs.dd_text(

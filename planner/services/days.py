@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from planner.models import ItemType
 from planner.services.agenda import active_between, hhmm
 from planner.services.dedupe import unique
+from planner.text import importance
 from planner.text.dates import fmt_day
 from planner.topics import NON_PLAN_TOPICS
 
@@ -23,8 +24,10 @@ MORE = "…и ещё дела — не влезли в одно сообщени
 
 
 def line(ctx: AppContext, item: Item, title: str | None = None) -> str:
+    """«• 15:00 ⏳ ! отчёт»: the time, the deadline's mark, «!» of a high deed, the title (HTML of the caller, the
+    escaped title by default)."""
     t = hhmm(ctx, item)
-    mark = "⏳ " if item.type == ItemType.DEADLINE else ""
+    mark = ("⏳ " if item.type == ItemType.DEADLINE else "") + importance.mark(item.meta)
     return f"• {t + ' ' if t else ''}{mark}{title or escape(' '.join(item.title.split()))}"
 
 
@@ -35,7 +38,8 @@ async def by_day(ctx: AppContext, start: date, count: int) -> dict[date, list[It
     for day, items in found.items():
         own = unique(ctx, [i for i in items if i.topic not in NON_PLAN_TOPICS], one_day=True)
         matches = unique(ctx, [i for i in items if i.topic in NON_PLAN_TOPICS], one_day=True)
-        found[day] = sorted(own + matches, key=lambda i: (not i.all_day, hhmm(ctx, i) or ""))
+        found[day] = sorted(own + matches, key=lambda i: (not i.all_day, hhmm(ctx, i) or "",
+                                                         importance.rank(i.meta)))
     return found
 
 

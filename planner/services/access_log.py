@@ -90,6 +90,7 @@ async def tell(ctx: AppContext) -> int:
 
 
 async def tell_all(main: AppContext) -> int:
+    """Every other person's untold looks at once (the hourly job runs tell per person: scheduler core.looks)."""
     told = 0
     for ctx in main.tenants.contexts()[1:] if main.tenants is not None else []:
         try:

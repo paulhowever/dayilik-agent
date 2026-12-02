@@ -94,6 +94,13 @@ async def _access_job(ctx: AppContext) -> None:
         await ctx.access.daily()
 
 
+async def _looks_job(ctx: AppContext) -> None:
+    from planner.services import access_log, rights
+
+    if rights.is_person(ctx):
+        await access_log.tell(ctx)
+
+
 CORE_JOBS = [
     JobSpec("core.outbox", _outbox_job, interval_seconds=300),
     JobSpec("core.changes", _changes_job, interval_seconds=300, after_start=_changes_job),  # the night's deploy line
@@ -106,13 +113,14 @@ CORE_JOBS = [
     JobSpec("core.vault", _vault_job, interval_seconds=600, after_start=_vault_job),
     JobSpec("core.access", _access_job, schedule="10:00"),
 ]
+PERSON_JOBS = [JobSpec("core.looks", _looks_job, interval_seconds=3600)]
 
 
 TENANT_CORE = ("core.outbox", "core.reminders", "core.housekeeping")
 
 
 def tenant_core_jobs() -> list[JobSpec]:
-    return [job for job in CORE_JOBS if job.id in TENANT_CORE]
+    return [job for job in CORE_JOBS if job.id in TENANT_CORE] + PERSON_JOBS
 
 
 def _last_run_key(job: JobSpec) -> str:

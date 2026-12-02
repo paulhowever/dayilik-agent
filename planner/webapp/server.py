@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
 
-from planner.services import assistant, rights
+from planner.services import assistant, memory_graph, rights
 from planner.services.access import CONSENT, NO_PLACE, NOT_LOADED, OWNER_WORD, requests
 from planner.services.chat_actions import memory
 from planner.services.setting_save import save_setting
@@ -293,6 +293,8 @@ async def _forget(request: web.Request) -> web.Response:
         body = await request.json()
     except ValueError:
         return _error(400, "не JSON")
+    if isinstance(body, dict) and "point" in body:
+        return await _forget_point(ctx, body["point"])
     which = body.get("forget") if isinstance(body, dict) else None
     if which == "all":
         count = await memory.forget_all(ctx)
@@ -307,6 +309,29 @@ async def _forget(request: web.Request) -> web.Response:
         return _error(409, "список поменялся, обнови")
     log.info("webapp: %s forgot fact %d", log_tag(ctx.owner.id), which)
     return web.json_response({"forgot": text})
+
+
+async def _forget_point(ctx: AppContext, point: object) -> web.Response:
+    """A point of the map (GET /api/memory/graph): a fact-point is that fact forgotten, as by its number (one journal
+    group /undo takes back); a subject, a habit, a topic or a note's theme is not forgotten here (400). A fact that is
+    no longer his is 409. The log holds no text."""
+    if not isinstance(point, str) or point.partition(":")[0] not in memory_graph.FORGETTABLE:
+        return _error(400, "это здесь не забыть")
+    found = memory_graph.fact_of(await ctx.kv.get("memory_facts"), point)
+    if found is None:
+        return _error(409, "список поменялся, обнови")
+    try:
+        await memory.forget(ctx, *found)
+    except memory.ListChanged:
+        return _error(409, "список поменялся, обнови")
+    log.info("webapp: %s forgot a point", log_tag(ctx.owner.id))
+    return web.json_response({"forgot": point})
+
+
+async def _graph(request: web.Request) -> web.Response:
+    body = await memory_graph.build(request[CTX])
+    log.info("webapp: %s graph, %d themes", log_tag(request[CTX].owner.id), len(body["themes"]))
+    return web.json_response(body)
 
 
 async def _people(request: web.Request) -> web.Response:
@@ -362,6 +387,7 @@ def build_app(main: AppContext, *, now: Callable[[], float] = time.time) -> web.
     app.router.add_post("/api/settings", _change)
     app.router.add_get("/api/memory", _memory)
     app.router.add_post("/api/memory", _forget)
+    app.router.add_get("/api/memory/graph", _graph)
     app.router.add_get("/api/people", _people)
     app.router.add_post("/api/people", _decide)
     app.router.add_post("/api/undo", _undo)

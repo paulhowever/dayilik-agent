@@ -363,17 +363,24 @@ async def plan_text(ctx: AppContext, *, sport: bool = True, exclude: frozenset[i
     return "\n".join(lines)
 
 
-async def notes_text(ctx: AppContext, *, full: bool = False) -> str | None:
-    limit, chars = (NOTES_LIMIT_FULL, NOTE_CHARS_FULL) if full else (NOTES_LIMIT, NOTE_CHARS)
+async def note_rows(ctx: AppContext, *, full: bool = False) -> list[Any]:
+    limit = NOTES_LIMIT_FULL if full else NOTES_LIMIT
     since = (ctx.clock.now() - timedelta(days=NOTES_DAYS)).isoformat()
     marks = ", ".join("?" for _ in NOTE_ROLES_SHOWN)
     if ctx.forum and await rights.keeps_raw_text(ctx):  # notes are messages of the note topics
-        rows = await ctx.db.fetchall(
+        return list(await ctx.db.fetchall(
             f"SELECT topic, date, text FROM messages WHERE topic IN ({marks}) AND text IS NOT NULL AND text != ''"
             " AND date >= ? ORDER BY date DESC LIMIT ?", (*NOTE_ROLES_SHOWN, since, limit),
-        )
-    else:  # another person's notes are notes by their meaning (parse), in no topic of his: the items themselves
-        rows = await ctx.items.recent_note_rows(since, limit)
+        ))
+    # another person's notes are notes by their meaning (parse), in no topic of his: the items themselves
+    return list(await ctx.items.recent_note_rows(since, limit))
+
+
+async def notes_text(ctx: AppContext, *, full: bool = False) -> str | None:
+    """His recent notes (note_rows): the last NOTES_LIMIT, cut to NOTE_CHARS, or the long list when the talk is
+    about them; another person's are dated and with no topic named."""
+    chars = NOTE_CHARS_FULL if full else NOTE_CHARS
+    rows = await note_rows(ctx, full=full)
     if not rows:
         return None
     lines = []

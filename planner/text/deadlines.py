@@ -47,12 +47,18 @@ def raw_line(title: str) -> bool:
 
 
 _TEST_RE = re.compile(r"(?<![а-яёa-z])кр(?![а-яёa-z])|контрольн|экзамен|зач[её]т|коллоквиум|летучк", re.IGNORECASE)
-_HAND_IN_RE = re.compile(r"…", re.IGNORECASE)
+_HAND_IN_RE = re.compile(
+    r"(?<![а-яё])(?:сдать|сдача|сдаём|подготов\w*|подгот|принести|пересда\w*|до|к)(?![а-яё])", re.IGNORECASE)
 
 
 def names_test(text: str) -> bool:
     return bool(_TEST_RE.search(text))
 
 
-def is_a_test_day(title: str) -> bool:
-    return names_test(title) and not _HAND_IN_RE.search(title)
+_DEADLINE_WORD_RE = re.compile(r"soft|hard|deadline|(?<![а-яё])(?:хард|мягк|ж[её]стк)", re.IGNORECASE)
+
+
+def is_a_test_day(title: str, said: str = "") -> bool:
+    """The title is the test itself, not «сдать кр до пт», «подготовить билеты к экзамену до 15.12» or a study
+    task with its own «Soft/Hard deadline» / «хард» (said: the line as he wrote it)."""
+    return names_test(title) and not _HAND_IN_RE.search(title) and not _DEADLINE_WORD_RE.search(f"{title} {said}")

@@ -530,7 +530,8 @@ class Parser:
             item.type = ItemType.TASK
         elif _DD_RE.search(seg.text) and item.start_at is not None and item.type in (ItemType.TASK, ItemType.EVENT):
             item.type = ItemType.DEADLINE
-        elif item.type == ItemType.DEADLINE and deadlines.is_a_test_day(item.title) and not _DD_RE.search(seg.text):
+        elif (item.type == ItemType.DEADLINE and deadlines.is_a_test_day(item.title, seg.text)
+              and not _DD_RE.search(seg.text)):
             item.type = ItemType.EVENT
 
     @staticmethod

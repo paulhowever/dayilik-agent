@@ -44,3 +44,15 @@ def first_url(text: str) -> str | None:
 
 def raw_line(title: str) -> bool:
     return bool(_RAW_RE.search(title))
+
+
+_TEST_RE = re.compile(r"(?<![а-яёa-z])кр(?![а-яёa-z])|контрольн|экзамен|зач[её]т|коллоквиум|летучк", re.IGNORECASE)
+_HAND_IN_RE = re.compile(r"…", re.IGNORECASE)
+
+
+def names_test(text: str) -> bool:
+    return bool(_TEST_RE.search(text))
+
+
+def is_a_test_day(title: str) -> bool:
+    return names_test(title) and not _HAND_IN_RE.search(title)

@@ -97,6 +97,16 @@ async def sport_lines(ctx: AppContext, day: date) -> list[str]:
     return lines
 
 
+async def _tests_to_revise(ctx: AppContext, day: date) -> list[str]:
+    lines = []
+    for left in REPEAT_OFFSETS:
+        for due, item in await active_between(ctx, day + timedelta(days=left), day + timedelta(days=left + 1),
+                                              types=(ItemType.EVENT,)):
+            if is_test(item) and item.topic not in NON_PLAN_TOPICS:
+                lines.append(f"• {escape(one_line(item.title))} — {left_text(left)}, {fmt_day(due)}")
+    return lines
+
+
 async def build_morning(ctx: AppContext, day: date) -> str | None:
     """HTML text of the morning plan for `day`, or None when every section is empty."""
     deadlines = await deadlines_ahead(ctx, day)
@@ -132,6 +142,9 @@ async def build_morning(ctx: AppContext, day: date) -> str | None:
             repeat = " · пора повторять" if left in REPEAT_OFFSETS and is_test(item) else ""
             lines.append(f"• {escape(one_line(item.title))} — {when}{f' до {t}' if t else ''}{repeat}")
         sections.append("<b>Дедлайны</b>\n" + "\n".join(lines))
+    revise = await _tests_to_revise(ctx, day)
+    if revise:
+        sections.append("<b>Пора повторять</b>\n" + "\n".join(revise))
     if trainings:
         sections.append("<b>Тренировка</b>\n" + "\n".join(_item_line(ctx, i) for i in trainings))
     for provider in ctx.morning_sections:

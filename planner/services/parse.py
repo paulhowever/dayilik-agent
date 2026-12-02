@@ -98,8 +98,9 @@ SYSTEM_PROMPT = """Ты разбираешь сообщения из лично�
 или укажи номер сегмента в skipped.
 
 Типы:
-…
-…
+- event — встреча или занятие в конкретное время или день (собес 15:00, пара, тренировка, поездка, кр, экзамен,
+  зачёт, коллоквиум: их пишут в этот день, сдавать нечего);
+- deadline — срок сдачи или крайний день (сдать до, дедлайн, «лаба до пт»);
 - task — дело без жёсткого срока, иногда с днём, когда его сделать (купить, позвонить, рега, залить);
 - note — мысль, идея или информация без действия.
 
@@ -529,6 +530,8 @@ class Parser:
             item.type = ItemType.TASK
         elif _DD_RE.search(seg.text) and item.start_at is not None and item.type in (ItemType.TASK, ItemType.EVENT):
             item.type = ItemType.DEADLINE
+        elif item.type == ItemType.DEADLINE and deadlines.is_a_test_day(item.title) and not _DD_RE.search(seg.text):
+            item.type = ItemType.EVENT
 
     @staticmethod
     def _drop_pieces(drafts: list[Draft]) -> list[Draft]:

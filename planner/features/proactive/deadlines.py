@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import logging
-import re
 from datetime import date, timedelta
 from html import escape
 from typing import TYPE_CHECKING
@@ -13,6 +12,7 @@ from planner.features.proactive.prompts import send_prompt
 from planner.features.proactive.store import Offer, Prompt
 from planner.models import Item, ItemStatus, ItemType
 from planner.text.dates import fmt_day
+from planner.text.deadlines import names_test
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -22,11 +22,11 @@ log = logging.getLogger(__name__)
 DEADLINE_HORIZON = 3  # days ahead the morning plan lists deadlines, inclusive
 HORIZON_DAYS = 30  # reminder rules may pick any day before the deadline, so look this far ahead
 REPEAT_OFFSETS = (7, 3)  # «пора повторять» for tests (кр) a week and three days before
-_TEST_RE = re.compile(r"…", re.IGNORECASE)
 
 
 def is_test(item: Item) -> bool:
-    return bool(_TEST_RE.search(f"{item.title} {item.subject or ''}"))
+    """Контрольная: «кр», «контрольн…», экзамен, зачёт, коллоквиум or летучка in the title or subject."""
+    return names_test(f"{item.title} {item.subject or ''}")
 
 
 async def _rule_verdict(ctx: AppContext, item: Item, due: date, today: date) -> bool | None:

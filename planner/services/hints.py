@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -29,6 +30,12 @@ SHOWN = "state:hint_last"  # the days (ISO) a limited hint showed, the last week
 PER_DAY, PER_WEEK = 1, 3
 USED = "used"  # a record's key once he uses the feature: its hint never shows
 REMIND_HINT = "<i>Нужен пинг ровно в срок — допиши «напомни в 18:00 …».</i>"
+REMIND_LABEL = "«напомни в 18:00 …» — пинг ровно в срок"
+# «что ты умеешь?»: the whole message is the question, so a plan line that merely holds the words is not
+WHAT_I_CAN = re.compile(r"^\s*(?:а\s+)?(?:что\s+(?:ты\s+)?(?:умеешь|можешь)(?:\s+делать)?|как\s+(?:с\s+)?тобой\s+"
+                        r"пользоваться)\s*[?!.)]*\s*$", re.I)
+NOT_TRIED = "Ещё не пробовал:"
+NOT_TRIED_MAX = 3
 
 
 @dataclass(frozen=True)
@@ -54,6 +61,8 @@ class Discover:
     guests: bool = False  # a guest's only (never the host's), within the limit
     # the one button that does the whole job («Следить»), made once the hint is chosen; None: the line alone
     button: Callable[[AppContext, Occasion], Awaitable[InlineKeyboardButton | None]] | None = None
+    label: str = ""
+    tried: Callable[[AppContext], Awaitable[bool]] | None = None
 
 
 FIRST_DAY = (Discover("state:hint_receipt", FIRST_RECEIPT, "receipt", first_day=True),
@@ -70,7 +79,12 @@ async def _timed_unreminded(ctx: AppContext, event: Occasion) -> bool:
     return not await ctx.db.fetchval("SELECT 1 FROM reminders LIMIT 1")
 
 
-CORE = (Discover("state:hint:remind", REMIND_HINT, "receipt", trigger=_timed_unreminded),)
+async def _has_reminders(ctx: AppContext) -> bool:
+    return bool(await ctx.db.fetchval("SELECT 1 FROM reminders LIMIT 1"))
+
+
+CORE = (Discover("state:hint:remind", REMIND_HINT, "receipt", trigger=_timed_unreminded, label=REMIND_LABEL,
+                 tried=_has_reminders),)
 
 
 def _week(days: object, today: date) -> list[str]:
@@ -146,3 +160,34 @@ async def _take_back(ctx: AppContext, key: str) -> None:
     if isinstance(day, str) and isinstance(shown, list) and day in shown:
         shown.remove(day)
         await ctx.kv.set(SHOWN, shown)
+
+
+def asks_what_i_can(text: str) -> bool:
+    """«что ты умеешь?», «как тобой пользоваться?» as the whole message: code answers it, no model."""
+    return WHAT_I_CAN.match(text) is not None
+
+
+async def not_tried(ctx: AppContext) -> list[str]:
+    """Up to three entries of his own records he has not used yet, in their order; the same for /help."""
+    found: list[str] = []
+    for record in ctx.discover:
+        if not record.label or record.first_day or (record.guests and ctx.runs_instance):
+            continue
+        if await ctx.kv.get(record.key) == USED:
+            continue
+        try:
+            if record.tried is not None and await record.tried(ctx):
+                continue
+        except Exception:  # the entry is a bonus: the map goes out anyway
+            log.exception("hint %s: the tried check failed", record.key)
+            continue
+        found.append(record.label)
+        if len(found) == NOT_TRIED_MAX:
+            break
+    return found
+
+
+async def not_tried_block(ctx: AppContext) -> str:
+    """The block under the map of «что умеешь» and /help (plain text, the caller escapes); "" when all is tried."""
+    labels = await not_tried(ctx)
+    return "\n\n" + "\n".join([NOT_TRIED, *(f"• {label}" for label in labels)]) if labels else ""

@@ -29,6 +29,7 @@ FILES_HINT = "Отсюда в план беру фото и PDF. Таблицы 
 GUEST_HELP = "Фото, PDF и xlsx — кидай сюда, запишу в план"
 SCHEDULE_HINT = "<i>Расписание можно фото или PDF — разложу пары сам.</i>"
 SCHEDULE_KEY = "state:hint:media.schedule"
+SCHEDULE_LABEL = "Фото или PDF расписания — разложу сам"
 TIMETABLE_LINE = re.compile(r"^\s*(?:пн|вт|ср|чт|пт|сб|вс|понедельник|вторник|сред[аы]|четверг|пятниц[аы]|суббот[аы]|"
                             r"воскресенье)\b[\s,.:–-]*\d{1,2}[:.]\d{2}\s*\S", re.I | re.M)
 
@@ -38,9 +39,14 @@ async def typed_timetable(ctx: AppContext, event: hints.Occasion) -> bool:
         return False
     if len(TIMETABLE_LINE.findall(event.text)) < 3 and "расписани" not in event.text.lower():
         return False
+    return not await sent_schedule(ctx)
+
+
+async def sent_schedule(ctx: AppContext) -> bool:
+    """He has classes or has sent a photo or a file: the schedule by photo is tried."""
     if await ctx.kv.get("classes"):
-        return False
-    return not await ctx.db.fetchval("SELECT 1 FROM messages WHERE kind IN ('photo', 'doc') LIMIT 1")
+        return True
+    return bool(await ctx.db.fetchval("SELECT 1 FROM messages WHERE kind IN ('photo', 'doc') LIMIT 1"))
 
 
 class MediaFeature(Feature):
@@ -81,7 +87,7 @@ class MediaFeature(Feature):
         ctx.extras[capture_edits.FILE_AGAIN] = vision.read_again  # «проверь ещё раз» under a file's answer
         ctx.study_file = vision.study_file  # a file of the Mini App's «Учёба» screen (webapp/upload)
         ctx.discover.append(hints.Discover(SCHEDULE_KEY, SCHEDULE_HINT, "receipt", trigger=typed_timetable,
-                                           guests=True))
+                                           guests=True, label=SCHEDULE_LABEL, tried=sent_schedule))
         if ctx.runs_instance:  # one gate for everybody: a person who leaves does not close it
             ctx.extras.setdefault(STOPPING, []).append(lambda: vision.GATE.close())
 

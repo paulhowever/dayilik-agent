@@ -17,7 +17,7 @@ from planner.bot import handlers_tickets
 from planner.bot.convert import resolve_topic, thread_of
 from planner.context import AppContext
 from planner.packs import default_for
-from planner.services import access_log, groupchat, rights, tickets
+from planner.services import access_log, groupchat, hints, rights, tickets
 from planner.services.access import START
 from planner.services.setting_save import save_setting
 from planner.settings import REGISTRY, default_of, validate_setting
@@ -204,10 +204,15 @@ async def help_(message: Message, command: CommandObject, ctx: AppContext, bot: 
             await ctx.access.start_copy(ctx, sent.message_id)
             await ctx.access.ask_again(ctx)
         return
+    await short_help(message, ctx, bot)
+
+
+async def short_help(message: Message, ctx: AppContext, bot: Bot) -> None:
     if ctx.runs_instance:
         text = "\n".join(f"/{name} — {about}" for name, about in OWNER_COMMANDS)
     else:
         text = GUEST_SHORT.format(**await _times(ctx))
+    text += await hints.not_tried_block(ctx)
     settings = await app_entry(message, ctx, bot, SETTINGS_LABEL)  # none without the app's address
     row = [*(settings.inline_keyboard[0] if settings else []),
            InlineKeyboardButton(text=ALL_COMMANDS, callback_data=HELP_ALL)]

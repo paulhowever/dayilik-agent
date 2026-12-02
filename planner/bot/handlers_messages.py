@@ -7,12 +7,13 @@ import time
 from dataclasses import dataclass
 from html import escape
 
-from aiogram import F, Router
+from aiogram import Bot, F, Router
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from planner.bot.convert import resolve_topic, to_incoming
+from planner.bot.handlers_core import short_help
 from planner.context import AppContext
-from planner.services import capture, capture_edits, chat_actions, reminders
+from planner.services import capture, capture_edits, chat_actions, hints, reminders
 from planner.services.chat import chat_text
 from planner.services.dispatch import dispatch_edit, dispatch_text
 from planner.topics import CHAT_ROLES
@@ -36,8 +37,11 @@ async def topic_service(message: Message, ctx: AppContext) -> None:
     await resolve_topic(ctx, message)
 
 
-async def on_text(message: Message, ctx: AppContext) -> None:
+async def on_text(message: Message, ctx: AppContext, bot: Bot) -> None:
     topic = await resolve_topic(ctx, message)
+    if topic in CHAT_ROLES and message.reply_to_message is None and hints.asks_what_i_can(message.text or ""):
+        await short_help(message, ctx, bot)
+        return
     if topic in CHAT_ROLES:  # the «бот» topic and his private chat: a chat with the model, never plan lines
         quoted = message.reply_to_message.text if message.reply_to_message and message.reply_to_message.text \
             and message.reply_to_message.message_id != message.message_thread_id else None

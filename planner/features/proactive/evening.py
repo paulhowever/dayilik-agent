@@ -33,6 +33,7 @@ from planner.services.agenda import is_own, own_team_ids
 from planner.models import Item, ItemStatus, ItemType
 from planner.services.actions import ItemNotFound
 from planner.services.dedupe import unique
+from planner.text import importance
 from planner.text.similar import close_title
 from planner.text.dates import fmt_day
 from planner.topics import NON_PLAN_TOPICS
@@ -88,7 +89,7 @@ async def stuck_items(ctx: AppContext, today: date) -> list[Item]:
 
 def evening_line(ctx: AppContext, item: Item, *, rolled: bool = False) -> str:
     t = hhmm(ctx, item)
-    line = f"{t + ' ' if t else ''}{escape(one_line(item.title))}"
+    line = f"{t + ' ' if t else ''}{importance.mark(item.meta)}{escape(one_line(item.title))}"
     if item.type == ItemType.DEADLINE:
         line += " (дедлайн)"
     if rolled:
@@ -138,7 +139,8 @@ async def build_check(ctx: AppContext, day: date) -> Prompt | None:
     today = unique(ctx, [i for _, i in await active_between(ctx, day, day + timedelta(days=1))], one_day=True)
     # «Было» is the past: an event that has not started yet (a late match) did not happen.
     events = [i for i in today if i.type == ItemType.EVENT and _started(ctx, day, i)]
-    todo = [i for i in today if i.type != ItemType.EVENT and not i.meta.get("rrule") and i.id]
+    todo = sorted((i for i in today if i.type != ItemType.EVENT and not i.meta.get("rrule") and i.id),
+                  key=lambda i: importance.rank(i.meta))  # high first, low last; time order within a level
     missing = await forgotten(ctx, day + timedelta(days=1))
     mood = 0 if await ctx.kv.get("ask_mood") else None
     header = f"🌙 <b>Вечер, {fmt_day(day)}</b>"
@@ -167,6 +169,7 @@ async def build_evening(ctx: AppContext, day: date) -> Prompt | None:
         return await build_check(ctx, day)
     items = [i for _, i in await active_between(ctx, day, day + timedelta(days=1), recurring=False)
              if not i.meta.get("schedule_key")]  # classes from the timetable are not to-dos
+    items.sort(key=lambda i: importance.rank(i.meta))
     rolled = {i.id for i in items if await store.autorolled(ctx.db, i.id or 0)}
     offers = [Offer(i.id, "evening", evening_line(ctx, i, rolled=i.id in rolled)) for i in items if i.id]
     offers += [Offer(i.id, "stuck", stuck_line(ctx, i)) for i in await stuck_items(ctx, day) if i.id]

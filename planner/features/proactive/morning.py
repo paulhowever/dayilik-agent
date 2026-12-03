@@ -1,3 +1,7 @@
+"""Morning plan (morning_time, 10:00 by default; QuietTopics sends it to «бот», never to summary): «Главное» (his
+high deeds: overdue, today's, deadlines up to 14 days; three lines and «и ещё N»), today's calendar, deadlines of the
+next 3 days, the training of the day, then sections other features register in
+ctx.morning_sections. Nothing to say -> nothing is sent."""
 
 from __future__ import annotations
 
@@ -16,15 +20,17 @@ from planner.features.proactive.common import (
     matches_word,
     one_line,
 )
-from planner.features.proactive.deadlines import DEADLINE_HORIZON, REPEAT_OFFSETS, is_test
+from planner.features.proactive.deadlines import DEADLINE_HORIZON, HIGH_OFFSETS, REPEAT_OFFSETS, is_test
 from planner.features.proactive.evening import rollover_unanswered
 from planner.features.proactive.routines import status_on
-from planner.services.agenda import is_own, own_team_ids
-from planner.models import Item, ItemType
+from planner.services.agenda import DAY_TYPES, is_own, local_day, own_team_ids
+from planner.models import Item, ItemStatus, ItemType
 from planner.services.dedupe import unique
 from planner.services.hints import MORNING_EMPTY_DAY
 from planner.services.notify import QUEUED
+from planner.text import importance
 from planner.text.dates import fmt_day
+from planner.text.ru import plural
 from planner.text.similar import close_title
 from planner.topics import NON_PLAN_TOPICS
 
@@ -36,6 +42,7 @@ log = logging.getLogger(__name__)
 
 GYM = "gym"
 EMPTY = "На сегодня в плане пусто."
+MAIN_LINES = 3  # «Главное»: the rest is a count
 MORNING_DAY = "state:morning_day"  # the day (ISO) a morning plan was for, once it went out or waits in the outbox
 
 
@@ -78,6 +85,38 @@ async def deadlines_ahead(ctx: AppContext, day: date) -> list[tuple[Item, int]]:
     return [(item, (d - day).days) for d, item in found if id(item) in kept]
 
 
+async def important(ctx: AppContext, day: date) -> list[tuple[Item, int]]:
+    def high(item: Item) -> bool:
+        return importance.rank(item.meta) == 0 and item.topic not in NON_PLAN_TOPICS
+    found = [(i, (local_day(ctx, i.start_at) - day).days)
+             for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE], types=DAY_TYPES, recurring=False,
+                                            start_before=day_start(ctx, day))
+             if i.start_at and i.type != ItemType.EVENT and high(i)]
+    for d, item in await active_between(ctx, day, day + timedelta(days=max(HIGH_OFFSETS) + 1)):
+        if high(item) and (d == day or item.type == ItemType.DEADLINE) and not (
+                item.meta.get("rrule") and item.id and await status_on(ctx.db, item.id, d) == "done"):
+            found.append((item, (d - day).days))
+    first: dict[int | None, tuple[Item, int]] = {}
+    for item, left in found:  # a series once, at its nearest occurrence
+        first.setdefault(item.id, (item, left))
+    return list(first.values())
+
+
+def _main_line(ctx: AppContext, item: Item, left: int, day: date) -> str:
+    when = left_text(left) if left <= 1 else f"{left_text(left)}, {fmt_day(day + timedelta(days=left))}"
+    t = hhmm(ctx, item) if left >= 0 else None
+    at = (f" до {t}" if item.type == ItemType.DEADLINE else f", {t}") if t else ""
+    return f"• {importance.mark(item.meta)}{escape(one_line(item.title))} — {when}{at}"
+
+
+def main_section(ctx: AppContext, found: list[tuple[Item, int]], day: date) -> str:
+    lines = [_main_line(ctx, i, left, day) for i, left in found[:MAIN_LINES]]
+    rest = len(found) - MAIN_LINES
+    if rest > 0:
+        lines.append(f"и ещё {rest} {plural(rest, 'важное', 'важных', 'важных')} → /dd важное")
+    return "<b>Главное</b>\n" + "\n".join(lines)
+
+
 async def trainings_on(ctx: AppContext, day: date) -> list[Item]:
     return unique(ctx, [i for _, i in await active_between(ctx, day, day + timedelta(days=1)) if i.topic == GYM],
                   one_day=True)
@@ -109,12 +148,14 @@ async def _tests_to_revise(ctx: AppContext, day: date) -> list[str]:
 
 async def build_morning(ctx: AppContext, day: date) -> str | None:
     """HTML text of the morning plan for `day`, or None when every section is empty."""
-    deadlines = await deadlines_ahead(ctx, day)
+    main = await important(ctx, day)
+    main_ids = {i.id for i, _ in main[:MAIN_LINES]}  # said in «Главное», not again below
+    deadlines = [(i, left) for i, left in await deadlines_ahead(ctx, day) if i.id not in main_ids]
     trainings = await trainings_on(ctx, day)
-    shown = [i for i, _ in deadlines] + trainings
-    shown_ids = {i.id for i in shown}
+    shown = [i for i, _ in deadlines] + trainings + [i for i, _ in main[:MAIN_LINES]]
+    shown_ids = {i.id for i in shown if i.id is not None}
 
-    sections: list[str] = []
+    sections: list[str] = [main_section(ctx, main, day)] if main else []
     # Deadlines and trainings have their own sections (their twins too, hence by kind, not by id).
     today_items = [i for _, i in await active_between(ctx, day, day + timedelta(days=1))
                    if i.id not in shown_ids and i.type != ItemType.DEADLINE and i.topic != GYM
@@ -125,8 +166,7 @@ async def build_morning(ctx: AppContext, day: date) -> str | None:
         items.sort(key=lambda i: (not i.all_day, hhmm(ctx, i) or ""))
         today_lines = [_item_line(ctx, i) for i in items]
     # The calendar mirrors today's items, so they count as shown either way; sections skip all of these.
-    shown_ids |= {i.id for i in today_items}
-    shown_ids.discard(None)
+    shown_ids |= {i.id for i in today_items if i.id is not None}
     try:
         today_lines += await sport_lines(ctx, day)
     except Exception:  # a broken sport setting never takes the morning plan down

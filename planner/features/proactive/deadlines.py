@@ -11,6 +11,7 @@ from planner.features.proactive.common import Target, active_between, hhmm, left
 from planner.features.proactive.prompts import send_prompt
 from planner.features.proactive.store import Offer, Prompt
 from planner.models import Item, ItemStatus, ItemType
+from planner.text import importance
 from planner.text.dates import fmt_day
 from planner.text.deadlines import names_test
 
@@ -22,6 +23,8 @@ log = logging.getLogger(__name__)
 DEADLINE_HORIZON = 3  # days ahead the morning plan lists deadlines, inclusive
 HORIZON_DAYS = 30  # reminder rules may pick any day before the deadline, so look this far ahead
 REPEAT_OFFSETS = (7, 3)  # «пора повторять» for tests (кр) a week and three days before
+HIGH_OFFSETS = frozenset({14, 7, 3, 2, 1, 0})
+LOW_OFFSETS = frozenset({1, 0})  # «не горит»: the day before and the day, nothing else
 
 
 def is_test(item: Item) -> bool:
@@ -29,7 +32,17 @@ def is_test(item: Item) -> bool:
     return names_test(f"{item.title} {item.subject or ''}")
 
 
+def level_rule(item: Item, left: int) -> bool | None:
+    if importance.is_low(item.meta):
+        return left in LOW_OFFSETS
+    if importance.rank(item.meta) == 0 and left in HIGH_OFFSETS:
+        return True
+    return None
+
+
 async def _rule_verdict(ctx: AppContext, item: Item, due: date, today: date) -> bool | None:
+    if importance.is_low(item.meta):
+        return level_rule(item, (due - today).days)
     for rule in ctx.reminder_rules:
         try:
             verdict = await rule(ctx, item, due, today)
@@ -38,7 +51,7 @@ async def _rule_verdict(ctx: AppContext, item: Item, due: date, today: date) -> 
             continue
         if verdict is not None:
             return verdict
-    return None
+    return level_rule(item, (due - today).days)
 
 
 def _offsets(raw: object) -> set[int]:
@@ -93,7 +106,8 @@ def beyond_morning(due: list[tuple[Item, int]]) -> list[tuple[Item, int]]:
 def deadline_line(ctx: AppContext, item: Item, left: int, today: date) -> str:
     due = today + timedelta(days=left)
     t = hhmm(ctx, item)
-    line = f"<b>{escape(one_line(item.title))}</b> — {fmt_day(due, today)}{f' до {t}' if t else ''}, {left_text(left)}"
+    name = f"{importance.mark(item.meta)}{escape(one_line(item.title))}"
+    line = f"<b>{name}</b> — {fmt_day(due, today)}{f' до {t}' if t else ''}, {left_text(left)}"
     if left in REPEAT_OFFSETS and is_test(item):
         line += " · пора повторять"
     return line

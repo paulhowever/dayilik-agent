@@ -8,9 +8,11 @@ from icalendar import Alarm, Calendar, Event
 from icalendar.prop import vDuration, vRecur
 
 from planner.models import Item, ItemStatus, ItemType
+from planner.text import importance
 
 DEADLINE_ALARMS = ("-PT15H", "PT9H")  # 09:00 the day before and 09:00 on the day (from all-day midnight)
 EVENT_ALARMS = ("-PT30M",)
+PRIORITY = {importance.HIGH: 1, importance.LOW: 9}  # RFC 5545: 1 highest, 9 lowest; an ordinary deed has none
 
 
 def event_uid(item: Item) -> str:
@@ -52,6 +54,8 @@ def build_ics(item: Item, *, description: str, now: datetime) -> str:
     ev.add("summary", summary_for(item))
     if description:
         ev.add("description", description)
+    if (priority := PRIORITY.get(item.meta.get(importance.KEY))) is not None:  # type: ignore[arg-type]
+        ev.add("priority", priority)
     if is_all_day(item):
         first = item.start_at.date()
         last = (item.end_at or item.start_at).date()

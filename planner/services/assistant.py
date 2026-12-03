@@ -11,6 +11,8 @@ from datetime import date, datetime, timedelta
 from html import escape, unescape
 from typing import TYPE_CHECKING, Any
 
+from aiogram.types import InlineKeyboardMarkup
+
 from planner.llm.base import BudgetExceeded, CallDeadline, LLMError, PoolExhausted, ProviderUnavailable
 from planner.services import capture, chat_actions, hints, history, parse, plan_input, rights, subjects
 from planner.services.dedupe import OPEN
@@ -618,8 +620,11 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
             more = f"\n…и ещё {len(caught) - 3}" if len(caught) > 3 else ""
             text += "\nПопадут:\n" + "\n".join(f"• {escape(c)}" for c in caught[:3]) + more
     elif msg is not None and text and not isinstance(text, Down):  # «ответить не могу» is no answer to hint at
-        if line := await hints.offer(ctx, "answer", hints.Occasion(question)):
+        line, button = await hints.hint(ctx, "answer", hints.Occasion(question))
+        if line:
             text += f"\n\n{line}"
+        if button is not None and prep.text is None:  # P2, under the model's own answer, never «не умею»
+            kb = InlineKeyboardMarkup(inline_keyboard=[[button]])
     news = ""
     if wanted is not None and msg is not None:
         item_id = re.match(r"\d+", proposed.arg) if proposed is not None and proposed.kind in WITH_NEWS else None

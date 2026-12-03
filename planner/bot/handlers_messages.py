@@ -167,6 +167,23 @@ async def on_offer_button(query: CallbackQuery, ctx: AppContext) -> None:
                       kb=reminders._kb_cancel(rid))  # the same «Отменить» as a typed «напомни»
 
 
+async def on_history_offer(query: CallbackQuery, ctx: AppContext) -> None:
+    message = query.message if isinstance(query.message, Message) else None
+    asked = message.reply_to_message if message is not None else None
+    question = (asked.text or "").strip() if asked is not None else ""
+    if (message is None or not question or not ctx.runs_instance or not ctx.owner.is_owner(query.from_user.id)
+            or not await ctx.kv.get("hints") or not await ctx.kv.get("history_tools")):
+        await query.answer("Устарело")
+        return
+    await hints.pressed(ctx, hints.HISTORY_KEY)
+    await query.answer()
+    from planner.services import assistant
+
+    await ctx.metrics.note("assistant", "question")
+    await assistant.reply(ctx, question, chat_id=message.chat.id, thread_id=message.message_thread_id,
+                          reply_to=message.message_id, ask_history=True)
+
+
 async def on_chat_action(query: CallbackQuery, ctx: AppContext) -> None:
     """«Да / Нет» under a chat answer that proposed an action (hide classes, remember, a setting)."""
     parts = (query.data or "").split(":")
@@ -235,6 +252,7 @@ def build_router() -> Router:
     router.callback_query.register(on_reminder_button, F.data.startswith("rm:"))
     router.callback_query.register(on_chat_action, F.data.startswith("ia:"))
     router.callback_query.register(on_offer_button, F.data.startswith("of:"))
+    router.callback_query.register(on_history_offer, F.data == f"{hints.COMMAND}q")
     router.callback_query.register(on_capture_button, F.data.startswith("cap:"))
     router.callback_query.register(on_gone_button, F.data.startswith("ud:"))
     return router

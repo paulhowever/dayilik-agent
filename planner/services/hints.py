@@ -41,6 +41,9 @@ OFFER_DAY = "state:offer_day"  # [day ISO, offers that day]: at most OFFERS_PER_
 OFFERS_PER_DAY, OFFER_MISSES, OFFER_QUIET = 5, 3, timedelta(days=30)
 REMIND_DAY, REMIND_30 = "⏰ Напомнить за день", "⏰ За 30 мин"
 REMIND_AT = time(10)
+PAIRS_WEEK, ALL_DEADLINES, SEARCH_HISTORY = "📅 Пары недели", "📌 Все сроки", "🔎 Искать в истории"
+COMMAND = "oc:"  # a command button's press: oc:pairs, oc:dd (features/study), oc:q (the core's /q)
+LAST_TIME = re.compile(r"\bкогда\s+(?:я\s+)?(?:в\s+)?последний\s+раз\b", re.I)
 
 
 @dataclass(frozen=True)
@@ -116,11 +119,24 @@ def _offer_button(kind: str, label: str) -> Callable[[AppContext, Occasion], Awa
     return make
 
 
+def command_offer(key: str, label: str, command: str,
+                  asks: Callable[[AppContext, Occasion], Awaitable[bool]]) -> Discover:
+    async def make(ctx: AppContext, event: Occasion) -> InlineKeyboardButton | None:
+        return InlineKeyboardButton(text=label, callback_data=f"{COMMAND}{command}") if await asks(ctx, event) else None
+    return Discover(key, "", "answer", repeat=True, button=make)
+
+
+async def _asks_history(ctx: AppContext, event: Occasion) -> bool:
+    return ctx.runs_instance and LAST_TIME.search(event.text) is not None and bool(await ctx.kv.get("history_tools"))
+
+
 OFFER_KEYS = {"d": "state:offer:remind_day", "h": "state:offer:remind_30"}
+HISTORY_KEY = "state:offer:history"
 CORE = (Discover("state:hint:remind", REMIND_HINT, "receipt", trigger=_timed_unreminded, label=REMIND_LABEL,
                  tried=_has_reminders),
         Discover(OFFER_KEYS["d"], "", "receipt", repeat=True, button=_offer_button("d", REMIND_DAY)),
-        Discover(OFFER_KEYS["h"], "", "receipt", repeat=True, button=_offer_button("h", REMIND_30)))
+        Discover(OFFER_KEYS["h"], "", "receipt", repeat=True, button=_offer_button("h", REMIND_30)),
+        command_offer(HISTORY_KEY, SEARCH_HISTORY, "q", _asks_history))
 
 
 def _week(days: object, today: date) -> list[str]:

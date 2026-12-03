@@ -19,6 +19,8 @@ from planner.features.group.layer import STUDY_LAYER, StudyLayer
 from planner.features.study import deeds
 from planner.services.access import named
 from planner.services.agenda import local_day
+from planner.services import hints
+from planner.services import subjects as his_subjects
 from planner.services.assistant import PLAN_DAYS
 from planner.services.setting_save import save_setting
 from planner.services.subjects import STUDY_ROLE, Source
@@ -27,6 +29,7 @@ from planner.settings import SettingSpec, parse_flag
 from planner.storage import log_tag
 from planner.text.agenda_lines import lesson_line, lesson_span, time_note
 from planner.text.dates import fmt_day
+from planner.text.study_query import Query, parse_study_query
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -333,15 +336,11 @@ class StudyFeature(Feature):
             if deeds.asks_important(asked):  # his own high deeds: the group's work has no level
                 await message.reply(deeds.fit(await deeds.deeds_text(ctx, important=True)))
                 return
-            group = ""
-            if await joined(ctx):
-                group = NO_LAYER if layer(ctx) is None else await pairs.dd_text(
-                    ctx, asked, work=lambda: work(ctx), lessons=lambda d: lessons(ctx, d))
-                if asked:
-                    await message.reply(group)
-                    return
-            own = await deeds.deeds_text(ctx)
-            await message.reply(deeds.fit(f"{own}\n\n{group}" if group else own))
+            if asked and await joined(ctx):  # the group's work of a subject or of days
+                await message.reply(NO_LAYER if layer(ctx) is None else await pairs.dd_text(
+                    ctx, asked, work=lambda: work(ctx), lessons=lambda d: lessons(ctx, d)))
+                return
+            await message.reply(await dd_all(ctx))
 
         @router.message(Command("study"))
         async def _study(message: Message, ctx: AppContext) -> None:
@@ -390,9 +389,12 @@ class StudyFeature(Feature):
             if isinstance(cb.message, Message):
                 await cb.message.edit_text(await hide_text(ctx, ""), reply_markup=await hide_buttons(ctx))
 
+        root.callback_query.register(_command_button, F.data.in_({f"{hints.COMMAND}pairs", f"{hints.COMMAND}dd"}))
         return root
 
     async def on_startup(self, ctx: AppContext) -> None:
+        ctx.discover.append(hints.command_offer(PAIRS_KEY, hints.PAIRS_WEEK, "pairs", asks_pairs))
+        ctx.discover.append(hints.command_offer(DD_KEY, hints.ALL_DEADLINES, "dd", asks_deadlines))
         if not ctx.runs_instance:  # the host's own pairs come from his my.itmo, once
             ctx.morning_sections.append(morning_section)
             ctx.day_sections.append(day_section)
@@ -400,6 +402,56 @@ class StudyFeature(Feature):
             ctx.person_buttons.append(person_button)
             ctx.capture_roles.append(capture_roles)
             ctx.subject_sources.append(subject_source)
+
+
+async def dd_all(ctx: AppContext) -> str:
+    """A bare /dd: the owner's deadlines, deeds and notes; a guest's own first, then the group's work once he joined."""
+    if ctx.runs_instance:
+        return deeds.fit(await deeds.deeds_text(ctx))
+    group = ""
+    if await joined(ctx):
+        group = NO_LAYER if layer(ctx) is None else await pairs.dd_text(
+            ctx, "", work=lambda: work(ctx), lessons=lambda d: lessons(ctx, d))
+    own = await deeds.deeds_text(ctx)
+    return deeds.fit(f"{own}\n\n{group}" if group else own)
+
+
+# The next-step buttons under the model's answer: chosen by code
+PAIRS_KEY, DD_KEY = "state:offer:pairs", "state:offer:dd"
+
+
+async def _read(ctx: AppContext, event: hints.Occasion) -> Query:
+    return parse_study_query(event.text, ctx.clock.today(), await his_subjects.names(ctx),
+                             await his_subjects.glossary(ctx))
+
+
+async def asks_pairs(ctx: AppContext, event: hints.Occasion) -> bool:
+    if not ctx.runs_instance and await his_layer(ctx) is None:
+        return False
+    query = await _read(ctx, event)
+    return query.kind == "pairs" or (query.kind is None and query.subject is not None)
+
+
+async def asks_deadlines(ctx: AppContext, event: hints.Occasion) -> bool:
+    return (await _read(ctx, event)).kind == "work"
+
+
+async def _command_button(cb: CallbackQuery, ctx: AppContext) -> None:
+    """«📅 Пары недели» / «📌 Все сроки» pressed: the command's output as a reply, from this person's own base only;
+    a press by someone else, with hints off or the layer gone is «Устарело»."""
+    message = cb.message if isinstance(cb.message, Message) else None
+    is_pairs = cb.data == f"{hints.COMMAND}pairs"
+    if (message is None or not ctx.owner.is_owner(cb.from_user.id) or not await ctx.kv.get("hints")
+            or (is_pairs and not ctx.runs_instance and await closed(ctx) is not None)):
+        await cb.answer("Устарело")
+        return
+    await hints.pressed(ctx, PAIRS_KEY if is_pairs else DD_KEY)
+    await cb.answer()
+    if is_pairs:
+        text = await pairs.pairs_text(ctx, "неделя", lessons=None if ctx.runs_instance else lambda d: lessons(ctx, d))
+    else:
+        text = await dd_all(ctx)
+    await message.reply(text)
 
 
 feature = StudyFeature()

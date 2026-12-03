@@ -42,9 +42,9 @@ async def chat_text(ctx: AppContext, msg: IncomingMessage, *, quoted: str | None
                                             or await capture_edits.on_reply(ctx, msg)):
         return
     text = msg.text
-    if (said_level := chat_actions.level.asked(text)) is not None:
-        card, kb = await chat_actions.level.card(ctx, *said_level)
-        await ctx.tg.send(card, reply_to=msg.msg_id, kb=kb, **where)
+    said_level = chat_actions.level.asked(text)
+    if said_level is not None and (card := await chat_actions.level.card(ctx, *said_level)) is not None:
+        await ctx.tg.send(card[0], reply_to=msg.msg_id, kb=card[1], **where)
         return
     if (when := chat_actions.level.asks_important(text)) is not None:  # «что важного на неделе?»: by code
         await ctx.tg.send(await chat_actions.level.important_text(ctx, when), reply_to=msg.msg_id, **where)

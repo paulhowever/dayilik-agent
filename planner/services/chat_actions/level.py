@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from datetime import timedelta
+from datetime import date, timedelta
 from html import escape
 from typing import TYPE_CHECKING
 
@@ -20,8 +20,10 @@ from planner.topics import IGNORED_ROLES, NON_PLAN_TOPICS
 
 if TYPE_CHECKING:
     from planner.context import AppContext
+    from planner.models import Item
 
 KIND = "importance"
+GROUP = "g"  # «… g41»: the rows of one «Какой пометить?» share the first row's id
 CHOICES = 3  # «Какой пометить?»: at most this many buttons
 WEEK = 7
 _LOW = r"не\s+горит|не\s*важн\w*|не\s+срочн\w*|не\s+горящ\w*"
@@ -56,31 +58,38 @@ def asked(text: str) -> tuple[str, str] | None:
     return (words, lvl) if words and words not in _NO_DEED else None
 
 
-async def card(ctx: AppContext, words: str, lvl: str) -> tuple[str, InlineKeyboardMarkup | None]:
+async def card(ctx: AppContext, words: str, lvl: str) -> tuple[str, InlineKeyboardMarkup | None] | None:
     from planner.services.chat_actions import propose  # the package imports this module
 
-    found = await items_matched(ctx, words)
-    found = [i for i in found if covers(words, i.title)] or found[:1]
+    found = [i for i in await items_matched(ctx, words) if covers(words, i.title)]
     if not found:
-        return f"Не нашёл в плане «{escape(words)}». Напиши, как дело названо в плане.", None
+        return None
     if len(found) == 1:
         kb = await propose(ctx, Proposed(KIND, f"{lvl or '-'} {found[0].id}"))
         return f"<b>Пометить {SAID[lvl]}?</b> {capture.line(ctx, found[0], topic=False)}", kb
+    shown = found[:CHOICES]
+    ids = [await ctx.db.execute("INSERT INTO chat_actions (kind, arg, created_at) VALUES (?, ?, ?)",
+                                (KIND, f"{lvl or '-'} {item.id}", ctx.clock.now().isoformat())) for item in shown]
+    for action_id in ids:  # one group: the first row's id, so a press cancels the rest (apply)
+        await ctx.db.execute("UPDATE chat_actions SET arg = arg || ? WHERE id = ?", (f" {GROUP}{ids[0]}", action_id))
     rows = []
-    for item in found[:CHOICES]:
-        action_id = await ctx.db.execute("INSERT INTO chat_actions (kind, arg, created_at) VALUES (?, ?, ?)",
-                                         (KIND, f"{lvl or '-'} {item.id}", ctx.clock.now().isoformat()))
+    for action_id, item in zip(ids, shown, strict=True):
         day = local_day(ctx, item.start_at) if item.start_at else None
         label = clip(item.title, 28, squash=True) + (f" · {day:%d.%m}" if day else "")
         rows.append([InlineKeyboardButton(text=label, callback_data=f"ia:{action_id}:y")])
-    lines = "\n".join(f"• {capture.line(ctx, i, topic=False)}" for i in found[:CHOICES])
-    return f"<b>Какой пометить {SAID[lvl]}?</b>\n{lines}", InlineKeyboardMarkup(inline_keyboard=rows)
+    lines = [f"• {capture.line(ctx, i, topic=False)}" for i in shown]
+    if len(found) > CHOICES:
+        lines.append(f"…ещё {len(found) - CHOICES} — уточни название")
+    return f"<b>Какой пометить {SAID[lvl]}?</b>\n" + "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 async def apply(ctx: AppContext, p: Proposed) -> str:
     from planner.services.capture_edits import LEVEL_SAID, set_level  # it imports the package
 
-    lvl, item_id = p.arg.split(" ", 1)
+    lvl, item_id, *group = p.arg.split(" ")
+    if group:  # the other buttons of the same choice: one press, one deed
+        await ctx.db.execute("UPDATE chat_actions SET state = 'cancelled' WHERE kind = ? AND state = 'pending' "
+                             "AND arg LIKE ?", (KIND, f"% {group[0]}"))
     item = await ctx.items.get(int(item_id))
     if item is None or item.status != ItemStatus.ACTIVE:
         return "<i>уже закрыто</i>"
@@ -108,13 +117,20 @@ async def important_text(ctx: AppContext, when: str) -> str:
     high = [i for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE])
             if importance.rank(i.meta) == 0 and i.type != ItemType.NOTE and i.topic not in skip
             and not i.meta.get("rrule")]
-    dated = sorted([(local_day(ctx, i.start_at), i) for i in high if i.start_at is not None],
+
+    def day_of(item: Item) -> date:
+        assert item.start_at is not None
+        start = local_day(ctx, item.start_at)
+        lasts = item.end_at is not None and local_day(ctx, item.end_at) >= today
+        return today if start < today and lasts else start
+
+    dated = sorted([(day_of(i), i) for i in high if i.start_at is not None],
                    key=lambda r: (r[0], hhmm(ctx, r[1]) or ""))
-    dated = [(d, i) for d, i in dated if first <= d <= last]
     blocks = []
-    if dated:
-        blocks.append(f"<b>Важное {HEADS[when]}</b>\n"
-                      + "\n".join(f"• ! {capture.line(ctx, i, topic=False)}" for _, i in dated))
+    for head, rows in (("⚠️ <b>Просрочено</b>", [i for d, i in dated if d < today]),
+                       (f"<b>Важное {HEADS[when]}</b>", [i for d, i in dated if first <= d <= last])):
+        if rows:
+            blocks.append(head + "\n" + "\n".join(f"• ! {capture.line(ctx, i, topic=False)}" for i in rows))
     undated = [i for i in high if i.start_at is None] if when == "week" else []
     if undated:
         blocks.append("📝 <b>Без даты</b>\n" + "\n".join(f"• ! {escape(' '.join(i.title.split()))}" for i in undated))

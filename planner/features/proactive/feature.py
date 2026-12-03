@@ -187,6 +187,9 @@ class ProactiveFeature(Feature):
 
     async def on_startup(self, ctx: AppContext) -> None:
         await ctx.db.apply_schema(store.SCHEMA + routines.SCHEMA)
+        from planner.context import RoutinesApi
+
+        ctx.routines_api = RoutinesApi(routines.overview, routines.add, routines.drop)  # the Mini App's screen
         if not ctx.runs_instance:
             ctx.onboarding += [about.name_question, about.occupation_question, onboarding]
 

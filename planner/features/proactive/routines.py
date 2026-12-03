@@ -9,11 +9,12 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 from html import escape
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from planner.features.proactive.common import active_between, occurrences, one_line
-from planner.models import Item, ItemStatus, ItemType
-from planner.text.repeat import describe
+from planner.models import IncomingMessage, Item, ItemStatus, ItemType
+from planner.text.repeat import describe, parse_repeat
+from planner.text.segment import Segment
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -123,3 +124,52 @@ async def remove(ctx: AppContext, number: int) -> str:
     item = items[number - 1]
     await ctx.actions.drop(item.id or 0)
     return f"Убрал рутину «{escape(one_line(item.title))}»."
+
+
+# --- the Mini App's «Рутины» screen, reached through ctx.routines_api ---------
+
+NOT_UNDERSTOOD = "не понял повтор: «каждую сб купить воду», «раз в 2 недели стрижка»"
+SCREEN_TOPIC = "summary"  # every person's plan has it (ctx.plan_roles); the screen has no topic to say
+
+
+async def overview(ctx: AppContext) -> list[dict[str, Any]]:
+    """His routines as /routines lists them: the rule in words, done/planned over 4 weeks, the last done day."""
+    today = ctx.clock.today()
+    rows = []
+    for item in await routines(ctx):
+        days = occurrences(ctx, item, today - timedelta(days=28), today + timedelta(days=1)) \
+            if item.type in MARKABLE else []
+        done = sum([await status_on(ctx.db, item.id or 0, d) == "done" for d in days])
+        last = await last_done(ctx.db, item.id or 0)
+        rule = str(item.meta["rrule"])
+        rows.append({"id": item.id, "title": one_line(item.title), "rule": rule, "rule_text": describe(rule),
+                     "done": done, "planned": len(days), "last_done": last.isoformat() if last else None})
+    return rows
+
+
+async def add(ctx: AppContext, text: str) -> dict[str, Any]:
+    text = one_line(text)[:200]
+    if parse_repeat(text) is None:
+        return {"error": NOT_UNDERSTOOD}
+    now = ctx.clock.now()
+    msg = IncomingMessage(chat_id=0, msg_id=0, thread_id=None, date=now, text=text, topic=SCREEN_TOPIC)
+    item = Item(type=ItemType.TASK, title=text, status=ItemStatus.ACTIVE, topic=SCREEN_TOPIC)
+    ctx.parser.apply_repeat(msg, Segment(idx=0, text=text, hash=""), item)
+    if not item.title.strip():
+        return {"error": NOT_UNDERSTOOD}  # only the rule, no deed («каждую сб»)
+    rule = str(item.meta["rrule"])
+    twin = next((i for i in await routines(ctx) if i.title == item.title and i.meta.get("rrule") == rule), None)
+    if twin is None:
+        async with ctx.actions.group("create") as g:
+            twin = await g.save(None, item)
+    return {"id": twin.id, "title": one_line(twin.title), "rule_text": describe(rule)}
+
+
+async def drop(ctx: AppContext, item_id: int, title: str) -> dict[str, Any] | None:
+    """✕ on the screen: that routine of his, by its id and the title he saw there, as /routines rm does (journal,
+    /undo). None when it is no longer there or no longer that (the chat changed the list): nothing is dropped."""
+    item = next((i for i in await routines(ctx) if i.id == item_id), None)
+    if item is None or one_line(item.title) != title:
+        return None
+    await ctx.actions.drop(item_id)
+    return {"removed": one_line(item.title)}

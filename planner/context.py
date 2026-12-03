@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import date
 from functools import partial
 from pathlib import Path
@@ -61,6 +62,17 @@ log = logging.getLogger(__name__)
 
 _DEFAULT = object()
 SHARED_EXTRAS = ("study_layer", "markets_hub")
+
+
+@dataclass(frozen=True)
+class RoutinesApi:
+    """What the Mini App's «Рутины» screen calls; the webapp knows no feature.
+    overview(ctx) -> [{id, title, rule, rule_text, done, planned, last_done}]; add(ctx, text) -> {id, title,
+    rule_text} | {error}; drop(ctx, id, title) -> {removed} | None (no longer there: the list changed)."""
+
+    overview: Callable[[AppContext], Awaitable[list[dict[str, Any]]]]
+    add: Callable[[AppContext, str], Awaitable[dict[str, Any]]]
+    drop: Callable[[AppContext, int, str], Awaitable[dict[str, Any] | None]]
 
 
 class AppContext:
@@ -146,6 +158,8 @@ class AppContext:
     # portfolio_series: async (ctx, first, end) -> [(day, rubles)], the broker's snapshots in [first, end) with the
     # money put in and taken out since the first one taken off (markets: portfolio.month_series; None without it)
     portfolio_series: Callable[[AppContext, date, date], Awaitable[list[tuple[date, float]]]] | None
+    # routines_api: the Mini App's «Рутины» screen over this person's own base (features/proactive; None without it)
+    routines_api: RoutinesApi | None
 
     @property
     def owner(self) -> Owner:
@@ -307,6 +321,7 @@ async def build_context(
     ctx.discover = [*hints.FIRST_DAY, *hints.CORE]
     ctx.study_file = None
     ctx.portfolio_series = None
+    ctx.routines_api = None
 
     if features is None:
         from planner.features import load_features

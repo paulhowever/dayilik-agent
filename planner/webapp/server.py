@@ -385,6 +385,45 @@ async def _forget_point(ctx: AppContext, point: object) -> web.Response:
     return web.json_response({"forgot": point})
 
 
+async def _routines(request: web.Request) -> web.Response:
+    """His routines, from his own base through the feature's hook; 404 where the
+    instance has no proactive feature."""
+    ctx = request[CTX]
+    if ctx.routines_api is None:
+        return _error(404, "рутин здесь нет")
+    return web.json_response({"routines": await ctx.routines_api.overview(ctx)})
+
+
+async def _routine_change(request: web.Request) -> web.Response:
+    """{"add": phrase} — read as a line of the plan, 400 with its error when there is no repeat; {"remove": id,
+    "title": what he saw} — dropped as /routines rm does, 409 when the list changed since. One journal group each
+    («Отменить» = /api/undo). The log holds no text."""
+    ctx = request[CTX]
+    api = ctx.routines_api
+    if api is None:
+        return _error(404, "рутин здесь нет")
+    try:
+        body = await request.json()
+    except ValueError:
+        return _error(400, "не JSON")
+    if not isinstance(body, dict):
+        return _error(400, "нужны add или remove и title")
+    if isinstance(body.get("add"), str):
+        got = await api.add(ctx, body["add"])
+        if "error" in got:
+            return web.json_response(got, status=400)
+        log.info("webapp: %s added routine %s", log_tag(ctx.owner.id), got["id"])
+        return web.json_response(got)
+    which = body.get("remove")
+    if isinstance(which, bool) or not isinstance(which, int) or not isinstance(body.get("title"), str):
+        return _error(400, "нужны add или remove и title")
+    removed = await api.drop(ctx, which, body["title"])
+    if removed is None:
+        return _error(409, "список поменялся, обнови")
+    log.info("webapp: %s removed routine %d", log_tag(ctx.owner.id), which)
+    return web.json_response(removed)
+
+
 async def _graph(request: web.Request) -> web.Response:
     ctx = request[CTX]
     body = await memory_graph.build(ctx)
@@ -448,6 +487,8 @@ def build_app(main: AppContext, *, now: Callable[[], float] = time.time) -> web.
     app.router.add_get("/api/memory", _memory)
     app.router.add_post("/api/memory", _forget)
     app.router.add_get("/api/memory/graph", _graph)
+    app.router.add_get("/api/routines", _routines)
+    app.router.add_post("/api/routines", _routine_change)
     app.router.add_get("/api/people", _people)
     app.router.add_post("/api/people", _decide)
     app.router.add_post("/api/undo", _undo)

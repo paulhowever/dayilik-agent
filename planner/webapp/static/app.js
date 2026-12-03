@@ -1173,6 +1173,72 @@
     });
   }
 
+  var wiz = { got: null, busy: false };
+
+  function haptic(kind, how) {
+    var h = tg && tg.HapticFeedback;
+    if (h && h[kind]) h[kind](how);
+  }
+
+  function backIs(act) {
+    if (!tg) return;
+    tg.BackButton.offClick(main);
+    tg.BackButton.offClick(wizBack);
+    tg.BackButton.onClick(act);
+  }
+
+  function wizBack() { tell({ back: true }); }
+
+  function question(turn, said) {
+    var q = wiz.got, list = el("div", "section"), skip = el("button", null, "…");
+    state.screen = "wizard";
+    wiz.busy = false;
+    q.options.forEach(function (option) {
+      var answer = row(option[0], null, null, "go pick");
+      answer.setAttribute("role", "button");
+      answer.addEventListener("click", function () { haptic("selectionChanged"); tell({ key: q.key, choice: option[1] }); });
+      list.appendChild(answer);
+    });
+    skip.addEventListener("click", function () { haptic("impactOccurred", "light"); tell({ key: q.key, choice: "skip" }); });
+    app.replaceChildren(add(el("div", "wiz" + (turn ? " turn" : "")), el("p", "note", q.n + " из " + q.of),
+      el("h1", null, q.text), list, said ? el("p", "note", said) : null, skip));
+    window.scrollTo(0, 0);
+    backIs(wizBack);
+    if (tg) tg.BackButton[q.n > 1 ? "show" : "hide"]();
+  }
+
+  function tell(body) {
+    if (wiz.busy) return;
+    wiz.busy = true;
+    app.querySelectorAll(".wiz .row").forEach(function (r) { r.classList.add("off"); });
+    app.querySelectorAll(".wiz button").forEach(function (b) { b.disabled = true; });
+    api("/api/wizard", body).then(function (res) {
+      if (res.status === 409) return look(true);
+      if (!res.ok) return question(false, "Нет связи");
+      if (!res.data.done) { wiz.got = res.data; return question(true); }
+      state.me.wizard = false;
+      if (tg) tg.BackButton.hide();
+      haptic("notificationOccurred", "success");
+      hero(["Готово", res.data.summary, "В чат"], "", function () {
+        haptic("impactOccurred", "light");
+        return tg ? tg.close() : enter();  // the chat is under the app: closing it is the way there
+      }, true);
+    }).catch(function (e) { if (!e || e.message !== "stop") question(false, "Нет связи"); });
+  }
+
+  function look(turn) {
+    return api("/api/wizard").then(function (res) {
+      if (!res.ok) return enter();
+      wiz.got = res.data;
+      question(turn);
+    });
+  }
+
+  function enter() {
+    backIs(main);
+    return reload().then(main);
+  }
+
   // --- the start: everybody's page asks who he is; the one /api/me refuses goes to the door
 
   function boot() {
@@ -1180,7 +1246,7 @@
       if (res.status === 403 && !door.got) return knock();
       if (!res.ok) fatal(res.data.error || "нет доступа");
       state.me = res.data;
-      return reload().then(main);
+      return state.me.wizard ? look(false) : enter();
     });
   }
 

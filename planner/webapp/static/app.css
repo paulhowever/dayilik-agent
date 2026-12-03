@@ -179,7 +179,12 @@ input.toggle:checked::after { left: calc(100% - 28px); }
 .hero button.quiet { min-height: 44px; margin-top: 4px; background: none; color: var(--accent-ink); font-size: 16px; }
 .hero.turn .sheet > * { animation: hero-in 0.15s ease-out; }
 @keyframes hero-in { from { opacity: 0; } }
+.wiz .note { margin-bottom: 0; }
+.wiz h1 { text-wrap: balance; }
+.wiz > button { display: block; width: calc(100% - 32px); min-height: 48px; margin: 24px 16px 0; border-radius: 12px; background: var(--text); color: var(--page); font-size: 17px; font-weight: 600; }
+.wiz.turn > * { animation: hero-in 0.15s ease-out; }
 @media (prefers-reduced-motion: reduce) {
+  .wiz.turn > * { animation: none; }
   .splash { animation-duration: 0s; }
   .splash i { animation: none; }
   .splash.out { display: none; animation: none; }

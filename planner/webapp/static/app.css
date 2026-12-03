@@ -200,11 +200,12 @@ input.toggle:checked::after { left: calc(100% - 28px); }
 .section.map p { margin: 0; }
 .section.map p.guide { margin-bottom: 8px; color: var(--text); }
 .graph { display: block; margin: 0 -16px -16px; max-width: none; }
+.section.map .row { margin: 16px -16px -16px; border-top: 0.5px solid var(--line); }  /* «Вся карта», under a theme */
 .graph .node { transition: transform 0.2s ease-out, opacity 0.2s ease-out; }
 .graph .edges { transition: opacity 0.2s ease-out; }
 .graph .edges path { fill: none; stroke: var(--line); stroke-width: 1; }
 .graph .you circle { fill: var(--track); }
-.graph .theme { cursor: pointer; outline: none; }
+.graph .theme { cursor: pointer; outline: none; -webkit-tap-highlight-color: transparent; }  /* no grey box under a finger */
 .graph .theme circle { fill: var(--tint); stroke: var(--accent-ink); stroke-width: 1; }
 .graph .theme:focus-visible circle, .graph .theme.focus circle { stroke-width: 3; }
 .graph .theme.away { pointer-events: none; }

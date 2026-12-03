@@ -1,7 +1,8 @@
 (function () {
   "use strict";
   var NS = "http://www.w3.org/2000/svg";
-  var THEME = 22, YOU = 12, LEAF = 4, FAR = 34;
+  var THEME = 22, YOU = 12, LEAF = 4, FAR = 32;
+  var NAME = THEME + 10, LINE = 14;  // a theme's name: its first line this far from the middle, the second a line on
 
   function svg(tag, cls, attrs) {
     var n = document.createElementNS(NS, tag);
@@ -16,6 +17,20 @@
     return t;
   }
 
+  // A theme's name over (up) or under its circle. Two words are two lines: «Просил запомнить» in one is 120 px, and
+  // six such names do not fit a phone's card side by side. The space stays in the text: it is read as one name
+  function name(title, up) {
+    var cut = title.indexOf(" "), lines = cut > 0 ? [title.slice(0, cut) + " ", title.slice(cut + 1)] : [title];
+    var t = svg("text", "label", { "text-anchor": "middle" });
+    lines.forEach(function (words, n) {
+      var far = up ? lines.length - 1 - n : n, line = svg("tspan", null, { x: 0, "dominant-baseline": "central",
+        y: (up ? -1 : 1) * (NAME + LINE * far) });
+      line.textContent = words;
+      t.appendChild(line);
+    });
+    return t;
+  }
+
   function put(g, x, y, scale, shown) {  // where a node stands: a CSS transform, so a change of focus moves it
     g.style.transform = "translate(" + x.toFixed(1) + "px, " + y.toFixed(1) + "px) scale(" + scale + ")";
     g.style.opacity = shown ? "1" : "0";
@@ -25,7 +40,7 @@
   // focus: a theme's id or null; onTheme(id): a theme was tapped. Returns {focus(id)}: the same nodes, moved.
   function draw(box, graph, focus, onTheme) {
     var w = Math.max(240, Math.round(box.clientWidth)), h = window.innerWidth <= 320 ? 220 : 240;
-    var cx = w / 2, cy = h / 2, rx = w / 2 - 64, ry = h / 2 - 44, themes = graph.themes || [];
+    var cx = w / 2, cy = h / 2, rx = w / 2 - 56, ry = h / 2 - 42, themes = graph.themes || [];
     var map = svg("svg", "graph", { viewBox: "0 0 " + w + " " + h, width: w, height: h, role: "group",
       "aria-label": "Карта памяти" });
     var edges = svg("g", "edges"), at = {}, leaves = [], nodes = {};
@@ -36,17 +51,18 @@
       var a = -Math.PI / 2 + 2 * Math.PI * i / themes.length;
       var x = cx + rx * Math.cos(a), y = cy + ry * Math.sin(a);
       var g = svg("g", "node theme", { role: "button", tabindex: "0" });
-      var side = Math.sin(a) > 0.3 ? -1 : 1;
+      var s = Math.sin(a), side = Math.abs(Math.cos(a)) > 0.01, up = i > 0 && (s < 0 || s > 0.6);
+      var out = side ? (Math.cos(a) > 0 ? 0 : Math.PI) : a, spread = side ? 1 : 1.6;
       g.appendChild(svg("circle", null, { r: THEME }));
       g.appendChild(text("count", 0, 0, t.count));
-      g.appendChild(text("label", 0, side * (THEME + 12), t.title));
+      g.appendChild(name(t.title, up));
       g.addEventListener("click", function () { onTheme(t.id); });
       g.addEventListener("keydown", function (e) {
         if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onTheme(t.id); }
       });
       nodes[t.id] = { g: g, x: x, y: y, a: a };
       t.points.forEach(function (p, j) {  // in the whole map: a fan outward from the theme, not a target
-        var k = t.points.length, b = a + (k > 1 ? (j / (k - 1) - 0.5) * 1.6 : 0);
+        var k = t.points.length, b = out + (k > 1 ? (j / (k - 1) - 0.5) * spread : 0);
         var dot = svg("g", "node leaf " + p.kind, { "aria-hidden": "true" });
         dot.appendChild(svg("circle", null, { r: LEAF }));
         at[p.id] = { g: dot, theme: t.id, j: j, k: k, x: x + FAR * Math.cos(b), y: y + FAR * Math.sin(b) };
@@ -74,12 +90,13 @@
         n.g.setAttribute("tabindex", away ? "-1" : "0");
         if (!id) put(n.g, n.x, n.y, 1, true);
         else if (on) put(n.g, cx, cy, 1, true);
-        else put(n.g, cx + (w / 2 - 12) * Math.cos(n.a), cy + (h / 2 - 12) * Math.sin(n.a), 0.3, true);
+        else put(n.g, cx + (w / 2 - 24) * Math.cos(n.a), cy + (h / 2 - 24) * Math.sin(n.a), 0.3, true);  // 16 from the card
       });
       leaves.forEach(function (l) {
         if (!id) return put(l.g, l.x, l.y, 1, true);
         if (l.theme !== id) return put(l.g, nodes[l.theme].x, nodes[l.theme].y, 0.3, false);
-        var b = -Math.PI / 2 + 2 * Math.PI * (l.j + 0.5) / l.k, r = Math.min(cx, cy) - 24;
+        // a ring around it: past its name's two lines, short of the themes at the edge
+        var b = -Math.PI / 2 + 2 * Math.PI * (l.j + 0.5) / l.k, r = Math.min(cx, cy) - 40;
         put(l.g, cx + r * Math.cos(b), cy + r * Math.sin(b), 1.5, true);
       });
     }

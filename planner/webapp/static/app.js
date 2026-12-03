@@ -456,8 +456,29 @@
   function memoryRow() {  // «3 факта»: the count is /api/access's, and the screen's own once he opened it
     var n = state.access.facts;
     return goRow("🧠 Память", n ? n + " " + many(n, ["факт", "факта", "фактов"]) : "пока пусто",
-      function () { state.focus = null; state.point = null; memoryScreen(); });  // anew: the whole map
+      function () { focusOn(null); state.point = null; memoryScreen(); });  // anew: the whole map
   }
+
+  var toTheme = null;  // the drawn map's own move to a theme: drawMemory sets it
+
+  function focusOn(id) {
+    state.focus = id;
+    if (!tg) return;
+    tg.BackButton.offClick(main);
+    tg.BackButton.offClick(wholeMap);
+    tg.BackButton.onClick(id ? wholeMap : main);
+  }
+
+  function wholeMap() {  // no map on the screen (it did not load, or too little is left for one): the main screen
+    if (state.screen === "memory" && app.querySelector("svg.graph")) return toTheme(null);
+    focusOn(null);
+    main();
+  }
+
+  window.addEventListener("resize", function () {  // the phone turned: the map is drawn for its card's width, so anew
+    var drawn = app.querySelector("svg.graph");
+    if (state.screen === "memory" && drawn && drawn.width.baseVal.value !== drawn.parentNode.clientWidth) drawMemory();
+  });
 
   function memoryScreen() {
     return opened("memory", "Память", function () { return api("/api/memory/graph"); }, function (res) {
@@ -474,7 +495,7 @@
   function drawMemory() {
     var m = state.memory, themes = m.themes || [], page = [el("h1", null, "Память")];
     var leaves = themes.reduce(function (n, t) { return n + t.points.length; }, 0);
-    if (!themes.some(function (t) { return t.id === state.focus; })) state.focus = null;
+    if (state.focus && !themes.some(function (t) { return t.id === state.focus; })) focusOn(null);
     var map = el("div", "section map"), list = el("div", "points");
     if (leaves < 3) {
       page.push(add(map, el("p", null, MAP_EMPTY)));
@@ -490,12 +511,18 @@
     if (kept(m)) page.push(wipe());
     app.replaceChildren.apply(app, page);
     if (leaves >= 3) {
-      var view = window.MemoryMap.draw(map, m, state.focus, function (id) {
-        state.focus = state.focus === id ? null : id;
+      var view = window.MemoryMap.draw(map, m, state.focus, function (id) { toTheme(state.focus === id ? null : id); });
+      var whole = el("button", "strong", "Вся карта");  // the way back he can see: the card's last row under a theme
+      var back = add(el("div", "row"), whole);
+      whole.addEventListener("click", wholeMap);
+      toTheme = function (id) {
+        focusOn(id);
         state.point = null;
-        view.focus(state.focus);
+        view.focus(id);
+        if (id) map.appendChild(back); else back.remove();
         drawPoints(list);
-      });
+      };
+      if (state.focus) map.appendChild(back);
       drawPoints(list);
     }
   }
@@ -557,7 +584,7 @@
   function forgetAll() {
     api("/api/memory", { forget: "all" }).then(function (res) {
       if (!res.ok) return say(res.data.error || "Не забыл");
-      state.focus = null;
+      focusOn(null);
       return memoryScreen().then(function () { say("Забыл всё", undo); });
     }).catch(function () { say("Нет связи, не забыл"); });
   }

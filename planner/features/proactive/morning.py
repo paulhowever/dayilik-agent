@@ -10,6 +10,7 @@ from datetime import date, timedelta
 from html import escape
 from typing import TYPE_CHECKING
 
+from planner.features.proactive.about import call_name
 from planner.features.proactive.common import (
     Target,
     active_between,
@@ -204,7 +205,9 @@ async def build_morning(ctx: AppContext, day: date) -> str | None:
             sections.append(extra.strip())
     if not sections:
         return None
-    return f"…{fmt_day(day)}</b>\n\n" + "\n\n".join(sections)
+    name = await call_name(ctx)  # a guest's answer in the wizard (about.py); the owner has none
+    head = f"{escape(name)}, план" if name else "План"
+    return f"☀️ <b>{head} на {fmt_day(day)}</b>\n\n" + "\n\n".join(sections)
 
 
 async def run_morning(ctx: AppContext, target: Target | None = None) -> int | None:

@@ -13,7 +13,7 @@ from planner.services.access.wizard import Question, Reply
 from planner.services.hints import MORNING_EMPTY_DAY, WELCOMED_DAY
 from planner.services.setting_save import save_settings
 from planner.settings import SettingSpec, documented
-from planner.features.proactive import routines, store
+from planner.features.proactive import about, routines, store
 from planner.features.proactive.common import deliver_why
 from planner.features.proactive.deadlines import run_deadlines
 from planner.features.proactive.evening import run_evening
@@ -188,7 +188,7 @@ class ProactiveFeature(Feature):
     async def on_startup(self, ctx: AppContext) -> None:
         await ctx.db.apply_schema(store.SCHEMA + routines.SCHEMA)
         if not ctx.runs_instance:
-            ctx.onboarding.append(onboarding)
+            ctx.onboarding += [about.name_question, about.occupation_question, onboarding]
 
     async def on_item_event(self, ctx: AppContext, event: ItemEvent) -> None:
         """Any change to an item restarts its "moved once without an answer" streak."""

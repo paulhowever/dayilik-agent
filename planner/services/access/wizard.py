@@ -33,6 +33,7 @@ BEGIN = "begin"  # the welcome is out, its «Начать» (wiz:begin:go) not p
 GO = "go"
 DONE = "done"
 SKIP = "skip"
+TYPED = "="  # a choice he typed in the chat, not a button's: «=<his words>» (Question.free)
 INVITE = "Теперь кинь первое дело или фото расписания."
 CHANGE_APP = "…"
 CHANGE_WORDS = "Поменять — словами: «утро в 8»."
@@ -58,6 +59,8 @@ class Question:
     options: tuple[tuple[str, str], ...]  # (button, choice)
     answer: Callable[[AppContext, str], Awaitable[Reply]]
     then: Then | None = None  # a message of its own after the summary, or None
+    hint: str = ""
+    free: Callable[[str], bool] | None = None  # his own words in the chat are an answer too, when this says so
 
     def markup(self) -> InlineKeyboardMarkup:
         return kb(*([(label, f"wiz:{self.key}:{choice}")] for label, choice in (*self.options, ("Пропустить", SKIP))))
@@ -120,7 +123,11 @@ async def answer(ctx: AppContext, key: str, choice: str) -> Reply | None:
             await ctx.kv.set(WIZARD, steps[0].key if steps else DONE)
             return Reply()
         n = next((i for i, q in enumerate(steps) if q.key == key), None)
-        if n is None or choice not in {SKIP, *(c for _, c in steps[n].options)}:
+        if n is None:
+            return None
+        free = steps[n].free
+        if choice not in {SKIP, *(c for _, c in steps[n].options)} and not (
+                free is not None and choice.startswith(TYPED) and free(choice[1:])):
             return None
         reply = Reply() if choice == SKIP else await steps[n].answer(ctx, choice)
         if reply.line or reply.said or reply.note:
@@ -132,6 +139,14 @@ async def answer(ctx: AppContext, key: str, choice: str) -> Reply | None:
             await ctx.kv.set(LINES, [*rows, row])
         await ctx.kv.set(WIZARD, steps[n + 1].key if n + 1 < len(steps) else DONE)
         return reply
+
+
+async def typed(ctx: AppContext, text: str) -> str | None:
+    found = await step(ctx)
+    if found in (None, BEGIN, DONE) or await ctx.kv.get(ASKED) != found:
+        return None
+    question = next((q for q in await questions(ctx) if q.key == found), None)
+    return found if question is not None and question.free is not None and question.free(text) else None
 
 
 async def back(ctx: AppContext) -> bool:
@@ -155,8 +170,9 @@ async def view(ctx: AppContext) -> dict[str, Any] | None:
     n = next((i for i, q in enumerate(steps) if q.key == found), None)
     if n is None:
         return None
-    return {"key": steps[n].key, "n": n + 1, "of": len(steps), "text": steps[n].text,
-            "options": [list(option) for option in steps[n].options]}
+    shown = {"key": steps[n].key, "n": n + 1, "of": len(steps), "text": steps[n].text,
+             "options": [list(option) for option in steps[n].options]}
+    return {**shown, "hint": steps[n].hint} if steps[n].hint else shown
 
 
 async def page(ctx: AppContext, step: str) -> tuple[str, InlineKeyboardMarkup] | None:
@@ -167,7 +183,7 @@ async def page(ctx: AppContext, step: str) -> tuple[str, InlineKeyboardMarkup] |
         return None
     asked_again = {q.key for q in steps[n:]}  # after «Назад»: an answer is not above its own question
     head = "\n".join(line for line, _, _ in await kept(ctx, but=asked_again) if line)
-    ask = f"{n + 1} из {len(steps)}. {steps[n].text}"
+    ask = f"{n + 1} из {len(steps)}. {steps[n].text}" + (f"\n{steps[n].hint}" if steps[n].hint else "")
     return (f"{head}\n\n{ask}" if head else ask), steps[n].markup()
 
 

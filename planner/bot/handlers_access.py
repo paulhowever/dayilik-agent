@@ -29,6 +29,10 @@ async def _person(_event: object, ctx: AppContext) -> bool:
     return not ctx.runs_instance and ctx.access is not None
 
 
+async def _typed(message: Message, ctx: AppContext) -> bool:
+    return await wizard.typed(ctx, message.text or "") is not None
+
+
 def _target(data: str) -> tuple[str, int] | None:
     parts = data.split(":")
     if len(parts) != 3 or not parts[2].lstrip("-").isdigit():
@@ -169,6 +173,19 @@ def build_router() -> Router:
         reply = await access.wizard_press(ctx, key, choice)
         if reply is not None and key != wizard.BEGIN and isinstance(cb.message, Message):
             await ctx.kv.set(wizard.MSG, cb.message.message_id)
+        await access.go_on(ctx)
+        if reply is not None and reply.after is not None:
+            await reply.after(ctx)
+
+    @person.message(F.text & ~F.text.startswith("/"), _typed)
+    async def wizard_words(message: Message, ctx: AppContext) -> None:
+        access = ctx.access
+        assert access is not None
+        key = await wizard.typed(ctx, message.text or "")
+        if key is None:  # answered meanwhile (a double send)
+            return
+        reply = await access.wizard_press(ctx, key, wizard.TYPED + (message.text or "").strip())
+        await ctx.kv.set(wizard.MSG, None)
         await access.go_on(ctx)
         if reply is not None and reply.after is not None:
             await reply.after(ctx)

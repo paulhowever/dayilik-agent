@@ -133,6 +133,8 @@ _NOT_EDITABLE = {
     # The history and vault tools in his chat (paid second calls): on in the owner's seed, off for a guest
     "history_tools": False,
     "store_raw_text": False,
+    "call_name": None,
+    "occupation": None,
 }
 _FLAGS = {"ask_mood", "markets_on", "market_morning", "confirm_cards",
           "evening_check", "sport", "sport_ucl", "rhythm", "busy_calendar", "asks_capture",

@@ -527,8 +527,8 @@ CORE_GROUP = "Основное"
 # «Все настройки»: a feature's group and a key's label as a person reads them — a word
 # and a short phrase; the doc stays the hint of /settings. Three features of study are one group.
 GROUPS = {"board": "План", "group": "Беседа", "homework": "Задания", "links": "Зал и день ИТМО", "mail": "Почта",
-          "markets": "Рынки", "myitmo": "Учёба", "praise": "Похвала", "proactive": "Сводки", "rhythm": "Ритм",
-          "schedule": "Учёба", "signup": "Запись", "sport": "Спорт", "study": "Учёба"}
+          "markets": "Рынки", "myitmo": "Учёба", "phrase": "Фраза дня", "praise": "Похвала", "proactive": "Сводки",
+          "rhythm": "Ритм", "schedule": "Учёба", "signup": "Запись", "sport": "Спорт", "study": "Учёба"}
 _TITLES = {
     "plan_board": "Живой план в топиках",
     "group_relay": "Пункты учёбы в беседу", "group_ask": "Модель отвечает на @бот",
@@ -554,6 +554,7 @@ _TITLES = {
     "sport": "Футбол в плане", "sport_days": "Горизонт матчей, дней", "sport_teams": "Команды",
     "sport_time": "Обновление матчей", "sport_ucl": "Вся Лига чемпионов",
     "memory_extract": "Бот сам замечает факты",
+    "phrase_on": "Фраза дня в утре", "phrase_themes": "Темы фразы дня", "phrases": "Свои фразы дня",
 }
 _SCREENS = {
     **dict.fromkeys((*_TIME_SCREEN, "hints", "morning_sticker"), "time"),

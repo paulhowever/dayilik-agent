@@ -19,7 +19,7 @@ log = logging.getLogger(__name__)
 # The loader's order (planner.features.FEATURE_NAMES); the order of routers and pre_intake is Feature.priority.
 GLOSSARY_STAMP = "state:owner_glossary"  # which OWNER_GLOSSARY his seeded rows are from
 FEATURE_ORDER = ("praise", "media", "proactive", "links", "mail", "rhythm", "markets", "schedule", "sport", "myitmo",
-                 "signup", "group", "homework", "board", "study", "memory")
+                 "signup", "group", "homework", "board", "study", "memory", "phrase")
 
 
 @dataclass(frozen=True)
@@ -37,7 +37,7 @@ class Pack:
 CORE = "core"
 OWNER = "owner"
 PACKS: tuple[Pack, ...] = (
-    Pack(CORE, "Ядро", ("praise", "media", "proactive", "board"), guest_ready=("media", "proactive"),
+    Pack(CORE, "Ядро", ("praise", "media", "proactive", "board", "phrase"), guest_ready=("media", "proactive"),
          guest_jobs=("proactive.morning", "proactive.deadlines"),
          guest_settings=("morning_time", "deadlines_time", "quiet_hours", "hints", "morning_sticker",
                          "important_offsets", "important_kinds"), screen="time"),

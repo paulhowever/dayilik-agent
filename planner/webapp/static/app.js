@@ -1210,7 +1210,7 @@
     });
     skip.addEventListener("click", function () { haptic("impactOccurred", "light"); tell({ key: q.key, choice: "skip" }); });
     app.replaceChildren(add(el("div", "wiz" + (turn ? " turn" : "")), el("p", "note", q.n + " из " + q.of),
-      el("h1", null, q.text), list, said ? el("p", "note", said) : null, skip));
+      el("h1", null, q.text), list, q.hint ? el("p", "note", q.hint) : null, said ? el("p", "note", said) : null, skip));
     window.scrollTo(0, 0);
     backIs(wizBack);
     if (tg) tg.BackButton[q.n > 1 ? "show" : "hide"]();

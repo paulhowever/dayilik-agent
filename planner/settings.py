@@ -538,6 +538,7 @@ _TITLES = {
     "gym_days": "Дни зала", "gym_goal_date": "Дата цели по залу", "itmo_day": "День ИТМО",
     "mail_time": "Сводка почты", "mail_watch": "Письма по откликам сразу",
     "ai_radar": "AI-радар", "ai_radar_count": "Статей в AI-радаре", "ai_radar_time": "Время AI-радара",
+    "ai_limits": "Радар лимитов", "ai_limits_max": "Пингов радара лимитов в сутки",
     "dividends": "Дивиденды", "market_alert_pct": "Порог алерта по акциям",
     "market_alert_crypto_pct": "Порог алерта по крипте", "market_crypto": "Монеты",
     "market_currencies": "Валюты ЦБ", "market_morning": "Рынки в утре", "market_shares": "Акции",

@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from aiogram.types import InlineKeyboardMarkup
 
@@ -27,7 +27,7 @@ log = logging.getLogger("planner.services.access")
 
 WIZARD = "state:wizard"  # BEGIN, the step he is on (Question.key), DONE; no row: he agreed before the wizard existed
 ASKED = "state:wizard_asked"  # the step that is on his screen (DONE: the summary or the morning): not again
-LINES = "state:wizard_lines"
+LINES = "state:wizard_lines"  # his answers so far: [line, said, note, key, value, question] each (Reply)
 MSG = "state:wizard_msg"  # the id of the one message the questions are in; none: the one he pressed, or a new one
 BEGIN = "begin"  # the welcome is out, its «Начать» (wiz:begin:go) not pressed
 GO = "go"
@@ -123,11 +123,38 @@ async def answer(ctx: AppContext, key: str, choice: str) -> Reply | None:
         if n is None or choice not in {SKIP, *(c for _, c in steps[n].options)}:
             return None
         reply = Reply() if choice == SKIP else await steps[n].answer(ctx, choice)
-        if reply.line or reply.said or reply.note:
-            row = [reply.line, reply.said, reply.note, reply.key, reply.value]
-            await ctx.kv.set(LINES, [*(await ctx.kv.get(LINES) or []), row])
+        if choice != SKIP:
+            rows = [row for row in await ctx.kv.get(LINES) or [] if row[5:6] != [key]]
+            if reply.line or reply.said or reply.note:
+                rows.append([reply.line, reply.said, reply.note, reply.key, reply.value, key])
+            await ctx.kv.set(LINES, rows)
         await ctx.kv.set(WIZARD, steps[n + 1].key if n + 1 < len(steps) else DONE)
         return reply
+
+
+async def back(ctx: AppContext) -> bool:
+    """«Назад» in the Mini App: the question before the one he is on is asked again (its answer holds until he gives
+    another). False: he is on the first one, or on none."""
+    async with lock(ctx):
+        found, steps = await step(ctx), await questions(ctx)
+        n = next((i for i, q in enumerate(steps) if q.key == found), 0)
+        if not n:
+            return False
+        await ctx.kv.set(WIZARD, steps[n - 1].key)
+        return True
+
+
+async def view(ctx: AppContext) -> dict[str, Any] | None:
+    """The Mini App's screen at his step (GET /api/wizard): the question, its place and its choices; before «Начать»
+    the first one (the button is the chat's). None: he has no wizard, or it is over. Reads only."""
+    found, steps = await step(ctx), await questions(ctx)
+    if found == BEGIN and steps:
+        found = steps[0].key
+    n = next((i for i, q in enumerate(steps) if q.key == found), None)
+    if n is None:
+        return None
+    return {"key": steps[n].key, "n": n + 1, "of": len(steps), "text": steps[n].text,
+            "options": [list(option) for option in steps[n].options]}
 
 
 async def page(ctx: AppContext, step: str) -> tuple[str, InlineKeyboardMarkup] | None:
@@ -136,25 +163,33 @@ async def page(ctx: AppContext, step: str) -> tuple[str, InlineKeyboardMarkup] |
     n = next((i for i, q in enumerate(steps) if q.key == step), None)
     if n is None:
         return None
-    head = "\n".join(line for line, _, _ in await kept(ctx) if line)
+    asked_again = {q.key for q in steps[n:]}  # after «Назад»: an answer is not above its own question
+    head = "\n".join(line for line, _, _ in await kept(ctx, but=asked_again) if line)
     ask = f"{n + 1} из {len(steps)}. {steps[n].text}"
     return (f"{head}\n\n{ask}" if head else ask), steps[n].markup()
 
 
-async def kept(ctx: AppContext) -> list[tuple[str, str, str]]:
+async def kept(ctx: AppContext, *, but: Collection[str] = ()) -> list[tuple[str, str, str]]:
+    """His answers that still hold: one whose setting is no longer what it wrote (an /undo since) is gone. `but`:
+    without the answers to these questions."""
     found = []
     for line, said, note, *setting in await ctx.kv.get(LINES) or []:
-        key, value = (setting + ["", None])[:2]
-        if not key or await ctx.kv.get(key) == value:
+        key, value, asked = (setting + ["", None, ""])[:3]
+        if asked not in but and (not key or await ctx.kv.get(key) == value):
             found.append((line, said, note))
     return found
+
+
+def outcome(lines: list[tuple[str, str, str]]) -> str:
+    """What changed, in one line (the summary's first; the Mini App's «Готово»)."""
+    said = [s for _, s, _ in lines if s]
+    return f"Настроил: {' · '.join(said)}." if said else NOTHING
 
 
 async def summary(ctx: AppContext, *, app: bool, invite: bool) -> str:
     """The last edit: one line of what changed, the notes, how to change it, the invitation to the first deed."""
     lines = await kept(ctx)
-    said = [s for _, s, _ in lines if s]
-    text = "\n".join([f"Настроил: {' · '.join(said)}." if said else NOTHING, *(n for _, _, n in lines if n),
+    text = "\n".join([outcome(lines), *(n for _, _, n in lines if n),
                       CHANGE_APP if app else CHANGE_WORDS])
     return f"{text}\n\n{INVITE}" if invite else text
 

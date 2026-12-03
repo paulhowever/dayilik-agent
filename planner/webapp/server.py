@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 from aiohttp import web
 
 from planner.services import access_log, assistant, memory_graph, rights
-from planner.services.access import CONSENT, CONSENT_FULL, NO_PLACE, NOT_LOADED, OWNER_WORD, requests
+from planner.services.access import CONSENT, CONSENT_FULL, NO_PLACE, NOT_LOADED, OWNER_WORD, requests, wizard
 from planner.services.chat_actions import memory
 from planner.services.setting_save import save_setting
 from planner.settings import REGISTRY, default_of, kind_of, validate_setting
@@ -32,6 +32,8 @@ STATIC = Path(__file__).parent / "static"
 STATE = "webapp"  # main.extras: (runner, the loop watch)
 INTRO = "state:webapp_intro"
 REOPEN = "Открой заново из меню бота"
+NO_QUESTION = "вопросов нет"
+MOVED = "вопрос уже другой"
 CSP = "default-src 'self'; script-src 'self' https://telegram.org"
 SECURITY = {"Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
 MAIN: web.AppKey[Any] = web.AppKey("main")
@@ -198,7 +200,57 @@ async def _me(request: web.Request) -> web.Response:
         name = ctx.access.users[ctx.owner.id].name
     screens = ["time", "access", "all"] if owner else ["time", "access"]
     return web.json_response({"owner": owner, "name": name, "screens": screens,
-                              "intro": not await ctx.kv.get(INTRO)})
+                              "intro": not await ctx.kv.get(INTRO), "wizard": await _question(ctx) is not None})
+
+
+async def _question(ctx: AppContext) -> dict[str, Any] | None:
+    shown = await wizard.view(ctx) if ctx.access is not None else None
+    if shown is not None and ctx.access is not None:
+        shown["text"] = await ctx.access.named_text(str(shown["text"]))
+    return shown
+
+
+async def _wizard(request: web.Request) -> web.Response:
+    shown = await _question(request[CTX])
+    return web.json_response(shown) if shown is not None else _error(409, NO_QUESTION)
+
+
+async def _wizard_press(request: web.Request) -> web.Response:
+    """His tap in the app: {"key", "choice"} is the chat's button «wiz:<key>:<choice>» itself (wizard_press, then go_on:
+    the chat's one message follows to his step, after the last one to the summary), {"back": true} the question before.
+    The first answer is «Начать» too. 409: not the step he is on (the chat moved it) — the app asks again. The answer
+    is the next question, or the summary's line."""
+    ctx = request[CTX]
+    try:
+        body = await request.json()
+    except ValueError:
+        return _error(400, "не JSON")
+    back = body == {"back": True}
+    if not back and not (isinstance(body, dict) and set(body) == {"key", "choice"}
+                         and all(isinstance(v, str) for v in body.values())):
+        return _error(400, "нужны key и choice или back")
+    access, shown = ctx.access, await _question(ctx)
+    if access is None or shown is None:
+        return _error(409, NO_QUESTION)
+    reply = None
+    if back:
+        moved = await wizard.back(ctx)
+    else:
+        # only the question on his screen and a choice of its own: never the chat's «Начать» alone
+        if body["key"] != shown["key"] or body["choice"] not in {wizard.SKIP, *(c for _, c in shown["options"])}:
+            return _error(409, MOVED)
+        if await wizard.step(ctx) == wizard.BEGIN:
+            await access.wizard_press(ctx, wizard.BEGIN, wizard.GO)
+        reply = await access.wizard_press(ctx, body["key"], body["choice"])
+        moved = reply is not None
+    await access.go_on(ctx)
+    if reply is not None and reply.after is not None:
+        await reply.after(ctx)
+    if not moved:
+        return _error(409, MOVED)
+    log.info("webapp: %s wizard %s", log_tag(ctx.owner.id), "back" if back else "answer")
+    shown = await _question(ctx)
+    return web.json_response(shown or {"done": True, "summary": wizard.outcome(await wizard.kept(ctx))})
 
 
 async def _schema(request: web.Request) -> web.Response:
@@ -402,6 +454,8 @@ def build_app(main: AppContext, *, now: Callable[[], float] = time.time) -> web.
     app.router.add_post("/api/intro", _intro)
     app.router.add_get("/api/status", _status)
     app.router.add_post("/api/consent", _consent)
+    app.router.add_get("/api/wizard", _wizard)
+    app.router.add_post("/api/wizard", _wizard_press)
     upload.add_routes(app)  # the «Учёба» screen's file
     return app
 

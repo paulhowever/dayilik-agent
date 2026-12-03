@@ -14,8 +14,11 @@
     weekly_time: ["Неделя", "итог недели"],
     monthly_time: ["Месяц", "итог месяца 1-го числа"],
     quiet_hours: ["Тихие часы", "в них бот молчит, сообщения придут после"],
-    push_limit: ["Пингов в день", ""]
+    push_limit: ["Пингов в день", ""],
+    important_offsets: ["Напоминать за", "дни до срока важного дела"],
+    important_kinds: ["Важные сами", "без слова «важно»: экзамен, зачёт, защита, кр, собес"]
   };
+  var LEVEL = ["important_offsets", "important_kinds"];
   var SUMMARIES = ["morning_time", "deadlines_time", "evening_time", "weekly_time", "monthly_time"];
   var SILENCE = ["quiet_hours", "push_limit"];
   var DAYS = [["mon", "пн"], ["tue", "вт"], ["wed", "ср"], ["thu", "чт"], ["fri", "пт"], ["sat", "сб"], ["sun", "вс"]];
@@ -722,6 +725,12 @@
       page.push(el("div", "head", part[0]), section);
     });
     if (mine.deadline_offsets) page.push(el("div", "head", "СРОКИ: НАПОМИНАТЬ ЗА"), offsets());
+    var level = LEVEL.filter(function (k) { return mine[k]; });
+    if (level.length) {
+      var important = el("div", "section");
+      level.forEach(function (k) { add(important, field(mine[k])); });
+      page.push(el("div", "head", "ВАЖНЫЕ ДЕЛА"), important);
+    }
     Object.keys(mine).forEach(function (k) {  // a time key the copy does not name yet: its registry title
       if (!TIME[k] && k !== "deadline_offsets") page.push(add(el("div", "section"), field(mine[k])));
     });

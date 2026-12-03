@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Literal
 
 Level = Literal["high", "low"]
@@ -31,10 +31,12 @@ _HIGH_START, _HIGH_END = _start(_HIGH_WORDS), _end(_HIGH_WORDS)
 _LEAD_RE = re.compile(r"^\s*(?:!+|" + _MARKS + r")\s*")
 _TAIL_RE = re.compile(r"\s*(?:!{2,}|" + _MARKS + r")\s*$")
 _URL_END_RE = re.compile(r"\S*(?:https?://|www\.|t\.me/)\S*$", re.I)
+KINDS = {"exam": "экзамен", "credit": "зачёт", "defence": "защита", "test": "кр", "interview": "собес"}
 _KIND_RE = re.compile(
     r"^\s*(?:(?:сегодня|завтра|послезавтра|сдать|сдавать|написать|писать|пройти|в\s+(?:пн|вт|ср|чт|пт|сб|вс))\s+)*"
-    r"…"
-    r"…" + _END_RU, re.I)
+    r"(?:(?P<exam>экзамен(?:а|у|ом|е|ы|ов)?)|(?P<credit>зач[её]т(?:а|у|ом|е|ы|ов)?)|(?P<test>кр)|"
+    r"(?P<interview>собес(?:а|у|ом|е|ы)?|собеседовани[еяюи]м?)|"
+    r"(?P<defence>защит(?:а|ы|у|е|ой|ить)\s+(?:лаб\w*|курсач\w*|курсов\w*|вкр|проект\w*)))" + _END_RU, re.I)
 
 _REPLY_HIGH = {"важно", "!", "!!", "срочно", "обязательно", "важное"}
 _REPLY_LOW = {"не горит", "не срочно", "неважно", "не важно", "если успею", "не обязательно"}
@@ -70,8 +72,13 @@ def _cut_tail(text: str) -> str:
     return _TAIL_RE.sub("", text)
 
 
-def of_kind(text: str) -> Level | None:
-    return HIGH if _KIND_RE.search(text) else None
+def of_kind(text: str, kinds: Collection[str] | None = None) -> Level | None:
+    """High by what the deed is: his экзамен, зачёт, защита лабы, кр, собес(едование), named first; kinds — the words
+    of important_kinds he keeps (None: all of KINDS)."""
+    m = _KIND_RE.search(text)
+    if m is None or m.lastgroup is None:
+        return None
+    return HIGH if kinds is None or KINDS[m.lastgroup] in kinds else None
 
 
 def answer(reply: str) -> Level | Literal[""] | None:

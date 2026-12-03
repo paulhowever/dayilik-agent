@@ -262,6 +262,7 @@ class Parser:
                 return ParseResult([])
         if self.kv is not None:
             await self.kv.get("training_time")  # refreshes kv.seen
+            await self.kv.get("important_kinds")
             if self.roles is not None:
                 self._own_training = await self.kv.has("training_time")
         roles = await self.roles() if self.roles is not None else PLAN_ROLES
@@ -504,8 +505,11 @@ class Parser:
         self._importance(drafts)
         return self._drop_pieces(drafts)
 
-    @staticmethod
-    def _importance(drafts: list[Draft]) -> None:
+    def _importance(self, drafts: list[Draft]) -> None:
+        """The level by code: the word of the line, else of its section heading
+        («срочно:» in a pinned plan), else the model's, else the kind (an exam) while important_kinds keeps it; the
+        word leaves the title. A note has no level."""
+        kinds = self.kv.seen.get("important_kinds") if self.kv is not None else None  # not read yet: all kinds
         for d in drafts:
             item, seg = d.item, d.segment
             if item.type == ItemType.NOTE:
@@ -514,7 +518,7 @@ class Parser:
             level = importance.split(seg.text)[0]
             if level is None and seg.context and seg.day is None:
                 level = importance.split(seg.context)[0]
-            level = level or item.meta.get(importance.KEY) or importance.of_kind(seg.text)
+            level = level or item.meta.get(importance.KEY) or importance.of_kind(seg.text, kinds)
             word, title = importance.split(item.title)
             if word is not None and title:
                 item.title = title

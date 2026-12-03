@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
 from datetime import date, timedelta
 from html import escape
 from typing import TYPE_CHECKING
@@ -32,15 +33,21 @@ def is_test(item: Item) -> bool:
     return names_test(f"{item.title} {item.subject or ''}")
 
 
-def level_rule(item: Item, left: int) -> bool | None:
+def level_rule(item: Item, left: int, high: Collection[int] = HIGH_OFFSETS) -> bool | None:
+    """The level's days: a low deadline only on its days (no other rule adds one), a high one on its days (high:
+    the setting important_offsets) on top of whatever the other rules and deadline_offsets say."""
     if importance.is_low(item.meta):
         return left in LOW_OFFSETS
-    if importance.rank(item.meta) == 0 and left in HIGH_OFFSETS:
+    if importance.rank(item.meta) == 0 and left in high:
         return True
     return None
 
 
-async def _rule_verdict(ctx: AppContext, item: Item, due: date, today: date) -> bool | None:
+async def high_offsets(ctx: AppContext) -> set[int]:
+    return _offsets(await ctx.kv.get("important_offsets"))
+
+
+async def _rule_verdict(ctx: AppContext, item: Item, due: date, today: date, high: set[int]) -> bool | None:
     if importance.is_low(item.meta):
         return level_rule(item, (due - today).days)
     for rule in ctx.reminder_rules:
@@ -51,7 +58,7 @@ async def _rule_verdict(ctx: AppContext, item: Item, due: date, today: date) -> 
             continue
         if verdict is not None:
             return verdict
-    return level_rule(item, (due - today).days)
+    return level_rule(item, (due - today).days, high)
 
 
 def _offsets(raw: object) -> set[int]:
@@ -70,9 +77,10 @@ async def due_deadlines(ctx: AppContext, today: date) -> list[tuple[Item, int]]:
     True/False; otherwise the default rule: days left is one of the deadline_offsets setting.
     Recurring deadlines count from their next occurrence."""
     offsets = _offsets(await ctx.kv.get("deadline_offsets"))
+    high = await high_offsets(ctx)
     snoozed = await store.snoozed_on(ctx.db, today)
     due_on: dict[int, tuple[Item, date]] = {}
-    horizon = max(HORIZON_DAYS, max(offsets, default=0) + 1)
+    horizon = max(HORIZON_DAYS, max(offsets | high, default=0) + 1)
     for day, item in await active_between(ctx, today, today + timedelta(days=horizon + 1),
                                           types=(ItemType.DEADLINE,)):
         if item.id is None:
@@ -91,7 +99,7 @@ async def due_deadlines(ctx: AppContext, today: date) -> list[tuple[Item, int]]:
         if item_id in snoozed:
             remind = True
         else:
-            verdict = await _rule_verdict(ctx, item, day, today)
+            verdict = await _rule_verdict(ctx, item, day, today, high)
             remind = verdict if verdict is not None else left in offsets
         if remind:
             due.append((item, left))

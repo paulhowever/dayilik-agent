@@ -285,6 +285,7 @@ async def build_context(
     ctx.parser = Parser(llm=llm, glossary=ctx.glossary, clock=ctx.clock, kv=ctx.kv,
                         roles=None if ctx.forum else ctx.plan_roles, terms=partial(subjects.terms, ctx))
     await ctx.kv.get("training_time")  # the parser reads it synchronously (kv.seen)
+    await ctx.kv.get("important_kinds")
     ctx.intake = Intake(ctx)
     ctx.pending_handlers = dict(CORE_PENDING)
     ctx.scheduler = None

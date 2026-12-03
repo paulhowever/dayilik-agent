@@ -20,7 +20,7 @@ from planner.features.proactive.common import (
     matches_word,
     one_line,
 )
-from planner.features.proactive.deadlines import DEADLINE_HORIZON, HIGH_OFFSETS, REPEAT_OFFSETS, is_test
+from planner.features.proactive.deadlines import DEADLINE_HORIZON, REPEAT_OFFSETS, high_offsets, is_test
 from planner.features.proactive.evening import rollover_unanswered
 from planner.features.proactive.routines import status_on
 from planner.services.agenda import DAY_TYPES, is_own, local_day, own_team_ids
@@ -92,7 +92,8 @@ async def important(ctx: AppContext, day: date) -> list[tuple[Item, int]]:
              for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE], types=DAY_TYPES, recurring=False,
                                             start_before=day_start(ctx, day))
              if i.start_at and i.type != ItemType.EVENT and high(i)]
-    for d, item in await active_between(ctx, day, day + timedelta(days=max(HIGH_OFFSETS) + 1)):
+    ahead = max(await high_offsets(ctx), default=DEADLINE_HORIZON)
+    for d, item in await active_between(ctx, day, day + timedelta(days=ahead + 1)):
         if high(item) and (d == day or item.type == ItemType.DEADLINE) and not (
                 item.meta.get("rrule") and item.id and await status_on(ctx.db, item.id, d) == "done"):
             found.append((item, (d - day).days))

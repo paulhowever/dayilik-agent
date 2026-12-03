@@ -15,10 +15,11 @@ from planner.models import Item, ItemStatus, ItemType, stage_label
 from planner.services import plan_input
 from planner.services.agenda import trainings_done
 from planner.services.dedupe import unique
+from planner.text import importance
 from planner.text.answer import tidy
 from planner.text.dates import WEEKDAY_UPPER, plan_week_monday
 from planner.text.segment import normalize, segment_message
-from planner.topics import NO_LLM_ROLES, NON_PLAN_TOPICS
+from planner.topics import IGNORED_ROLES, NO_LLM_ROLES, NON_PLAN_TOPICS
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 GYM = "gym"
+MANY_IMPORTANT = 5  # «Важных N» once more than this many are active
 LIST_LIMIT = 25
 MAX_COMMENT = 800
 
@@ -161,6 +163,21 @@ async def week_comment(ctx: AppContext, stats: WeekStats) -> str | None:
     return text
 
 
+
+async def _high_deeds(ctx: AppContext) -> list[Item]:
+    """His active high deeds, dated or not, as «/dd важное» counts them: no notes, nothing outside his plan."""
+    skip = NON_PLAN_TOPICS | IGNORED_ROLES | ({"me"} if ctx.forum else set())
+    return unique(ctx, [i for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE])
+                        if i.type != ItemType.NOTE and i.topic not in skip and importance.rank(i.meta) == 0])
+
+
+async def importance_lines(ctx: AppContext) -> list[str]:
+    high = await _high_deeds(ctx)
+    if len(high) > MANY_IMPORTANT:
+        return [f"Важных {len(high)} — может, что-то уже не горит? /dd важное"]
+    return []
+
+
 # --- next week's draft ---------------------------------------------------------------------------
 
 @dataclass
@@ -229,8 +246,10 @@ async def build_draft(ctx: AppContext, monday: date) -> WeekDraft:
     return WeekDraft(monday, plain, entries)
 
 
-def summary_text(stats: WeekStats, comment: str | None, draft: WeekDraft | None) -> str:
+def summary_text(stats: WeekStats, comment: str | None, draft: WeekDraft | None, notes: list[str] | None = None) -> str:
     parts = [stats_text(stats)]
+    if notes:
+        parts.append("\n".join(notes))
     if comment:
         parts.append(escape(tidy(comment)))
     if draft is None:
@@ -253,9 +272,10 @@ async def run_weekly(ctx: AppContext, target: Target | None = None) -> tuple[int
     draft: WeekDraft | None = None
     if not await plan_input.board(ctx):  # solo or a guest: no board posts, the draft is the week
         draft = await build_draft(ctx, plan_week_monday(today))
-    if target is None and stats.empty and (draft is None or draft.empty):
+    notes = await importance_lines(ctx)
+    if target is None and stats.empty and not notes and (draft is None or draft.empty):
         return None, None
-    text = summary_text(stats, await week_comment(ctx, stats), draft)
+    text = summary_text(stats, await week_comment(ctx, stats), draft, notes)
     first = await deliver(ctx, "weekly", text, target=target)
     second = None
     if draft is not None and not draft.empty:

@@ -67,6 +67,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "gym_goal_date": None,
     "training_time": "19:00",  # trainings without a time
     "deadline_offsets": [7, 3, 1, 0],
+    "important_offsets": [14, 7, 3, 2, 1, 0],
+    "important_kinds": ["экзамен", "зачёт", "защита", "кр", "собес"],
     "lab_day": None,  # the day labs are done (else the ITMO day); Rhythm may change it
     "confirm_cards": False,
     "classes_question_time": "sun 17:30",
@@ -346,6 +348,22 @@ def _deadline_offsets_value(value: Any) -> list[int]:
     return offsets
 
 
+# The words of important_kinds as he may write them → the stored word (text/importance.KINDS)
+_KIND_WORDS = {"экзамен": "экзамен", "экзамены": "экзамен", "зачёт": "зачёт", "зачет": "зачёт", "зачёты": "зачёт",
+               "зачеты": "зачёт", "защита": "защита", "защиты": "защита", "кр": "кр", "собес": "собес",
+               "собесы": "собес", "собеседование": "собес", "собеседования": "собес"}
+
+
+def _important_kinds_value(value: Any) -> list[str]:
+    items = value if isinstance(value, list) else re.split(r"[,\s]+", str(value or ""))
+    words = [str(v).strip().lower() for v in items if str(v).strip()]
+    if words in ([], ["off"], ["нет"], ["выкл"]):
+        return []
+    if any(w not in _KIND_WORDS for w in words):
+        raise ValueError("слова из списка: экзамен, зачёт, защита, кр, собес; off — ни одно")
+    return list(dict.fromkeys(_KIND_WORDS[w] for w in words))
+
+
 def _owner_name_value(value: Any) -> str:
     name = " ".join(str(value or "").split())
     if len(name) > 32:
@@ -402,6 +420,8 @@ _RULES: dict[str, Callable[..., Any]] = {
     "lab_day": _day_or_none,
     "gym_days": _gym_days_value,
     "deadline_offsets": _deadline_offsets_value,
+    "important_offsets": _deadline_offsets_value,
+    "important_kinds": _important_kinds_value,
     "gym_goal_date": _iso_date_or_none,
     "sport_days": _int_in(1, 30, "нужно число дней от 1 до 30"),
     "sport_teams": _sport_teams_value,
@@ -470,9 +490,13 @@ _TIME_SCREEN = {
     "quiet_hours": "Тихие часы",
     "push_limit": "Пингов в день",
     "deadline_offsets": "За сколько дней напоминать о дедлайне",
+    "important_offsets": "Важные: за сколько дней напоминать",
+    "important_kinds": "Важные сами по виду",
 }
 # Core keys no feature declares: key → (title, a short hint) for the Mini App's form (/settings shows the hint too)
 _CORE_TEXTS = {
+    "important_offsets": ("", "дни до срока важного дела, вместе с обычными"),
+    "important_kinds": ("", "такие дела важные без слова: экзамен, зачёт, защита, кр, собес"),
     "max_users": ("Мест в боте", "людей в планере, с тобой; чтобы пустить ещё одного, нужно свободное место"),
     "guest_daily_tokens": ("Токены гостя в день",
                            "на гостя за день; общий потолок гостей — это число × места в боте"),
@@ -536,7 +560,7 @@ _SCREENS = {
 _ROWS = {"class_links": "link", "sport_teams": "team",
          **dict.fromkeys(("myitmo_hide", "market_crypto", "market_currencies", "market_shares", "history_topics",
                           "quiet_topics"), "text")}
-_KIND = {**dict.fromkeys(_ROWS, "rows"), "gym_days": "weekdays"}
+_KIND = {**dict.fromkeys(_ROWS, "rows"), "gym_days": "weekdays", "important_offsets": "days"}
 
 register(*(SettingSpec(k, v, _rule(k), doc=_CORE_TEXTS.get(k, ("", ""))[1],
                        title=_TIME_SCREEN.get(k) or _CORE_TEXTS.get(k, ("", ""))[0],

@@ -6,14 +6,15 @@ import logging
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from aiogram.types import InlineKeyboardButton
+from aiogram.types import InlineKeyboardButton
 
+from planner.models import Item, ItemType
+
+if TYPE_CHECKING:
     from planner.context import AppContext
-    from planner.models import Item
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +37,10 @@ WHAT_I_CAN = re.compile(r"^\s*(?:а\s+)?(?:что\s+(?:ты\s+)?(?:умеешь|
                         r"пользоваться)\s*[?!.)]*\s*$", re.I)
 NOT_TRIED = "Ещё не пробовал:"
 NOT_TRIED_MAX = 3
+OFFER_DAY = "state:offer_day"  # [day ISO, offers that day]: at most OFFERS_PER_DAY messages with one
+OFFERS_PER_DAY, OFFER_MISSES, OFFER_QUIET = 5, 3, timedelta(days=30)
+REMIND_DAY, REMIND_30 = "⏰ Напомнить за день", "⏰ За 30 мин"
+REMIND_AT = time(10)
 
 
 @dataclass(frozen=True)
@@ -63,6 +68,7 @@ class Discover:
     button: Callable[[AppContext, Occasion], Awaitable[InlineKeyboardButton | None]] | None = None
     label: str = ""
     tried: Callable[[AppContext], Awaitable[bool]] | None = None
+    repeat: bool = False
 
 
 FIRST_DAY = (Discover("state:hint_receipt", FIRST_RECEIPT, "receipt", first_day=True),
@@ -83,8 +89,38 @@ async def _has_reminders(ctx: AppContext) -> bool:
     return bool(await ctx.db.fetchval("SELECT 1 FROM reminders LIMIT 1"))
 
 
+def offer_due(ctx: AppContext, kind: str, item: Item) -> datetime | None:
+    if item.start_at is None:
+        return None
+    now, today, start = ctx.clock.now(), ctx.clock.today(), ctx.clock.local(item.start_at)
+    if kind == "d":
+        if item.type != ItemType.DEADLINE or (start.date() - today).days < 2:
+            return None
+        due = datetime.combine(start.date() - timedelta(days=1), REMIND_AT, tzinfo=start.tzinfo)
+    elif kind == "h":
+        if item.all_day or start.date() not in (today, today + timedelta(days=1)):
+            return None
+        due = start - timedelta(minutes=30)
+    else:
+        return None
+    return due if due > now else None
+
+
+def _offer_button(kind: str, label: str) -> Callable[[AppContext, Occasion], Awaitable[InlineKeyboardButton | None]]:
+    async def make(ctx: AppContext, event: Occasion) -> InlineKeyboardButton | None:
+        for item in event.items:
+            if item.id is not None and offer_due(ctx, kind, item) is not None and not await ctx.db.fetchval(
+                    "SELECT 1 FROM reminders WHERE sent = 0 AND text = ? LIMIT 1", (item.title,)):
+                return InlineKeyboardButton(text=label, callback_data=f"of:{item.id}:{kind}")
+        return None
+    return make
+
+
+OFFER_KEYS = {"d": "state:offer:remind_day", "h": "state:offer:remind_30"}
 CORE = (Discover("state:hint:remind", REMIND_HINT, "receipt", trigger=_timed_unreminded, label=REMIND_LABEL,
-                 tried=_has_reminders),)
+                 tried=_has_reminders),
+        Discover(OFFER_KEYS["d"], "", "receipt", repeat=True, button=_offer_button("d", REMIND_DAY)),
+        Discover(OFFER_KEYS["h"], "", "receipt", repeat=True, button=_offer_button("h", REMIND_30)))
 
 
 def _week(days: object, today: date) -> list[str]:
@@ -106,7 +142,7 @@ async def hint(ctx: AppContext, where: str, event: Occasion) -> tuple[str, Inlin
     async with _lock(ctx):
         record = await _pick(ctx, where, event)
         if record is None:
-            return "", None
+            return "", await _offer(ctx, where, event)
         try:
             button = await record.button(ctx, event) if record.button is not None else None
         except Exception:  # the line alone, as without a button
@@ -122,7 +158,7 @@ async def _pick(ctx: AppContext, where: str, event: Occasion) -> Discover | None
     shown = _week(await ctx.kv.get(SHOWN), today)
     limited = shown.count(today.isoformat()) >= PER_DAY or len(shown) >= PER_WEEK
     for record in ctx.discover:
-        if (record.where != where or ((record.first_day or record.guests) and ctx.runs_instance)
+        if (record.repeat or record.where != where or ((record.first_day or record.guests) and ctx.runs_instance)
                 or (limited and not record.first_day)):
             continue
         if await ctx.kv.get(record.key):
@@ -138,6 +174,44 @@ async def _pick(ctx: AppContext, where: str, event: Occasion) -> Discover | None
             await ctx.kv.set(SHOWN, [*shown, today.isoformat()])
         return record
     return None
+
+
+async def _offer(ctx: AppContext, where: str, event: Occasion) -> InlineKeyboardButton | None:
+    """The one next-step button for the message, within the day's ceiling and each record's fading (under the lock)."""
+    if not await ctx.kv.get("hints"):
+        return None
+    today = ctx.clock.today().isoformat()
+    day = await ctx.kv.get(OFFER_DAY)
+    count = day[1] if isinstance(day, list) and len(day) == 2 and day[0] == today else 0
+    if count >= OFFERS_PER_DAY:
+        return None
+    for record in ctx.discover:
+        if not record.repeat or record.where != where or record.button is None:
+            continue
+        state = await ctx.kv.get(record.key)
+        misses, quiet = (state.get("misses", 0), state.get("quiet")) if isinstance(state, dict) else (0, None)
+        if quiet is not None:
+            if ctx.clock.today() < date.fromisoformat(quiet) + OFFER_QUIET:
+                continue
+            misses = 0  # the 30 days passed: three tries again
+        try:
+            button = await record.button(ctx, event)
+        except Exception:  # a button is a bonus: the message goes out anyway
+            log.exception("offer %s: the button failed", record.key)
+            continue
+        if button is None:
+            continue
+        misses += 1
+        await ctx.kv.set(record.key, {"misses": misses, "quiet": today if misses >= OFFER_MISSES else None})
+        await ctx.kv.set(OFFER_DAY, [today, count + 1])
+        return button
+    return None
+
+
+async def pressed(ctx: AppContext, key: str) -> None:
+    """He pressed a next-step button: its count of unpressed ones starts again."""
+    async with _lock(ctx):
+        await ctx.kv.set(key, {"misses": 0, "quiet": None})
 
 
 async def used(ctx: AppContext, key: str) -> None:

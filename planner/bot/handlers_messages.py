@@ -128,6 +128,38 @@ async def on_reminder_button(query: CallbackQuery, ctx: AppContext) -> None:
     await query.answer()
 
 
+async def on_offer_button(query: CallbackQuery, ctx: AppContext) -> None:
+    parts = (query.data or "").split(":")
+    message = query.message if isinstance(query.message, Message) else None
+    if message is None or len(parts) != 3 or not parts[1].isdigit() or parts[2] not in hints.OFFER_KEYS:
+        await query.answer("Устарело")
+        return
+    item = await ctx.items.get(int(parts[1]))
+    due = hints.offer_due(ctx, parts[2], item) if item is not None and item.is_open else None
+    if item is None or due is None:
+        await query.answer("Устарело")
+        return
+    async with ctx.db.transaction():  # a double tap sets one reminder
+        if await ctx.db.fetchval("SELECT 1 FROM reminders WHERE sent = 0 AND text = ? LIMIT 1", (item.title,)):
+            rid = None
+        else:
+            rid = await reminders.add(ctx, item.title, due, chat_id=message.chat.id,
+                                      thread_id=message.message_thread_id)
+    if rid is None:
+        await query.answer("Уже напомню")
+        return
+    await hints.pressed(ctx, hints.OFFER_KEYS[parts[2]])
+    when = reminders.when_text(ctx, due)
+    await query.answer(f"Напомню {when}")
+    rows = message.reply_markup.inline_keyboard if message.reply_markup else []
+    rest = [r for r in ([b for b in row if b.callback_data != query.data] for row in rows) if r]
+    await ctx.tg.edit(message.message_id, message.html_text, chat_id=message.chat.id,
+                      kb=InlineKeyboardMarkup(inline_keyboard=rest) if rest else None)
+    await ctx.tg.send(f"⏰ Напомню {when} — {escape(item.title)}", thread_id=message.message_thread_id,
+                      reply_to=message.message_id, chat_id=message.chat.id,
+                      kb=reminders._kb_cancel(rid))  # the same «Отменить» as a typed «напомни»
+
+
 async def on_chat_action(query: CallbackQuery, ctx: AppContext) -> None:
     """«Да / Нет» under a chat answer that proposed an action (hide classes, remember, a setting)."""
     parts = (query.data or "").split(":")
@@ -195,6 +227,7 @@ def build_router() -> Router:
     router.edited_message.register(on_edit, F.text)
     router.callback_query.register(on_reminder_button, F.data.startswith("rm:"))
     router.callback_query.register(on_chat_action, F.data.startswith("ia:"))
+    router.callback_query.register(on_offer_button, F.data.startswith("of:"))
     router.callback_query.register(on_capture_button, F.data.startswith("cap:"))
     router.callback_query.register(on_gone_button, F.data.startswith("ud:"))
     return router

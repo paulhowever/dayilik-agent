@@ -123,11 +123,13 @@ async def answer(ctx: AppContext, key: str, choice: str) -> Reply | None:
         if n is None or choice not in {SKIP, *(c for _, c in steps[n].options)}:
             return None
         reply = Reply() if choice == SKIP else await steps[n].answer(ctx, choice)
-        if choice != SKIP:
-            rows = [row for row in await ctx.kv.get(LINES) or [] if row[5:6] != [key]]
-            if reply.line or reply.said or reply.note:
-                rows.append([reply.line, reply.said, reply.note, reply.key, reply.value, key])
-            await ctx.kv.set(LINES, rows)
+        if reply.line or reply.said or reply.note:
+            # asked again after «Назад»: the answer before stays under this one — an /undo of this one brings it back
+            # (kept shows whichever the setting still holds); the same answer again, or one that wrote nothing, goes
+            row = [reply.line, reply.said, reply.note, reply.key, reply.value, key]
+            rows = [r for r in await ctx.kv.get(LINES) or []
+                    if r[5:6] != [key] or (r[3] and r[3:5] != row[3:5])]
+            await ctx.kv.set(LINES, [*rows, row])
         await ctx.kv.set(WIZARD, steps[n + 1].key if n + 1 < len(steps) else DONE)
         return reply
 

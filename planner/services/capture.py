@@ -374,7 +374,7 @@ async def send_receipt(ctx: AppContext, src: IncomingMessage, rec: Recorded, *, 
     try:
         msg_id = await ctx.tg.send(text, kb=InlineKeyboardMarkup(inline_keyboard=rows), **where)
     except Exception:
-        await hints.give_back(ctx, button)
+        await hints.give_back(ctx, button, line)  # a hint or offer on a receipt that never went out is not spent
         raise
     await ctx.db.execute("UPDATE captures SET bot_msg_id = ? WHERE id = ?", (msg_id, capture_id))
     return msg_id

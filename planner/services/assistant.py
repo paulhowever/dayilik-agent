@@ -625,6 +625,8 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
             text += f"\n\n{line}"
         if button is not None and prep.text is None:  # P2, under the model's own answer, never «не умею»
             kb = InlineKeyboardMarkup(inline_keyboard=[[button]])
+        elif button is not None:
+            await hints.give_back(ctx, button)
     news = ""
     if wanted is not None and msg is not None:
         item_id = re.match(r"\d+", proposed.arg) if proposed is not None and proposed.kind in WITH_NEWS else None

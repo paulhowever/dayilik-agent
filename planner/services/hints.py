@@ -119,10 +119,14 @@ def _offer_button(kind: str, label: str) -> Callable[[AppContext, Occasion], Awa
     return make
 
 
+COMMAND_KEYS: dict[str, str] = {}  # «oc:<command>» -> its record's key, so an unshown button can be given back
+
+
 def command_offer(key: str, label: str, command: str,
                   asks: Callable[[AppContext, Occasion], Awaitable[bool]]) -> Discover:
     async def make(ctx: AppContext, event: Occasion) -> InlineKeyboardButton | None:
         return InlineKeyboardButton(text=label, callback_data=f"{COMMAND}{command}") if await asks(ctx, event) else None
+    COMMAND_KEYS[f"{COMMAND}{command}"] = key
     return Discover(key, "", "answer", repeat=True, button=make)
 
 
@@ -224,9 +228,13 @@ async def _offer(ctx: AppContext, where: str, event: Occasion) -> InlineKeyboard
     return None
 
 
-async def give_back(ctx: AppContext, button: InlineKeyboardButton | None) -> None:
+async def give_back(ctx: AppContext, button: InlineKeyboardButton | None, line: str = "") -> None:
+    if line:
+        key = next((d.key for d in ctx.discover if not d.repeat and d.text == line), None)
+        if key is not None:
+            await take_back(ctx, key)
     data = (button.callback_data or "") if button is not None else ""
-    key = OFFER_KEYS.get(data.rsplit(":", 1)[-1]) if data.startswith("of:") else None
+    key = OFFER_KEYS.get(data.rsplit(":", 1)[-1]) if data.startswith("of:") else COMMAND_KEYS.get(data)
     if key is None:
         return
     async with _lock(ctx):

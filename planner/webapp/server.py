@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 from aiohttp import web
 
 from planner.services import access_log, assistant, memory_graph, rights
-from planner.services.access import CONSENT, NO_PLACE, NOT_LOADED, OWNER_WORD, requests
+from planner.services.access import CONSENT, CONSENT_FULL, NO_PLACE, NOT_LOADED, OWNER_WORD, requests
 from planner.services.chat_actions import memory
 from planner.services.setting_save import save_setting
 from planner.settings import REGISTRY, default_of, kind_of, validate_setting
@@ -145,12 +145,15 @@ def _status_of(main: AppContext, uid: int) -> str:
 
 
 async def _status(request: web.Request) -> web.Response:
+    """pending (+ the owner's name), let_in (+ the consent the chat sends and its «Подробнее»), in, none, closed —
+    and nothing else: no counts, no rows, no dates, no reasons, no usernames."""
     main = request.app[MAIN]
     found = _status_of(main, request[UID])
     if found == "pending":
         return web.json_response({"status": found, "owner": await _owner_name(main)})
     if found == "let_in":
-        return web.json_response({"status": found, "consent": await main.access.named_text(CONSENT)})
+        short, full = [await main.access.named_text(text) for text in (CONSENT, CONSENT_FULL)]
+        return web.json_response({"status": found, "consent": short, "consent_full": full})
     return web.json_response({"status": found})
 
 

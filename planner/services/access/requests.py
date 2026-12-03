@@ -62,7 +62,7 @@ async def outsider(acc: Access, user: Any, text: str | None) -> None:
     if known is not None and known.status == "approved":
         if known.consent_at is None:
             if not acc._throttled(uid):
-                await acc._tell(uid, CONSENT, markup=consent_kb())
+                await entry.consent_sent(acc, uid, await acc._tell(uid, CONSENT, markup=consent_kb()))
         elif not acc._throttled(uid):  # agreed, but his context did not start
             await acc._tell(uid, BROKEN)
         return
@@ -108,6 +108,8 @@ async def consent(acc: Access, uid: int, data: str | None, msg_id: int | None) -
         return
     acc.users[uid] = await acc.repo.consent(uid, acc.now())
     log.info("%s agreed", log_tag(uid))
+    kept = await acc.repo.take_request_line(uid)  # the consent's id (entry.consent_sent)
+    msg_id = msg_id or kept
     if msg_id is not None:
         try:
             await acc.main.tg.edit(msg_id, await acc._named(AGREED), chat_id=uid)

@@ -63,8 +63,9 @@ async def decide(acc: Access, uid: int, action: str) -> tuple[str | None, str]:
                 return None, NO_PLACE
             acc.users[uid] = await acc.repo.decide(uid, "approved", acc.owner_id, now)
         log.info("access granted to %s", log_tag(uid))
-        await acc._tell(uid, CONSENT, markup=consent_kb())
+        consent = await acc._tell(uid, CONSENT, markup=consent_kb())
         await entry.request_done(acc, uid)
+        await entry.consent_sent(acc, uid, consent)
         return f"✅ пустил {stamp}", "пустил"
     if action == "no":
         acc.users[uid] = await acc.repo.decide(uid, "blocked", acc.owner_id, now,
@@ -92,6 +93,7 @@ async def revoke(acc: Access, uid: int, *, wipe: bool) -> str:
         return "его уже нет в планере"
     if user.consent_at is None:  # let in but never agreed: no data, nothing to keep for 30 days
         acc.users[uid] = await acc.repo.decide(uid, "blocked", acc.owner_id, acc.now())
+        await acc.repo.take_request_line(uid)
         await _take_button(acc, uid)
         return "отозвал: он ещё не начинал"
     await acc.tenants.remove(uid)

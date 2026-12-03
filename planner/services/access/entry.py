@@ -54,6 +54,11 @@ async def request_sent(acc: Access, uid: int, msg_id: int | None) -> None:
         await drop(acc, uid, old)
 
 
+async def consent_sent(acc: Access, uid: int, msg_id: int | None) -> None:
+    if msg_id is not None:
+        await acc.repo.set_request_line(uid, msg_id)
+
+
 async def request_done(acc: Access, uid: int) -> None:
     """The owner decided (the consent or the refusal is out): the request line goes."""
     old = await acc.repo.take_request_line(uid)

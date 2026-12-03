@@ -1082,7 +1082,7 @@
   var WELCOME = ["Кидай дела — разложу по дням", "", "Дальше"];
   var DOOR = {
     pending: ["Заявка ушла", "Пустит {owner} — напишу в чат", "Обновить"],
-    let_in: ["Тебя пустили", "…", "В чат"],
+    let_in: ["Тебя пустили", "", "Согласен"],
     none: ["Вход по заявке", "Напиши боту /start, чтобы попросить доступ", "В чат"],  // no request, refused, banned
     closed: ["Вход по заявке", "Сейчас заявки не принимаются", "В чат"],
     lost: ["Не загрузилось", "", "Повторить"]
@@ -1099,21 +1099,54 @@
     });
   }
 
-  function hero(words, said, act, turn) {
+  function hero(words, said, act, turn, text, more) {
     var sign = add(el("div", "sign"), el("i"), el("i"), el("i")), button = el("button", null, words[2]);
     var line = [said, words[1]].filter(Boolean).join(". ");
     sign.setAttribute("aria-hidden", "true");
     button.addEventListener("click", act);
     app.replaceChildren(add(el("div", "hero" + (turn ? " turn" : "")), sign,
-      add(el("div", "sheet"), el("h1", null, words[0]), line ? el("p", "note", line) : null, button)));
+      add(el("div", "sheet"), el("h1", null, words[0]), line ? el("p", "note", line) : null, text ? rich(text) : null,
+        button, more)));
+  }
+
+  // The chat's text as the chat shows it: its lines, a <b>word</b> as an element; nothing is parsed as markup
+  function rich(text) {
+    var p = el("p", "consent");
+    text.split(/<b>(.*?)<\/b>/).forEach(function (part, i) {
+      if (part) p.appendChild(i % 2 ? el("b", null, part) : document.createTextNode(part));
+    });
+    return p;
+  }
+
+  function consent(full, said, turn) {
+    var more = full ? null : el("button", "quiet", "Подробнее");
+    if (more) more.addEventListener("click", function () { consent(true, "", true); });
+    hero(DOOR.let_in, said, function () { agree(full); }, turn, full ? door.got.consent_full : door.got.consent, more);
+  }
+
+  // The chat's «Согласен» itself (POST /api/consent): both buttons grey until the answer, after the server's 2 s
+  function agree(full) {
+    app.querySelectorAll(".hero button").forEach(function (b) { b.disabled = true; });
+    setTimeout(function () {
+      api("/api/consent", { yes: true }).then(function (res) {
+        door.at = Date.now();
+        if (res.ok && res.data.status === "in") {
+          if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred("success");
+          return start();
+        }
+        if (res.status === 403) return ask(true);  // no longer let in: whatever the status says now
+        consent(full, res.status === 429 ? "Слишком часто, подожди немного" : "Нет связи");
+      }).catch(function (e) { if (!e || e.message !== "stop") consent(full, "Нет связи"); });
+    }, Math.max(0, GAP - (Date.now() - door.at)));
   }
 
   function step(said, turn) {
     var got = door.got || { status: "lost" }, words = DOOR[got.status] || DOOR.lost;
+    clearTimeout(door.timer);
+    if (got.status === "let_in" && got.consent) return consent(false, said, turn);
     var chat = words[2] === "В чат";  // the chat is under the app: closing it is the way there
     hero([words[0], words[1].replace("{owner}", got.owner || "владелец"), words[2]], said,
       chat ? function () { if (tg) tg.close(); } : function () { ask(true); }, turn);
-    clearTimeout(door.timer);
     if (got.status !== "pending" || door.polls >= POLLS) return;
     door.timer = setTimeout(function () { door.polls++; ask(false); }, POLL);
   }

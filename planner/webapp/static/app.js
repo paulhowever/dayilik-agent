@@ -1029,6 +1029,7 @@
   function status() {
     door.at = Date.now();
     return api("/api/status").then(function (res) {
+      door.at = Date.now();  // the server counts its 2 s from when the look reached it: no later than this answer
       if (res.ok) door.got = res.data;
       return res;
     });

@@ -168,7 +168,10 @@ async def apply(request: web.Request) -> web.Response:
     log.info("webapp: %s study file %s", log_tag(ctx.owner.id), "added" if add else "declined")
     if add:
         rows = reading.found["lines"]
-        await ctx.notifier.send_silent("ping:study_file", receipt([rows[n] for n in keep] if keep else rows))
+        try:  # best effort: the rows are saved already, a failed line must not say «не получилось» on the screen
+            await ctx.notifier.send_silent("ping:study_file", receipt([rows[n] for n in keep] if keep else rows))
+        except Exception:  # the trace only: never the rows
+            log.exception("webapp: %s study file line not sent", log_tag(ctx.owner.id))
     return web.json_response({"done": html.unescape(_TAG.sub("", answer))})
 
 

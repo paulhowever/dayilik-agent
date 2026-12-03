@@ -262,7 +262,7 @@
       go.addEventListener("click", choose);
       (pairs || []).forEach(function (c, i) {
         add(section, row((DAY_OF[c.day] || c.day) + " " + c.start + "–" + c.end, c.title,
-          cross(function () { dropPair(pairs, i); }), "pair"));
+          cross(function () { dropPair(pairs, i); }), "own"));
       });
       parts = [el("div", "head", pairs ? "Свои пары" : "Из файла"), add(section, go),
         el("p", "under", "Прочитаю, проверю каждую строку и спрошу. Сам файл не храню"),

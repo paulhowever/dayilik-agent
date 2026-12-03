@@ -29,8 +29,12 @@ async def _person(_event: object, ctx: AppContext) -> bool:
     return not ctx.runs_instance and ctx.access is not None
 
 
+def _under(message: Message) -> int | None:
+    return message.reply_to_message.message_id if message.reply_to_message is not None else None
+
+
 async def _typed(message: Message, ctx: AppContext) -> bool:
-    return await wizard.typed(ctx, message.text or "") is not None
+    return await wizard.typed(ctx, message.text or "", _under(message)) is not None
 
 
 def _target(data: str) -> tuple[str, int] | None:
@@ -179,9 +183,11 @@ def build_router() -> Router:
 
     @person.message(F.text & ~F.text.startswith("/"), _typed)
     async def wizard_words(message: Message, ctx: AppContext) -> None:
+        """His reply to the wizard's message as the answer to its question (a name): the question after it comes as a
+        new message under his, the answered copy stays above. Words that are no reply stay his deed."""
         access = ctx.access
         assert access is not None
-        key = await wizard.typed(ctx, message.text or "")
+        key = await wizard.typed(ctx, message.text or "", _under(message))
         if key is None:  # answered meanwhile (a double send)
             return
         reply = await access.wizard_press(ctx, key, wizard.TYPED + (message.text or "").strip())

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from html import escape
 from typing import TYPE_CHECKING
 
 from planner.services.access.wizard import TYPED, Question, Reply
@@ -14,8 +15,10 @@ NAME = "call_name"  # how the bot calls him; none: no name in his texts
 OCCUPATION = "occupation"  # study | work | other
 NAME_MAX = 30
 TG = "tg"
+# typed as a reply to the question: one word of letters («Анна-Мария» too)
 TYPED_NAME = re.compile(r"[^\W\d_]+(?:-[^\W\d_]+)?")
-HINT = "…"
+HINT = "Другое имя — ответь на это сообщение."
+APP_HINT = "Другое имя — ответь в чате на вопрос."
 OCCUPATIONS = (("Учусь", "study"), ("Работаю", "work"), ("Другое", "other"))
 STUDY_NOTE = "Пары своей группы тебе подключает {owner}."
 
@@ -33,7 +36,7 @@ def telegram_name(ctx: AppContext) -> str:
 async def name_question(ctx: AppContext) -> Question:
     name = telegram_name(ctx)
     return Question("name", 0, "Как к тебе обращаться?", ((name, TG),) if name else (), name_answer, hint=HINT,
-                    free=is_name)
+                    app_hint=APP_HINT, free=is_name)
 
 
 async def name_answer(ctx: AppContext, choice: str) -> Reply:
@@ -41,7 +44,12 @@ async def name_answer(ctx: AppContext, choice: str) -> Reply:
     if not name:
         return Reply()
     await save_settings(ctx, {NAME: name})
-    return Reply(f"Имя: {name}", f"имя {name}", key=NAME, value=name)
+    return Reply(name_line(name), f"имя {escape(name, quote=False)}", key=NAME, value=name)
+
+
+def name_line(name: str) -> str:
+    """His answer above the next question: HTML there, so escaped here — telegram_name's strip is not the only guard."""
+    return f"Имя: {escape(name, quote=False)}"
 
 
 async def occupation_question(_ctx: AppContext) -> Question:

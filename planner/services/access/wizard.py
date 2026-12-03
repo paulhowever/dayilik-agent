@@ -59,7 +59,8 @@ class Question:
     options: tuple[tuple[str, str], ...]  # (button, choice)
     answer: Callable[[AppContext, str], Awaitable[Reply]]
     then: Then | None = None  # a message of its own after the summary, or None
-    hint: str = ""
+    hint: str = ""  # a line under the question in the chat: «Другое имя — ответь на это сообщение.»
+    app_hint: str = ""  # the same line as the Mini App says it
     free: Callable[[str], bool] | None = None  # his own words in the chat are an answer too, when this says so
 
     def markup(self) -> InlineKeyboardMarkup:
@@ -141,9 +142,12 @@ async def answer(ctx: AppContext, key: str, choice: str) -> Reply | None:
         return reply
 
 
-async def typed(ctx: AppContext, text: str) -> str | None:
+async def typed(ctx: AppContext, text: str, under: int | None) -> str | None:
+    """The question his words in the chat answer: a reply to the wizard's own message (`under`: the message he
+    replied to) while a question that takes words is on it, and the words fit. Words that are no reply are his deed."""
     found = await step(ctx)
-    if found in (None, BEGIN, DONE) or await ctx.kv.get(ASKED) != found:
+    if found in (None, BEGIN, DONE) or under is None or await ctx.kv.get(ASKED) != found \
+            or await ctx.kv.get(MSG) != under:
         return None
     question = next((q for q in await questions(ctx) if q.key == found), None)
     return found if question is not None and question.free is not None and question.free(text) else None
@@ -172,7 +176,7 @@ async def view(ctx: AppContext) -> dict[str, Any] | None:
         return None
     shown = {"key": steps[n].key, "n": n + 1, "of": len(steps), "text": steps[n].text,
              "options": [list(option) for option in steps[n].options]}
-    return {**shown, "hint": steps[n].hint} if steps[n].hint else shown
+    return {**shown, "hint": steps[n].app_hint} if steps[n].app_hint else shown
 
 
 async def page(ctx: AppContext, step: str) -> tuple[str, InlineKeyboardMarkup] | None:

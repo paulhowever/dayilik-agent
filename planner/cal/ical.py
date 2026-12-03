@@ -54,8 +54,9 @@ def build_ics(item: Item, *, description: str, now: datetime) -> str:
     ev.add("summary", summary_for(item))
     if description:
         ev.add("description", description)
-    if (priority := PRIORITY.get(item.meta.get(importance.KEY))) is not None:  # type: ignore[arg-type]
-        ev.add("priority", priority)
+    level = item.meta.get(importance.KEY)
+    if isinstance(level, str) and level in PRIORITY:  # a broken meta value is no level, not a failed sync
+        ev.add("priority", PRIORITY[level])
     if is_all_day(item):
         first = item.start_at.date()
         last = (item.end_at or item.start_at).date()

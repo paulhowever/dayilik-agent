@@ -116,7 +116,10 @@ def deadline_line(ctx: AppContext, item: Item, left: int, today: date) -> str:
 async def build_deadlines(ctx: AppContext, today: date, *, skip_morning: bool = False) -> Prompt | None:
     due = await due_deadlines(ctx, today)
     if skip_morning:
-        due = beyond_morning(due)
+        from planner.features.proactive.morning import MAIN_LINES, important  # morning imports this module
+
+        named = {i.id for i, _ in (await important(ctx, today))[:MAIN_LINES]}  # «Главное» said them by name
+        due = [(i, left) for i, left in beyond_morning(due) if i.id not in named]
     if not due:
         return None
     offers = [Offer(item.id, "deadline", deadline_line(ctx, item, left, today)) for item, left in due if item.id]

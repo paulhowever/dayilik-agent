@@ -1,10 +1,25 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 if TYPE_CHECKING:
     from planner.context import AppContext
+
+_BATCH: ContextVar[str | None] = ContextVar("setting_batch", default=None)
+
+
+@contextmanager
+def one_group() -> Iterator[None]:
+    token = _BATCH.set(_BATCH.get() or uuid4().hex)
+    try:
+        yield
+    finally:
+        _BATCH.reset(token)
 
 
 async def save_setting(ctx: AppContext, key: str, value: object, *, background: bool = False) -> list[str]:
@@ -13,7 +28,8 @@ async def save_setting(ctx: AppContext, key: str, value: object, *, background: 
 
 async def save_settings(ctx: AppContext, values: dict[str, object], *, background: bool = False) -> list[str]:
     """save_setting of several keys one answer changes: one journal group, so one /undo takes them all back."""
-    async with ctx.actions.group("setting", "bot" if background else "user", background=background) as g:
+    async with ctx.actions.group("setting", "bot" if background else "user", background=background,
+                                 group_id=None if background else _BATCH.get()) as g:
         for key, value in values.items():
             before = await ctx.kv.get(key)
             await ctx.kv.set(key, value)

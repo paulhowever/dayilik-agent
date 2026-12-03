@@ -342,7 +342,7 @@
       return reload().then(studyScreen).then(function () {
         var pairs = keep.some(function (i) { return lines[i].kind === "class"; });
         if (!res.ok) say("Это уже решено");
-        else if (keep.length) say("Добавил " + keep.length + (pairs ? " — пары в плане по неделям" : ""));
+        else if (keep.length) say("Добавил " + keep.length + (pairs ? " — пары в плане по неделям" : ""), undo);
       });
     }).catch(function (e) { if (!e || e.message !== "stop") { say("Нет связи"); fileBlock(); } });
   }

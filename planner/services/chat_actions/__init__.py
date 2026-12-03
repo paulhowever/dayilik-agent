@@ -43,7 +43,7 @@ from planner.services.chat_actions.skip import ARROW_RE, _day_word, routines_mat
 from planner.services import rights
 from planner.services.rights import PERSON_CHAT as PERSON_SETTINGS
 from planner.services.rights import SETTINGS_ALLOWED
-from planner.services.setting_save import save_setting
+from planner.services.setting_save import one_group, save_setting
 from planner.settings import validate_setting
 from planner.text import guest_settings
 from planner.text.dates import WEEKDAY_KEYS, WEEKDAY_SHORT
@@ -308,8 +308,9 @@ async def _setting(ctx: AppContext, p: Proposed) -> str:
 
 async def _bundle(ctx: AppContext, p: Proposed) -> str:
     parts = bundle_parts(p)
-    lines = await memory.class_links(ctx, [q for q in parts if q.kind == "class_link"])
-    lines += [await _apply(ctx, q) for q in parts if q.kind != "class_link"]
+    with one_group():
+        lines = await memory.class_links(ctx, [q for q in parts if q.kind == "class_link"])
+        lines += [await _apply(ctx, q) for q in parts if q.kind != "class_link"]
     return "\n".join(lines)
 
 

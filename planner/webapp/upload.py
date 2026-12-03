@@ -5,6 +5,7 @@ import asyncio
 import html
 import logging
 import re
+from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -12,6 +13,7 @@ from aiohttp import web
 
 from planner.services import chat_actions
 from planner.storage import log_tag
+from planner.text.ru import with_count
 from planner.webapp import server
 
 if TYPE_CHECKING:
@@ -164,7 +166,22 @@ async def apply(request: web.Request) -> web.Response:
     if "уже решено" in answer:
         return server._error(409, "уже решено")
     log.info("webapp: %s study file %s", log_tag(ctx.owner.id), "added" if add else "declined")
+    if add:
+        rows = reading.found["lines"]
+        await ctx.notifier.send_silent("ping:study_file", receipt([rows[n] for n in keep] if keep else rows))
     return web.json_response({"done": html.unescape(_TAG.sub("", answer))})
+
+
+def receipt(rows: list[dict[str, str]]) -> str:
+    """«📎 Из файла в «Учёбу»: 2 пары, 1 ссылка, день лаб. /undo — вернуть» — what «Добавить» put, counted."""
+    count = Counter(r["kind"] for r in rows)
+    said = [with_count(count[kind], *words) for kind, words in _WORDS.items() if count[kind]]
+    said += ["день лаб"] if count["lab_day"] else []
+    return f"📎 Из файла в «Учёбу»: {', '.join(said)}. /undo — вернуть"
+
+
+_WORDS = {"class": ("пара", "пары", "пар"), "link": ("ссылка", "ссылки", "ссылок"),
+          "hide": ("скрытое слово", "скрытых слова", "скрытых слов")}
 
 
 def add_routes(app: web.Application) -> None:

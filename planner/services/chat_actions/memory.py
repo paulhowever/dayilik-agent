@@ -315,7 +315,7 @@ async def hide_lessons(ctx: AppContext, p: Proposed) -> str:
     rules = [str(r) for r in await ctx.kv.get("myitmo_hide") or []]
     if p.arg in rules:
         return f"<i>пары «{escape(p.arg)}» и так не показываю (список: /myitmo hide)</i>"
-    await ctx.kv.set("myitmo_hide", [*rules, p.arg])
+    await save_setting(ctx, "myitmo_hide", [*rules, p.arg])
     await _resync(ctx)
     return f"✅ <i>скрываю пары «{escape(p.arg)}» (список: /myitmo hide)</i>"
 
@@ -339,7 +339,7 @@ async def class_links(ctx: AppContext, ps: list[Proposed]) -> list[str]:
         lines.append(f"✅ <i>ссылка для «{escape(key)}»: {link_label(url)} — в /day, утре и перед парой "
                      "(список: /memory)</i>")
     if changed:
-        await ctx.kv.set("class_links", validate_setting("class_links", links))
+        await save_setting(ctx, "class_links", validate_setting("class_links", links))
         await _resync(ctx)
     return lines
 

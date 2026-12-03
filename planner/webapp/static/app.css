@@ -242,3 +242,12 @@ button:disabled { opacity: 0.45; }
   .graph .node { transition: none; }
   .graph .edges { transition: none; }
 }
+
+.phrase > .full.rows { margin-bottom: 0; }
+.phrase .rows .entry, .phrase .rows .entry:first-child { margin-top: 0; border-top: 0; }
+.phrase .rows .add button { flex: none; }
+.phrase .err:empty { display: none; }
+/* a routine's row: the title wraps by words beside its ✕, never pushes it to a line of its own */
+.row.routine { flex-wrap: nowrap; }
+.row.routine .label { flex: 1; min-width: 0; }
+.row.routine .title { overflow-wrap: anywhere; }

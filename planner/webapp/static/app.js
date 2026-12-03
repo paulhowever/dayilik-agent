@@ -178,7 +178,7 @@
       if (rows.length) page.push(el("div", "head", head), add.apply(null, [el("div", "section")].concat(rows)));
     };
     part("Когда пишу", [timeRow()]);
-    part("Что знаю", [memoryRow()]);
+    part("Что знаю", [memoryRow(), routinesRow()]);
     part("Откуда беру", [studyRow(), marketsRow(), sportRow()]);
     if (me.owner) {
       part("Кто здесь", [peopleRow(), accessRow()]);
@@ -629,6 +629,119 @@
     }).catch(function () { say("Нет связи, не забыл"); });
   }
 
+
+  var ROUTINES = "/api/routines", ROUTINE_HINT = "каждую сб купить воду";
+  var DAY_TAIL = /\s+по\s+((?:пн|вт|ср|чт|пт|сб|вс)(?:(?:\s*,\s*|\s+и\s+)(?:пн|вт|ср|чт|пт|сб|вс))*)\s*$/;
+
+  function ago(day) {  // «9 дн. назад», «сегодня»: the phone's today against the day the server keeps
+    var now = new Date(), n = Math.round((Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) - Date.parse(day)) / 864e5);
+    return n > 0 ? n + " дн. назад" : "сегодня";
+  }
+
+  function routinesRow() {
+    var list = state.routines;
+    if (!list) return null;
+    var n = list.length, last = list.filter(function (r) { return r.last_done; }).sort(function (a, b) {
+      return a.last_done < b.last_done ? 1 : -1; })[0];
+    var full = last ? n + " · " + last.title + " " + ago(last.last_done) : "", brief = full.replace(/ назад$/, "");
+    var value = !n ? "пока нет" : [full, brief].filter(function (v) { return v && v.length <= 22; })[0] ||
+      n + " " + many(n, ["рутина", "рутины", "рутин"]);
+    return goRow("🔁 Рутины", value, routinesScreen);
+  }
+
+  function routinesScreen() {
+    return opened("routines", "Рутины", function () { return api(ROUTINES); }, function (res) {
+      state.routines = res.data.routines || [];
+      drawRoutines();
+    });
+  }
+
+  function routineSub(r) {  // «раз в 2 нед.: пн · 1/3 за 4 нед. · 9 дн. назад», as /routines says it
+    return [r.rule_text, r.planned ? r.done + "/" + r.planned + " за 4 нед." : "",
+      r.last_done ? ago(r.last_done) : "ещё не было"].filter(Boolean).join(" · ");
+  }
+
+  function drawRoutines() {
+    var list = el("div", "section");
+    state.routines.forEach(function (r) {
+      add(list, row(r.title, routineSub(r), cross(function () { dropRoutine(r); }), "routine"));
+    });
+    if (!state.routines.length) add(list, row("Рутин пока нет", "повтор и дело одной строкой: «раз в 2 недели стрижка»"));
+    app.replaceChildren(el("h1", null, "Рутины"),
+      el("p", "under", state.me.owner ? "«Сделано» — вечером в боте" : "Видны в утреннем плане"),
+      list, el("div", "head", "Добавить"), routineField());
+  }
+
+  function routineField() {  // the phrase, «Добавить» beside it, the seven chips under them
+    var phrase = el("input");
+    phrase.type = "text";
+    phrase.placeholder = ROUTINE_HINT;
+    phrase.value = state.phrase || "";
+    phrase.setAttribute("aria-label", "рутина одной строкой");
+    var err = el("div", "err");
+    var go = el("button", "strong", "Добавить");
+    var chips = el("div", "full chips week");
+    var mark = function () {
+      var tail = DAY_TAIL.exec(phrase.value), on = tail ? tail[1].split(/\s*,\s*|\s+и\s+/) : [];
+      chips.querySelectorAll(".chip").forEach(function (c) { c.classList.toggle("on", on.indexOf(c.textContent) >= 0); });
+    };
+    phrase.addEventListener("input", function () {
+      state.phrase = phrase.value;
+      err.textContent = "";
+      phrase.classList.remove("bad");
+      mark();
+    });
+    phrase.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); addRoutine(phrase, err); } });
+    go.addEventListener("click", function () { addRoutine(phrase, err); });
+    DAYS.forEach(function (d) {
+      var chip = el("button", "chip", d[1]);
+      chip.addEventListener("click", function () {
+        phrase.value = withDay(phrase.value, d[1]);
+        state.phrase = phrase.value;
+        mark();
+      });
+      add(chips, chip);
+    });
+    mark();
+    return add(el("div", "section"), add(el("div", "row wrap phrase"), add(el("div", "full rows"),
+      add(el("div", "entry add"), phrase, go)), err, chips));
+  }
+
+  function withDay(text, day) {  // the chip's day in or out of the phrase's «по пн, ср и сб», in the week's order
+    var tail = DAY_TAIL.exec(text), body = tail ? text.slice(0, tail.index) : text.replace(/\s+$/, "");
+    var on = tail ? tail[1].split(/\s*,\s*|\s+и\s+/) : [];
+    on = on.indexOf(day) >= 0 ? on.filter(function (x) { return x !== day; }) : on.concat([day]);
+    var days = DAYS.map(function (x) { return x[1]; }).filter(function (x) { return on.indexOf(x) >= 0; });
+    if (!days.length) return body;
+    var said = days.length === 1 ? days[0] : days.slice(0, -1).join(", ") + " и " + days[days.length - 1];
+    return (body ? body + " " : "") + "по " + said;
+  }
+
+  function addRoutine(phrase, err) {  // a refusal says why under the field and leaves the phrase as it was
+    var text = phrase.value.trim();
+    if (!text) { phrase.focus(); return; }
+    api(ROUTINES, { add: text }).then(function (res) {
+      if (!res.ok) return refusedPhrase(phrase, err, res.data.error);
+      state.phrase = "";
+      return routinesScreen().then(function () {
+        say("Записал: " + short(res.data.title) + " · " + res.data.rule_text, undo);
+      });
+    }).catch(function (e) { if (!e || e.message !== "stop") say("Нет связи, не записал"); });
+  }
+
+  function refusedPhrase(phrase, err, text) {
+    err.textContent = text || "Не записал";
+    phrase.classList.add("bad");
+  }
+
+  function dropRoutine(r) {  // by its id and the title he saw: a list changed since (the chat) is a 409, redrawn
+    api(ROUTINES, { remove: r.id, title: r.title }).then(function (res) {
+      if (res.status === 409) return routinesScreen().then(function () { say(res.data.error); });
+      if (!res.ok) return say(res.data.error || "Не убрал");
+      return routinesScreen().then(function () { say("Убрал: «" + short(r.title) + "»", undo); });
+    }).catch(function (e) { if (!e || e.message !== "stop") say("Нет связи, не убрал"); });
+  }
+
   function many(n, words) {  // [one, few, many]: 1 настройка, 2 настройки, 5 настроек
     var d = n % 10, h = n % 100;
     if (d === 1 && h !== 11) return words[0];
@@ -1004,6 +1117,7 @@
     if (state.screen === "all") renderList();
     else if (state.screen === "time") timeScreen();
     else if (state.screen === "memory") memoryScreen();
+    else if (state.screen === "routines") routinesScreen();
     else if (state.screen === "study") studyScreen();
     else if (state.screen === "sport") sportScreen();
     else if (state.screen === "markets") marketsScreen();
@@ -1073,10 +1187,11 @@
   }
 
   function reload() {
-    return Promise.all([api("/api/schema"), api("/api/settings"), api("/api/access")]).then(function (r) {
+    return Promise.all([api("/api/schema"), api("/api/settings"), api("/api/access"), api(ROUTINES)]).then(function (r) {
       state.fields = r[0].data.fields || [];
       state.values = r[1].data.values || {};
       state.access = r[2].data;
+      state.routines = r[3].ok ? r[3].data.routines || [] : null;  // null: this instance has none (a 404), no row
     });
   }
 

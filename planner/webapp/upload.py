@@ -142,14 +142,25 @@ async def apply(request: web.Request) -> web.Response:
     except ValueError:
         return server._error(400, "не JSON")
     add = body.get("add") if isinstance(body, dict) else None
-    if not isinstance(add, bool):
-        return server._error(400, "нужно add: true или false")
+    keep = body.get("keep") if isinstance(body, dict) else None
+    if not isinstance(add, bool) and not isinstance(keep, list):
+        return server._error(400, "нужно add: true или false или keep: номера строк")
     reading = _current(ctx, request.app[server.NOW]())
     action = reading.found["action"] if reading is not None and reading.found is not None else None
-    if reading is None or action is None:
+    if reading is None or reading.found is None or action is None:
         return server._error(409, "нечего добавлять")
+    instead = None
+    if isinstance(keep, list):
+        count = len(reading.found["lines"])
+        if (len(set(map(repr, keep))) != len(keep)
+                or not all(type(n) is int and 0 <= n < count for n in keep)):
+            return server._error(400, "такой строки нет")
+        add = bool(keep)
+        instead = reading.found["kept"](keep) if add and len(keep) < count else None
+    if not isinstance(add, bool):
+        return server._error(400, "нужно add: true или false")
     reading.decided = True
-    answer = await chat_actions.resolve(ctx, action, add)
+    answer = await chat_actions.resolve(ctx, action, add, instead=instead)
     if "уже решено" in answer:
         return server._error(409, "уже решено")
     log.info("webapp: %s study file %s", log_tag(ctx.owner.id), "added" if add else "declined")

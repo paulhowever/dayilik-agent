@@ -272,7 +272,9 @@ async def asked(ctx: AppContext, action_id: int) -> str | None:
     return f"<b>{OWN[p.kind][2] if p.kind in OWN else 'Сделать?'}</b> {describe(p)}"
 
 
-async def resolve(ctx: AppContext, action_id: int, accept: bool) -> str:
+async def resolve(ctx: AppContext, action_id: int, accept: bool, *, instead: Proposed | None = None) -> str:
+    """instead: what «Да» applies in place of the stored action — a part of it the code rebuilt (the Mini App's rows
+    he kept, study_files.kept), never words of the screen."""
     # Read and decide in one transaction: of two quick taps only the first finds it pending and applies it.
     async with ctx.db.transaction():
         row = await ctx.db.fetchone("SELECT kind, arg, state FROM chat_actions WHERE id = ?", (action_id,))
@@ -283,7 +285,7 @@ async def resolve(ctx: AppContext, action_id: int, accept: bool) -> str:
     if not accept:
         return "<i>ок, ничего не меняю</i>"
     try:
-        return await _apply(ctx, Proposed(row["kind"], row["arg"]))
+        return await _apply(ctx, instead or Proposed(row["kind"], row["arg"]))
     except Exception:  # not applied: the button works again
         await ctx.db.execute("UPDATE chat_actions SET state = 'pending' WHERE id = ?", (action_id,))
         raise

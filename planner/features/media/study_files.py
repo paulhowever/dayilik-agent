@@ -109,24 +109,53 @@ async def lines(ctx: AppContext, found: list[Proposed]) -> list[dict[str, str]]:
     """The Mini App's rows of the proposals: one per class, link, hidden word or
     the lab day, its kind then its value, plain text (the screen escapes it). A groupmate's study_hide is his whole
     new list: only the words he does not hide yet are rows."""
-    hidden = {str(w) for w in await ctx.kv.get("study_hide") or []}
-    out: list[dict[str, str]] = []
-    for p in found:
+    return [r for r, _, _ in _rows(found, await hidden_words(ctx))]
+
+
+async def hidden_words(ctx: AppContext) -> set[str]:
+    return {str(w) for w in await ctx.kv.get("study_hide") or []}
+
+
+def _rows(found: list[Proposed], hidden: set[str]) -> list[tuple[dict[str, str], int, Any]]:
+    """Each row, the number of its proposal and its piece of it (a class, a word; None: the proposal whole)."""
+    out: list[tuple[dict[str, str], int, Any]] = []
+    for n, p in enumerate(found):
         if p.kind == "class_link":
             url, _, key = p.arg.partition(" ")
-            out.append({"kind": "link", "head": f"Ссылка · {link_label(url)}", "text": key})
+            out.append(({"kind": "link", "head": f"Ссылка · {link_label(url)}", "text": key}, n, None))
         elif p.kind == "add_classes":
-            out += [{"kind": "class", "text": c["title"],
-                     "head": f"Пара · {_day(c['day'])} {c['start']}–{c['end']}"} for c in json.loads(p.arg)]
+            out += [({"kind": "class", "text": c["title"], "head": f"Пара · {_day(c['day'])} {c['start']}–{c['end']}"},
+                     n, c) for c in json.loads(p.arg)]
         elif p.kind == "hide_lessons":
-            out.append({"kind": "hide", "head": "Скрыть", "text": p.arg})
+            out.append(({"kind": "hide", "head": "Скрыть", "text": p.arg}, n, None))
         elif p.kind == "setting":
             key, _, raw = p.arg.partition(" ")
             value = json.loads(raw)
             if key == "lab_day":
-                out.append({"kind": "lab_day", "head": f"День лаб · {_day(value)}", "text": ""})
+                out.append(({"kind": "lab_day", "head": f"День лаб · {_day(value)}", "text": ""}, n, None))
             elif key == "study_hide":
-                out += [{"kind": "hide", "head": "Скрыть", "text": str(w)} for w in value if str(w) not in hidden]
+                out += [({"kind": "hide", "head": "Скрыть", "text": str(w)}, n, w) for w in value
+                        if str(w) not in hidden]
+    return out
+
+
+def kept(found: list[Proposed], hidden: set[str], keep: list[int]) -> list[Proposed]:
+    """The proposals again from the rows he kept: the classes kept are one add_classes, the words kept one
+    study_hide — still one save a key and one my.itmo sync. keep holds row numbers of _rows, checked by the caller."""
+    pieces: dict[int, list[Any]] = {}
+    for r, (_, n, piece) in enumerate(_rows(found, hidden)):
+        if r in keep:
+            pieces.setdefault(n, []).append(piece)
+    out: list[Proposed] = []
+    for n, got in pieces.items():
+        p = found[n]
+        if p.kind == "add_classes":
+            out.append(Proposed(p.kind, json.dumps(got, ensure_ascii=False)))
+        elif p.kind == "setting" and p.arg.startswith("study_hide "):
+            words = [w for w in json.loads(p.arg.partition(" ")[2]) if str(w) in hidden or w in got]
+            out.append(Proposed(p.kind, f"study_hide {json.dumps(words, ensure_ascii=False)}"))
+        else:
+            out.append(p)
     return out
 
 

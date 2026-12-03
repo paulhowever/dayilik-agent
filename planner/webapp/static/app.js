@@ -19,6 +19,8 @@
   var SUMMARIES = ["morning_time", "deadlines_time", "evening_time", "weekly_time", "monthly_time"];
   var SILENCE = ["quiet_hours", "push_limit"];
   var DAYS = [["mon", "пн"], ["tue", "вт"], ["wed", "ср"], ["thu", "чт"], ["fri", "пт"], ["sat", "сб"], ["sun", "вс"]];
+  var DAY_OF = {};
+  DAYS.forEach(function (d) { DAY_OF[d[0]] = d[1]; });
   var OFFSETS = [14, 7, 3, 1, 0];
   var STUDY = {
     myitmo_hide: ["Скрыть пары my.itmo", "все слова в названии, день недели"],
@@ -44,7 +46,7 @@
     gone: ["Не дождался ответа, загрузи ещё раз", 1],
     lost: ["Не загрузилось", 2]
   };
-  var file = { got: null, sent: null, error: "", sending: false, guest: false, timer: null };
+  var file = { got: null, sent: null, error: "", sending: false, guest: false, timer: null, dropped: [] };
   var STUDY_SECTIONS = [["my.itmo", ["myitmo_hide"]], ["Ссылки", ["class_links"]], ["Своё", ["study_hide", "lab_day"]]];
   var SPORT = {
     gym_days: ["Дни", "по каким дням тренировки", "Зал"],
@@ -244,17 +246,25 @@
       parts = [el("div", "head", "Из файла"), section,
         !file.error && word === "empty" && got.dated ? dated(got.dated, " — кинь его в чат") : null];
     } else if (got.state === "ready" && got.add) {
-      var yes = el("button", "strong", "Добавить " + got.lines.length), no = el("button", null, "…");
-      got.lines.forEach(function (l) { add(section, row(l.head, l.text, null, "found")); });
-      yes.addEventListener("click", function () { yes.disabled = no.disabled = true; settle(true, got.lines); });
-      no.addEventListener("click", function () { yes.disabled = no.disabled = true; settle(false, got.lines); });
-      add(section, add(el("div", "row"), yes), add(el("div", "row"), no));
+      var keep = [];
+      got.lines.forEach(function (l, i) {
+        if (file.dropped.indexOf(i) >= 0) return;
+        keep.push(i);
+        add(section, row(l.head, l.text, cross(function () { file.dropped.push(i); fileBlock(); }), "found"));
+      });
+      var yes = el("button", "strong", keep.length ? "Добавить " + keep.length : "Ничего не добавлять");
+      yes.addEventListener("click", function () { yes.disabled = true; settle(keep, got.lines); });
+      add(section, add(el("div", "row"), yes));
       parts = [el("div", "head", "Нашёл в файле"), section];
     } else {
       var go = row("Загрузить расписание", file.guest ? "фото или PDF расписания" : "фото, скрин или PDF",
-        add(el("div", "value more"), el("span", "arrow", "›")), "go pick");
+        add(el("div", "value more"), el("span", "arrow", "›")), "go pick"), pairs = ownPairs();
       go.addEventListener("click", choose);
-      parts = [el("div", "head", "Из файла"), add(section, go),
+      (pairs || []).forEach(function (c, i) {
+        add(section, row((DAY_OF[c.day] || c.day) + " " + c.start + "–" + c.end, c.title,
+          cross(function () { dropPair(pairs, i); }), "pair"));
+      });
+      parts = [el("div", "head", pairs ? "Свои пары" : "Из файла"), add(section, go),
         el("p", "under", "Прочитаю, проверю каждую строку и спрошу. Сам файл не храню"),
         el("p", "under", file.guest ? "Удобнее в чате — кинь файл боту: разложу так же" :
           "Удобнее в чате — кинь файл боту: там возьму и сроки со страницы курса")];
@@ -266,11 +276,36 @@
     box.replaceChildren.apply(box, [pick].concat(parts.filter(Boolean)));
   }
 
+  function cross(drop) {
+    var b = el("button", "x", "✕");
+    b.setAttribute("aria-label", "убрать");
+    b.addEventListener("click", drop);
+    return b;
+  }
+
+  // his own weekly pairs (the setting classes); null: not his key, or a groupmate whose pairs are the group's
+  function ownPairs() {
+    var v = state.values.classes;
+    return Array.isArray(v) && !(!state.me.owner && state.access.study === "group") ? v : null;
+  }
+
+  function dropPair(pairs, i) {  // ✕ of a pair: classes saved without it, one change «Отменить» takes back
+    var gone = pairs[i];
+    api("/api/settings", { key: "classes", value: pairs.filter(function (_, j) { return j !== i; }) }).then(function (res) {
+      if (res.ok) {
+        state.values.classes = res.data.value;
+        fileBlock();
+        say("Убрал «" + short(String(gone.title)) + "»", undo);
+      } else say(res.data.error || "Не сохранил");
+    }, function (e) { if (!e || e.message !== "stop") say("Нет связи, не сохранил"); });
+  }
+
   function send(f) {  // the size and the type are checked here first: a file the server would refuse stays on the phone
     file.error = FILE_TYPES.indexOf(f.type) < 0 ? "type" : f.size > (f.type === PDF ? 10 : 5) * MB ?
       (f.type === PDF ? "pdf_big" : "too_big") : "";
     file.sent = file.error ? null : f;
     file.sending = !file.error;
+    file.dropped = [];
     fileBlock();
     if (file.error) return;
     api(FILE, f, f.type).then(function (res) {
@@ -298,14 +333,16 @@
     }).then(fileBlock, function (e) { if (!e || e.message !== "stop") fileBlock(); });
   }
 
-  function settle(yes, lines) {
+  // «Добавить N» or «Ничего не добавлять»: the server holds the offer, the screen sends the numbers of the rows kept
+  function settle(keep, lines) {
     file.sent = null;  // decided: the tab lets the file go
-    api(FILE + "/apply", { add: yes }).then(function (res) {
+    api(FILE + "/apply", { keep: keep }).then(function (res) {
       if (!res.ok && res.status !== 409) { say("Не получилось, попробуй ещё раз"); return fileBlock(); }
+      file.dropped = [];
       return reload().then(studyScreen).then(function () {
-        var pairs = lines.some(function (l) { return l.kind === "class"; });
+        var pairs = keep.some(function (i) { return lines[i].kind === "class"; });
         if (!res.ok) say("Это уже решено");
-        else if (yes) say("Добавил " + lines.length + (pairs ? " — пары в плане по неделям" : ""));
+        else if (keep.length) say("Добавил " + keep.length + (pairs ? " — пары в плане по неделям" : ""));
       });
     }).catch(function (e) { if (!e || e.message !== "stop") { say("Нет связи"); fileBlock(); } });
   }

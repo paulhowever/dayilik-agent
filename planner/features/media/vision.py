@@ -41,6 +41,7 @@ from planner.text.ru import clip
 if TYPE_CHECKING:
     from planner.context import AppContext
     from planner.repo.small import PendingInput
+    from planner.services.chat_actions.base import Proposed
     from planner.services.parse import Draft
 
 log = logging.getLogger(__name__)
@@ -329,8 +330,13 @@ async def study_file(ctx: AppContext, data: bytes, media_type: str) -> dict[str,
         return WORDS.get(got, "failed")
     found, notes = await study_files.proposals(ctx, got.result.get("study"))
     action = await chat_actions.stored(ctx, chat_actions.bundle(found)) if found else None
+    hidden = await study_files.hidden_words(ctx)
+
+    def kept(keep: list[int]) -> Proposed:  # «Добавить» with ✕: the rows kept, from what the code checked here
+        return chat_actions.bundle(study_files.kept(found, hidden, keep))
+
     return {"action": action, "lines": await study_files.lines(ctx, found), "notes": [unescape(n) for n in notes],
-            "dated": sum(isinstance(raw, dict) for raw in got.result.get("items") or [])}
+            "dated": sum(isinstance(raw, dict) for raw in got.result.get("items") or []), "kept": kept}
 
 
 async def handle_file(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> None:

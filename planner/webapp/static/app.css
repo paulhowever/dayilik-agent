@@ -225,7 +225,8 @@ input.toggle:checked::after { left: calc(100% - 28px); }
 .row.name .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .row.pick .title { color: var(--accent-ink); font-weight: 400; }
-.row.found .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row.found .label, .row.pair .label { flex: 1; min-width: 0; }
+.row.found .sub, .row.pair .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .under.em { font-style: italic; }
 button:disabled { opacity: 0.45; }
 @media (prefers-reduced-motion: reduce) {

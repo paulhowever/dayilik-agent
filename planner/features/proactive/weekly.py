@@ -172,17 +172,18 @@ async def _high_deeds(ctx: AppContext) -> list[Item]:
                         if i.type != ItemType.NOTE and i.topic not in skip and importance.rank(i.meta) == 0])
 
 
-async def importance_lines(ctx: AppContext) -> list[str]:
-    high = await _high_deeds(ctx)
-    lines = []
-    if len(high) > MANY_IMPORTANT:
-        lines.append(f"Важных {len(high)} — может, что-то уже не горит? /dd важное")
+def many_line(high: list[Item]) -> list[str]:
+    dated = [i for i in high if i.start_at is not None]
+    return [f"Важных {len(dated)} — может, что-то уже не горит? /dd важное"] if len(dated) > MANY_IMPORTANT else []
+
+
+async def undated_line(ctx: AppContext, high: list[Item]) -> list[str]:
     undated = sorted((i for i in high if i.start_at is None), key=lambda i: i.id or 0)
-    if undated and await ctx.kv.get("important_undated_weekly"):
-        named = ", ".join(escape(one_line(i.title)) for i in undated[:UNDATED_NAMED])
-        rest = len(undated) - UNDATED_NAMED
-        lines.append(f"Важное без даты: {named}{f' и ещё {rest}' if rest > 0 else ''}")
-    return lines
+    if not undated or not await ctx.kv.get("important_undated_weekly"):
+        return []
+    named = ", ".join(escape(one_line(i.title)) for i in undated[:UNDATED_NAMED])
+    rest = len(undated) - UNDATED_NAMED
+    return [f"Важное без даты: {named}{f' и ещё {rest}' if rest > 0 else ''}"]
 
 
 # --- next week's draft ---------------------------------------------------------------------------
@@ -254,6 +255,8 @@ async def build_draft(ctx: AppContext, monday: date) -> WeekDraft:
 
 
 def summary_text(stats: WeekStats, comment: str | None, draft: WeekDraft | None, notes: list[str] | None = None) -> str:
+    """draft None: plan_source board, the week is the bot's post in summary — nothing to copy into a pin. notes: the
+    level's lines (many_line, undated_line), right under the numbers."""
     parts = [stats_text(stats)]
     if notes:
         parts.append("\n".join(notes))
@@ -279,9 +282,11 @@ async def run_weekly(ctx: AppContext, target: Target | None = None) -> tuple[int
     draft: WeekDraft | None = None
     if not await plan_input.board(ctx):  # solo or a guest: no board posts, the draft is the week
         draft = await build_draft(ctx, plan_week_monday(today))
-    notes = await importance_lines(ctx)
-    if target is None and stats.empty and not notes and (draft is None or draft.empty):
+    high = await _high_deeds(ctx)
+    undated = await undated_line(ctx, high)
+    if target is None and stats.empty and not undated and (draft is None or draft.empty):
         return None, None
+    notes = [*many_line(high), *undated]
     text = summary_text(stats, await week_comment(ctx, stats), draft, notes)
     first = await deliver(ctx, "weekly", text, target=target)
     second = None

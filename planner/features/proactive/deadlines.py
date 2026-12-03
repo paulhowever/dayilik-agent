@@ -23,6 +23,7 @@ log = logging.getLogger(__name__)
 
 DEADLINE_HORIZON = 3  # days ahead the morning plan lists deadlines, inclusive
 HORIZON_DAYS = 30  # reminder rules may pick any day before the deadline, so look this far ahead
+MAX_HORIZON = 366  # a raw offset stored past the /settings rule must not overflow a date
 REPEAT_OFFSETS = (7, 3)  # «пора повторять» for tests (кр) a week and three days before
 HIGH_OFFSETS = frozenset({14, 7, 3, 2, 1, 0})
 LOW_OFFSETS = frozenset({1, 0})  # «не горит»: the day before and the day, nothing else
@@ -80,7 +81,8 @@ async def due_deadlines(ctx: AppContext, today: date) -> list[tuple[Item, int]]:
     high = await high_offsets(ctx)
     snoozed = await store.snoozed_on(ctx.db, today)
     due_on: dict[int, tuple[Item, date]] = {}
-    horizon = max(HORIZON_DAYS, max(offsets | high, default=0) + 1)
+    # an offset of 45 days must still fire; a raw huge one is cut at MAX_HORIZON
+    horizon = min(max(HORIZON_DAYS, max(offsets | high, default=0) + 1), MAX_HORIZON)
     for day, item in await active_between(ctx, today, today + timedelta(days=horizon + 1),
                                           types=(ItemType.DEADLINE,)):
         if item.id is None:

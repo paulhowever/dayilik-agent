@@ -208,6 +208,22 @@ async def _offer(ctx: AppContext, where: str, event: Occasion) -> InlineKeyboard
     return None
 
 
+async def give_back(ctx: AppContext, button: InlineKeyboardButton | None) -> None:
+    data = (button.callback_data or "") if button is not None else ""
+    key = OFFER_KEYS.get(data.rsplit(":", 1)[-1]) if data.startswith("of:") else None
+    if key is None:
+        return
+    async with _lock(ctx):
+        today = ctx.clock.today().isoformat()
+        day = await ctx.kv.get(OFFER_DAY)
+        if isinstance(day, list) and len(day) == 2 and day[0] == today and day[1] > 0:
+            await ctx.kv.set(OFFER_DAY, [today, day[1] - 1])
+        state = await ctx.kv.get(key)
+        if isinstance(state, dict) and state.get("misses", 0) > 0:
+            misses = state["misses"] - 1  # the quiet this miss began ends with it
+            await ctx.kv.set(key, {"misses": misses, "quiet": state.get("quiet") if misses >= OFFER_MISSES else None})
+
+
 async def pressed(ctx: AppContext, key: str) -> None:
     """He pressed a next-step button: its count of unpressed ones starts again."""
     async with _lock(ctx):

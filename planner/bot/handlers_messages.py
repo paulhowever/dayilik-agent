@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from dataclasses import dataclass
 from html import escape
 
 from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramAPIError
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from planner.bot.convert import resolve_topic, to_incoming
@@ -17,6 +19,8 @@ from planner.services import capture, capture_edits, chat_actions, hints, remind
 from planner.services.chat import chat_text
 from planner.services.dispatch import dispatch_edit, dispatch_text
 from planner.topics import CHAT_ROLES
+
+log = logging.getLogger(__name__)
 
 NO_MEDIA = "Такое пока не разбираю: напиши текстом, запишу. Фото, PDF и xlsx — разбираю."
 ALBUM_WAIT = 1.5  # seconds a bare part of an album waits for a captioned one (Telegram brings the rest within a second)
@@ -153,8 +157,11 @@ async def on_offer_button(query: CallbackQuery, ctx: AppContext) -> None:
     await query.answer(f"Напомню {when}")
     rows = message.reply_markup.inline_keyboard if message.reply_markup else []
     rest = [r for r in ([b for b in row if b.callback_data != query.data] for row in rows) if r]
-    await ctx.tg.edit(message.message_id, message.html_text, chat_id=message.chat.id,
-                      kb=InlineKeyboardMarkup(inline_keyboard=rest) if rest else None)
+    try:  # a receipt too old or deleted keeps its button; the reminder is set, so the word below still goes
+        await ctx.tg.edit(message.message_id, message.html_text, chat_id=message.chat.id,
+                          kb=InlineKeyboardMarkup(inline_keyboard=rest) if rest else None)
+    except (LookupError, TelegramAPIError) as exc:
+        log.warning("offer press: the receipt %s was not edited (%s)", message.message_id, type(exc).__name__)
     await ctx.tg.send(f"⏰ Напомню {when} — {escape(item.title)}", thread_id=message.message_thread_id,
                       reply_to=message.message_id, chat_id=message.chat.id,
                       kb=reminders._kb_cancel(rid))  # the same «Отменить» as a typed «напомни»

@@ -71,11 +71,19 @@ async def decide(acc: Access, uid: int, action: str) -> tuple[str | None, str]:
                                                until=now + timedelta(days=REJECT_DAYS))
         await acc._tell(uid, REJECTED)
         await entry.request_done(acc, uid)
+        await _take_button(acc, uid)
         return f"❌ отклонено {stamp}", "отклонил"
     if action == "ban":
         acc.users[uid] = await acc.repo.decide(uid, "blocked", acc.owner_id, now)
+        await _take_button(acc, uid)
         return f"🚫 навсегда {stamp}", "больше не услышишь"
     return None, NO_PLACE if action == "full" else ""
+
+
+async def _take_button(acc: Access, uid: int) -> None:
+    from planner.webapp import menu
+
+    await menu.take(acc.main, uid)
 
 
 async def revoke(acc: Access, uid: int, *, wipe: bool) -> str:
@@ -84,6 +92,7 @@ async def revoke(acc: Access, uid: int, *, wipe: bool) -> str:
         return "его уже нет в планере"
     if user.consent_at is None:  # let in but never agreed: no data, nothing to keep for 30 days
         acc.users[uid] = await acc.repo.decide(uid, "blocked", acc.owner_id, acc.now())
+        await _take_button(acc, uid)
         return "отозвал: он ещё не начинал"
     await acc.tenants.remove(uid)
     acc.users[uid] = await acc.repo.revoke(uid, acc.owner_id, acc.now())

@@ -85,6 +85,9 @@ async def outsider(acc: Access, user: Any, text: str | None) -> None:
     log.info("access request from %s", log_tag(uid))
     await entry.request_sent(acc, uid, await acc._tell(uid, REQUEST_SENT))
     await acc._card(acc.users[uid])
+    from planner.webapp import menu
+
+    await menu.place(acc.main, uid)
 
 
 async def consent(acc: Access, uid: int, data: str | None, msg_id: int | None) -> None:

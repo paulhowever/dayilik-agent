@@ -11,7 +11,7 @@ from planner.features.base import JobSpec
 from planner.storage import log_tag
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Collection, Iterable
 
     from planner.context import AppContext
 
@@ -19,6 +19,7 @@ log = logging.getLogger("planner.webapp.menu")
 
 MENU = "webapp:menu"  # the MenuButtons on the owner's extras (decisions.revoke finds it there)
 TEXT = "…"
+DOOR = "…"
 TIMEOUT = 5.0
 # The «/» menu of each one's private chat: a few lines; the rest of the commands still work
 GUEST_COMMANDS = [("day", "сегодня и завтра"), ("week", "неделя вперёд"), ("undo", "отменить последнее"),
@@ -55,17 +56,27 @@ async def current_url(settings: Any, transport: httpx.AsyncBaseTransport | None 
 
 
 def people(ctx: Any) -> list[int]:
+    """The owner, every approved person and every one whose request waits: the ones whose private chat gets the
+    button. Only rows of the access table: nobody who never sent /start."""
     found = [ctx.owner.id] if ctx.owner.id is not None else []
     if ctx.access is not None:
         found += [uid for uid, u in ctx.access.users.items()
-                  if u.status == "approved" and u.consent_at is not None and uid not in found]
+                  if u.status in ("pending", "approved") and uid not in found]
     return found
+
+
+def at_door(ctx: Any, uid: int) -> bool:
+    """His request waits, or he is let in and has not agreed: no base yet, the app shows him the door."""
+    user = ctx.access.users.get(uid) if ctx.access is not None and uid != ctx.owner.id else None
+    return user is not None and user.status in ("pending", "approved") and user.consent_at is None
 
 
 class MenuButtons:
     def __init__(self, bot: MenuBot) -> None:
         self.bot = bot
-        self.placed: dict[int, str] = {}
+        self.placed: dict[int, tuple[str, str]] = {}  # whose button points where, with which text; a restart sets
+        # everyone's once again
+        self.unreset: set[int] = set()  # whose default button Telegram refused: the job tries again
         self.commanded: set[int] = set()  # whose «/» menu is set; a restart sets everyone's once again
 
     async def sync_commands(self, tg: CommandsTg, owner_id: int | None, uids: Iterable[int]) -> None:
@@ -80,46 +91,73 @@ class MenuButtons:
                 continue
             self.commanded.add(uid)
 
-    async def sync(self, url: str | None, uids: Iterable[int]) -> int:
+    async def sync(self, url: str | None, uids: Iterable[int], door: Collection[int] = ()) -> int:
         if url is None:
             return 0
         done = 0
         for uid in uids:
-            if self.placed.get(uid) == url:
+            text = DOOR if uid in door else TEXT
+            if self.placed.get(uid) == (url, text):
                 continue
             try:
                 await self.bot.set_chat_menu_button(
-                    chat_id=uid, menu_button=MenuButtonWebApp(text=TEXT, web_app=WebAppInfo(url=url)))
+                    chat_id=uid, menu_button=MenuButtonWebApp(text=text, web_app=WebAppInfo(url=url)))
             except Exception as exc:  # noqa: BLE001 - he blocked the bot, a flood wait: the next run tries again
                 log.warning("webapp: menu button not set for %s (%s)", log_tag(uid), type(exc).__name__)
                 continue
-            self.placed[uid] = url
+            self.placed[uid] = (url, text)
             done += 1
         if done:
             log.info("webapp: menu button set for %d people", done)
         return done
 
     async def reset(self, uid: int) -> None:
+        """Out (rejected, banned, revoked): his chat goes back to the command menu."""
         self.placed.pop(uid, None)
         self.commanded.discard(uid)  # back in: his menu is set again
         try:
             await self.bot.set_chat_menu_button(chat_id=uid, menu_button=MenuButtonDefault())
         except Exception as exc:  # noqa: BLE001 - a nicety, never the revoke's failure
             log.warning("webapp: menu button not reset for %s (%s)", log_tag(uid), type(exc).__name__)
+            self.unreset.add(uid)
+            return
+        self.unreset.discard(uid)
+
+    async def prune(self, keep: Iterable[int]) -> None:
+        """Whose button this process set, or failed to take, and who is out now: the default menu again."""
+        for uid in sorted((set(self.placed) | self.unreset) - set(keep)):
+            await self.reset(uid)
 
 
 async def _menu_job(ctx: AppContext) -> None:
     menu = ctx.extras.get(MENU)
-    if menu is not None:
-        await menu.sync_commands(ctx.tg, ctx.owner.id, people(ctx))
-        await menu.sync(await current_url(ctx.settings), people(ctx))
+    if menu is None:
+        return
+    everyone = people(ctx)
+    door = {uid for uid in everyone if at_door(ctx, uid)}
+    if ctx.access is None or ctx.access.loaded:  # an unread table is not «everyone left»
+        await menu.prune(everyone)
+    await menu.sync_commands(ctx.tg, ctx.owner.id, [uid for uid in everyone if uid not in door])  # no address needed
+    await menu.sync(await current_url(ctx.settings), everyone, door)
 
 
 async def place(ctx: AppContext, uid: int) -> None:
+    """His request was sent or he just got in: the button at once, and the «/» menu once in. No address or Telegram
+    refuses: the next run of the job."""
+    menu = ctx.extras.get(MENU)
+    if menu is None:
+        return
+    door = at_door(ctx, uid)
+    if not door:  # before «Согласен» his commands do nothing
+        await menu.sync_commands(ctx.tg, ctx.owner.id, [uid])
+    await menu.sync(await current_url(ctx.settings), [uid], {uid} if door else ())
+
+
+async def take(ctx: AppContext, uid: int) -> None:
+    """Rejected, banned or revoked before he agreed: the button goes at once; a refusal is the job's to retry."""
     menu = ctx.extras.get(MENU)
     if menu is not None:
-        await menu.sync_commands(ctx.tg, ctx.owner.id, [uid])
-        await menu.sync(await current_url(ctx.settings), [uid])
+        await menu.reset(uid)
 
 
 def install(ctx: AppContext, bot: MenuBot) -> JobSpec:

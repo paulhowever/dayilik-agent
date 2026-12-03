@@ -20,6 +20,7 @@ from planner.models import IncomingMessage, Item, ItemStatus, ItemType
 from planner.text.answer import Numbered, Pick, picked, render
 from planner.text.asked import no_deed
 from planner.text.dates import WEEKDAY_UPPER, fmt_day
+from planner.text import importance
 from planner.text.html import to_html
 from planner.text.study import when as study_when
 from planner.topics import IGNORED_ROLES, NO_LLM_ROLES
@@ -295,7 +296,8 @@ def _line(ctx: AppContext, item: Item, roles: tuple[str, ...] | None = None) -> 
     if roles is not None:
         where = (where if where in roles else "summary") if len(roles) > 1 else None
     topic = f" · {where}" if where else ""
-    return f"{_when(ctx, item)}: {' '.join(item.title.split())}{kind}{topic}"
+    said = {importance.HIGH: " · важное", importance.LOW: " · не горит"}.get(str(item.meta.get(importance.KEY)), "")
+    return f"{_when(ctx, item)}: {' '.join(item.title.split())}{kind}{topic}{said}"
 
 
 def _pick(item: Item, day: date | None) -> Pick:

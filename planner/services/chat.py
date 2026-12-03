@@ -42,6 +42,13 @@ async def chat_text(ctx: AppContext, msg: IncomingMessage, *, quoted: str | None
                                             or await capture_edits.on_reply(ctx, msg)):
         return
     text = msg.text
+    if (said_level := chat_actions.level.asked(text)) is not None:
+        card, kb = await chat_actions.level.card(ctx, *said_level)
+        await ctx.tg.send(card, reply_to=msg.msg_id, kb=kb, **where)
+        return
+    if (when := chat_actions.level.asks_important(text)) is not None:  # «что важного на неделе?»: by code
+        await ctx.tg.send(await chat_actions.level.important_text(ctx, when), reply_to=msg.msg_id, **where)
+        return
     if text.strip().lower() in REMINDER_LIST_WORDS:
         items = await reminders.upcoming(ctx)
         lines = [f"• {reminders.when_text(ctx, due)} — {escape(what)}" for _, due, what in items]

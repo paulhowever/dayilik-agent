@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from planner.services.chat_actions import classes, done, drop, memory, rename, skip, subjects_fix
+from planner.services.chat_actions import classes, done, drop, level, memory, rename, skip, subjects_fix
 from planner.services.chat_actions import move as moving
 from planner.services.chat_actions import share as sharing
 from planner.services.chat_actions.base import WEEKDAY_SYNONYMS, WORD_SYNONYMS, Prepared, Proposed
@@ -235,6 +235,8 @@ def describe(p: Proposed) -> str:
         return "переименовать пункт"
     if p.kind == "share":
         return "отправить группе"
+    if p.kind == level.KIND:
+        return f"пометить {level.SAID[p.arg.partition(' ')[0].strip('-')]}"
     key, _, value = p.arg.partition(" ")
     if key == "lab_day" and (day := _setting_value(value)) in WEEKDAY_KEYS:
         return f"день лаб — {WEEKDAY_SHORT[WEEKDAY_KEYS.index(day)]}"
@@ -330,6 +332,7 @@ APPLY: dict[str, Apply] = {
     "move": moving.apply,
     "drop": drop.apply,
     "rename": rename.apply,
+    level.KIND: level.apply,
     "same": drop.apply_same,
     "skip": skip.apply,
     "share": sharing.apply,
@@ -378,6 +381,7 @@ PREPARE: dict[str, Prepare] = {
     "move": moving.prepare,
     "drop": drop.prepare,  # after move: «убери клк» comes from it as a drop
     "rename": rename.prepare,
+    level.KIND: _as_is,  # the code's own card (chat.py), never the model's
     "share": sharing.prepare,
     "setting": _prepare_setting,
     "same": _as_is,

@@ -69,6 +69,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "deadline_offsets": [7, 3, 1, 0],
     "important_offsets": [14, 7, 3, 2, 1, 0],
     "important_kinds": ["экзамен", "зачёт", "защита", "кр", "собес"],
+    "important_undated_weekly": False,
     "lab_day": None,  # the day labs are done (else the ITMO day); Rhythm may change it
     "confirm_cards": False,
     "classes_question_time": "sun 17:30",
@@ -135,7 +136,7 @@ _NOT_EDITABLE = {
 }
 _FLAGS = {"ask_mood", "markets_on", "market_morning", "confirm_cards",
           "evening_check", "sport", "sport_ucl", "rhythm", "busy_calendar", "asks_capture",
-          "vault_out", "mail_watch", "hints", "morning_sticker"}
+          "vault_out", "mail_watch", "hints", "morning_sticker", "important_undated_weekly"}
 _RU_WEEKDAYS: dict[str, str] = dict(zip(WEEKDAY_SHORT, WEEKDAY_KEYS, strict=True))
 
 
@@ -497,6 +498,8 @@ _TIME_SCREEN = {
 _CORE_TEXTS = {
     "important_offsets": ("", "дни до срока важного дела, вместе с обычными"),
     "important_kinds": ("", "такие дела важные без слова: экзамен, зачёт, защита, кр, собес"),
+    "important_undated_weekly": ("Важное без даты в итоге недели",
+                                 "одна строка в воскресном итоге, до трёх дел; выкл — о делах без даты бот молчит"),
     "max_users": ("Мест в боте", "людей в планере, с тобой; чтобы пустить ещё одного, нужно свободное место"),
     "guest_daily_tokens": ("Токены гостя в день",
                            "на гостя за день; общий потолок гостей — это число × места в боте"),

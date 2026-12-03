@@ -28,6 +28,7 @@ log = logging.getLogger(__name__)
 
 GYM = "gym"
 MANY_IMPORTANT = 5  # «Важных N» once more than this many are active
+UNDATED_NAMED = 3
 LIST_LIMIT = 25
 MAX_COMMENT = 800
 
@@ -173,9 +174,15 @@ async def _high_deeds(ctx: AppContext) -> list[Item]:
 
 async def importance_lines(ctx: AppContext) -> list[str]:
     high = await _high_deeds(ctx)
+    lines = []
     if len(high) > MANY_IMPORTANT:
-        return [f"Важных {len(high)} — может, что-то уже не горит? /dd важное"]
-    return []
+        lines.append(f"Важных {len(high)} — может, что-то уже не горит? /dd важное")
+    undated = sorted((i for i in high if i.start_at is None), key=lambda i: i.id or 0)
+    if undated and await ctx.kv.get("important_undated_weekly"):
+        named = ", ".join(escape(one_line(i.title)) for i in undated[:UNDATED_NAMED])
+        rest = len(undated) - UNDATED_NAMED
+        lines.append(f"Важное без даты: {named}{f' и ещё {rest}' if rest > 0 else ''}")
+    return lines
 
 
 # --- next week's draft ---------------------------------------------------------------------------

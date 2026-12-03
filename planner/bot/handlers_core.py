@@ -545,7 +545,11 @@ async def status_answer(ctx: AppContext) -> str:
     return "\n".join(lines)
 
 
-async def status_cmd(message: Message, ctx: AppContext) -> None:
+async def status_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
+    week = ctx.extras.get("status_week")  # devpulse's weekly line, when the feature is loaded
+    if week is not None and (command.args or "").strip().lower() == "week":
+        await message.reply(await week(ctx))
+        return
     await message.reply(await status_answer(ctx))
 
 

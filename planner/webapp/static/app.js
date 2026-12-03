@@ -724,7 +724,8 @@
       if (!res.ok) return refusedPhrase(phrase, err, res.data.error);
       state.phrase = "";
       return routinesScreen().then(function () {
-        say("Записал: " + short(res.data.title) + " · " + res.data.rule_text, undo);
+        var what = short(res.data.title) + " · " + res.data.rule_text;
+        if (res.data.existing) say("Уже есть: " + what); else say("Записал: " + what, undo);
       });
     }).catch(function (e) { if (!e || e.message !== "stop") say("Нет связи, не записал"); });
   }

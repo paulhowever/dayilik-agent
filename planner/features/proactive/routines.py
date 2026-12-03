@@ -148,6 +148,9 @@ async def overview(ctx: AppContext) -> list[dict[str, Any]]:
 
 
 async def add(ctx: AppContext, text: str) -> dict[str, Any]:
+    """A phrase from the screen read by the same rules as a line of the plan (parse_repeat, Parser.apply_repeat), no
+    model: without a repeat nothing is written. One journal group (/undo, «Отменить»); the same open routine twice is
+    the one already there, marked «existing»: no group was written, so the screen offers no «Отменить» for it."""
     text = one_line(text)[:200]
     if parse_repeat(text) is None:
         return {"error": NOT_UNDERSTOOD}
@@ -159,10 +162,11 @@ async def add(ctx: AppContext, text: str) -> dict[str, Any]:
         return {"error": NOT_UNDERSTOOD}  # only the rule, no deed («каждую сб»)
     rule = str(item.meta["rrule"])
     twin = next((i for i in await routines(ctx) if i.title == item.title and i.meta.get("rrule") == rule), None)
-    if twin is None:
-        async with ctx.actions.group("create") as g:
-            twin = await g.save(None, item)
-    return {"id": twin.id, "title": one_line(twin.title), "rule_text": describe(rule)}
+    if twin is not None:  # nothing written, so nothing for «Отменить»: /undo would take back an earlier action
+        return {"id": twin.id, "title": one_line(twin.title), "rule_text": describe(rule), "existing": True}
+    async with ctx.actions.group("create") as g:
+        saved = await g.save(None, item)
+    return {"id": saved.id, "title": one_line(saved.title), "rule_text": describe(rule)}
 
 
 async def drop(ctx: AppContext, item_id: int, title: str) -> dict[str, Any] | None:

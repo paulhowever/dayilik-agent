@@ -246,7 +246,7 @@ class Intake:
         if not chat and not consumed and not reads(msg.topic):
             return msg, True
         await self._store(msg)
-        return msg, consumed or await self._core_consumed(msg)
+        return msg, consumed or await self._core_consumed(msg, chat=chat)
 
     async def _kept_as_is(self, msg: IncomingMessage, seg: Segment, today: str) -> bool:
         """The line's items were saved without the LLM (limit or error) and not retried today."""
@@ -256,8 +256,11 @@ class Intake:
     def _segment(self, msg: IncomingMessage) -> list[Segment]:
         return segment_message(msg.text, msg.struck, whole=msg.topic in NOTE_ROLES)
 
-    async def _core_consumed(self, msg: IncomingMessage) -> bool:
-        if await self._maybe_glossary(msg):
+    async def _core_consumed(self, msg: IncomingMessage, *, chat: bool = False) -> bool:
+        """After the features: the glossary message; docs never reaches the parser. The glossary is only his own
+        message in itmo: lines the chat with the bot files (a forward, a groupmate's news) are the model's answer
+        to someone else's text and never touch it, nor match glossary_msg_id (a chat's own message ids)."""
+        if not chat and await self._maybe_glossary(msg):
             return True
         return msg.topic in NO_LLM_ROLES
 

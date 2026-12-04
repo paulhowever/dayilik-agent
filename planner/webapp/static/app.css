@@ -28,6 +28,17 @@
     --warn-ink: var(--warn); --tint: var(--button); --tint-ink: var(--button-text); --track: var(--line); --toast-ink: var(--bg);
   }
 }
+:root {
+  --brand-a: #0b30e0;
+  --brand-b: #7a29fd;
+  --brand-ink: #2438e8;
+  --on-brand: #ffffff;
+  --on-brand-soft: rgba(255, 255, 255, .88);
+  --brand-grad: linear-gradient(168deg, var(--brand-a) 0 35%, var(--brand-b) 100%);
+  --brand-tint: color-mix(in srgb, var(--brand-ink) 12%, var(--section));
+}
+:root[data-scheme="dark"] { --brand-a: #0a29c4; --brand-b: #6a22e2; --brand-ink: #a3adff; }
+@supports not (color: color-mix(in srgb, red, blue)) { :root { --brand-tint: var(--section); } }
 
 *, *::before, *::after { box-sizing: border-box; }
 body {
@@ -134,9 +145,8 @@ input.toggle:checked::after { left: calc(100% - 28px); }
 
 .splash {
   position: fixed; inset: 0; z-index: 2; display: grid; grid-template-columns: 128px; gap: 16px;
-  justify-content: center; align-content: center; padding: 0 0 18vh 28px;
-  background: linear-gradient(168deg, var(--button), var(--page));
-  background: linear-gradient(168deg, var(--button) 0%, color-mix(in srgb, var(--button) 78%, var(--page)) 38%, var(--page) 100%);
+  justify-content: center; align-content: center; padding: 0 0 0 28px;  /* the sign in the middle, as Telegram's */
+  background: var(--brand-grad);
   opacity: 0; visibility: hidden;
   animation: splash-on 0.12s ease-out 0.3s forwards, splash-off 0s 5s forwards;
 }
@@ -147,6 +157,7 @@ input.toggle:checked::after { left: calc(100% - 28px); }
 .splash i::before, .sign i::before {  /* the line's mark: a plan is a list */
   content: ""; position: absolute; left: -28px; width: 14px; height: 14px; border-radius: 7px; background: var(--button-text);
 }
+.splash i, .splash i::before { background: var(--on-brand); }
 .splash i:nth-child(1), .sign i:nth-child(1) { width: 100%; animation-delay: 0.42s; }
 .splash i:nth-child(2), .sign i:nth-child(2) { width: 74%; opacity: 0.72; animation-delay: 0.54s; }
 .splash i:nth-child(3), .sign i:nth-child(3) { width: 48%; opacity: 0.46; animation-delay: 0.66s; }

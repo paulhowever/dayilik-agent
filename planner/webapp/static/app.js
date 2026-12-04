@@ -1203,6 +1203,7 @@
 
   function unveil() {
     var splash = document.getElementById("splash");
+    header("secondary_bg_color");
     if (!splash) return;
     if (getComputedStyle(splash).opacity === "0") return splash.remove();
     splash.classList.add("out");
@@ -1441,10 +1442,26 @@
     }).then(unveil);
   }
 
+  function scheme() {
+    var dark = tg && tg.colorScheme ? tg.colorScheme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+    document.documentElement.dataset.scheme = dark ? "dark" : "light";
+  }
+
+  function header(colour) {
+    if (tg && tg.isVersionAtLeast && tg.isVersionAtLeast(colour[0] === "#" ? "6.9" : "6.1")) tg.setHeaderColor(colour);
+  }
+
+  scheme();
+  document.getElementById("splash").addEventListener("animationstart", function (e) {
+    var brand = getComputedStyle(document.documentElement).getPropertyValue("--brand-a").trim();
+    if (e.animationName === "splash-on") header(brand);
+    if (e.animationName === "splash-off") header("secondary_bg_color");
+  });
   if (tg) {
     tg.ready();
     tg.expand();
     tg.BackButton.onClick(main);
+    if (tg.onEvent) tg.onEvent("themeChanged", scheme);
   }
   start();
 })();

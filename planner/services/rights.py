@@ -28,9 +28,13 @@ SETTINGS_ALLOWED = {
     "training_time": "время тренировки по умолчанию, ЧЧ:ММ",
     "gym_days": "дни зала, например вт,чт",
 }
+PERSON_ONLY = {"call_name": "как звать его в первой строке утреннего плана (имя; off — без имени)"}
+CHAT_DOCS = {**SETTINGS_ALLOWED, **PERSON_ONLY}
 
 
-PERSON_CHAT = tuple(k for k in guest_setting_keys() if k in SETTINGS_ALLOWED)
+# Another person's chat keys: those of his own /settings (the guest packs' guest_settings) that are in the lists above;
+# the rest are the owner's features (markets, football, the gym, praise)
+PERSON_CHAT = tuple(k for k in guest_setting_keys() if k in CHAT_DOCS)
 
 
 def is_person(ctx: AppContext) -> bool:

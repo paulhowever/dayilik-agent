@@ -117,6 +117,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # A sticker from the public pack hotcherry after the scheduled morning (services/stickers): the guest's own switch,
     # the owner keeps ping_stickers
     "morning_sticker": False,
+    # How the bot calls him in the morning's first line («Аня, план на …»); none or blank: no name. A guest's from
+    # the Mini App's «Твоё утро» (services/access/setup), his /settings and «зови меня …»
+    "call_name": None,
 }
 
 
@@ -133,7 +136,7 @@ _NOT_EDITABLE = {
     # The history and vault tools in his chat (paid second calls): on in the owner's seed, off for a guest
     "history_tools": False,
     "store_raw_text": False,
-    "call_name": None,
+    # A guest's answer in the wizard (features/proactive/about): what he does
     "occupation": None,
 }
 _FLAGS = {"ask_mood", "markets_on", "market_morning", "confirm_cards",
@@ -374,6 +377,16 @@ def _owner_name_value(value: Any) -> str:
     return name
 
 
+CALL_NAME_MAX = 30
+
+
+def _call_name_value(value: Any) -> str:
+    name = " ".join(str(value or "").split())
+    if len(name) > CALL_NAME_MAX:
+        raise ValueError(f"имя до {CALL_NAME_MAX} символов")
+    return "" if name.lower() == "off" else name
+
+
 def _iso_date_or_none(value: Any) -> str | None:
     return None if value in (None, "", "null", "none", "off") else _iso_date_value(value)
 
@@ -414,6 +427,7 @@ _RULES: dict[str, Callable[..., Any]] = {
     "max_users": _int_in(1, 20, "нужно число людей от 1 до 20"),
     "guest_daily_tokens": _int_in(1000, 1_000_000, "нужно число токенов от 1000 до 1000000"),
     "owner_name": _owner_name_value,
+    "call_name": _call_name_value,
     "bot_topic": _bot_topic_value,
     "classes": _classes_value,
     "myitmo_hide": _myitmo_hide_value,
@@ -495,11 +509,13 @@ _TIME_SCREEN = {
     "deadline_offsets": "За сколько дней напоминать о дедлайне",
     "important_offsets": "Важные: за сколько дней напоминать",
     "important_kinds": "Важные сами по виду",
+    "call_name": "Как звать",
 }
 # Core keys no feature declares: key → (title, a short hint) for the Mini App's form (/settings shows the hint too)
 _CORE_TEXTS = {
     "important_offsets": ("", "дни до срока важного дела, вместе с обычными"),
     "important_kinds": ("", "такие дела важные без слова: экзамен, зачёт, защита, кр, собес"),
+    "call_name": ("", "имя в первой строке утреннего плана; пусто — без имени"),
     "important_undated_weekly": ("Важное без даты в итоге недели",
                                  "одна строка в воскресном итоге, до трёх дел; выкл — о делах без даты бот молчит"),
     "max_users": ("Мест в боте", "людей в планере, с тобой; чтобы пустить ещё одного, нужно свободное место"),

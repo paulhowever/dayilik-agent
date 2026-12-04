@@ -163,6 +163,10 @@ class AppContext:
     portfolio_series: Callable[[AppContext, date, date], Awaitable[list[tuple[date, float]]]] | None
     # routines_api: the Mini App's «Рутины» screen over this person's own base (features/proactive; None without it)
     routines_api: RoutinesApi | None
+    # markets_example: async (ctx) -> str | None, the markets' block as his morning would carry it with the switch
+    # on, asked before he turns it on (the Mini App's «Твоё утро», services/access/setup); None from it: the sources
+    # are silent; no hook: no markets here
+    markets_example: Callable[[AppContext], Awaitable[str | None]] | None
 
     @property
     def owner(self) -> Owner:
@@ -326,6 +330,7 @@ async def build_context(
     ctx.study_file = None
     ctx.portfolio_series = None
     ctx.routines_api = None
+    ctx.markets_example = None
 
     if features is None:
         from planner.features import load_features

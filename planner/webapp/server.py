@@ -16,7 +16,7 @@ from aiohttp import web
 
 from planner.services import access_log, assistant, memory_graph, rights
 from planner.services.access import (CONSENT_FULL, CONSENT_HEAD, CONSENT_INTRO, CONSENT_POINTS, CONSENT_TAIL, NO_PLACE,
-                                     NOT_LOADED, OWNER_WORD, requests, wizard)
+                                     NOT_LOADED, OWNER_WORD, requests, setup, wizard)
 from planner.services.chat_actions import memory
 from planner.services.setting_save import save_setting
 from planner.settings import REGISTRY, default_of, kind_of, validate_setting
@@ -34,6 +34,7 @@ STATE = "webapp"  # main.extras: (runner, the loop watch)
 INTRO = "state:webapp_intro"
 REOPEN = "Открой заново из меню бота"
 NO_QUESTION = "вопросов нет"
+NO_SETUP = "настройка уже закончена"
 MOVED = "вопрос уже другой"
 CSP = "default-src 'self'; script-src 'self' https://telegram.org"
 SECURITY = {"Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
@@ -255,6 +256,30 @@ async def _wizard_press(request: web.Request) -> web.Response:
     log.info("webapp: %s wizard %s", log_tag(ctx.owner.id), "back" if back else "answer")
     shown = await _question(ctx)
     return web.json_response(shown or {"done": True, "summary": wizard.outcome(await wizard.kept(ctx))})
+
+
+async def _setup(request: web.Request) -> web.Response:
+    shown = await setup.view(request[CTX])
+    return web.json_response(shown) if shown is not None else _error(409, NO_SETUP)
+
+
+async def _setup_done(request: web.Request) -> web.Response:
+    """Its «Готово»: {"time", "name", "markets"} written at once (one /undo) and the setup ended (services/access/
+    setup.finish). Nothing in the body names a person: the context is the signed id's. The log holds no value."""
+    ctx = request[CTX]
+    try:
+        body = await request.json()
+    except ValueError:
+        return _error(400, "не JSON")
+    try:
+        ended = await setup.finish(ctx, body)
+    except ValueError as exc:
+        log.info("webapp: %s setup refused by its rule", log_tag(ctx.owner.id))
+        return _error(400, str(exc))
+    if not ended:
+        return _error(409, NO_SETUP)
+    log.info("webapp: %s finished the setup", log_tag(ctx.owner.id))
+    return web.json_response({"done": True})
 
 
 async def _schema(request: web.Request) -> web.Response:
@@ -501,6 +526,8 @@ def build_app(main: AppContext, *, now: Callable[[], float] = time.time) -> web.
     app.router.add_post("/api/consent", _consent)
     app.router.add_get("/api/wizard", _wizard)
     app.router.add_post("/api/wizard", _wizard_press)
+    app.router.add_get("/api/setup", _setup)
+    app.router.add_post("/api/setup", _setup_done)
     upload.add_routes(app)  # the «Учёба» screen's file
     return app
 

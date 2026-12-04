@@ -103,7 +103,7 @@ def prompt_part(roles: tuple[str, ...] = PLAN_ROLES, *, own: bool = True) -> str
 
 
 def _person_part(roles: tuple[str, ...]) -> str:
-    keys = "; ".join(f"{k} — {SETTINGS_ALLOWED[k]}" for k in PERSON_SETTINGS)
+    keys = "; ".join(f"{k} — {rights.CHAT_DOCS[k]}" for k in PERSON_SETTINGS)
     others = [r for r in roles if r != "summary"]
     if others:
         move = f"""…
@@ -180,7 +180,7 @@ def normalize(kind: str, arg: str) -> Proposed | None:
         return Proposed(kind, f"{said[0]} {said[1] if len(said) > 1 else '-'} {words.strip()[:120]}")
     if kind == "setting":
         key, _, raw = arg.partition(" ")
-        if key not in SETTINGS_ALLOWED or not raw:
+        if key not in rights.CHAT_DOCS or not raw:
             return None
         try:
             value = validate_setting(key, _setting_value(raw))
@@ -355,6 +355,8 @@ async def _prepare_setting(ctx: AppContext, p: Proposed, question: str) -> Prepa
     """The owner's setting as it is; another person's in his words («Поменять? утро — в 08:30»), a time of day only
     («sun 18:00» would make his morning weekly)."""
     key, _, raw = p.arg.partition(" ")
+    if key in rights.PERSON_ONLY and not rights.is_person(ctx):  # a person's own word: the owner's chat has not it
+        return Prepared(NOT_OFFERED)
     if not rights.in_his_words(ctx, key):
         return Prepared(proposed=p)
     flag = _setting_value(raw)

@@ -20,6 +20,7 @@ DOCS = {"morning_time": "утренний план",
         "morning_sticker": "стикер после утреннего плана (on или off)",
         "important_offsets": "за сколько дней до срока напоминать о важном деле",
         "important_kinds": "дела, важные без слова: экзамен, зачёт, защита, кр, собес",
+        "call_name": "как тебя звать в первой строке утра; off — без имени",
         "study_hide": "пары с этими словами не показывать, как /hide; off — показывать все",
         "classes": "постоянные пары, из фото расписания; off — убрать все",
         "markets_on": "рынки: котировки в утре, алерт о сильных движениях и /markets",
@@ -31,7 +32,7 @@ DOCS = {"morning_time": "утренний план",
         "market_alert_crypto_pct": "порог алерта по крипте, %"}
 EXAMPLES = {"morning_time": "09:00", "deadlines_time": "09:05", "quiet_hours": "00:00-08:00", "hints": "off",
             "morning_sticker": "on", "important_offsets": "14,7,3,1,0", "important_kinds": "экзамен,собес",
-            "study_hide": "английский физра", "classes": "off", "markets_on": "on",
+            "call_name": "Аня", "study_hide": "английский физра", "classes": "off", "markets_on": "on",
             "market_morning": "off",
             "market_crypto": "bitcoin,ethereum", "market_currencies": "USD,CNY", "market_shares": "TEST1,TEST2",
             "market_alert_pct": "5", "market_alert_crypto_pct": "8"}
@@ -39,6 +40,7 @@ FORMATS = {"morning_time": "время в формате 08:30", "deadlines_time
            "quiet_hours": "тихие часы в формате 23:30-08:00", "hints": "on или off", "morning_sticker": "on или off",
            "important_offsets": "дни через запятую, например 14,7,3,1,0",
            "important_kinds": "слова из списка: экзамен, зачёт, защита, кр, собес; off — ни одно",
+           "call_name": "имя до 30 символов; off — без имени",
            "study_hide": "слова через пробел, например физра",
            "classes": "off — убрать все; добавить — кинь фото расписания",
            "markets_on": "on или off", "market_morning": "on или off",
@@ -50,7 +52,7 @@ FORMATS = {"morning_time": "время в формате 08:30", "deadlines_time
 _NAMES = {"morning_time": ("Утро", "в "), "deadlines_time": ("Напоминания о сроках", "в "),
           "quiet_hours": ("Тихие часы", ""), "hints": ("Подсказки", ""), "morning_sticker": ("Стикер к утру", ""),
           "important_offsets": ("Дни напоминаний о важном", ""), "important_kinds": ("Важные сами", ""),
-          "study_hide": ("Скрытые слова", ""), "classes": ("Постоянные пары", ""),
+          "call_name": ("Зову тебя", ""), "study_hide": ("Скрытые слова", ""), "classes": ("Постоянные пары", ""),
           "markets_on": ("Рынки", ""),
           "market_morning": ("Рынки в утре", ""), "market_crypto": ("Монеты", ""),
           "market_currencies": ("Валюты", ""), "market_shares": ("Акции", ""),
@@ -63,6 +65,7 @@ NEEDS = {"study_hide": "study_group", "classes": "classes",  # his classes: once
                           "market_alert_crypto_pct"), "markets_on")}
 _HHMM_RE = re.compile(r"(\d{1,2}):(\d{2})")
 TIMES = ("morning_time", "deadlines_time")
+NO_NAME = "без имени"  # call_name is the one key of his that may be blank
 
 
 def time_of_day(raw: str) -> str | None:
@@ -79,8 +82,12 @@ async def open_keys(kv: Any, keys: list[str]) -> list[str]:
 
 
 def shown(value: object) -> str:
+    """His value as he reads it: a list as «английский, физра» (none: «нет»), a switch as «вкл» / «выкл», a threshold
+    as «2,5», no name as «без имени», anything else as it is."""
     if isinstance(value, bool):
         return "вкл" if value else "выкл"
+    if value is None or value == "":
+        return NO_NAME
     if isinstance(value, float):  # a threshold: «3», «2,5»
         return f"{value:g}".replace(".", ",")
     if isinstance(value, list) and value and all(isinstance(v, dict) for v in value):  # classes, as /classes
@@ -92,7 +99,7 @@ def shown(value: object) -> str:
 
 def _said(key: str, value: str) -> tuple[str, str]:
     name, before = _NAMES[key]
-    return name, f"{before}{value}"
+    return name, f"{before}{value or NO_NAME}"
 
 
 def _sentence(name: str, rest: str, inline: bool) -> str:

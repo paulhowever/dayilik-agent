@@ -63,7 +63,7 @@ _NAMES = {"morning_time": ("Утро", "в "), "deadlines_time": ("Напоми�
 NEEDS = {"study_hide": "study_group", "classes": "classes",  # his classes: once he has some
          **dict.fromkeys(("market_morning", "market_crypto", "market_currencies", "market_shares", "market_alert_pct",
                           "market_alert_crypto_pct"), "markets_on")}
-_HHMM_RE = re.compile(r"(\d{1,2}):(\d{2})")
+_HHMM_RE = re.compile(r"(\d{1,2}):(\d{2})", re.ASCII)  # «٠٩:٠٠» is no time: int() would half-convert it
 TIMES = ("morning_time", "deadlines_time")
 NO_NAME = "без имени"  # call_name is the one key of his that may be blank
 

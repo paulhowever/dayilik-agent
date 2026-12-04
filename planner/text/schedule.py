@@ -17,6 +17,8 @@ _DAYS = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
 
 def parse_schedule(spec: str) -> dict[str, Any]:
     """'08:30' -> daily; 'sun 18:00' / 'mon,thu 09:00' -> on those weekdays."""
+    if not spec.isascii():  # «٠٩:٠٠»: int() reads other digits, the stored text would stay theirs
+        raise ValueError(f"bad schedule {spec!r}")
     parts = spec.strip().lower().split()
     if len(parts) == 1:
         days, hhmm = None, parts[0]

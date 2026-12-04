@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import logging
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date
@@ -172,7 +173,7 @@ def _items(value: Any) -> list[Any]:
 
 
 def _hhmm_value(value: Any) -> str:
-    m = re.fullmatch(r"(\d{1,2}):(\d{2})", str(value).strip())
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", str(value).strip(), re.ASCII)  # other digits: no half-converted time
     if not m or int(m[1]) > 23 or int(m[2]) > 59:
         raise ValueError("время в формате 19:00")
     return f"{int(m[1]):02d}:{m[2]}"
@@ -378,10 +379,14 @@ def _owner_name_value(value: Any) -> str:
 
 
 CALL_NAME_MAX = 30
+INVISIBLE = frozenset({"Cc", "Cf"})  # control and format characters: never part of a name
 
 
 def _call_name_value(value: Any) -> str:
-    name = " ".join(str(value or "").split())
+    """One line of any letters (the texts escape it); «off»: no name. Control and format characters go (a NUL, an
+    RTL override, a zero-width space): whitespace among them still splits words."""
+    raw = str(value or "")
+    name = " ".join("".join(c for c in raw if c.isspace() or unicodedata.category(c) not in INVISIBLE).split())
     if len(name) > CALL_NAME_MAX:
         raise ValueError(f"имя до {CALL_NAME_MAX} символов")
     return "" if name.lower() == "off" else name

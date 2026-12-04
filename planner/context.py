@@ -136,6 +136,9 @@ class AppContext:
     # resume: async (ctx) -> None, run in another person's context opened for someone who agreed earlier (at start,
     # after «Разблокировать»), never after «Согласен»: a feature catches up on an onboarding step he never had
     resume: list[Callable[[AppContext], Awaitable[object]]]
+    # gym_views: async (ctx, day, full) -> str | None, the owner's plan of the gym for that day: full is the block of
+    # the day (or «ближайшая — ср, ноги») for /gym, not full is the day's name only for the morning line (coach)
+    gym_views: list[Callable[[AppContext, date, bool], Awaitable[str | None]]]
     # person_buttons: async (ctx) -> (text, callback_data) | None, run in another person's context: a button of a
     # feature on his row of the owner's /users, the person's name added (study: add him to the group's layer)
     person_buttons: list[Callable[[AppContext], Awaitable[tuple[str, str] | None]]]
@@ -315,6 +318,7 @@ async def build_context(
     ctx.onboarding = []
     ctx.resume = []
     ctx.person_buttons = []
+    ctx.gym_views = []
     ctx.setting_hooks = {}
     ctx.capture_roles = []
     ctx.subject_sources = []

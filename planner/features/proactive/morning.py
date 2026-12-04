@@ -154,6 +154,17 @@ async def _tests_to_revise(ctx: AppContext, day: date) -> list[str]:
     return lines
 
 
+async def _gym_name(ctx: AppContext, day: date) -> str | None:
+    """The day's name from his plan of the gym («грудь / верх»), when he has one."""
+    for view in ctx.gym_views:
+        try:
+            if name := await view(ctx, day, False):
+                return name
+        except Exception:  # a broken plan never takes the morning plan down
+            log.exception("morning: gym name failed")
+    return None
+
+
 async def build_morning(ctx: AppContext, day: date) -> str | None:
     """HTML text of the morning plan for `day`, or None when every section is empty."""
     main = await important(ctx, day)
@@ -194,7 +205,10 @@ async def build_morning(ctx: AppContext, day: date) -> str | None:
     if revise:
         sections.append("<b>Пора повторять</b>\n" + "\n".join(revise))
     if trainings:
-        sections.append("<b>Тренировка</b>\n" + "\n".join(_item_line(ctx, i) for i in trainings))
+        lines = [_item_line(ctx, i) for i in trainings]
+        if name := await _gym_name(ctx, day):
+            lines[0] += f" — {escape(name)}"  # only the day's name: the list is /gym's
+        sections.append("<b>Тренировка</b>\n" + "\n".join(lines))
     for provider in ctx.morning_sections:
         try:
             extra = await provider(ctx, day, frozenset(shown_ids))

@@ -86,6 +86,14 @@ async def overview(ctx: AppContext) -> tuple[str, InlineKeyboardMarkup]:
     todays = await trainings_between(ctx, today, today + timedelta(days=1))
     if todays:
         lines += ["Сегодня:"] + _today_lines(todays)
+    for view in ctx.gym_views:  # his plan's block of the day, when he has sent one
+        try:
+            block = await view(ctx, today, True)
+        except Exception:  # the plan's block never takes the week's count down
+            log.exception("gym view failed")
+            continue
+        if block:
+            lines.append(block)
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Тренировка выполнена",
                                                                       callback_data=DONE_BUTTON)]])
     return "\n".join(lines), kb

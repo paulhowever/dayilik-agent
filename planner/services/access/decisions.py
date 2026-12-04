@@ -16,8 +16,6 @@ from aiogram.exceptions import TelegramBadRequest, TelegramEntityTooLarge
 from aiogram.types import InlineKeyboardMarkup
 
 from planner.services.access import (
-    CONSENT,
-    consent_kb,
     KEEP_DAYS,
     NO_PLACE,
     NOT_LOADED,
@@ -63,9 +61,8 @@ async def decide(acc: Access, uid: int, action: str) -> tuple[str | None, str]:
                 return None, NO_PLACE
             acc.users[uid] = await acc.repo.decide(uid, "approved", acc.owner_id, now)
         log.info("access granted to %s", log_tag(uid))
-        consent = await acc._tell(uid, CONSENT, markup=consent_kb())
         await entry.request_done(acc, uid)
-        await entry.consent_sent(acc, uid, consent)
+        await entry.invite(acc, uid)
         return f"✅ пустил {stamp}", "пустил"
     if action == "no":
         acc.users[uid] = await acc.repo.decide(uid, "blocked", acc.owner_id, now,

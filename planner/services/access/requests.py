@@ -17,6 +17,7 @@ from planner.services.access import (
     CLOSED,
     CONSENT,
     CONSENT_FULL,
+    HERE,
     MORE,
     consent_kb,
     DAILY_MAX,
@@ -62,7 +63,7 @@ async def outsider(acc: Access, user: Any, text: str | None) -> None:
     if known is not None and known.status == "approved":
         if known.consent_at is None:
             if not acc._throttled(uid):
-                await entry.consent_sent(acc, uid, await acc._tell(uid, CONSENT, markup=consent_kb()))
+                await entry.invite(acc, uid)
         elif not acc._throttled(uid):  # agreed, but his context did not start
             await acc._tell(uid, BROKEN)
         return
@@ -110,6 +111,14 @@ async def consent(acc: Access, uid: int, data: str | None, msg_id: int | None) -
         await acc._revoked_forget(uid, data == "acc:fg", msg_id)
         return
     if user is None or user.status != "approved" or user.consent_at is not None:
+        return
+    if data == HERE:  # «Здесь, в чате»: the «пустили» message becomes the consent, as today's
+        await entry.invite_closed(acc, uid)
+        if msg_id is not None:
+            try:
+                await acc.main.tg.edit(msg_id, await acc._named(CONSENT), chat_id=uid, kb=consent_kb())
+            except Exception:  # noqa: BLE001 - «not modified» on a second tap
+                log.debug("let-in message not turned into the consent")
         return
     if data == MORE:  # «Подробнее»: the same message, the full text; «Согласен» stays under it
         if msg_id is not None:

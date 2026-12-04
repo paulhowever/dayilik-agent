@@ -85,6 +85,12 @@ CONSENT_FULL = (
     "Согласен — жми кнопку, без неё бот молчит."
 )
 MORE = "acc:more"  # «Подробнее» under the consent: the same message becomes CONSENT_FULL
+LET_IN = "{owner} пустил тебя.\nОткрой daylik: условия и настройка утра, это минута."
+LET_IN_NO_APP = ("{owner} пустил тебя.\nУсловия и настройка утра — в приложении: кнопка daylik слева от поля "
+                 "ввода.")
+HERE = "acc:chat"  # «Здесь, в чате» under it: the same message becomes CONSENT
+HERE_TEXT = "Здесь, в чате"
+LETIN = "state:letin_msgs"  # {uid: msg_id} of the «пустили» messages that still carry the invitation, not the terms
 
 
 def consent_kb(*, more: bool = True) -> InlineKeyboardMarkup:
@@ -287,6 +293,9 @@ class Access:
         """His own button before he is active: «Согласен» starts his planner."""
         async with self._lock(uid):
             await self._consent(uid, data, msg_id)
+
+    async def invite_open(self, uid: int) -> int | None:
+        return await entry.invite_open(self, uid)
 
     async def _consent(self, uid: int, data: str | None, msg_id: int | None) -> None:
         await requests.consent(self, uid, data, msg_id)

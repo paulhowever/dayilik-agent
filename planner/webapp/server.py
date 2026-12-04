@@ -15,7 +15,8 @@ from typing import TYPE_CHECKING, Any
 from aiohttp import web
 
 from planner.services import access_log, assistant, memory_graph, rights
-from planner.services.access import CONSENT, CONSENT_FULL, NO_PLACE, NOT_LOADED, OWNER_WORD, requests, wizard
+from planner.services.access import (CONSENT_FULL, CONSENT_HEAD, CONSENT_INTRO, CONSENT_POINTS, CONSENT_TAIL, NO_PLACE,
+                                     NOT_LOADED, OWNER_WORD, requests, wizard)
 from planner.services.chat_actions import memory
 from planner.services.setting_save import save_setting
 from planner.settings import REGISTRY, default_of, kind_of, validate_setting
@@ -154,8 +155,11 @@ async def _status(request: web.Request) -> web.Response:
     if found == "pending":
         return web.json_response({"status": found, "owner": await _owner_name(main)})
     if found == "let_in":
-        short, full = [await main.access.named_text(text) for text in (CONSENT, CONSENT_FULL)]
-        return web.json_response({"status": found, "consent": short, "consent_full": full})
+        # the terms in parts, the same ones the chat's CONSENT is glued from: the app shows head and points as lines
+        named = main.access.named_text
+        terms = {"intro": await named(CONSENT_INTRO), "head": CONSENT_HEAD,
+                 "points": [await named(point) for point in CONSENT_POINTS], "tail": CONSENT_TAIL}
+        return web.json_response({"status": found, "terms": terms, "consent_full": await named(CONSENT_FULL)})
     return web.json_response({"status": found})
 
 

@@ -175,6 +175,8 @@ input.toggle:checked::after { left: calc(100% - 28px); }
 .hero button { display: block; width: calc(100% - 64px); min-height: 48px; margin: 24px 32px 0; border-radius: 12px; background: var(--text); color: var(--page); font-size: 17px; font-weight: 600; }
 .hero .consent { margin: 0 32px; text-align: left; white-space: pre-line; overflow-wrap: break-word; }
 .hero:has(.consent) { padding-top: 32px; }  /* a long text fills the screen: its title keeps air over it */
+.hero .consent.terms p { margin: 0 0 8px; }
+.hero .consent.terms .lead { font-weight: 600; }
 .hero .note + .consent { margin-top: 8px; }
 .hero button.quiet { min-height: 44px; margin-top: 4px; background: none; color: var(--accent-ink); font-size: 16px; }
 .hero.turn .sheet > * { animation: hero-in 0.15s ease-out; }

@@ -169,10 +169,13 @@
 
   // --- main: the sections answer «когда пишу», «что знаю», «откуда беру», «кто здесь»; a row he lacks is not drawn
 
+  var GUEST_LINE = "План и дела — в чате. Здесь — когда пишу, что помню и откуда беру.";
+
   function main() {
     state.screen = "main";
     if (tg) tg.BackButton.hide();
     var me = state.me, page = me.intro ? [intro()] : [];
+    if (!me.owner) page.unshift(el("p", "note", GUEST_LINE));
     var part = function (head, rows) {
       rows = rows.filter(Boolean);
       if (rows.length) page.push(el("div", "head", head), add.apply(null, [el("div", "section")].concat(rows)));
@@ -1230,7 +1233,7 @@
     sign.setAttribute("aria-hidden", "true");
     button.addEventListener("click", act);
     app.replaceChildren(add(el("div", "hero" + (turn ? " turn" : "")), sign,
-      add(el("div", "sheet"), el("h1", null, words[0]), line ? el("p", "note", line) : null, text ? rich(text) : null,
+      add(el("div", "sheet"), el("h1", null, words[0]), line ? el("p", "note", line) : null, text ? (typeof text === "string" ? rich(text) : text) : null,
         button, more)));
   }
 
@@ -1243,10 +1246,17 @@
     return p;
   }
 
+  function terms(t) {
+    var box = el("div", "consent terms");
+    box.appendChild(el("p", "lead", t.head));
+    t.points.forEach(function (point) { box.appendChild(el("p", null, point)); });
+    return box;
+  }
+
   function consent(full, said, turn) {
     var more = full ? null : el("button", "quiet", "Подробнее");
     if (more) more.addEventListener("click", function () { consent(true, "", true); });
-    hero(DOOR.let_in, said, function () { agree(full); }, turn, full ? door.got.consent_full : door.got.consent, more);
+    hero(DOOR.let_in, said, function () { agree(full); }, turn, full ? door.got.consent_full : terms(door.got.terms), more);
   }
 
   // The chat's «Согласен» itself (POST /api/consent): both buttons grey until the answer, after the server's 2 s
@@ -1268,7 +1278,7 @@
   function step(said, turn) {
     var got = door.got || { status: "lost" }, words = DOOR[got.status] || DOOR.lost;
     clearTimeout(door.timer);
-    if (got.status === "let_in" && got.consent) return consent(false, said, turn);
+    if (got.status === "let_in" && got.terms) return consent(false, said, turn);
     var chat = words[2] === "В чат";  // the chat is under the app: closing it is the way there
     hero([words[0], words[1].replace("{owner}", got.owner || "владелец"), words[2]], said,
       chat ? function () { if (tg) tg.close(); } : function () { ask(true); }, turn);

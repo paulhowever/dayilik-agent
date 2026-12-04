@@ -41,6 +41,8 @@ async def chat_text(ctx: AppContext, msg: IncomingMessage, *, quoted: str | None
     if msg.reply_to_msg_id is not None and (await dispatch_reply(ctx, msg, chat=True)
                                             or await capture_edits.on_reply(ctx, msg)):
         return
+    if (await ctx.intake.route(msg))[1]:
+        return  # a feature's own message by code (a trainee's workout mark, the coach feature): no model
     text = msg.text
     said_level = chat_actions.level.asked(text)
     if said_level is not None and (card := await chat_actions.level.card(ctx, *said_level)) is not None:

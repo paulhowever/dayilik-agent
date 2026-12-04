@@ -101,6 +101,10 @@ class Feature:
         """Close own clients and tasks; called after the scheduler and the handlers have stopped."""
 
     async def pre_intake(self, ctx: AppContext, msg: IncomingMessage) -> Route | None:
+        """A Route when the feature handled the message (consumed) or knows its real topic; None to pass.
+
+        Also called for a message in the chat with the bot (services/chat, msg.topic in topics.CHAT_ROLES) before
+        the model: there only `consumed` counts. A feature that reads plan topics checks msg.topic first."""
         return None
 
     async def on_item_event(self, ctx: AppContext, event: ItemEvent) -> None:

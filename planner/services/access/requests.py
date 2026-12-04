@@ -96,6 +96,10 @@ async def _receipt(acc: Access, uid: int, text: str) -> None:
 
     markup = await menu.entry_markup(acc.main)
     msg_id = await acc._tell(uid, text, markup=markup)
+    if msg_id is None and markup is not None:  # Telegram may refuse the button (non-https address): the words still go
+        log.info("receipt for %s not sent with the button, sending it without", log_tag(uid))
+        markup = None
+        msg_id = await acc._tell(uid, text)
     await entry.request_sent(acc, uid, msg_id)
     menu.remember(acc.main, uid, msg_id, markup)
 

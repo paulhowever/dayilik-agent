@@ -199,7 +199,7 @@ async def hide_text(ctx: AppContext, args: str) -> str:
     new = [w for w in _words(args) if w not in words]
     if new:
         words += new
-        await ctx.kv.set("study_hide", words)
+        await save_setting(ctx, "study_hide", words)  # journaled: /undo takes the hide back
     source = await his_layer(ctx)
     subjects = await source.subjects() if source else []
     shown = ", ".join(escape(s) for s in subjects if not any(w in s.lower() for w in words)) or "—"
@@ -255,7 +255,8 @@ async def owner_turn(ctx: AppContext, uid: int | None, on: bool) -> str:
 
 async def unhide_text(ctx: AppContext, args: str) -> str:
     gone = {_squeeze(w) for w in _words(args)} | {_squeeze(args)}  # a word, or a whole subject a button hid
-    await ctx.kv.set("study_hide", [w for w in await ctx.kv.get("study_hide") or [] if _squeeze(w) not in gone])
+    await save_setting(ctx, "study_hide",
+                       [w for w in await ctx.kv.get("study_hide") or [] if _squeeze(w) not in gone])
     return await hide_text(ctx, "")
 
 
@@ -384,7 +385,7 @@ class StudyFeature(Feature):
             subject = next((s.lower() for s in subjects if subject_key(s) == key), None)
             words = list(await ctx.kv.get("study_hide") or [])
             if subject is not None and subject not in words:
-                await ctx.kv.set("study_hide", [*words, subject])
+                await save_setting(ctx, "study_hide", [*words, subject])
             await cb.answer()
             if isinstance(cb.message, Message):
                 await cb.message.edit_text(await hide_text(ctx, ""), reply_markup=await hide_buttons(ctx))

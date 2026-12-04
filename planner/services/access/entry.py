@@ -34,16 +34,6 @@ async def replace(acc: Access, ctx: AppContext, kind: str, msg_id: int | None) -
         await drop(acc, uid, int(old))
 
 
-async def clear(acc: Access, ctx: AppContext, kind: str) -> None:
-    uid = ctx.owner.id
-    found = dict(await ctx.kv.get(ENTRY) or {})
-    old = found.pop(kind, None)
-    if uid is None or old is None:
-        return
-    await ctx.kv.set(ENTRY, found)
-    await drop(acc, uid, int(old))
-
-
 async def request_sent(acc: Access, uid: int, msg_id: int | None) -> None:
     """«Заявка ушла» or its repeat is out: the one before it goes."""
     if msg_id is None:

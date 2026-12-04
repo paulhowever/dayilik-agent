@@ -205,10 +205,12 @@ async def _me(request: web.Request) -> web.Response:
         name = ctx.access.users[ctx.owner.id].name
     screens = ["time", "access", "all"] if owner else ["time", "access"]
     return web.json_response({"owner": owner, "name": name, "screens": screens,
-                              "intro": not await ctx.kv.get(INTRO), "wizard": await _question(ctx) is not None})
+                              "intro": not await ctx.kv.get(INTRO), "wizard": await setup.is_open(ctx)})
 
 
 async def _question(ctx: AppContext) -> dict[str, Any] | None:
+    if await wizard.step(ctx) in (None, wizard.BEGIN, wizard.DONE):
+        return None
     shown = await wizard.view(ctx) if ctx.access is not None else None
     if shown is not None and ctx.access is not None:
         shown["text"] = await ctx.access.named_text(str(shown["text"]))

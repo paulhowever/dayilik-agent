@@ -152,7 +152,7 @@ def _iso(value: str | None) -> datetime | None:
 
 
 # the work, after the texts and helpers above that it imports from here
-from planner.services.access import decisions, entry, lifetime, requests, views, wizard  # noqa: E402
+from planner.services.access import decisions, entry, lifetime, requests, setup, views, wizard  # noqa: E402
 from planner.services.access.lifetime import export_bytes  # noqa: E402
 
 
@@ -304,6 +304,10 @@ class Access:
     async def invite_open(self, uid: int) -> int | None:
         return await entry.invite_open(self, uid)
 
+    async def setup_line(self, uid: int) -> int | None:
+        ctx = self.tenants.get(uid)
+        return await setup.line(ctx) if ctx is not None else None
+
     async def _consent(self, uid: int, data: str | None, msg_id: int | None) -> None:
         await requests.consent(self, uid, data, msg_id)
 
@@ -351,20 +355,23 @@ class Access:
         """His context, jobs and registry entry; a failure is one line to the owner (he stays approved)."""
         return await decisions.start_or_report(self, uid)
 
-    async def _welcome(self, ctx: AppContext) -> None:
-        await decisions.welcome(self, ctx)
+    async def _welcome(self, ctx: AppContext, *, app: bool) -> None:
+        """Right after «Согласен» (in the app or in the chat): the welcome, the setup's or the summary's (go_on)."""
+        await decisions.welcome(self, ctx, app=app)
 
     async def wizard_press(self, ctx: AppContext, key: str, choice: str) -> wizard.Reply | None:
         """His answer to a question after «Согласен» stored (None: not the step he is on); then, either way, go_on."""
         return await wizard.answer(ctx, key, choice)
 
     async def ask_again(self, ctx: AppContext) -> None:
-        await decisions.go_on(self, ctx, again=True)
+        """His /start: a welcome that was lost comes now; one on his screen is not sent again."""
+        await decisions.go_on(self, ctx)
 
     async def start_copy(self, ctx: AppContext, msg_id: int) -> None:
         await entry.replace(self, ctx, "start", msg_id)
 
     async def go_on(self, ctx: AppContext) -> None:
+        """The welcome he still waits for: the setup's, or after it the summary's and his first morning."""
         await decisions.go_on(self, ctx)
 
     async def _resume(self, ctx: AppContext) -> None:

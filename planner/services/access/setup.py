@@ -8,7 +8,7 @@ from datetime import timedelta
 from html import escape, unescape
 from typing import TYPE_CHECKING, Any
 
-from planner.services.access import wizard
+from planner.services.access import entry, wizard
 from planner.services.setting_save import save_settings
 from planner.settings import CALL_NAME_MAX, validate_setting
 from planner.storage import log_tag
@@ -26,6 +26,10 @@ BODY = "нужны time, name и markets"
 MARKETS_SAID = "курс доллара и крипты"
 
 
+GONE = "Настройка теперь в daylik"  # the popup under an old wizard's button («wiz:»)
+TUNED = "app"  # wizard.ASKED: the welcome with «Настроить утро» is on his screen
+
+
 async def is_open(ctx: AppContext) -> bool:
     """He agreed and has not finished: the wizard's step is neither absent (the owner, an old guest) nor DONE."""
     return await wizard.step(ctx) not in (None, wizard.DONE)
@@ -38,11 +42,47 @@ async def view(ctx: AppContext) -> dict[str, Any] | None:
     if not await is_open(ctx):
         return None
     name = await ctx.kv.get("call_name")
-    if name is None and ctx.access is not None and ctx.owner.id in ctx.access.users:
-        name = " ".join(ctx.access.users[ctx.owner.id].name.split())[:CALL_NAME_MAX].strip()
+    if name is None:
+        name = telegram_name(ctx)
     on = bool(await ctx.kv.get("markets_on")) if ctx.markets_example is not None else None
     return {"name": name or "", "time": str(await ctx.kv.get("morning_time")), "markets": on,
             "day": fmt_day(ctx.clock.today() + timedelta(days=1)), "block": await _block(ctx)}
+
+
+def telegram_name(ctx: AppContext) -> str:
+    """His first name in Telegram as a call_name may be: cut, one line, nothing invisible; blank when unknown."""
+    user = ctx.access.users.get(ctx.owner.id) if ctx.access is not None and ctx.owner.id is not None else None
+    raw = " ".join((user.name if user is not None else "").split())[:CALL_NAME_MAX]
+    return validate_setting("call_name", raw)
+
+
+async def line(ctx: AppContext) -> int | None:
+    if await ctx.kv.get(wizard.WIZARD) != wizard.BEGIN or await ctx.kv.get(wizard.ASKED) != TUNED:
+        return None
+    return (await ctx.kv.get(entry.ENTRY) or {}).get("welcome")
+
+
+async def begin(ctx: AppContext) -> None:
+    """«Согласен» in the app: the setup is open until its «Готово»."""
+    await ctx.kv.set(wizard.WIZARD, wizard.BEGIN)
+
+
+async def in_chat(ctx: AppContext) -> None:
+    """«Согласен» in the chat: nothing to set up — the defaults (the morning at 10:00), his name from Telegram unless
+    he has one; the setup is over at once."""
+    if await ctx.kv.get("call_name") is None:
+        await ctx.kv.set("call_name", telegram_name(ctx))
+    await ctx.kv.set(wizard.WIZARD, wizard.DONE)
+
+
+async def summary(ctx: AppContext) -> str:
+    """«Настроил: имя Аня · утро в 08:00 · курс доллара и крипты.» — from what his base holds now, not from answers."""
+    name = await ctx.kv.get("call_name")
+    said = [f"имя {escape(name, quote=False)}"] if name else []
+    said.append(f"утро в {await ctx.kv.get('morning_time')}")
+    if await ctx.kv.get("markets_on"):
+        said.append(MARKETS_SAID)
+    return f"Настроил: {' · '.join(said)}."
 
 
 async def _block(ctx: AppContext) -> list[str]:
@@ -59,6 +99,8 @@ async def _block(ctx: AppContext) -> list[str]:
 
 
 async def finish(ctx: AppContext, body: object) -> bool:
+    """«Готово»: {"time", "name", "markets"} written at once and the setup ended. False: there is none to end (a
+    second tap); ValueError with the reason: not the screen's body, and nothing is written."""
     if not await is_open(ctx):
         return False
     if not isinstance(body, dict) or set(body) != {"time", "name", "markets"} \
@@ -75,16 +117,11 @@ async def finish(ctx: AppContext, body: object) -> bool:
                                  "call_name": name}
     if markets is not None:
         values |= {"markets_on": markets, **({"market_morning": True} if markets else {})}
-    said = [("call_name", name, f"имя {escape(name, quote=False)}")] if name else []
-    said.append(("morning_time", time, f"утро в {time}"))
-    if markets:
-        said.append(("markets_on", True, MARKETS_SAID))
     async with wizard.lock(ctx):
         if not await is_open(ctx):
             return False
         await save_settings(ctx, values)
-        await ctx.kv.set(wizard.LINES, [["", words, "", key, value, key] for key, value, words in said])
         await ctx.kv.set(wizard.WIZARD, wizard.DONE)
     if ctx.access is not None:
-        await ctx.access.go_on(ctx)
+        await ctx.access.go_on(ctx)  # the welcome again, with the summary; his first morning if he has a deed
     return True

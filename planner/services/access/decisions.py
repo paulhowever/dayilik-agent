@@ -25,6 +25,7 @@ from planner.services.access import (
     REVOKED,
     WIPED,
     entry,
+    setup,
     wizard,
 )
 from planner.services.hints import WELCOMED_DAY
@@ -38,10 +39,16 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("planner.services.access")
 
-INVITE = wizard.INVITE
+# after «Согласен»: two paragraphs; {time}: his morning. Consent in the app:
+# «Настроить утро» under it until «Готово»; then (and at once after consent in the chat) the same welcome comes again
+# with the summary under its first line and how to change things at its end (`done_text`)
 WELCOME = ("Готово, это твой планер. Пиши сюда как в «Избранное»: «сдать отчёт до пятницы», «напомни в 18:00 "
            "позвонить», фото расписания. Покажу, что записал; не то понял — жми «Не то».\n\n"
            "Каждое утро в {time} пришлю план дня.")
+WELCOME_HEAD = WELCOME.split(". ", 1)[0] + "."  # «Готово, это твой планер.»: the summary goes under it
+CHANGE_APP = "Поменять — кнопка daylik внизу или словами: «утро в 8»."
+CHANGE_WORDS = "Поменять — словами: «утро в 8»."
+TUNED = setup.TUNED
 ASSETS = Path(__file__).parents[2] / "assets"
 # what the welcome comes in, best first: (the port's method, the file); then plain text
 COVERS = (("send_animation", "welcome.mp4"), ("send_photo", "welcome.jpg"))
@@ -179,18 +186,32 @@ async def start_or_report(acc: Access, uid: int) -> AppContext | None:
         return None
 
 
-async def welcome(acc: Access, ctx: AppContext) -> None:
+async def welcome(acc: Access, ctx: AppContext, *, app: bool) -> None:
     uid = ctx.owner.id
     if uid is None:
         return
     await ctx.kv.set(WELCOMED_DAY, ctx.clock.today().isoformat())
-    if not await wizard.start(ctx):
-        await _greet(acc, ctx, await hello(ctx), None, resumed=False)
+    await (setup.begin(ctx) if app else setup.in_chat(ctx))
     await go_on(acc, ctx)
 
 
 async def hello(ctx: AppContext) -> str:
     return WELCOME.replace("{time}", str(await ctx.kv.get("morning_time") or "10:00"))
+
+
+async def done_text(ctx: AppContext, *, app: bool) -> str:
+    """The welcome once the setup is over: the summary of his settings under its first line, how to change them at
+    its end (the «daylik» button only when the app has an address)."""
+    text = (await hello(ctx)).replace(f"{WELCOME_HEAD} ", f"{WELCOME_HEAD}\n{await setup.summary(ctx)}\n\n", 1)
+    return f"{text}\n{CHANGE_APP if app else CHANGE_WORDS}"
+
+
+async def _tune_markup(acc: Access) -> InlineKeyboardMarkup | None:
+    """«Настроить утро»: the app at its current address; none without one (the menu's «daylik» is still there)."""
+    from planner.webapp import menu
+
+    url = await menu.current_url(acc.main.settings)
+    return menu.open_markup(url, text=menu.TUNE_TEXT) if url else None
 
 
 async def _greet(acc: Access, ctx: AppContext, text: str, markup: InlineKeyboardMarkup | None, *,
@@ -223,46 +244,40 @@ async def _as_text(acc: Access, ctx: AppContext, text: str, markup: InlineKeyboa
     return sent
 
 
-async def go_on(acc: Access, ctx: AppContext, *, again: bool = False, resumed: bool = False) -> None:
+async def go_on(acc: Access, ctx: AppContext, *, resumed: bool = False) -> None:
     async with wizard.lock(ctx):
-        step = await wizard.step(ctx)
-        if step is None or (await ctx.kv.get(wizard.ASKED) == step
-                            and not (again and step not in (wizard.DONE, wizard.BEGIN))):
+        step = await ctx.kv.get(wizard.WIZARD)
+        if step is None:
             return
-        target = None if again else await ctx.kv.get(wizard.MSG)
-        if step == wizard.BEGIN:
-            n = len(await wizard.questions(ctx))
-            sent = await _greet(acc, ctx, await hello(ctx), wizard.begin_markup(n), resumed=resumed)
-        elif step == wizard.DONE:
-            sent = await _finish(acc, ctx, resumed=resumed, msg_id=target)
+        if step != wizard.DONE:
+            if step != wizard.BEGIN:  # on a question of the old wizard: its answers are settings, the rest is the app's
+                log.info("the old wizard of %s moves to the app (was %s)", log_tag(ctx.owner.id), step)
+                await ctx.kv.set(wizard.WIZARD, wizard.BEGIN)
+            if await ctx.kv.get(wizard.ASKED) == TUNED:
+                return
+            markup = await _tune_markup(acc)
+            sent = await _greet(acc, ctx, await hello(ctx), markup, resumed=resumed)
+            if not sent and markup is not None:  # Telegram may refuse the button (non-https address): the words go
+                markup = None
+                sent = await _greet(acc, ctx, await hello(ctx), None, resumed=resumed)
+            if sent and ctx.owner.id is not None:  # the menu job moves its button when the address changes
+                from planner.webapp import menu
+
+                menu.remember(acc.main, ctx.owner.id, (await ctx.kv.get(entry.ENTRY) or {}).get("welcome"), markup)
+            mark = TUNED
         else:
-            shown = await wizard.page(ctx, step)
-            sent = shown is not None and await wizard.show(acc, ctx, *shown, resumed=resumed, msg_id=target)
+            if await ctx.kv.get(wizard.ASKED) == wizard.DONE:
+                return
+            sent = await _finish(acc, ctx, resumed=resumed)
+            mark = wizard.DONE
         if sent:
-            await ctx.kv.set(wizard.ASKED, step)
+            await ctx.kv.set(wizard.ASKED, mark)
 
 
-async def _finish(acc: Access, ctx: AppContext, *, resumed: bool, msg_id: int | None) -> bool:
-    steps = await wizard.questions(ctx)
-    deeds = await ctx.items.open_items()
-    if not steps:
-        done = await _morning(ctx) if deeds else await wizard.tell(acc, ctx, INVITE, resumed=resumed)
-        if done:
-            await entry.clear(acc, ctx, "welcome")
-        return done
-    text = await wizard.summary(ctx, app=await _app(acc), invite=not deeds)
-    if not await wizard.show(acc, ctx, text, None, resumed=resumed, msg_id=msg_id) or not await _morning(ctx):
+async def _finish(acc: Access, ctx: AppContext, *, resumed: bool) -> bool:
+    if not await _greet(acc, ctx, await done_text(ctx, app=await _app(acc)), None, resumed=resumed):
         return False
-    await entry.clear(acc, ctx, "welcome")
-    uid = ctx.owner.id
-    for question in steps:
-        try:
-            shown = await question.then(ctx) if question.then is not None else None
-            if shown is not None and uid is not None:
-                await wizard.tell(acc, ctx, shown[0], shown[1], resumed=resumed)
-        except Exception:
-            log.exception("a wizard step's message failed for %s", log_tag(uid))
-    return True
+    return await _morning(ctx)
 
 
 async def _app(acc: Access) -> bool:

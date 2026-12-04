@@ -132,10 +132,11 @@ async def consent(acc: Access, uid: int, data: str | None, msg_id: int | None) -
         return
     if data != "acc:yes":
         return
+    app = msg_id is None  # from the Mini App there is no message under the tap
     acc.users[uid] = await acc.repo.consent(uid, acc.now())
     log.info("%s agreed", log_tag(uid))
     kept = await acc.repo.take_request_line(uid)  # the consent's id (entry.consent_sent)
-    msg_id = msg_id or kept
+    msg_id = msg_id or kept  # from the Mini App: the chat's consent is marked too
     if msg_id is not None:
         try:
             await acc.main.tg.edit(msg_id, await acc._named(AGREED), chat_id=uid)
@@ -145,8 +146,8 @@ async def consent(acc: Access, uid: int, data: str | None, msg_id: int | None) -
     if ctx is None:
         await acc._tell(uid, BROKEN)
         return
-    await acc._owner_line(f"✅ {who(acc.users[uid])} согласился и начал")
-    await acc._welcome(ctx)
+    await acc._owner_line(f"✅ {who(acc.users[uid])} согласился и начал {'в приложении' if app else 'в чате'}")
+    await acc._welcome(ctx, app=app)
     from planner.webapp import menu
 
     await menu.place(acc.main, uid)  # after the welcome: a silent tunnel does not hold it back

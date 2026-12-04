@@ -10,7 +10,7 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command
 from aiogram.types import BufferedInputFile, CallbackQuery, Message
 
-from planner.services.access import BLOCKED_HEAD, FORGET_ASK, FORGETTING, USERS_HEAD, kb, wizard
+from planner.services.access import BLOCKED_HEAD, FORGET_ASK, FORGETTING, USERS_HEAD, kb, setup, wizard
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -165,21 +165,11 @@ def build_router() -> Router:
         await cb.answer()  # he agreed long ago: the old button must not spin
 
     @person.callback_query(F.data.startswith("wiz:"))
-    async def wizard_button(cb: CallbackQuery, ctx: AppContext) -> None:
-        access = ctx.access
-        assert access is not None
-        _, _, rest = (cb.data or "").partition(":")
-        key, _, choice = rest.partition(":")
+    async def wizard_button(cb: CallbackQuery) -> None:
         try:
-            await cb.answer()
-        except TelegramAPIError as exc:
-            log.debug("a wizard press was not answered (%s)", type(exc).__name__)
-        reply = await access.wizard_press(ctx, key, choice)
-        if reply is not None and key != wizard.BEGIN and isinstance(cb.message, Message):
-            await ctx.kv.set(wizard.MSG, cb.message.message_id)
-        await access.go_on(ctx)
-        if reply is not None and reply.after is not None:
-            await reply.after(ctx)
+            await cb.answer(setup.GONE)
+        except TelegramAPIError as exc:  # «query is too old»: the spinner only
+            log.debug("an old wizard press was not answered (%s)", type(exc).__name__)
 
     @person.message(F.text & ~F.text.startswith("/"), _typed)
     async def wizard_words(message: Message, ctx: AppContext) -> None:

@@ -21,6 +21,7 @@ MENU = "webapp:menu"  # the MenuButtons on the owner's extras (decisions.revoke 
 TEXT = "daylik"  # the app's name, the same at the door and after consent
 DOOR = TEXT  # the button of one who is not in yet: one app, one name
 OPEN_TEXT = "Открыть daylik"
+TUNE_TEXT = "Настроить утро"
 TIMEOUT = 5.0
 # The «/» menu of each one's private chat: a few lines; the rest of the commands still work
 GUEST_COMMANDS = [("day", "сегодня и завтра"), ("week", "неделя вперёд"), ("undo", "отменить последнее"),
@@ -57,10 +58,10 @@ async def current_url(settings: Any, transport: httpx.AsyncBaseTransport | None 
     return f"https://{hostname}" if isinstance(hostname, str) and hostname else None
 
 
-def open_markup(url: str, *, here: bool = False) -> InlineKeyboardMarkup:
+def open_markup(url: str, *, here: bool = False, text: str = OPEN_TEXT) -> InlineKeyboardMarkup:
     from planner.services.access import HERE, HERE_TEXT  # lazy: the services import this module
 
-    rows = [[InlineKeyboardButton(text=OPEN_TEXT, web_app=WebAppInfo(url=url))]]
+    rows = [[InlineKeyboardButton(text=text, web_app=WebAppInfo(url=url))]]
     if here:
         rows.append([InlineKeyboardButton(text=HERE_TEXT, callback_data=HERE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -140,7 +141,7 @@ class MenuButtons:
             log.info("webapp: menu button set for %d people", done)
         return done
 
-    async def sync_lines(self, url: str | None, waiting: dict[int, tuple[int, bool]]) -> int:
+    async def sync_lines(self, url: str | None, waiting: dict[int, tuple[int, bool, str]]) -> int:
         """Points the keyboard of each waiting person's live entry message at the address, one call per message.
         A message that is gone or not editable is skipped (an info line, no retry). None: nothing changes."""
         for uid in set(self.lines) - set(waiting):
@@ -148,13 +149,13 @@ class MenuButtons:
         if url is None:
             return 0
         done = 0
-        for uid, (msg_id, here) in waiting.items():
+        for uid, (msg_id, here, text) in waiting.items():
             if self.lines.get(uid) == (msg_id, url):
                 continue
             self.lines[uid] = (msg_id, url)  # also on a refusal: no second try for this address
             try:
                 await self.bot.edit_message_reply_markup(
-                    chat_id=uid, message_id=msg_id, reply_markup=open_markup(url, here=here))
+                    chat_id=uid, message_id=msg_id, reply_markup=open_markup(url, here=here, text=text))
             except Exception as exc:  # noqa: BLE001 - not modified, gone, older than 48 hours, he blocked the bot
                 log.info("webapp: entry message %s of %s not re-pointed (%s)", msg_id, log_tag(uid), type(exc).__name__)
                 continue
@@ -190,15 +191,17 @@ async def _menu_job(ctx: AppContext) -> None:
     await menu.sync_commands(ctx.tg, ctx.owner.id, [uid for uid in everyone if uid not in door])  # no address needed
     url = await current_url(ctx.settings)
     await menu.sync(url, everyone, door)
-    if ctx.access is not None:
-        waiting: dict[int, tuple[int, bool]] = {}
+    if ctx.access is not None:  # «заявка ушла» of one whose request waits; «пустили» until he picks the chat; the
+        waiting: dict[int, tuple[int, bool, str]] = {}
         for uid, u in ctx.access.users.items():
             if u.status == "pending":
                 if (msg := await ctx.access.repo.request_line(uid)) is not None:
-                    waiting[uid] = (msg, False)
+                    waiting[uid] = (msg, False, OPEN_TEXT)
             elif u.status == "approved" and u.consent_at is None:  # «пустили» while it still carries the invitation
                 if (msg := await ctx.access.invite_open(uid)) is not None:
-                    waiting[uid] = (msg, True)
+                    waiting[uid] = (msg, True, OPEN_TEXT)
+            elif u.status == "approved" and (msg := await ctx.access.setup_line(uid)) is not None:  # agreed
+                waiting[uid] = (msg, False, TUNE_TEXT)
         await menu.sync_lines(url, waiting)
 
 

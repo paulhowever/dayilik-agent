@@ -68,7 +68,7 @@ async def outsider(acc: Access, user: Any, text: str | None) -> None:
         return
     if known is not None and known.status == "pending":
         if not acc._throttled(uid):
-            await entry.request_sent(acc, uid, await acc._tell(uid, ALREADY))
+            await _receipt(acc, uid, ALREADY)
         return
     if command != "/start":
         if not acc._throttled(uid):
@@ -83,11 +83,21 @@ async def outsider(acc: Access, user: Any, text: str | None) -> None:
                                             getattr(user, "username", None), now)
     acc._told[uid] = acc.monotonic()
     log.info("access request from %s", log_tag(uid))
-    await entry.request_sent(acc, uid, await acc._tell(uid, REQUEST_SENT))
+    await _receipt(acc, uid, REQUEST_SENT)
     await acc._card(acc.users[uid])
     from planner.webapp import menu
 
     await menu.place(acc.main, uid)
+
+
+async def _receipt(acc: Access, uid: int, text: str) -> None:
+    """«Заявка ушла» or its repeat, with «Открыть daylik» under it when there is an address (no address: no button)."""
+    from planner.webapp import menu
+
+    markup = await menu.entry_markup(acc.main)
+    msg_id = await acc._tell(uid, text, markup=markup)
+    await entry.request_sent(acc, uid, msg_id)
+    menu.remember(acc.main, uid, msg_id, markup)
 
 
 async def consent(acc: Access, uid: int, data: str | None, msg_id: int | None) -> None:

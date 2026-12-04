@@ -5,7 +5,7 @@ import logging
 from typing import TYPE_CHECKING, Any, Protocol
 
 import httpx
-from aiogram.types import MenuButtonDefault, MenuButtonWebApp, WebAppInfo
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, MenuButtonDefault, MenuButtonWebApp, WebAppInfo
 
 from planner.features.base import JobSpec
 from planner.storage import log_tag
@@ -20,6 +20,7 @@ log = logging.getLogger("planner.webapp.menu")
 MENU = "webapp:menu"  # the MenuButtons on the owner's extras (decisions.revoke finds it there)
 TEXT = "daylik"  # the app's name, the same at the door and after consent
 DOOR = TEXT  # the button of one who is not in yet: one app, one name
+OPEN_TEXT = "Открыть daylik"
 TIMEOUT = 5.0
 # The «/» menu of each one's private chat: a few lines; the rest of the commands still work
 GUEST_COMMANDS = [("day", "сегодня и завтра"), ("week", "неделя вперёд"), ("undo", "отменить последнее"),
@@ -34,6 +35,7 @@ class CommandsTg(Protocol):
 
 class MenuBot(Protocol):
     async def set_chat_menu_button(self, *, chat_id: int, menu_button: Any) -> Any: ...
+    async def edit_message_reply_markup(self, *, chat_id: int, message_id: int, reply_markup: Any) -> Any: ...
 
 
 async def current_url(settings: Any, transport: httpx.AsyncBaseTransport | None = None) -> str | None:
@@ -53,6 +55,25 @@ async def current_url(settings: Any, transport: httpx.AsyncBaseTransport | None 
         log.warning("webapp: the tunnel did not answer (%s)", type(exc).__name__)
         return None
     return f"https://{hostname}" if isinstance(hostname, str) and hostname else None
+
+
+def open_markup(url: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=OPEN_TEXT, web_app=WebAppInfo(url=url))]])
+
+
+async def entry_markup(ctx: Any) -> InlineKeyboardMarkup | None:
+    """The «Открыть daylik» button for a live entry message from the current address; None: no address, no button."""
+    url = await current_url(ctx.settings)
+    return open_markup(url) if url else None
+
+
+def remember(ctx: Any, uid: int, msg_id: int | None, markup: InlineKeyboardMarkup | None) -> None:
+    """That message went out with this markup: the job leaves it alone until the address changes."""
+    menu = ctx.extras.get(MENU)
+    web_app = markup.inline_keyboard[0][0].web_app if markup is not None else None
+    if menu is None or msg_id is None or web_app is None:
+        return
+    menu.lines[uid] = (msg_id, web_app.url)
 
 
 def people(ctx: Any) -> list[int]:
@@ -78,6 +99,7 @@ class MenuButtons:
         # everyone's once again
         self.unreset: set[int] = set()  # whose default button Telegram refused: the job tries again
         self.commanded: set[int] = set()  # whose «/» menu is set; a restart sets everyone's once again
+        self.lines: dict[int, tuple[int, str]] = {}  # whose live entry message carries which address
 
     async def sync_commands(self, tg: CommandsTg, owner_id: int | None, uids: Iterable[int]) -> None:
         """The «/» menu of each one's private chat, once: the owner's six lines, a guest's four."""
@@ -113,6 +135,26 @@ class MenuButtons:
             log.info("webapp: menu button set for %d people", done)
         return done
 
+    async def sync_lines(self, url: str | None, waiting: dict[int, int]) -> int:
+        """Points the keyboard of each waiting person's live entry message at the address, one call per message.
+        A message that is gone or not editable is skipped (an info line, no retry). None: nothing changes."""
+        for uid in set(self.lines) - set(waiting):
+            del self.lines[uid]  # his step is over
+        if url is None:
+            return 0
+        done = 0
+        for uid, msg_id in waiting.items():
+            if self.lines.get(uid) == (msg_id, url):
+                continue
+            self.lines[uid] = (msg_id, url)  # also on a refusal: no second try for this address
+            try:
+                await self.bot.edit_message_reply_markup(chat_id=uid, message_id=msg_id, reply_markup=open_markup(url))
+            except Exception as exc:  # noqa: BLE001 - not modified, gone, older than 48 hours, he blocked the bot
+                log.info("webapp: entry message %s of %s not re-pointed (%s)", msg_id, log_tag(uid), type(exc).__name__)
+                continue
+            done += 1
+        return done
+
     async def reset(self, uid: int) -> None:
         """Out (rejected, banned, revoked): his chat goes back to the command menu."""
         self.placed.pop(uid, None)
@@ -140,7 +182,12 @@ async def _menu_job(ctx: AppContext) -> None:
     if ctx.access is None or ctx.access.loaded:  # an unread table is not «everyone left»
         await menu.prune(everyone)
     await menu.sync_commands(ctx.tg, ctx.owner.id, [uid for uid in everyone if uid not in door])  # no address needed
-    await menu.sync(await current_url(ctx.settings), everyone, door)
+    url = await current_url(ctx.settings)
+    await menu.sync(url, everyone, door)
+    if ctx.access is not None:
+        waiting = {uid: msg for uid, u in ctx.access.users.items() if u.status == "pending"
+                   and (msg := await ctx.access.repo.request_line(uid)) is not None}
+        await menu.sync_lines(url, waiting)
 
 
 async def place(ctx: AppContext, uid: int) -> None:

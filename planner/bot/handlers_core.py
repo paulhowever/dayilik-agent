@@ -59,7 +59,7 @@ GUEST_MAP: dict[str, list[str]] = {
     ASK: ["/day — сегодня и завтра, /day пт — один день; /week — неделя вперёд",
           "вопросы словами: «что завтра?», «какие сроки на неделе?»",
           "/what ответом на своё — что я понял; /undo — откатить"],
-    TURN_ON: ["…"],
+    TURN_ON: ["daylik (кнопка внизу) — время, тихие часы, рынки, память; /settings — то же текстом"],
     YOURS: ["/memory — что я запомнил; /export — архив; /forget — удалить всё; "
             "/bug — пожаловаться владельцу; /tickets — мои обращения"],
 }
@@ -196,7 +196,7 @@ async def calendar_help(ctx: AppContext) -> list[str]:
 
 async def help_(message: Message, command: CommandObject, ctx: AppContext, bot: Bot) -> None:
     if command.command == "start" and (command.args or "").strip() == "settings" and message.chat.type == "private":
-        await reply_with_entry(message, ctx, bot, "Настройки")
+        await reply_with_entry(message, ctx, bot, "Настройки")  # the deep link of «Открыть daylik» in a group
         return
     if command.command == "start" and not ctx.runs_instance:  # a guest already in: the map is /help's
         sent = await message.reply(START)
@@ -264,6 +264,8 @@ def _parts(text: str) -> list[str]:
 
 
 async def on_help_all(query: CallbackQuery, ctx: AppContext) -> None:
+    """«Все команды»: the same message becomes the full map (the rest of a long one follows it, at whole lines);
+    «daylik» stays under it."""
     await query.answer()
     shown = query.message if isinstance(query.message, Message) else None
     if shown is None:
@@ -399,7 +401,7 @@ async def settings_answer(ctx: AppContext, args: str) -> str:
     return "\n".join([f"{escape(key)} = {escape(json.dumps(value, ensure_ascii=False))}", *notes])
 
 
-OPEN_SETTINGS = "…"
+OPEN_SETTINGS = "Открыть daylik"
 APP_UNAVAILABLE = "приложение сейчас недоступно"
 
 

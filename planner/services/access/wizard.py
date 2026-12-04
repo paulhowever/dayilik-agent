@@ -35,7 +35,7 @@ DONE = "done"
 SKIP = "skip"
 TYPED = "="  # a choice he typed in the chat, not a button's: «=<his words>» (Question.free)
 INVITE = "Теперь кинь первое дело или фото расписания."
-CHANGE_APP = "…"
+CHANGE_APP = "Поменять — кнопка «daylik» внизу или словами: «утро в 8»."
 CHANGE_WORDS = "Поменять — словами: «утро в 8»."
 NOTHING = "Оставил всё как было."
 

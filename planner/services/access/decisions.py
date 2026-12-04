@@ -266,6 +266,7 @@ async def _finish(acc: Access, ctx: AppContext, *, resumed: bool, msg_id: int | 
 
 
 async def _app(acc: Access) -> bool:
+    """The Mini App has an address now: the summary may name its «daylik» button."""
     from planner.webapp import menu  # the address as /help sees it
 
     return await menu.current_url(acc.main.settings) is not None

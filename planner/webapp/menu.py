@@ -18,8 +18,8 @@ if TYPE_CHECKING:
 log = logging.getLogger("planner.webapp.menu")
 
 MENU = "webapp:menu"  # the MenuButtons on the owner's extras (decisions.revoke finds it there)
-TEXT = "…"
-DOOR = "…"
+TEXT = "daylik"  # the app's name, the same at the door and after consent
+DOOR = TEXT  # the button of one who is not in yet: one app, one name
 TIMEOUT = 5.0
 # The «/» menu of each one's private chat: a few lines; the rest of the commands still work
 GUEST_COMMANDS = [("day", "сегодня и завтра"), ("week", "неделя вперёд"), ("undo", "отменить последнее"),
@@ -92,6 +92,8 @@ class MenuButtons:
             self.commanded.add(uid)
 
     async def sync(self, url: str | None, uids: Iterable[int], door: Collection[int] = ()) -> int:
+        """Sets the button where it points elsewhere or nowhere (the door and the app share one name); returns
+        how many were set. None: nothing changes."""
         if url is None:
             return 0
         done = 0

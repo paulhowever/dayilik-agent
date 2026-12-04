@@ -79,6 +79,8 @@ async def users_view(acc: Access) -> tuple[str, InlineKeyboardMarkup | None]:
                 else (f"мест нет ({label})", f"acc:full:{user.user_id}")
             rows.append([let_in, ("Отклонить", f"acc:no:{user.user_id}"),
                          ("🚫", f"acc:ban:{user.user_id}")])
+        elif user.left_himself:  # his own /forget, the wipe failed: nothing to bring back
+            lines.append(f"• {who(user)} — удаляется по его /forget")
         elif user.revoked_at:  # his folder waits 30 days: «Разблокировать» brings him back
             lines.append(f"• {who(user)} — отозван, данные ещё на месте")
             rows.append([(f"Разблокировать {label}", f"acc:ub:{user.user_id}")])

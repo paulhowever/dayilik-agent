@@ -123,6 +123,13 @@ async def revoked_forget(acc: Access, uid: int, yes: bool, msg_id: int | None) -
     if not await acc._wipe(uid):  # still revoked: the daily job retries
         await acc._tell(uid, NOT_WIPED)
         return
+    user = acc.users.get(uid)
+    if user is not None and user.left_himself:  # his own exit, not a ban: the row goes, /start works as promised
+        await acc.repo.delete(uid)
+        acc.users.pop(uid, None)
+        log.info("%s forgot himself (again)", log_tag(uid))
+        await acc._tell(uid, FORGOTTEN)
+        return
     acc.users[uid] = await acc.repo.purged(uid)
     log.info("revoked %s forgot himself", log_tag(uid))
     await acc._tell(uid, FORGOTTEN_REVOKED)
@@ -174,7 +181,7 @@ async def daily_one(acc: Access, uid: int, now: datetime) -> None:
     revoked = _iso(user.revoked_at)
     if revoked is not None:
         if now - revoked >= timedelta(days=KEEP_DAYS) and await acc._wipe(uid):  # failed: again tomorrow
-            if user.decided_by == uid:  # his own /forget whose wipe failed: not a ban, the row goes
+            if user.left_himself:  # his own /forget whose wipe failed: not a ban, the row goes
                 await acc.repo.delete(uid)
                 acc.users.pop(uid, None)
                 log.info("%s forgot himself (retried)", log_tag(uid))

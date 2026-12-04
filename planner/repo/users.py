@@ -60,6 +60,11 @@ class User:
         """He uses the bot: let in and agreed."""
         return self.status == "approved" and self.consent_at is not None
 
+    @property
+    def left_himself(self) -> bool:
+        """Out by his own /forget whose wipe failed: his folder is being deleted, not kept for a «Разблокировать»."""
+        return self.revoked_at is not None and self.decided_by == self.user_id
+
     def blocked_at(self, now: datetime) -> bool:
         """Blocked and not allowed to ask again yet."""
         if self.status != "blocked":

@@ -127,6 +127,8 @@ async def unblock(acc: Access, uid: int) -> str:
     user = acc.users.get(uid)
     if user is None or user.status != "blocked":
         return "он не заблокирован"
+    if user.left_himself:  # he asked to delete everything: never reopened, the daily job retries the folder
+        return "он сам попросил всё удалить: папку сотру ночью, потом он сможет вернуться через /start"
     if user.revoked_at is not None and user.consent_at is not None and acc._folder(uid).exists():
         async with acc._places:
             if await acc.places_left() <= 0:

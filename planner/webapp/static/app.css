@@ -181,12 +181,19 @@ input.toggle:checked::after { left: calc(100% - 28px); }
 .hero button.quiet { min-height: 44px; margin-top: 4px; background: none; color: var(--accent-ink); font-size: 16px; }
 .hero.turn .sheet > * { animation: hero-in 0.15s ease-out; }
 @keyframes hero-in { from { opacity: 0; } }
-.wiz .note { margin-bottom: 0; }
-.wiz h1 { text-wrap: balance; }
-.wiz > button { display: block; width: calc(100% - 32px); min-height: 48px; margin: 24px 16px 0; border-radius: 12px; background: var(--text); color: var(--page); font-size: 17px; font-weight: 600; }
-.wiz.turn > * { animation: hero-in 0.15s ease-out; }
+.setup .note { margin-bottom: 0; }
+.setup .note:empty { display: none; }
+.sample { padding: 12px 16px 0; }
+.sample p { margin: 0 0 12px; white-space: pre-line; overflow-wrap: anywhere; }
+.setup .row > input[type="text"] { flex: 1 1 100%; width: 0; min-width: 0; text-align: left; color: var(--text); }
+.setup > button {
+  position: sticky; bottom: calc(16px + var(--tg-safe-area-inset-bottom, 0px)); display: block;
+  width: calc(100% - 32px); min-height: 48px; margin: 24px 16px 0; border-radius: 12px; background: var(--text);
+  color: var(--page); font-size: 17px; font-weight: 600; box-shadow: 0 0 0 16px var(--bg);
+}
+.setup.turn > * { animation: hero-in 0.15s ease-out; }
 @media (prefers-reduced-motion: reduce) {
-  .wiz.turn > * { animation: none; }
+  .setup.turn > * { animation: none; }
   .splash { animation-duration: 0s; }
   .splash i { animation: none; }
   .splash.out { display: none; animation: none; }

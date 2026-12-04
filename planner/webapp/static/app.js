@@ -9,6 +9,7 @@
 
   var TIME = {
     morning_time: ["Утро", "утренний план в «бот»", "утренний план"],
+    call_name: ["Как звать", "имя в первой строке утра; пусто — без имени"],
     deadlines_time: ["Сроки", "напоминания о сроках, сразу после утра"],
     evening_time: ["Вечер", "вечерняя проверка плана"],
     weekly_time: ["Неделя", "итог недели"],
@@ -19,7 +20,7 @@
     important_kinds: ["Важные сами", "без слова «важно»: экзамен, зачёт, защита, кр, собес"]
   };
   var LEVEL = ["important_offsets", "important_kinds"];
-  var SUMMARIES = ["morning_time", "deadlines_time", "evening_time", "weekly_time", "monthly_time"];
+  var SUMMARIES = ["morning_time", "call_name", "deadlines_time", "evening_time", "weekly_time", "monthly_time"];
   var SILENCE = ["quiet_hours", "push_limit"];
   var DAYS = [["mon", "пн"], ["tue", "вт"], ["wed", "ср"], ["thu", "чт"], ["fri", "пт"], ["sat", "сб"], ["sun", "вс"]];
   var DAY_OF = {};
@@ -137,7 +138,7 @@
     if (Array.isArray(v)) return v.map(function (d) { return d === 0 ? "в день" : day[d] || d; }).join(", ") || "нет";
     if (key === "quiet_hours") return hours(v);
     if (typeof v === "number") return grouped(v);
-    if (v === null || v === "") return "не задан";
+    if (v === null || v === "") return key === "call_name" ? "без имени" : "не задан";
     return day[v] || String(v);
   }
 
@@ -831,6 +832,7 @@
     if (tg) tg.BackButton.show();
     var mine = {};
     state.fields.forEach(function (f) { if (f.screen === "time") mine[f.key] = f; });
+    if (state.me.owner) delete mine.call_name;
     var page = [el("h1", null, "Время"),
       add(el("div", "section"), row("Часовой пояс", null, el("div", "value", "Москва, UTC+3"))),
       el("p", "under", "пока у всех по Москве")];
@@ -1308,69 +1310,117 @@
     });
   }
 
-  var wiz = { got: null, busy: false };
+  var HOURS = ["08:00", "09:00", "10:00"];
+  var EXAMPLE = [["Сегодня", "• 12:00 созвон с командой"], ["Дедлайны", "• сдать отчёт — завтра"]];
+  var SILENT = "📈 Рынки: доллар, биткоин, эфир";  // the sources gave no block: the same in words
+  var tune = { got: null, time: "", name: "", markets: false, busy: false };
 
   function haptic(kind, how) {
     var h = tg && tg.HapticFeedback;
     if (h && h[kind]) h[kind](how);
   }
 
-  function backIs(act) {
-    if (!tg) return;
-    tg.BackButton.offClick(main);
-    tg.BackButton.offClick(wizBack);
-    tg.BackButton.onClick(act);
+  function hhmm(t) { return t.replace(/^0/, ""); }  // …
+
+  // A block of the chat's message: its bold word and the lines under it
+  function block(title, lines) {
+    var p = add(el("p"), el("b", null, title));
+    if (lines) p.appendChild(document.createTextNode("\n" + lines));
+    return p;
   }
 
-  function wizBack() { tell({ back: true }); }
+  // The example as it stands now: the time in its caption, the name in its first line, the markets as its last block
+  function sample(box, cap) {
+    var got = tune.got, name = tune.name.trim().replace(/\s+/g, " ");
+    var parts = [block("☀️ " + (name ? name + ", план" : "План") + " на " + got.day)];
+    EXAMPLE.forEach(function (b) { parts.push(block(b[0], b[1])); });
+    if (tune.markets) parts.push(got.block.length ? block("📈 Рынки", got.block.join("\n")) : el("p", null, SILENT));
+    cap.textContent = "завтра в " + hhmm(tune.time);
+    box.replaceChildren.apply(box, parts);
+  }
 
-  function question(turn, said) {
-    var q = wiz.got, list = el("div", "section"), skip = el("button", null, "…");
-    state.screen = "wizard";
-    wiz.busy = false;
-    q.options.forEach(function (option) {
-      var answer = row(option[0], null, null, "go pick");
-      answer.setAttribute("role", "button");
-      answer.addEventListener("click", function () { haptic("selectionChanged"); tell({ key: q.key, choice: option[1] }); });
-      list.appendChild(answer);
+  function morning(turn) {
+    var got = tune.got, cap = el("div", "head"), box = el("div", "section sample"), chips = el("div", "chips");
+    var name = el("input"), lost = el("p", "note"), done = el("button", null, "Готово");
+    state.screen = "setup";
+    tune.busy = false;
+    if (tg) tg.BackButton.hide();
+    (HOURS.indexOf(tune.time) < 0 ? HOURS.concat(tune.time).sort() : HOURS).forEach(function (t) {
+      var chip = el("button", "chip" + (t === tune.time ? " on" : ""), hhmm(t));
+      chip.addEventListener("click", function () {
+        haptic("selectionChanged");
+        tune.time = t;
+        chips.querySelectorAll(".chip").forEach(function (c) { c.classList.toggle("on", c === chip); });
+        sample(box, cap);
+      });
+      chips.appendChild(chip);
     });
-    skip.addEventListener("click", function () { haptic("impactOccurred", "light"); tell({ key: q.key, choice: "skip" }); });
-    app.replaceChildren(add(el("div", "wiz" + (turn ? " turn" : "")), el("p", "note", q.n + " из " + q.of),
-      el("h1", null, q.text), list, q.hint ? el("p", "note", q.hint) : null, said ? el("p", "note", said) : null, skip));
+    name.type = "text";
+    name.maxLength = 30;
+    name.value = tune.name;
+    name.placeholder = "без имени";
+    name.addEventListener("input", function () { tune.name = name.value; sample(box, cap); });
+    var page = [el("h1", null, "Твоё утро"),
+      el("p", "note", "Раз в день пришлю в чат вот такое сообщение. Настрой под себя."), cap, box,
+      el("p", "under", "Дела здесь для примера — твои появятся, когда кинешь их в чат. В день без дел и сроков не пишу."),
+      el("div", "head", "ВО СКОЛЬКО"), add(el("div", "section"), chips),
+      el("p", "under", "По Москве. Другое время — потом, в daylik → Время."),
+      el("div", "head", "КАК ТЕБЯ ЗВАТЬ"), add(el("div", "section"), add(el("div", "row"), name)),
+      el("p", "under", "Стоит в первой строке. Пусто — без имени.")];
+    if (got.markets !== null) {  // null: this instance has no markets, no switch
+      var toggle = el("input", "toggle");
+      toggle.type = "checkbox";
+      toggle.checked = tune.markets;
+      toggle.addEventListener("change", function () {
+        haptic("selectionChanged");
+        tune.markets = toggle.checked;
+        sample(box, cap);
+      });
+      page.push(add(el("div", "section gap"), row("Курс доллара и крипты", null, toggle, "ctl")), el("p", "under",
+        "…" + pct(8) + "."));
+    }
+    // «Готово» greys until the answer (a double tap is one); a tap that got lost says so and the button works again
+    function fail(text) {
+      tune.busy = false;
+      done.disabled = false;
+      lost.textContent = text;
+    }
+    done.addEventListener("click", function () {
+      if (tune.busy) return;
+      tune.busy = true;
+      done.disabled = true;
+      lost.textContent = "";
+      haptic("impactOccurred", "light");
+      api("/api/setup", { time: tune.time, name: tune.name, markets: got.markets === null ? null : tune.markets }).then(function (res) {
+        if (res.status === 409) return enter();  // ended in the chat meanwhile: the screens
+        if (!res.ok) return fail(res.data.error || "Нет связи");
+        state.me.wizard = false;
+        haptic("notificationOccurred", "success");
+        var said = "Утро в " + hhmm(tune.time) + (tune.markets ? ", с курсами" : "") + ". ";
+        hero(["Готово", said + "Кинь в чат первое дело — покажу, как записал.", "В чат"], "", function () {
+          haptic("impactOccurred", "light");
+          return tg ? tg.close() : enter();  // the chat is under the app: closing it is the way there
+        }, true);
+      }).catch(function (e) { if (!e || e.message !== "stop") fail("Нет связи"); });
+    });
+    app.replaceChildren(add.apply(null, [el("div", "setup" + (turn ? " turn" : ""))].concat(page, lost, done)));
+    sample(box, cap);
     window.scrollTo(0, 0);
-    backIs(wizBack);
-    if (tg) tg.BackButton[q.n > 1 ? "show" : "hide"]();
   }
 
-  function tell(body) {
-    if (wiz.busy) return;
-    wiz.busy = true;
-    app.querySelectorAll(".wiz .row").forEach(function (r) { r.classList.add("off"); });
-    app.querySelectorAll(".wiz button").forEach(function (b) { b.disabled = true; });
-    api("/api/wizard", body).then(function (res) {
-      if (res.status === 409) return look(true);
-      if (!res.ok) return question(false, "Нет связи");
-      if (!res.data.done) { wiz.got = res.data; return question(true); }
-      state.me.wizard = false;
-      if (tg) tg.BackButton.hide();
-      haptic("notificationOccurred", "success");
-      hero(["Готово", res.data.summary, "В чат"], "", function () {
-        haptic("impactOccurred", "light");
-        return tg ? tg.close() : enter();  // the chat is under the app: closing it is the way there
-      }, true);
-    }).catch(function (e) { if (!e || e.message !== "stop") question(false, "Нет связи"); });
-  }
-
+  // What the screen starts from; no setup (ended in the chat meanwhile) or no answer: the screens, it is not a wall
   function look(turn) {
-    return api("/api/wizard").then(function (res) {
+    return api("/api/setup").then(function (res) {
       if (!res.ok) return enter();
-      wiz.got = res.data;
-      question(turn);
+      tune.got = res.data;
+      tune.time = res.data.time;
+      tune.name = res.data.name;
+      tune.markets = !!res.data.markets;
+      morning(turn);
     });
   }
 
   function enter() {
-    backIs(main);
     return reload().then(main);
   }
 
@@ -1381,7 +1431,7 @@
       if (res.status === 403 && !door.got) return knock();
       if (!res.ok) fatal(res.data.error || "нет доступа");
       state.me = res.data;
-      return state.me.wizard ? look(false) : enter();
+      return state.me.wizard ? look(!!door.got) : enter();
     });
   }
 

@@ -20,7 +20,7 @@ from planner.packs import default_for
 from planner.services import access_log, groupchat, hints, rights, tickets
 from planner.services.access import START
 from planner.services.setting_save import save_setting
-from planner.settings import REGISTRY, default_of, validate_setting
+from planner.settings import REGISTRY, default_of, title_of, validate_setting
 from planner.text import guest_settings
 from planner.text.glossary import parse_glossary
 from planner.models import ItemStatus
@@ -315,9 +315,9 @@ async def undo(message: Message, ctx: AppContext) -> None:
     if not restored and not settings and not stale:
         await message.reply("Нечего откатывать.")
         return
-    what = [f"«{escape(i.title)}»" for i in restored[:5]] + [f"настройка {escape(k)}" for k in settings]
+    what = [f"«{escape(i.title)}»" for i in restored[:5]] + [f"настройка «{escape(title_of(k))}»" for k in settings]
     lines = [f"↩️ Откатил: {', '.join(what)}"] if what else []
-    lines += [f"…{escape(k)}…" for k in stale]
+    lines += [f"Не откатил настройку «{escape(title_of(k))}»: ключ уже поменяли." for k in stale]
     await message.reply("\n".join(lines))
 
 

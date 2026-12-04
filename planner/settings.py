@@ -551,6 +551,8 @@ GROUPS = {"board": "План", "group": "Беседа", "homework": "Задан�
           "markets": "Рынки", "myitmo": "Учёба", "phrase": "Фраза дня", "praise": "Похвала", "proactive": "Сводки",
           "rhythm": "Ритм", "schedule": "Учёба", "signup": "Запись", "sport": "Спорт", "study": "Учёба"}
 _TITLES = {
+    "watch_sheets": "Таблицы записи", "watch_group": "Таблицы записи в беседе",
+    "watch_subjects": "Предметы таблиц записи", "watch_teachers": "Любимые преподаватели",  # hidden: /undo says them
     "plan_board": "Живой план в топиках",
     "group_relay": "Пункты учёбы в беседу", "group_ask": "Модель отвечает на @бот",
     "group_capture": "Переносы и дедлайны из беседы", "group_daily": "Сообщений в день",
@@ -644,6 +646,12 @@ def default_of(key: str) -> Any:
     """A copy: a caller appending to a default list must not change the default for everyone."""
     spec = REGISTRY.get(key)
     return copy.deepcopy(spec.default) if spec is not None else None
+
+
+def title_of(key: str) -> str:
+    """A key as a person reads it («Скрыть пары по слову»); a key outside the registry stays as it is."""
+    spec = REGISTRY.get(key)
+    return spec.title if spec is not None else key
 
 
 def is_known(key: str) -> bool:

@@ -113,12 +113,15 @@ async def consent(acc: Access, uid: int, data: str | None, msg_id: int | None) -
     if user is None or user.status != "approved" or user.consent_at is not None:
         return
     if data == HERE:  # «Здесь, в чате»: the «пустили» message becomes the consent, as today's
-        await entry.invite_closed(acc, uid)
-        if msg_id is not None:
-            try:
-                await acc.main.tg.edit(msg_id, await acc._named(CONSENT), chat_id=uid, kb=consent_kb())
-            except Exception:  # noqa: BLE001 - «not modified» on a second tap
-                log.debug("let-in message not turned into the consent")
+        if msg_id is None:
+            return
+        try:
+            await acc.main.tg.edit(msg_id, await acc._named(CONSENT), chat_id=uid, kb=consent_kb())
+        except Exception:  # noqa: BLE001 - «not modified» on a second tap; it still shows the invitation then
+            log.debug("let-in message not turned into the consent")
+            return
+        if msg_id == await acc.repo.request_line(uid):  # a stale copy that was never deleted changes no state
+            await entry.invite_closed(acc, uid)
         return
     if data == MORE:  # «Подробнее»: the same message, the full text; «Согласен» stays under it
         if msg_id is not None:

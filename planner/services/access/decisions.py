@@ -90,7 +90,10 @@ async def revoke(acc: Access, uid: int, *, wipe: bool) -> str:
         return "его уже нет в планере"
     if user.consent_at is None:  # let in but never agreed: no data, nothing to keep for 30 days
         acc.users[uid] = await acc.repo.decide(uid, "blocked", acc.owner_id, acc.now())
-        await acc.repo.take_request_line(uid)
+        old = await acc.repo.take_request_line(uid)  # «пустили»: its live buttons go, his next request must not
+        if old is not None:  # delete a message that is no longer his to see
+            await entry.drop(acc, uid, old)
+        await entry.invite_closed(acc, uid)
         await _take_button(acc, uid)
         return "отозвал: он ещё не начинал"
     await acc.tenants.remove(uid)

@@ -79,7 +79,9 @@ class Discover:
 
 
 async def _undated_deed(_ctx: AppContext, event: Occasion) -> bool:
-    return any(i.start_at is None and i.type != ItemType.NOTE for i in event.items)
+    """A receipt of exactly one deed, without a date (a note is no deed: it is never due). Only then can the reply
+    the line asks for date it: under several items a reply changes none (capture_edits MANY_HINT)."""
+    return len(event.items) == 1 and event.items[0].start_at is None and event.items[0].type != ItemType.NOTE
 
 
 # one line a message, in this order: the undated truth goes first, «Не то» waits for the next receipt

@@ -98,7 +98,7 @@
       opts.headers["Content-Type"] = type || "application/json";
       opts.body = type ? body : JSON.stringify(body);
     }
-    return fetch(path, opts).then(function (r) {
+    return fetch(path, opts).catch(function () { throw new Error("net"); }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (data) {
         if (r.status === 401) fatal(data.error || "Открой заново из меню бота");
         return { ok: r.ok, status: r.status, data: data };
@@ -209,7 +209,7 @@
     var title = head ? head.title : rest.length ? "Сегодня больше ничего" : "На сегодня ничего с датой";
     var sub = head ? [head.kind, head.time ? "" : "весь день"].filter(Boolean).join(" · ") :
       rest.length ? "" : "Кинь дело в чат — запишу";
-    var card = add(el("div", "today"), el("div", "day", "…" + t.label),  // text/dates' words (t3b-3)
+    var card = add(el("div", "today"), el("div", "day", ["Сегодня", t.label].filter(Boolean).join(" · ")),  // text/dates' words (t3b-3)
       add(el("div", "next"), head && head.time ? el("div", "time", head.time) : null,
         add(el("div", "what"), el("div", "title", title), sub ? el("div", "kind", sub) : null)));
     var all = telegrams(t.post) ? el("a", "all", "Весь план — в summary ›") : null;
@@ -1240,18 +1240,24 @@
   }
 
   function reload() {
-    var today = state.me.owner ? api("/api/today").catch(function () { return null; }) : null;
+    var today = state.me.owner ? api("/api/today").catch(function (e) {
+      if (e && e.message === "stop") throw e;
+      console.warn("/api/today: no answer");
+      return null;
+    }) : null;
     return Promise.all([api("/api/schema"), api("/api/settings"), api("/api/access"), api(ROUTINES), today]).then(function (r) {
       state.fields = r[0].data.fields || [];
       state.values = r[1].data.values || {};
       state.access = r[2].data;
       state.routines = r[3].ok ? r[3].data.routines || [] : null;  // null: this instance has none (a 404), no row
       state.today = r[4] && r[4].ok && r[4].data.day ? r[4].data : null;  // null: no answer, the screen without it
+      if (r[4] && !r[4].ok) console.warn("/api/today: " + r[4].status);
     });
   }
 
   function unveil() {
     var splash = document.getElementById("splash");
+    unveiled = true;
     header("secondary_bg_color");
     if (!splash) return;
     if (getComputedStyle(splash).opacity === "0") return splash.remove();
@@ -1488,9 +1494,11 @@
   function start() {
     return boot().catch(function (e) {
       if (!e || e.message === "stop") return;
+      if (e.message !== "net") console.error(e);  // the server answered: the page broke, its line must not blame it
       var retry = el("button", null, "Повторить");
-      retry.addEventListener("click", start);
-      app.replaceChildren(el("p", "note", "сервер не ответил"), add(el("div", "section"), add(el("div", "row"), retry)));
+      retry.addEventListener("click", function () { retry.disabled = true; start(); });  // a double tap opens once
+      var line = e.message === "net" ? "сервер не ответил" : "Не загрузилось";
+      app.replaceChildren(el("p", "note", line), add(el("div", "section"), add(el("div", "row"), retry)));
     }).then(unveil);
   }
 
@@ -1500,6 +1508,7 @@
   }
 
   var branded = false;
+  var unveiled = false;
 
   function header(colour) {
     branded = colour[0] === "#";
@@ -1512,6 +1521,7 @@
 
   scheme();
   document.getElementById("splash").addEventListener("animationstart", function (e) {
+    if (unveiled) return;
     if (e.animationName === "splash-on") brand();
     if (e.animationName === "splash-off") header("secondary_bg_color");
   });

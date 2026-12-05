@@ -91,13 +91,13 @@ UNDER_CHANGE = {
               "закрыт внес[её]н снят").split(),
     "lead": [*_DONE, "сделал[аи]?"],
 }
+# A plan read aloud, not a deed: a count of items within a few words after the state word, no «и» or comma between
+# («Закрыто два дела.», «Закрыт на этой неделе только один пункт.»)
 _COUNT = (r"(?:\d+|один|одно|одна|два|две|три|четыре|пять|шесть|семь|восемь|девять|десять|оба|обе|несколько)\s+"
           r"(?:\w+\s+)?(?:дел[оа]?|пункт\w*|задач\w*)\b")
-READ_BEFORE_RE = re.compile(r"…", re.I)
 READ_AFTER_RE = re.compile(rf"^(?:\s+(?!и\b|а\b)[\w.]+){{0,4}}?\s+{_COUNT}", re.I)
-_REFUSED = (r"…"
+_REFUSAL = (r"…"
             r"…")
-
 
 def _any(words: Iterable[str]) -> str:
     return "(?:" + "|".join(words) + ")"
@@ -109,10 +109,10 @@ DONE_BARE_RE = re.compile(rf"^\W*{_any(ANY_TURN['bare'])}(?:\s+в\s+план)?\W
 DONE_STATE_RE = re.compile(rf"(?<!не )\b{_any(UNDER_CHANGE['state'])}[оаы]?\b|(?<!не )\bтеперь\b", re.I)
 _WORD = _any(UNDER_CHANGE["lead"])
 _LEAD = rf"{_WORD}(?:\s+в\s+план)?"
-_BUT = r"…"
 DONE_LEAD_RE = re.compile(rf"^\W*(?:(?:ок|окей|да|хорошо|ладно)\W+)?(?:вс[её]\s+)?"
-                          rf"(?:{_LEAD}\s*(?:[,;!.…]|[—–-]\s|$)|{_WORD}\s*:)(?!{_BUT}.*{_REFUSED})"
-                          rf"|[—–:,-]\s*(?:вс[её]\s+)?{_LEAD}(?:\W*$|\s*[,;]{_BUT}(?!.*{_REFUSED}))", re.I)
+                          rf"(?:{_LEAD}\s*(?:[,;!.…]|[—–-]\s|$)|{_WORD}\s*:)(?!{_REFUSAL})"
+                          rf"|[—–:,-]\s*(?:вс[её]\s+)?{_LEAD}"
+                          rf"(?:\W*$|\s*[,;](?!{_REFUSAL}…", re.I)
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+|\n")  # not on the dot of «24.11»
 NOT_DONE = ("Этого я не делал: сам план не меняю. Перенести пункт — ответь на его квитанцию «в itmo» или «без "
             "даты», или напиши «перенеси … в itmo» и нажми «Да»; убрать записанное — «Не то» под квитанцией. "
@@ -233,8 +233,8 @@ ROLE = """Ты — ассистент внутри личного Telegram-бо�
 
 
 def _states(sentence: str) -> bool:
-    return any(not READ_BEFORE_RE.search(sentence, 0, m.start()) and not READ_AFTER_RE.match(sentence[m.end():])
-               for m in DONE_STATE_RE.finditer(sentence))
+    """A state word in the sentence says a deed is done, unless a count of items follows it."""
+    return any(not READ_AFTER_RE.match(sentence[m.end():]) for m in DONE_STATE_RE.finditer(sentence))
 
 
 def claims_deed(text: str, question: str = "") -> bool:

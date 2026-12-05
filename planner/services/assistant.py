@@ -78,7 +78,7 @@ _DONE = "готово сделано выполнено записано доб�
 ANY_TURN = {
     "past": ("перемести записа добави удали убра измени поменя дописа переложи исправи поправи сохрани закры отмети "
              "скры запомни постави сня обнови отредактирова продублирова созда отредачи подправи дополни "
-             "…").split(),
+             "закину выполни").split(),
     "first": ("внес внёс перенес перенёс внесл[аи] перенесл[аи] напомню добавлю добавляю допишу дописываю запишу "
               "записываю перенесу переношу перемещу перемещаю перекладываю переложу удалю удаляю уберу убираю изменю "
               "меняю поменяю исправлю исправляю поправлю поправляю подправлю сохраню сохраняю закрою закрываю отмечу "
@@ -87,17 +87,16 @@ ANY_TURN = {
     "bare": [*_DONE, "принято"],
 }
 UNDER_CHANGE = {
-    "state": {"move": "…".split(), "close": ["…"], "drop": "…".split(),
-              "add": "…".split(), "any": "…".split()},
+    "state": ("перенес[её]н перемещ[её]н обновл[её]н удал[её]н сохран[её]н убран исправл[её]н изменен изменён "
+              "закрыт внес[её]н снят").split(),
     "lead": [*_DONE, "сделал[аи]?"],
 }
-ASKED = {
-    "move": re.compile(r"…",
-                       re.I),
-    "close": re.compile(r"…", re.I),
-    "drop": re.compile(r"…", re.I),
-    "add": re.compile(r"…", re.I),
-}
+_COUNT = (r"(?:\d+|один|одно|одна|два|две|три|четыре|пять|шесть|семь|восемь|девять|десять|оба|обе|несколько)\s+"
+          r"(?:\w+\s+)?(?:дел[оа]?|пункт\w*|задач\w*)\b")
+READ_BEFORE_RE = re.compile(r"…", re.I)
+READ_AFTER_RE = re.compile(rf"^(?:\s+(?!и\b|а\b)[\w.]+){{0,4}}?\s+{_COUNT}", re.I)
+_REFUSED = (r"…"
+            r"…")
 
 
 def _any(words: Iterable[str]) -> str:
@@ -107,12 +106,13 @@ def _any(words: Iterable[str]) -> str:
 CLAIM_RE = re.compile(r"…"
                       rf"(?:{_any(ANY_TURN['past'])}л[аи]?|{'|'.join(ANY_TURN['first'])})\b", re.I)
 DONE_BARE_RE = re.compile(rf"^\W*{_any(ANY_TURN['bare'])}(?:\s+в\s+план)?\W*$", re.I)
-DONE_STATE_RES = {kind: re.compile(rf"(?<!не )\b{_any(words)}…", re.I)
-                  for kind, words in UNDER_CHANGE["state"].items()}
-_LEAD = rf"{_any(UNDER_CHANGE['lead'])}(?:\s+в\s+план)?"
-DONE_LEAD_RE = re.compile(rf"^\W*(?:(?:ок|окей|да|хорошо|ладно)\W+)?(?:вс[её]\s+)?{_LEAD}\s*(?:[,;!.…]|[—–-]\s|$)"
-                          r"…"
-                          rf"…{_LEAD}\W*$", re.I)
+DONE_STATE_RE = re.compile(rf"(?<!не )\b{_any(UNDER_CHANGE['state'])}[оаы]?\b|(?<!не )\bтеперь\b", re.I)
+_WORD = _any(UNDER_CHANGE["lead"])
+_LEAD = rf"{_WORD}(?:\s+в\s+план)?"
+_BUT = r"…"
+DONE_LEAD_RE = re.compile(rf"^\W*(?:(?:ок|окей|да|хорошо|ладно)\W+)?(?:вс[её]\s+)?"
+                          rf"(?:{_LEAD}\s*(?:[,;!.…]|[—–-]\s|$)|{_WORD}\s*:)(?!{_BUT}.*{_REFUSED})"
+                          rf"|[—–:,-]\s*(?:вс[её]\s+)?{_LEAD}(?:\W*$|\s*[,;]{_BUT}(?!.*{_REFUSED}))", re.I)
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+|\n")  # not on the dot of «24.11»
 NOT_DONE = ("Этого я не делал: сам план не меняю. Перенести пункт — ответь на его квитанцию «в itmo» или «без "
             "даты», или напиши «перенеси … в itmo» и нажми «Да»; убрать записанное — «Не то» под квитанцией. "
@@ -232,13 +232,16 @@ ROLE = """Ты — ассистент внутри личного Telegram-бо�
   длинный план — блоками по дням с пустой строкой между ними; без markdown (звёздочек, решёток)."""
 
 
+def _states(sentence: str) -> bool:
+    return any(not READ_BEFORE_RE.search(sentence, 0, m.start()) and not READ_AFTER_RE.match(sentence[m.end():])
+               for m in DONE_STATE_RE.finditer(sentence))
+
+
 def claims_deed(text: str, question: str = "") -> bool:
     text = re.sub(r"«[^»]*»", "", text)
     asked = bool(question) and not no_deed(question)
-    kinds = ({kind for kind, verb in ASKED.items() if verb.search(question)} or set(ASKED)) if asked else set()
-    states = [DONE_STATE_RES[kind] for kind in ("any", *kinds)] if asked else []
     return any(CLAIM_RE.search(one) or DONE_BARE_RE.search(one)
-               or (asked and (DONE_LEAD_RE.search(one) or any(state.search(one) for state in states)))
+               or (asked and (DONE_LEAD_RE.search(one) or _states(one)))
                for one in _SENTENCE_RE.split(text) if not one.rstrip().endswith("?"))
 
 

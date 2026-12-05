@@ -186,7 +186,7 @@
     };
     part("Когда пишу", [timeRow()]);
     part("Что знаю", [memoryRow(), routinesRow()]);
-    part("Откуда беру", [studyRow(), marketsRow(), sportRow()]);
+    part("Откуда беру", [studyRow(), gymRow(), marketsRow(), sportRow()]);
     if (me.owner) {
       part("Кто здесь", [peopleRow(), accessRow()]);
       part("Служебное", [allRow()]);
@@ -429,10 +429,67 @@
         keys.forEach(function (k) { add(section, field(mine[k])); });
         page.push(el("div", "head", part[0]), section);
       });
+      page.push.apply(page, askBlock("study"));
       app.replaceChildren.apply(app, page.filter(Boolean));
       fileBlock();
       window.scrollTo(0, 0);
     });
+  }
+
+
+  var ASKS = {
+    gym: { button: "Попросить план", head: "Плана пока нет",
+           text: "{owner} составит его или внесёт твой, если он у тебя уже есть.",
+           terms: "{owner} будет видеть план и отметки тренировок. Остальные дела и разговор с ботом — нет. " +
+             "Условия придут в чат: без «Принимаю» ничего не начнётся." },
+    study: { button: "Попросить пары группы", head: "Пары группы",
+             text: "Учишься в одной группе с {owner} — пары и дедлайны группы придут в утро и в /pairs. Включает {owner}." }
+  };
+  var GYM_ABOUT = "План по дням недели. Блок дня — в утре и по вопросу «что сегодня в зале?». Отметка — одним " +
+    "сообщением: «сделал» или «присед 3×5 80».";
+  var ASKED = "{owner} ответит — пришлю в чат. Сам никого не тороплю.";
+
+  function host(text) { return text.split("{owner}").join(state.me.host || "владелец"); }
+
+  function asked(key) {  // his request for that layer: none, asked (with its day) or on; no field — not here
+    var got = (state.access.asks || {})[key];
+    return got && got.state !== "on" ? got : null;
+  }
+
+  function askBlock(key) {  // the button, or the request's day with «Отменить запрос»
+    var got = asked(key), words = ASKS[key];
+    if (!got) return [];
+    var open = got.state === "asked";
+    var go = el("button", open ? null : "strong", open ? "Отменить запрос" : words.button);
+    go.addEventListener("click", function () {
+      go.disabled = true;
+      api("/api/" + key + "/" + (open ? "cancel" : "ask"), {}).then(function (res) {
+        if (res.ok) return res.data;
+        return api("/api/access").then(function (r) { return r.ok ? (r.data.asks || {})[key] : got; });
+      }).then(function (now) {
+        state.access.asks[key] = now;
+        rerender();
+      }, function () { go.disabled = false; say("Не получилось, попробуй ещё раз"); });
+    });
+    return [el("div", "head", words.head),
+      el("p", "note", open ? "Запрос отправлен " + got.at + ". " + host(ASKED) : host(words.text)),
+      add(el("div", "section"), add(el("div", "row"), go))];
+  }
+
+  function gymRow() {  // a guest who may ask for the gym plan; the row says where his request is
+    if (state.me.owner || !asked("gym")) return null;
+    var got = asked("gym");
+    return goRow("🏋️ Тренировки", got.state === "asked" ? "запрос от " + got.at : "попросить план", gymScreen);
+  }
+
+  function gymScreen() {
+    state.screen = "gym";
+    if (tg) tg.BackButton.show();
+    if (!asked("gym")) return main();  // the owner turned it on meanwhile: the conditions are in the chat
+    var page = [el("h1", null, "Тренировки"), el("p", "note", GYM_ABOUT)].concat(askBlock("gym"));
+    page.push(el("p", "under", host(ASKS.gym.terms)));
+    app.replaceChildren.apply(app, page);
+    window.scrollTo(0, 0);
   }
 
 
@@ -1172,6 +1229,7 @@
     else if (state.screen === "memory") memoryScreen();
     else if (state.screen === "routines") routinesScreen();
     else if (state.screen === "study") studyScreen();
+    else if (state.screen === "gym") gymScreen();
     else if (state.screen === "sport") sportScreen();
     else if (state.screen === "markets") marketsScreen();
     else if (state.screen === "people") peopleScreen();

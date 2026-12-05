@@ -202,14 +202,17 @@ async def _headers(request: web.Request, response: web.StreamResponse) -> None:
 async def _me(request: web.Request) -> web.Response:
     ctx = request[CTX]
     owner = ctx is request.app[MAIN]
+    host = ""
     if owner:
         name = str(await ctx.kv.get("owner_name") or "").strip() or "владелец"
     else:
         name = ctx.access.users[ctx.owner.id].name
+        host = str(await request.app[MAIN].kv.get("owner_name") or "").strip() or "владелец"
         await ctx.metrics.note("app", "open")
     screens = ["time", "access", "all"] if owner else ["time", "access"]
-    return web.json_response({"owner": owner, "name": name, "screens": screens,
-                              "intro": not await ctx.kv.get(INTRO), "wizard": await setup.is_open(ctx)})
+    body = {"owner": owner, "name": name, "screens": screens, "intro": not await ctx.kv.get(INTRO),
+            "wizard": await setup.is_open(ctx)}
+    return web.json_response(body if owner else {**body, "host": host})
 
 
 async def _question(ctx: AppContext) -> dict[str, Any] | None:

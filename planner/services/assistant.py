@@ -72,7 +72,7 @@ NOTE_CHARS = 200
 NOTES_LIMIT_FULL = 20
 NOTE_CHARS_FULL = 500
 NOTES_DAYS = 90
-_DONE = "…".split()
+_DONE = "готово сделано выполнено записано добавлено сохранено удалено перенесено обновлено".split()
 # In any turn: the model's past tense (a stem before «л[аи]?»), its promise or «doing it now» in the first person
 # («добавлю», «перекладываю»), and a done word as a sentence of its own («Готово.», «Принято.»).
 ANY_TURN = {
@@ -87,9 +87,16 @@ ANY_TURN = {
     "bare": [*_DONE, "принято"],
 }
 UNDER_CHANGE = {
-    "state": ("перенес[её]н перемещ[её]н обновл[её]н удал[её]н сохран[её]н убран исправл[её]н изменен изменён "
-              "…").split(),
-    "lead": _DONE,
+    "state": {"move": "…".split(), "close": ["…"], "drop": "…".split(),
+              "add": "…".split(), "any": "…".split()},
+    "lead": [*_DONE, "сделал[аи]?"],
+}
+ASKED = {
+    "move": re.compile(r"…",
+                       re.I),
+    "close": re.compile(r"…", re.I),
+    "drop": re.compile(r"…", re.I),
+    "add": re.compile(r"…", re.I),
 }
 
 
@@ -100,9 +107,12 @@ def _any(words: Iterable[str]) -> str:
 CLAIM_RE = re.compile(r"…"
                       rf"(?:{_any(ANY_TURN['past'])}л[аи]?|{'|'.join(ANY_TURN['first'])})\b", re.I)
 DONE_BARE_RE = re.compile(rf"^\W*{_any(ANY_TURN['bare'])}(?:\s+в\s+план)?\W*$", re.I)
-DONE_STATE_RE = re.compile(rf"…{_any(UNDER_CHANGE['state'])}…", re.I)
-DONE_LEAD_RE = re.compile(rf"…{_any(UNDER_CHANGE['lead'])}(?:\s+в\s+план)?"
-                          r"\s*(?:[,;!.…]|[—–-]\s|$)", re.I)
+DONE_STATE_RES = {kind: re.compile(rf"(?<!не )\b{_any(words)}…", re.I)
+                  for kind, words in UNDER_CHANGE["state"].items()}
+_LEAD = rf"{_any(UNDER_CHANGE['lead'])}(?:\s+в\s+план)?"
+DONE_LEAD_RE = re.compile(rf"^\W*(?:(?:ок|окей|да|хорошо|ладно)\W+)?(?:вс[её]\s+)?{_LEAD}\s*(?:[,;!.…]|[—–-]\s|$)"
+                          r"…"
+                          rf"…{_LEAD}\W*$", re.I)
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+|\n")  # not on the dot of «24.11»
 NOT_DONE = ("Этого я не делал: сам план не меняю. Перенести пункт — ответь на его квитанцию «в itmo» или «без "
             "даты», или напиши «перенеси … в itmo» и нажми «Да»; убрать записанное — «Не то» под квитанцией. "
@@ -225,8 +235,10 @@ ROLE = """Ты — ассистент внутри личного Telegram-бо�
 def claims_deed(text: str, question: str = "") -> bool:
     text = re.sub(r"«[^»]*»", "", text)
     asked = bool(question) and not no_deed(question)
+    kinds = ({kind for kind, verb in ASKED.items() if verb.search(question)} or set(ASKED)) if asked else set()
+    states = [DONE_STATE_RES[kind] for kind in ("any", *kinds)] if asked else []
     return any(CLAIM_RE.search(one) or DONE_BARE_RE.search(one)
-               or (asked and (DONE_STATE_RE.search(one) or DONE_LEAD_RE.search(one)))
+               or (asked and (DONE_LEAD_RE.search(one) or any(state.search(one) for state in states)))
                for one in _SENTENCE_RE.split(text) if not one.rstrip().endswith("?"))
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from datetime import date, datetime, timedelta
@@ -72,23 +72,38 @@ NOTE_CHARS = 200
 NOTES_LIMIT_FULL = 20
 NOTE_CHARS_FULL = 500
 NOTES_DAYS = 90
+_DONE = "…".split()
+# In any turn: the model's past tense (a stem before «л[аи]?»), its promise or «doing it now» in the first person
+# («добавлю», «перекладываю»), and a done word as a sentence of its own («Готово.», «Принято.»).
+ANY_TURN = {
+    "past": ("перемести записа добави удали убра измени поменя дописа переложи исправи поправи сохрани закры отмети "
+             "скры запомни постави сня обнови отредактирова продублирова созда отредачи подправи дополни "
+             "…").split(),
+    "first": ("внес внёс перенес перенёс внесл[аи] перенесл[аи] напомню добавлю добавляю допишу дописываю запишу "
+              "записываю перенесу переношу перемещу перемещаю перекладываю переложу удалю удаляю уберу убираю изменю "
+              "меняю поменяю исправлю исправляю поправлю поправляю подправлю сохраню сохраняю закрою закрываю отмечу "
+              "отмечаю скрою скрываю запомню запоминаю поставлю сниму обновлю обновляю отредактирую дополню "
+              "дополняю внесу вношу").split(),
+    "bare": [*_DONE, "принято"],
+}
+UNDER_CHANGE = {
+    "state": ("перенес[её]н перемещ[её]н обновл[её]н удал[её]н сохран[её]н убран исправл[её]н изменен изменён "
+              "…").split(),
+    "lead": _DONE,
+}
+
+
+def _any(words: Iterable[str]) -> str:
+    return "(?:" + "|".join(words) + ")"
+
+
 CLAIM_RE = re.compile(r"…"
-                      r"…"
-                      r"…"
-                      r"…"
-                      r"…"
-                      r"…"
-                      r"…"
-                      r"…"
-                      r"…",
-                      re.I)
+                      rf"(?:{_any(ANY_TURN['past'])}л[аи]?|{'|'.join(ANY_TURN['first'])})\b", re.I)
+DONE_BARE_RE = re.compile(rf"^\W*{_any(ANY_TURN['bare'])}(?:\s+в\s+план)?\W*$", re.I)
+DONE_STATE_RE = re.compile(rf"…{_any(UNDER_CHANGE['state'])}…", re.I)
+DONE_LEAD_RE = re.compile(rf"…{_any(UNDER_CHANGE['lead'])}(?:\s+в\s+план)?"
+                          r"\s*(?:[,;!.…]|[—–-]\s|$)", re.I)
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+|\n")  # not on the dot of «24.11»
-DONE_BARE_RE = re.compile(r"…"
-                          r"…", re.I)
-DONE_STATE_RE = re.compile(r"…"
-                           r"…", re.I)
-DONE_LEAD_RE = re.compile(r"…"
-                          r"…", re.I)
 NOT_DONE = ("Этого я не делал: сам план не меняю. Перенести пункт — ответь на его квитанцию «в itmo» или «без "
             "даты», или напиши «перенеси … в itmo» и нажми «Да»; убрать записанное — «Не то» под квитанцией. "
             "Закреп с планом правишь ты сам.")

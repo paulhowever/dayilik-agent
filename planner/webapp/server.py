@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
 
-from planner.services import access_log, assistant, days, memory_graph, rights
+from planner.services import access_log, assistant, days, layer_ask, memory_graph, rights
 from planner.services.access import (CONSENT_FULL, CONSENT_HEAD, CONSENT_INTRO, CONSENT_POINTS, CONSENT_TAIL, NO_PLACE,
                                      NOT_LOADED, OWNER_WORD, requests, setup, wizard)
 from planner.services.chat_actions import memory
@@ -459,6 +459,27 @@ async def _routine_change(request: web.Request) -> web.Response:
     return web.json_response(removed)
 
 
+ASK_REFUSED = {"on": "уже включено", "asked": "запрос уже отправлен"}
+
+
+async def _layer_ask(request: web.Request) -> web.Response:
+    ctx = request[CTX]
+    key, verb = request.match_info["layer"], request.match_info["verb"]
+    if not rights.is_person(ctx):
+        return _error(403, "это просьба гостя")
+    layer = ctx.layer_asks.get(key)
+    if layer is None:
+        return _error(404, "этого здесь нет")
+    if verb == "ask":
+        why = await layer_ask.ask(ctx, key)
+        if why is not None:
+            return _error(409, ASK_REFUSED.get(why, "этого здесь нет"))
+    elif not await layer_ask.cancel(ctx, key):
+        return _error(409, "запроса нет")
+    log.info("webapp: %s %s %s", log_tag(ctx.owner.id), verb, key)
+    return web.json_response(await layer_ask.state(ctx, layer))
+
+
 async def _graph(request: web.Request) -> web.Response:
     ctx = request[CTX]
     body = await memory_graph.build(ctx)
@@ -555,6 +576,7 @@ def build_app(main: AppContext, *, now: Callable[[], float] = time.time) -> web.
     app.router.add_get("/api/wizard", _wizard)
     app.router.add_post("/api/wizard", _wizard_press)
     app.router.add_get("/api/setup", _setup)
+    app.router.add_post(r"/api/{layer:gym|study}/{verb:ask|cancel}", _layer_ask)
     app.router.add_post("/api/setup", _setup_done)
     upload.add_routes(app)  # the «Учёба» screen's file
     return app

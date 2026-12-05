@@ -10,6 +10,7 @@ from aiogram.types import InlineKeyboardMarkup
 
 from planner.repo.users import User
 from planner.services.access import BLOCKED_HEAD, BLOCKED_PAGE, NOT_LOADED, USERS_HEAD, _iso, kb, who
+from planner.services import layer_ask
 from planner.storage import log_tag
 
 if TYPE_CHECKING:
@@ -70,6 +71,7 @@ async def users_view(acc: Access) -> tuple[str, InlineKeyboardMarkup | None]:
             consent = _iso(user.consent_at)
             usage = await ctx.metrics.guest_lines(consent=consent) if ctx is not None else []
             lines += [f"   {line}" for line in usage]
+            lines += [f"   {line}" for line in await layer_ask.owner_lines(ctx)]
             rows.append([(f"Отозвать {label}", f"acc:rv:{user.user_id}"),
                          ("…и стереть", f"acc:wp:{user.user_id}")])
             rows += [[(f"{text} {label}", data)] for text, data in await person_buttons(ctx)]

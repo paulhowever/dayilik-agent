@@ -19,7 +19,7 @@ from planner.features.group.layer import STUDY_LAYER, StudyLayer
 from planner.features.study import deeds
 from planner.services.access import named
 from planner.services.agenda import local_day
-from planner.services import hints
+from planner.services import hints, layer_ask
 from planner.services import subjects as his_subjects
 from planner.services.assistant import PLAN_DAYS
 from planner.services.setting_save import save_setting
@@ -44,6 +44,8 @@ ON_NOW = "Пары и дедлайны группы у тебя включены
 OFF = "Пары и дедлайны группы выключил. Твои дела на месте."  # his own «Выключить»
 OWNER_ON = "Теперь тут пары и дедлайны вашей группы: /pairs, /dd. Скрыть предмет — /hide."  # the owner's st:on
 OWNER_OFF = "Пары и дедлайны группы выключены. Твои дела на месте."  # the owner's st:off
+ASK_SENT = "Запрос отправлен. {owner} ответит — если включит, пары группы придут сюда."
+ASK_NOT_NOW = "На запрос пар группы ответ — «не сейчас». Попросить снова — /study."
 GONE = "этого человека уже нет"  # the owner's toast: revoked, forgotten, wiped
 STUDY_LINE = "/study — пары и дедлайны группы: их включает {owner}"  # his /help before the owner adds him
 DD_LINE = "/dd — твои дедлайны, дела без даты и заметки"  # his /help: /dd is his own list first (deeds)
@@ -253,6 +255,13 @@ async def owner_turn(ctx: AppContext, uid: int | None, on: bool) -> str:
     return "добавил" if on else "отключил"
 
 
+async def _give(ctx: AppContext, uid: int) -> str:
+    return await owner_turn(ctx, uid, True)
+
+
+ASKED = layer_ask.Layer("study", "пары группы", "🎓 дать пары группы", ASK_SENT, ASK_NOT_NOW, has=joined, turn=_give)
+
+
 async def unhide_text(ctx: AppContext, args: str) -> str:
     gone = {_squeeze(w) for w in _words(args)} | {_squeeze(args)}  # a word, or a whole subject a button hid
     await save_setting(ctx, "study_hide",
@@ -348,7 +357,7 @@ class StudyFeature(Feature):
             if await joined(ctx):
                 await message.reply(ON_NOW, reply_markup=off_button())
             elif offered(ctx):
-                await message.reply(await named_text(ctx, NOT_JOINED))
+                await message.reply(await named_text(ctx, NOT_JOINED), reply_markup=layer_ask.ask_button("study"))
             else:
                 await message.reply("Учёбы группы в этом боте сейчас нет.")
 
@@ -396,6 +405,8 @@ class StudyFeature(Feature):
     async def on_startup(self, ctx: AppContext) -> None:
         ctx.discover.append(hints.command_offer(PAIRS_KEY, hints.PAIRS_WEEK, "pairs", asks_pairs))
         ctx.discover.append(hints.command_offer(DD_KEY, hints.ALL_DEADLINES, "dd", asks_deadlines))
+        if ctx.runs_instance or offered(ctx):
+            ctx.layer_asks[ASKED.key] = ASKED
         if not ctx.runs_instance:  # the host's own pairs come from his my.itmo, once
             ctx.morning_sections.append(morning_section)
             ctx.day_sections.append(day_section)

@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Any
 
-from planner.services import rights
+from planner.services import layer_ask, rights
 from planner.services.access import views
 from planner.services.chat_actions import memory
 from planner.settings import REGISTRY, kind_of
@@ -90,7 +90,7 @@ async def access_view(ctx: AppContext) -> dict[str, Any]:
         ceiling = await ctx.llm.limits.day() if ctx.llm.limits is not None else DAILY_TOKENS  # the owner's setting
         return {"kind": "beta", "model": model, "today_pct": min(100, round(100 * day / max(1, ceiling))),
                 "month_pct": min(100, round(100 * month / MONTHLY_TOKENS)), "facts": facts,
-                "study": await study_of(ctx)}
+                "study": await study_of(ctx), "asks": await layer_ask.view(ctx)}
     places = int(await ctx.kv.get("max_users") or 0)
     left = await ctx.access.places_left() if ctx.access is not None else places - 1
     guests = await ctx.tenants.tokens_today() if ctx.tenants is not None else 0

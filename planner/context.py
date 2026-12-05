@@ -52,6 +52,7 @@ from planner.topics import NOTE_ROLES, PLAN_ROLES
 
 if TYPE_CHECKING:
     from planner.services.hints import Discover
+    from planner.services.layer_ask import Layer
     from planner.llm.base import LLM
     from planner.scheduler import Scheduler
     from planner.services.access import Access
@@ -142,6 +143,7 @@ class AppContext:
     # person_buttons: async (ctx) -> (text, callback_data) | None, run in another person's context: a button of a
     # feature on his row of the owner's /users, the person's name added (study: add him to the group's layer)
     person_buttons: list[Callable[[AppContext], Awaitable[tuple[str, str] | None]]]
+    layer_asks: dict[str, Layer]
     # setting_hooks[key]: async (ctx) -> Any, run after save_setting stored that key (classes: the plan follows now);
     # a str it returns is added to the answer (a warning); an exception reaches the command as before
     setting_hooks: dict[str, list[Callable[[AppContext], Awaitable[object]]]]
@@ -322,6 +324,7 @@ async def build_context(
     ctx.onboarding = []
     ctx.resume = []
     ctx.person_buttons = []
+    ctx.layer_asks = {}
     ctx.gym_views = []
     ctx.setting_hooks = {}
     ctx.capture_roles = []

@@ -22,7 +22,11 @@ FIRST_RECEIPT = ("<i>Понял не так — жми «Не то», запис
                  "сообщений.</i>")
 # about his deeds and deadlines, never classes: a guest may be no student
 FIRST_ANSWER = "<i>Спрашивать можно и про дела и дедлайны: «что завтра?», «какие дедлайны на неделе?»</i>"
-EMPTY_MORNING = "…"
+UNDATED = ("<i>Без срока сам не напомню. Ответь на это сообщение «в пятницу» или «завтра» — верну "
+           "вовремя.</i>")
+# a guest's first empty scheduled morning, one line; plain, no italics. Empty may still
+# mean undated deeds (never in a morning), so it says what a morning holds rather than «в плане пусто»
+EMPTY_MORNING = "Утро: на сегодня ничего со сроком. Напиши дело с датой — пришлю его в утре."
 # kv days shared by the access welcome and the morning job (core and a feature meet only through these keys)
 MORNING_EMPTY_DAY = "state:morning_empty_day"  # the day (ISO) a scheduled morning found the plan empty
 WELCOMED_DAY = "state:welcomed_day"  # the day (ISO) of his «Согласен»: his first morning is the welcome's, not a hint's
@@ -74,7 +78,13 @@ class Discover:
     repeat: bool = False
 
 
-FIRST_DAY = (Discover("state:hint_receipt", FIRST_RECEIPT, "receipt", first_day=True),
+async def _undated_deed(_ctx: AppContext, event: Occasion) -> bool:
+    return any(i.start_at is None and i.type != ItemType.NOTE for i in event.items)
+
+
+# one line a message, in this order: the undated truth goes first, «Не то» waits for the next receipt
+FIRST_DAY = (Discover("state:hint_undated", UNDATED, "receipt", trigger=_undated_deed, first_day=True),
+             Discover("state:hint_receipt", FIRST_RECEIPT, "receipt", first_day=True),
              Discover("state:hint_answer", FIRST_ANSWER, "answer", first_day=True),
              Discover("state:hint_empty_morning", EMPTY_MORNING, "empty_morning", first_day=True))
 

@@ -65,25 +65,33 @@ async def due_unmarked(ctx: AppContext, day: date) -> list[Item]:
     return [i for i in due if await status_on(ctx.db, i.id or 0, day) is None]
 
 
+async def counted_days(ctx: AppContext, item: Item, start: date, today: date) -> tuple[int, int]:
+    """(done, planned) days of a routine from `start` through `today`. Past days count whether marked or not; today only
+    once it is marked: before the evening card an unmarked day is no miss yet (a routine made a second ago would read
+    «0/1»). Days before the series began are never planned: its rrule starts at the item's first day."""
+    planned = done = 0
+    for d in occurrences(ctx, item, start, today + timedelta(days=1)):
+        status = await status_on(ctx.db, item.id or 0, d)
+        if d == today and status is None:
+            continue
+        planned += 1
+        done += status == "done"
+    return done, planned
+
+
 async def week_counts(ctx: AppContext, monday: date, today: date) -> tuple[int, int]:
     """(done, planned) routine days from Monday through today."""
     planned = done = 0
     for item in await routines(ctx):
-        if item.type not in MARKABLE:
-            continue
-        days = occurrences(ctx, item, monday, today + timedelta(days=1))
-        planned += len(days)
-        for d in days:
-            done += await status_on(ctx.db, item.id or 0, d) == "done"
+        if item.type in MARKABLE:
+            d, p = await counted_days(ctx, item, monday, today)
+            done, planned = done + d, planned + p
     return done, planned
 
 
 async def streak_text(ctx: AppContext, item: Item, today: date, weeks: int = 4) -> str:
-    days = occurrences(ctx, item, today - timedelta(days=7 * weeks), today + timedelta(days=1))
-    if not days:
-        return ""
-    done = sum([await status_on(ctx.db, item.id or 0, d) == "done" for d in days])
-    return f"{done}/{len(days)} за {weeks} нед."
+    done, planned = await counted_days(ctx, item, today - timedelta(days=7 * weeks), today)
+    return f"{done}/{planned} за {weeks} нед." if planned else ""
 
 
 async def last_done(db: Database, item_id: int) -> date | None:
@@ -137,13 +145,12 @@ async def overview(ctx: AppContext) -> list[dict[str, Any]]:
     today = ctx.clock.today()
     rows = []
     for item in await routines(ctx):
-        days = occurrences(ctx, item, today - timedelta(days=28), today + timedelta(days=1)) \
-            if item.type in MARKABLE else []
-        done = sum([await status_on(ctx.db, item.id or 0, d) == "done" for d in days])
+        done, planned = await counted_days(ctx, item, today - timedelta(days=28), today) \
+            if item.type in MARKABLE else (0, 0)
         last = await last_done(ctx.db, item.id or 0)
         rule = str(item.meta["rrule"])
         rows.append({"id": item.id, "title": one_line(item.title), "rule": rule, "rule_text": describe(rule),
-                     "done": done, "planned": len(days), "last_done": last.isoformat() if last else None})
+                     "done": done, "planned": planned, "last_done": last.isoformat() if last else None})
     return rows
 
 

@@ -28,6 +28,7 @@ from planner.services.access import (
     kb,
     who,
 )
+from planner.services import people_stats
 from planner.services.access import entry
 from planner.storage import log_tag
 
@@ -135,6 +136,7 @@ async def consent(acc: Access, uid: int, data: str | None, msg_id: int | None) -
     app = msg_id is None  # from the Mini App there is no message under the tap
     acc.users[uid] = await acc.repo.consent(uid, acc.now())
     log.info("%s agreed", log_tag(uid))
+    await people_stats.note_joined(acc)
     kept = await acc.repo.take_request_line(uid)  # the consent's id (entry.consent_sent)
     msg_id = msg_id or kept  # from the Mini App: the chat's consent is marked too
     if msg_id is not None:

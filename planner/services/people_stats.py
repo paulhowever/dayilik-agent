@@ -1,3 +1,14 @@
+"""What the owner sees of the other people: numbers, never content.
+
+On the fly: one person's counters over a window (his row: days, records, questions, tokens, money, errors, model
+refusals, limits hit, the size of his base file) and which registered commands and buttons the people use. Once a
+day (Access.daily, for yesterday): one row of people_daily in data/common.db with no uid, no name and no text, so the
+history outlives /forget. joined and gone are the day's events, counted as they happen; people and the activity
+numbers (GATED) are over the bases of those who had agreed by that day and are still here when it is written. A
+GATED number is kept only as a total of at least FLOOR people (a zero is nobody's), else NULL; reading the rows
+applies the floor again, so a later change of it or a hand-written row never shows one person. A person's base is
+read in usage_events and llm_tokens only (tests/test_people_stats.py holds the list); common.db in users (the rows
+already in memory) and people_daily."""
 
 from __future__ import annotations
 
@@ -19,7 +30,7 @@ log = logging.getLogger(__name__)
 
 FLOOR = 3  # fewer people than this: a total is them, so it is not shown or kept
 OTHER = "другое"
-GONE = "state:people_gone"
+EVENTS = ("joined", "gone")  # counted into the day's row as they happen (common.db: nothing in the owner's base)
 
 PRICES: dict[str, tuple[float, float, float]] = {
     "claude-haiku-5-5": (0.10, 0.01, 0.50),
@@ -46,8 +57,9 @@ GATED = ("active", "records", "questions", "tokens", "cost_microusd", "errors", 
 
 SCHEMA = """
 -- One row a day of everyone but the owner together: counts only, no uid, no name, no text.
--- people: those whose bases were read; joined, gone, queued: always; consent_replies: the open entry's (S2), NULL
--- until it exists; the rest (people_stats.GATED) only when people >= 3, else NULL.
+-- joined, gone: the day's events; queued: requests waiting at the write; people: the bases read (agreed by that day,
+-- still here); consent_replies: the open entry's (S2), NULL until it exists; the rest (people_stats.GATED): a total
+-- of at least 3 people or 0, else NULL.
 CREATE TABLE IF NOT EXISTS people_daily (
     day             TEXT PRIMARY KEY,
     people          INTEGER NOT NULL,
@@ -151,51 +163,86 @@ class PeopleDaily:
         self.db = db
 
     async def write(self, row: dict[str, object]) -> None:
+        """The day's row; its joined and gone already counted (bump) stay as they are."""
         await self.db.apply_schema(SCHEMA)
+        row = {"joined": 0, "gone": 0, **row}
         names = ", ".join(row)
-        await self.db.execute(f"INSERT OR REPLACE INTO people_daily ({names}) VALUES ({', '.join('?' * len(row))})",
-                              tuple(row.values()))
+        update = ", ".join(f"{n} = excluded.{n}" for n in row if n not in ("day", *EVENTS))
+        await self.db.execute(f"INSERT INTO people_daily ({names}) VALUES ({', '.join('?' * len(row))})"
+                              f" ON CONFLICT (day) DO UPDATE SET {update}", tuple(row.values()))
+
+    async def bump(self, day: date, kind: str) -> None:
+        """One more `kind` event (joined, gone) on the day: a count, no id."""
+        if kind not in EVENTS:
+            raise ValueError(kind)
+        await self.db.apply_schema(SCHEMA)
+        await self.db.execute("INSERT INTO people_daily (day, people, joined, gone, queued) VALUES (?, 0, ?, ?, 0)"
+                              f" ON CONFLICT (day) DO UPDATE SET {kind} = {kind} + 1",
+                              (day.isoformat(), int(kind == "joined"), int(kind == "gone")))
 
     async def rows(self) -> list[dict[str, object]]:
+        """The rows with the floor applied again: fewer than FLOOR people read, or 1..FLOOR-1 of them active, and
+        no activity number of that day is shown."""
         await self.db.apply_schema(SCHEMA)
-        return [dict(r) for r in await self.db.fetchall("SELECT * FROM people_daily ORDER BY day")]
+        found = [dict(r) for r in await self.db.fetchall("SELECT * FROM people_daily ORDER BY day")]
+        for row in found:
+            active = row["active"]
+            if int(row["people"] or 0) < FLOOR or (isinstance(active, int) and 0 < active < FLOOR):
+                row.update(dict.fromkeys(GATED))
+        return found
+
+
+async def _count(acc: Access, kind: str) -> None:
+    """One more of today's `kind` event (joined, gone), no id kept; a failure is a log line, never his step."""
+    try:
+        await PeopleDaily(acc.repo.db).bump(acc.main.clock.today(), kind)
+    except Exception:
+        log.warning("people %s not counted", kind, exc_info=True)
+
+
+async def note_joined(acc: Access) -> None:
+    """He pressed «Согласен»."""
+    await _count(acc, "joined")
 
 
 async def note_gone(acc: Access, uid: int) -> None:
+    """A live person leaves (/forget, revoked, 90 days of silence)."""
     try:
-        if acc.tenants.get(uid) is None:
-            return
-        today = acc.main.clock.today()
-        raw = await acc.main.kv.get(GONE)
-        counts = {d: int(n) for d, n in raw.items() if d >= (today - timedelta(days=7)).isoformat()} \
-            if isinstance(raw, dict) else {}
-        counts[today.isoformat()] = counts.get(today.isoformat(), 0) + 1
-        await acc.main.kv.set(GONE, counts)
-    except Exception:
-        log.warning("people_gone not counted", exc_info=True)
+        live = acc.tenants.get(uid) is not None
+    except Exception:  # noqa: BLE001 - the registry is going away: the count is a bonus, his exit is not
+        live = False
+    if live:
+        await _count(acc, "gone")
+
+
+def _total(values: list[int]) -> int | None:
+    """A sum of at least FLOOR people's numbers, or 0 when nobody has one; else None (it would be them)."""
+    givers = sum(1 for v in values if v)
+    return sum(values) if givers == 0 or givers >= FLOOR else None
 
 
 async def write_day(acc: Access, day: date) -> None:
+    """The day's row of people_daily; a failure is a log line, never the daily job's."""
     try:
+        stamp = day.isoformat()
         read: list[Counters] = []
         for ctx in [c for c in acc.tenants.contexts() if c is not acc.main]:
+            user = acc.users.get(ctx.owner.id or 0)
+            if user is None or not user.consent_at or user.consent_at[:10] > stamp:
+                continue  # came after that day: not one of its people
             try:
                 read.append(await person(ctx, day, day))
             except Exception:  # his base closed meanwhile: the day goes without him
                 log.warning("people_daily: one base not read", exc_info=True)
-        raw = await acc.main.kv.get(GONE)
-        stamp = day.isoformat()
         row: dict[str, object] = {
             "day": stamp, "people": len(read),
-            "joined": sum(1 for u in acc.users.values() if (u.consent_at or "")[:10] == stamp),
-            "gone": int(raw.get(stamp, 0)) if isinstance(raw, dict) else 0,
             "queued": sum(1 for u in acc.users.values() if u.status == "pending"),
             "consent_replies": None,
         }
-        gated = len(read) >= FLOOR
-        totals = {"active": sum(1 for c in read if c.days), **{
-            name: sum(getattr(c, name) for c in read) for name in GATED if name != "active"}}
-        row.update({name: totals[name] if gated else None for name in GATED})
+        enough = len(read) >= FLOOR
+        columns = {"active": [1 if c.days else 0 for c in read],
+                   **{name: [getattr(c, name) for c in read] for name in GATED if name != "active"}}
+        row.update({name: _total(values) if enough else None for name, values in columns.items()})
         await PeopleDaily(acc.repo.db).write(row)
     except Exception:
         log.exception("people_daily for %s not written", day)

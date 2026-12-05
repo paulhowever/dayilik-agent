@@ -87,6 +87,8 @@ DONE_BARE_RE = re.compile(r"…"
                           r"…", re.I)
 DONE_STATE_RE = re.compile(r"…"
                            r"…", re.I)
+DONE_LEAD_RE = re.compile(r"…"
+                          r"…", re.I)
 NOT_DONE = ("Этого я не делал: сам план не меняю. Перенести пункт — ответь на его квитанцию «в itmo» или «без "
             "даты», или напиши «перенеси … в itmo» и нажми «Да»; убрать записанное — «Не то» под квитанцией. "
             "Закреп с планом правишь ты сам.")
@@ -208,7 +210,8 @@ ROLE = """Ты — ассистент внутри личного Telegram-бо�
 def claims_deed(text: str, question: str = "") -> bool:
     text = re.sub(r"«[^»]*»", "", text)
     asked = bool(question) and not no_deed(question)
-    return any(CLAIM_RE.search(one) or DONE_BARE_RE.search(one) or (asked and DONE_STATE_RE.search(one))
+    return any(CLAIM_RE.search(one) or DONE_BARE_RE.search(one)
+               or (asked and (DONE_STATE_RE.search(one) or DONE_LEAD_RE.search(one)))
                for one in _SENTENCE_RE.split(text) if not one.rstrip().endswith("?"))
 
 

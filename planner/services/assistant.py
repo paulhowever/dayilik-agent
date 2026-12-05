@@ -83,9 +83,10 @@ CLAIM_RE = re.compile(r"…"
                       r"…",
                       re.I)
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+|\n")  # not on the dot of «24.11»
-DONE_RE = re.compile(r"…"
-                     r"…"
-                     r"…", re.I)
+DONE_BARE_RE = re.compile(r"…"
+                          r"…", re.I)
+DONE_STATE_RE = re.compile(r"…"
+                           r"…", re.I)
 NOT_DONE = ("Этого я не делал: сам план не меняю. Перенести пункт — ответь на его квитанцию «в itmo» или «без "
             "даты», или напиши «перенеси … в itmo» и нажми «Да»; убрать записанное — «Не то» под квитанцией. "
             "Закреп с планом правишь ты сам.")
@@ -204,9 +205,10 @@ ROLE = """Ты — ассистент внутри личного Telegram-бо�
   длинный план — блоками по дням с пустой строкой между ними; без markdown (звёздочек, решёток)."""
 
 
-def claims_deed(text: str) -> bool:
+def claims_deed(text: str, question: str = "") -> bool:
     text = re.sub(r"«[^»]*»", "", text)
-    return any(CLAIM_RE.search(one) or DONE_RE.search(one)
+    asked = bool(question) and not no_deed(question)
+    return any(CLAIM_RE.search(one) or DONE_BARE_RE.search(one) or (asked and DONE_STATE_RE.search(one))
                for one in _SENTENCE_RE.split(text) if not one.rstrip().endswith("?"))
 
 
@@ -559,7 +561,7 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
     moved = await chat_actions.moved_news(ctx, question, wanted.lines) if proposed is None and wanted else None
     if moved is not None:
         proposed, wanted = moved, None
-    if proposed is None and claims_deed(text):  # the receipt or nothing: never the model's word
+    if proposed is None and claims_deed(text, question):  # the receipt or nothing: never the model's word
         text = "" if wanted is not None else await not_done(ctx)
     if not text and not refs and proposed is None and wanted is None:
         return "хм, модель промолчала. переформулируй?", None, None, None

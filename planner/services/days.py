@@ -3,14 +3,14 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 from html import escape
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from planner.models import ItemType
-from planner.services.agenda import active_between, hhmm
+from planner.models import ItemStatus, ItemType
+from planner.services.agenda import DAY_TYPES, active_between, hhmm, local_day
 from planner.services.dedupe import unique
 from planner.text import importance
 from planner.text.dates import fmt_day
-from planner.topics import NON_PLAN_TOPICS
+from planner.topics import IGNORED_ROLES, NON_PLAN_TOPICS
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -21,6 +21,7 @@ DAY = 2  # /day: today and tomorrow
 WEEK = 7  # /week: seven days from today
 MAX_CHARS = 3900  # one Telegram message is 4096 characters; a busy week is cut at whole lines below that
 MORE = "…и ещё дела — не влезли в одно сообщение"
+KINDS = {"itmo": "Учёба", "work": "Работа", "gym": "Зал"}
 
 
 def line(ctx: AppContext, item: Item, title: str | None = None) -> str:
@@ -65,6 +66,30 @@ async def days_text(ctx: AppContext, count: int) -> str:
         head = f"<b>{labels[day]}</b> · {fmt_day(day, today)}" if day in labels else f"<b>{fmt_day(day, today)}</b>"
         blocks.append(f"🗓 {head}\n" + "\n".join(lines or [EMPTY]))
     return _fit(blocks) or f"🗓 <b>Неделя</b>: {EMPTY}"
+
+
+async def today(ctx: AppContext) -> dict[str, Any]:
+    now = ctx.clock.now()
+    day = now.date()
+    items = [i for i in (await by_day(ctx, day, 1))[day] if i.topic not in NON_PLAN_TOPICS]
+    timed = [i for i in items if hhmm(ctx, i)]
+    past = sum(1 for i in timed if (hhmm(ctx, i) or "") < f"{now:%H:%M}")
+    first = timed[past] if past < len(timed) else None
+
+    def deed(i: Item) -> dict[str, Any]:
+        return {"time": hhmm(ctx, i), "title": " ".join(i.title.split()), "kind": KINDS.get(i.topic or "")}
+
+    rest = [{**deed(i), "past": n < past} for n, i in enumerate(timed) if n != past]
+    rest += [{**deed(i), "past": False} for i in items if not hhmm(ctx, i)]
+    return {"day": day.isoformat(), "next": deed(first) if first else None, "rest": rest,
+            "overdue": await _overdue(ctx, day), "read_at": now.isoformat(timespec="minutes")}
+
+
+async def _overdue(ctx: AppContext, today: date) -> int:
+    return sum(1 for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE], types=DAY_TYPES, recurring=False)
+               if i.start_at is not None and i.type != ItemType.EVENT and not i.meta.get("schedule_key")
+               and i.topic not in NON_PLAN_TOPICS and i.topic not in IGNORED_ROLES
+               and local_day(ctx, i.start_at) < today)
 
 
 def _fit(blocks: list[str]) -> str:

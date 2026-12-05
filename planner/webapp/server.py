@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
 
-from planner.services import access_log, assistant, memory_graph, rights
+from planner.services import access_log, assistant, days, memory_graph, rights
 from planner.services.access import (CONSENT_FULL, CONSENT_HEAD, CONSENT_INTRO, CONSENT_POINTS, CONSENT_TAIL, NO_PLACE,
                                      NOT_LOADED, OWNER_WORD, requests, setup, wizard)
 from planner.services.chat_actions import memory
@@ -493,6 +493,13 @@ async def _decide(request: web.Request) -> web.Response:
     return web.json_response({"done": answer})
 
 
+async def _today(request: web.Request) -> web.Response:
+    ctx = request[CTX]
+    if rights.is_person(ctx):
+        return _error(403, "нет доступа")
+    return web.json_response(await days.today(ctx))
+
+
 async def _intro(request: web.Request) -> web.Response:
     await request[CTX].kv.set(INTRO, True)
     return web.json_response({"intro": False})
@@ -519,6 +526,7 @@ def build_app(main: AppContext, *, now: Callable[[], float] = time.time) -> web.
     app.router.add_post("/api/memory", _forget)
     app.router.add_get("/api/memory/graph", _graph)
     app.router.add_get("/api/routines", _routines)
+    app.router.add_get("/api/today", _today)
     app.router.add_post("/api/routines", _routine_change)
     app.router.add_get("/api/people", _people)
     app.router.add_post("/api/people", _decide)

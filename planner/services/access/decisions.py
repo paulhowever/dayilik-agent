@@ -153,14 +153,15 @@ async def wipe(acc: Access, uid: int) -> bool:
     folder = acc._folder(uid)
     if folder.parent.name != USERS or folder.name != str(uid):
         raise ValueError(f"unexpected folder {folder}")
-    if not folder.exists():
-        return True
-    try:
-        await asyncio.to_thread(shutil.rmtree, folder)
-    except OSError as exc:
-        log.error("could not remove the folder of %s (%s)", log_tag(uid), type(exc).__name__)
-        await acc._owner_line(f"не смог стереть папку {log_tag(uid)}: {type(exc).__name__}, проверь на сервере")
-        return False
+    if folder.exists():
+        try:
+            await asyncio.to_thread(shutil.rmtree, folder)
+        except OSError as exc:
+            log.error("could not remove the folder of %s (%s)", log_tag(uid), type(exc).__name__)
+            await acc._owner_line(f"не смог стереть папку {log_tag(uid)}: {type(exc).__name__}, проверь на сервере")
+            return False
+    if acc.main.tenants is not None:
+        await acc.main.tenants.forgot(uid)
     return True
 
 

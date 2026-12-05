@@ -12,7 +12,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import date
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from planner.features.base import JobSpec
 from planner.llm.base import LLM, Reserved, TokenLimits
@@ -78,6 +78,7 @@ class Tenants:
         self._today_for: date | None = None
         self._today_total = 0
         self._joined = 0  # bumped by add() and remove(): a count that started before it is not kept
+        self._left_lock = asyncio.Lock()  # LEFT_TODAY is read and written back: one at a time
         self.chats: ChatsRepo | None = None  # the registry «chat → person» (load_chats at start)
         self._hosts: dict[int, int] = {}  # a person's own group → his id, the owner's row never in it
         self._moving: dict[int, asyncio.Event] = {}  # a remove waits for his move to swap the context
@@ -191,28 +192,53 @@ class Tenants:
         if self._today_for == today:
             return self._today_total
         joined = self._joined
-        total = await self._left(today)
+        async with self._left_lock:
+            left = await self._left(today)
+            back = [uid for uid in left["kept"] if int(uid) in self._people]
+            if back:  # his kept folder is loaded again (approved again today): his own base counts his day
+                for uid in back:
+                    del left["kept"][uid]
+                await self.main.kv.set(LEFT_TODAY, left)
+        total = left["tokens"] + sum(left["kept"].values())
         for ctx in list(self._people.values()):  # a person may join or leave while one count awaits
             total += sum(p + c for p, c in (await ctx.usage.tokens_between(today, today)).values())
         if joined == self._joined:  # nobody joined or left meanwhile: it is whole
             self._today_for, self._today_total = today, total
         return total
 
-    async def _left(self, today: date) -> int:
+    async def _left(self, today: date) -> dict[str, Any]:
+        """LEFT_TODAY of today (another day's is empty)."""
         left = await self.main.kv.get(LEFT_TODAY)
-        return int(left.get("tokens") or 0) if isinstance(left, dict) and left.get("day") == today.isoformat() else 0
+        if not isinstance(left, dict) or left.get("day") != today.isoformat():
+            return {"day": today.isoformat(), "kept": {}, "tokens": 0}
+        return {"day": left["day"], "kept": {str(k): int(v) for k, v in (left.get("kept") or {}).items()},
+                "tokens": int(left.get("tokens") or 0)}
 
     async def _leave(self, ctx: AppContext) -> None:
         """His tokens today stay in the group's day after his base closes (and after a restart: LEFT_TODAY)."""
         today = self.main.clock.today()
         try:
             spent = sum(p + c for p, c in (await ctx.usage.tokens_between(today, today)).values())
-            await self.main.kv.set(LEFT_TODAY, {"day": today.isoformat(), "tokens": await self._left(today) + spent})
+            async with self._left_lock:
+                left = await self._left(today)
+                left["kept"][str(ctx.owner.id)] = spent  # all of his day: his base held it
+                await self.main.kv.set(LEFT_TODAY, left)
         except Exception:  # his removal goes on; the running count of this process still holds his tokens
             log.exception("the tokens of a leaving tenant were not kept")
             return
         self._joined += 1
         self._today_for = None  # the next ask sums the rest and LEFT_TODAY
+
+    async def forgot(self, user_id: int) -> None:
+        """His folder is gone (/forget, a wipe): his day stays in the group's as a number, without his id; coming back
+        today he starts a new base, so nothing of it is counted twice."""
+        async with self._left_lock:
+            left = await self._left(self.main.clock.today())
+            spent = left["kept"].pop(str(user_id), None)
+            if spent is None:
+                return
+            left["tokens"] += spent
+            await self.main.kv.set(LEFT_TODAY, left)
 
     def note_tokens(self, tokens: int) -> None:
         """A guest's call booked `tokens`: added to the running count (the model's `on_tokens`)."""

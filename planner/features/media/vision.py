@@ -123,10 +123,12 @@ IMAGE_TOO_BIG = "Картинка больше 5 МБ: пришли её как 
 # a guest's ceilings: files a day, the chat's and the Mini App's together; his PDF
 # up to 5 MB, as a picture (a big PDF is his most expensive call)
 FILES_DONE = "На сегодня файлов хватит: дневной лимит. Завтра пришли ещё."
+FILES_QUIET = ""  # a file past the ceiling after the line: no answer in the chat, «files» on the Mini App's screen
 PDF_TOO_BIG = "PDF больше 5 МБ: сохрани нужные страницы отдельно."
 # the Mini App's word for each notice (webapp/upload): the screen says it in its own words
 WORDS = {FAILED: "failed", UNREADABLE: "unreadable", BUDGET: "budget", BUSY: "busy", UNSUPPORTED: "type",
-         IMAGE_TOO_BIG: "too_big", FILES_DONE: "files", PDF_TOO_BIG: "pdf_guest"}
+         IMAGE_TOO_BIG: "too_big", FILES_DONE: "files", FILES_QUIET: "files",
+         PDF_TOO_BIG: "pdf_guest"}
 
 
 def _btn(text: str, data: str) -> InlineKeyboardButton:
@@ -301,8 +303,9 @@ async def _ask(ctx: AppContext, msg: IncomingMessage, weight: int,
                load: Callable[[], Awaitable[Loaded | str]], files: int) -> FileAnswer | str:
     """The model's answer to the `files` files `load` gives (at most `weight` bytes), within a guest's files a day,
     the gate and the budget."""
-    if await ceilings.count(ctx, "files", files) != ceilings.OK:
-        return FILES_DONE
+    verdict = await ceilings.count(ctx, "files", files)
+    if verdict != ceilings.OK:
+        return FILES_DONE if verdict == ceilings.FIRST else FILES_QUIET
     try:
         async with GATE.place(ctx.owner.id, weight):
             await _check_budget(ctx)
@@ -371,7 +374,8 @@ async def handle_files(ctx: AppContext, msg: IncomingMessage, files: list[FileRe
     await ctx.messages.upsert(msg)
 
     async def failed(notice: str) -> None:
-        await reply(ctx, msg, notice)
+        if notice:
+            await reply(ctx, msg, notice)
         if chat_role is None:
             await caption_fallback(ctx, msg)
 

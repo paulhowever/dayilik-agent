@@ -179,6 +179,7 @@
     if (tg) tg.BackButton.hide();
     var me = state.me, page = me.intro ? [intro()] : [];
     if (!me.owner) page.unshift(el("p", "note", GUEST_LINE));
+    if (state.today) page.unshift(todayCard());
     var part = function (head, rows) {
       rows = rows.filter(Boolean);
       if (rows.length) page.push(el("div", "head", head), add.apply(null, [el("div", "section")].concat(rows)));
@@ -194,6 +195,53 @@
     }
     page.push(el("p", "under", "Сохраняется сразу. Отменить — кнопкой под сохранением."));
     app.replaceChildren.apply(app, page);
+  }
+
+
+  var MONTHS = ["…", "…", "…", "…", "…", "…", "…", "…", "…", "…", "…", "…"];
+
+  function telegrams(url) {  // the plan's post is a t.me link; anything else is no line at all
+    try { return new URL(url).host === "t.me"; } catch (e) { return false; }
+  }
+
+  function todayCard() {
+    var t = state.today, rest = (t.rest || []).slice(), head = t.next, d = t.day.split("-");
+    var ahead = rest.filter(function (x) { return !x.past; });
+    if (!head && ahead.length) rest.splice(rest.indexOf(head = ahead[0]), 1);  // no time is ahead, an all-day deed is
+    var title = head ? head.title : rest.length ? "Сегодня больше ничего" : "На сегодня ничего с датой";
+    var sub = head ? [head.kind, head.time ? "" : "весь день"].filter(Boolean).join(" · ") :
+      rest.length ? "" : "Кинь дело в чат — запишу";
+    var card = add(el("div", "today"), el("div", "day", "…" +
+        DAYS[(new Date(d[0], d[1] - 1, d[2]).getDay() + 6) % 7][1] + ", " + Number(d[2]) + " " + MONTHS[d[1] - 1]),
+      add(el("div", "next"), head && head.time ? el("div", "time", head.time) : null,
+        add(el("div", "what"), el("div", "title", title), sub ? el("div", "kind", sub) : null)));
+    var all = telegrams(t.post) ? el("a", "all", "Весь план — в summary ›") : null;
+    if (all) {
+      all.href = t.post;
+      all.target = "_blank";
+      all.rel = "noopener";
+      all.addEventListener("click", function (e) {  // in Telegram the client opens its own link
+        if (!tg || !tg.openTelegramLink) return;
+        e.preventDefault();
+        tg.openTelegramLink(t.post);
+      });
+    }
+    if (rest.length) {  // what he sees until he asks is one deed: the day and the plan's line unfold together
+      var more = el("button", "fold", head ? "ещё " + rest.length + " сегодня" : "уже было: " + rest.length);
+      var list = el("ul", "rest");
+      rest.forEach(function (x) {
+        add(list, add(el("li", x.past ? "past" : ""), el("span", "t", x.time || "день"), el("span", "n", x.title)));
+      });
+      var turn = function () {
+        list.hidden = !list.hidden;
+        if (all) all.hidden = list.hidden;
+        more.setAttribute("aria-expanded", String(!list.hidden));
+      };
+      more.addEventListener("click", turn);
+      turn();  // folded at first
+      add(card, more, list);
+    }
+    return add(card, t.overdue ? el("div", "late", "просрочено: " + t.overdue) : null, all);
   }
 
   function has(screen) { return state.fields.some(function (f) { return f.screen === screen; }); }
@@ -1195,11 +1243,13 @@
   }
 
   function reload() {
-    return Promise.all([api("/api/schema"), api("/api/settings"), api("/api/access"), api(ROUTINES)]).then(function (r) {
+    var today = state.me.owner ? api("/api/today") : null;
+    return Promise.all([api("/api/schema"), api("/api/settings"), api("/api/access"), api(ROUTINES), today]).then(function (r) {
       state.fields = r[0].data.fields || [];
       state.values = r[1].data.values || {};
       state.access = r[2].data;
       state.routines = r[3].ok ? r[3].data.routines || [] : null;  // null: this instance has none (a 404), no row
+      state.today = r[4] && r[4].ok && r[4].data.day ? r[4].data : null;  // null: no answer, the screen without it
     });
   }
 

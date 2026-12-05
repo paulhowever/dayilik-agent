@@ -132,6 +132,32 @@ input.toggle:checked::after { left: calc(100% - 28px); }
 .card p { margin: 8px 0; }
 .card button { display: block; width: 100%; min-height: 44px; font-weight: 600; }
 
+.today { margin: 8px 0; padding: 16px; border-radius: 12px; color: var(--on-brand); background: var(--brand-b) var(--brand-grad); }
+.today .day, .today .kind, .today .late, .today .all { font-size: 13px; line-height: 16px; color: var(--on-brand-soft); }
+.today .day { text-transform: uppercase; }
+.today .next { display: flex; align-items: baseline; gap: 12px; margin-top: 12px; }
+.today .time { flex: none; font-size: 28px; line-height: 32px; font-weight: 700; }
+.today .what { min-width: 0; }
+.today .title { font-size: 17px; line-height: 24px; font-weight: 600; overflow-wrap: anywhere; }
+.today .kind { margin-top: 4px; }
+.today .fold {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin-top: 16px; padding: 0 16px;
+  border-radius: 12px; background: var(--on-brand); color: var(--brand-a); font-weight: 600;
+}
+.today .fold::after {  /* the caret: down when folded, up when the day is open */
+  content: ""; width: 8px; height: 8px; border-right: 2px solid; border-bottom: 2px solid;
+  transform: translateY(-2px) rotate(45deg);
+}
+.today .fold[aria-expanded="true"]::after { transform: translateY(2px) rotate(225deg); }
+.today .rest { margin: 12px 0 0; padding: 0; list-style: none; }
+.today .rest li { display: flex; gap: 12px; padding: 12px 0; border-top: 1px solid color-mix(in srgb, var(--on-brand) 20%, transparent); }
+.today .rest .t { flex: none; min-width: 48px; color: var(--on-brand-soft); }
+.today .rest .n { min-width: 0; overflow-wrap: anywhere; }
+.today .rest .past .n { color: var(--on-brand-soft); }  /* a deed whose time has passed steps back; it is not crossed out */
+.today .late { margin-top: 12px; }
+.today .all { display: block; margin-bottom: -14px; padding: 14px 0; text-decoration: none; }
+.today .all[hidden] { display: none; }
+
 .toast {
   position: fixed; left: 16px; right: 16px; bottom: 16px; display: flex; gap: 12px; align-items: center;
   min-height: 48px; padding: 4px 16px; border-radius: 12px; background: var(--text); color: var(--bg);

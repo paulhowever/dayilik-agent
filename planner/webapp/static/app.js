@@ -1368,6 +1368,8 @@
 
   var HOURS = ["08:00", "09:00", "10:00"];
   var EXAMPLE = [["Сегодня", "• 12:00 созвон с командой"], ["Дедлайны", "• сдать отчёт — завтра"]];
+  var QUIET = "Дела здесь для примера — твои появятся, когда кинешь их в чат. В день без дел и сроков не пишу.";
+  var DAILY = "Дела здесь для примера — твои появятся, когда кинешь их в чат. В день без дел пришлю только курсы.";
   var SILENT = "📈 Рынки: доллар, биткоин, эфир";  // the sources gave no block: the same in words
   var tune = { got: null, time: "", name: "", markets: false, busy: false };
 
@@ -1397,7 +1399,8 @@
 
   function morning(turn) {
     var got = tune.got, cap = el("div", "head"), box = el("div", "section sample"), chips = el("div", "chips");
-    var name = el("input"), lost = el("p", "note"), done = el("button", null, "Готово");
+    var name = el("input"), lost = el("p", "note"), done = el("button", null, "Готово"), under = el("p", "under");
+    function honest() { under.textContent = tune.markets ? DAILY : QUIET; }
     state.screen = "setup";
     tune.busy = false;
     if (tg) tg.BackButton.hide();
@@ -1418,7 +1421,7 @@
     name.addEventListener("input", function () { tune.name = name.value; sample(box, cap); });
     var page = [el("h1", null, "Твоё утро"),
       el("p", "note", "Раз в день пришлю в чат вот такое сообщение. Настрой под себя."), cap, box,
-      el("p", "under", "Дела здесь для примера — твои появятся, когда кинешь их в чат. В день без дел и сроков не пишу."),
+      under,
       el("div", "head", "ВО СКОЛЬКО"), add(el("div", "section"), chips),
       el("p", "under", "По Москве. Другое время — потом, в daylik → Время."),
       el("div", "head", "КАК ТЕБЯ ЗВАТЬ"), add(el("div", "section"), add(el("div", "row"), name)),
@@ -1430,10 +1433,12 @@
       toggle.addEventListener("change", function () {
         haptic("selectionChanged");
         tune.markets = toggle.checked;
+        honest();
         sample(box, cap);
       });
       page.push(add(el("div", "section gap"), row("Курс доллара и крипты", null, toggle, "ctl")), el("p", "under",
-        "…" + pct(8) + "."));
+        "Блок в утре: доллар, биткоин, эфир. Резкий скачок за день (крипта от " + pct(8) + ", биржа от " + pct(5) +
+        ") — напишу отдельно, раз в день."));
     }
     // «Готово» greys until the answer (a double tap is one); a tap that got lost says so and the button works again
     function fail(text) {
@@ -1460,6 +1465,7 @@
       }).catch(function (e) { if (!e || e.message !== "stop") fail("Нет связи"); });
     });
     app.replaceChildren(add.apply(null, [el("div", "setup" + (turn ? " turn" : ""))].concat(page, lost, done)));
+    honest();
     sample(box, cap);
     window.scrollTo(0, 0);
   }

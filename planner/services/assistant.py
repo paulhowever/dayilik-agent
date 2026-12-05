@@ -79,9 +79,13 @@ CLAIM_RE = re.compile(r"…"
                       r"…"
                       r"…"
                       r"…"
+                      r"…"
                       r"…",
                       re.I)
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+|\n")  # not on the dot of «24.11»
+DONE_RE = re.compile(r"…"
+                     r"…"
+                     r"…", re.I)
 NOT_DONE = ("Этого я не делал: сам план не меняю. Перенести пункт — ответь на его квитанцию «в itmo» или «без "
             "даты», или напиши «перенеси … в itmo» и нажми «Да»; убрать записанное — «Не то» под квитанцией. "
             "Закреп с планом правишь ты сам.")
@@ -202,7 +206,8 @@ ROLE = """Ты — ассистент внутри личного Telegram-бо�
 
 def claims_deed(text: str) -> bool:
     text = re.sub(r"«[^»]*»", "", text)
-    return any(CLAIM_RE.search(one) for one in _SENTENCE_RE.split(text) if not one.rstrip().endswith("?"))
+    return any(CLAIM_RE.search(one) or DONE_RE.search(one)
+               for one in _SENTENCE_RE.split(text) if not one.rstrip().endswith("?"))
 
 
 def _swap(text: str, start: str, end: str, new: str) -> str:

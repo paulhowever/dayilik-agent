@@ -203,6 +203,8 @@ async def record(ctx: AppContext, src: IncomingMessage, topic: str, lines: str, 
                                        quiet=quiet, twins_in=twins_in)
     if rec.created:
         await ctx.metrics.note("capture", "recorded")
+        if any(i.start_at is not None for i in rec.created):
+            await ctx.metrics.note("capture", "dated")
         await _subjects_from_text(ctx, rec, src.text, src.forward_from)
     return rec
 

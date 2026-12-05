@@ -24,7 +24,7 @@ from planner.services.access import (
     RESTORED,
     REVOKED,
     TERMS,
-    TERMS_NEWS,
+    NEWS_OF,
     TERMS_SEEN,
     WIPED,
     entry,
@@ -329,8 +329,13 @@ async def resume(acc: Access, ctx: AppContext) -> None:
 
 
 async def tell_terms(acc: Access, ctx: AppContext) -> None:
-    if int(await ctx.kv.get(TERMS_SEEN) or 0) >= TERMS:
+    """He agreed before the terms' last change: the line of each change since (NEWS_OF), in one message, once;
+    never a new «Согласен». Said once it went or waits out his quiet hours in his outbox; over
+    his daily limit or refused, the next start tries again."""
+    seen = int(await ctx.kv.get(TERMS_SEEN) or 0)
+    if seen >= TERMS:
         return
-    _, why = await ctx.notifier.send_why("terms", await acc.named_text(TERMS_NEWS), topic="bot")
+    news = "\n\n".join(line for version, line in sorted(NEWS_OF.items()) if version > seen)
+    _, why = await ctx.notifier.send_why("terms", await acc.named_text(news), topic="bot")
     if why in (None, QUEUED):
         await ctx.kv.set(TERMS_SEEN, TERMS)

@@ -90,9 +90,9 @@ CONSENT_FULL = (
     "починки, ты получишь строку с причиной; список — в /memory. Это обещание: обойти его технически можно.\n"
     "…"
     "…"
+    "• <b>Счётчики.</b> {owner} видит твоё имя, @ник и только числа: сколько дней ты пользуешься ботом и в скольких "
     "…"
-    "…"
-    "…"
+    "трём и больше людям, без имён, остаются и после /forget: это уже не твои данные.\n"
     "• <b>Фото и файлы.</b> В день — до {files} фото или файлов (чат и приложение вместе) и до {messages} "
     "сообщений в чате; PDF — до 5 МБ.\n"
     "• <b>Удаление.</b> /forget удаляет всё твоё сразу; копии на сервере и вне его через 14 дней становятся "
@@ -101,11 +101,13 @@ CONSENT_FULL = (
     "Согласен — жми кнопку, без неё бот молчит."
 )
 # a guest who agreed before the terms' last change (TERMS): this line once, after the deploy, no new «Согласен»
-TERMS = 2
+TERMS = 3
 TERMS_SEEN = "state:terms"  # his base: the terms he has read, set at «Согласен» and when the line is out
 TERMS_NEWS = ("Новое в условиях: {owner} видит твоё имя и только числа — сколько записей, вопросов, ошибок, — но не "
               "тексты; общие числа по трём и больше людям, без имён, остаются и после /forget. В день — до "
               "{messages} сообщений и {files} фото или файлов, PDF — до 5 МБ.")
+TERMS_NEWS_APP = "…"
+NEWS_OF = {2: TERMS_NEWS, 3: TERMS_NEWS_APP}  # each change's line, said in order to who read the terms before it
 MORE = "acc:more"  # «Подробнее» under the consent: the same message becomes CONSENT_FULL
 LET_IN = "{owner} пустил тебя.\nОткрой daylik: условия и настройка утра, это минута."
 LET_IN_NO_APP = ("{owner} пустил тебя.\nУсловия и настройка утра — в приложении: кнопка daylik слева от поля "

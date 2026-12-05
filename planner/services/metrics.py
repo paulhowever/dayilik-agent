@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -66,16 +66,35 @@ class Metrics:
             lines.append(f"Исправления: {of} — «Не то» {wrong}, /undo {undo}")
         return lines
 
-    async def guest_line(self, days: int = PILOT) -> str:
-        since = (self.clock.now() - timedelta(days=days)).isoformat()
-        marks = ",".join("?" * len(ACTIONS))
-        row = await self.db.fetchone(
-            f"SELECT COUNT(DISTINCT substr(at, 1, 10)) AS n FROM usage_events WHERE at >= ? AND kind IN ({marks})",
-            (since, *ACTIONS))
-        active = int(row["n"]) if row else 0
-        if not active:
+    async def _days(self, since: str, *kinds: str, key: str | None = None) -> int:
+        """Distinct days (the event's own local date) with an event of these kinds (and key) since `since`."""
+        marks = ",".join("?" * len(kinds))
+        where = f"at >= ? AND kind IN ({marks})" + (" AND key = ?" if key is not None else "")
+        row = await self.db.fetchone(f"SELECT COUNT(DISTINCT substr(at, 1, 10)) AS n FROM usage_events WHERE {where}",
+                                     (since, *kinds, *([key] if key is not None else [])))
+        return int(row["n"]) if row else 0
+
+    async def first_record(self, consent: datetime) -> str:
+        entry = self.clock.local(consent).date()
+        if (self.clock.today() - entry).days >= KEEP.days:
             return ""
+        first = await self.db.fetchval(
+            "SELECT MIN(substr(at, 1, 10)) FROM usage_events WHERE kind = 'capture' AND key = 'recorded'"
+            " AND substr(at, 1, 10) >= ?", (entry.isoformat(),))
+        if not first:
+            return "первая запись: нет"
+        n = (datetime.fromisoformat(first).date() - entry).days
+        return "первая запись: " + ("в день входа" if n == 0 else f"на {n + 1}-й день")
+
+    async def guest_lines(self, days: int = PILOT, consent: datetime | None = None) -> list[str]:
+        lines = [first] if consent is not None and (first := await self.first_record(consent)) else []
+        since = (self.clock.now() - timedelta(days=days)).isoformat()
+        active, app = await self._days(since, *ACTIONS), await self._days(since, "app", key="open")
         counts = await self.counts(days)
-        fixes = counts.get(("capture", "wrong"), 0) + counts.get(("command", "undo"), 0)
-        return (f"за {days} дн.: дней с делом {active}, записей {counts.get(('capture', 'recorded'), 0)}, "
-                f"…{fixes}…{counts.get(('assistant', 'question'), 0)}")
+        mornings = counts.get(("brief", "morning"), 0)
+        if active or app or mornings:
+            fixes = counts.get(("capture", "wrong"), 0) + counts.get(("command", "undo"), 0)
+            lines.append(f"за {days} дн.: дней с делом {active}, записей {counts.get(('capture', 'recorded'), 0)}, "
+                         f"со сроком {counts.get(('capture', 'dated'), 0)}, «Не то»/undo {fixes}, "
+                         f"вопросов {counts.get(('assistant', 'question'), 0)}, утр {mornings}, приложение: {app} дн.")
+        return lines

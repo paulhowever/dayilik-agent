@@ -206,6 +206,7 @@ async def _me(request: web.Request) -> web.Response:
         name = str(await ctx.kv.get("owner_name") or "").strip() or "владелец"
     else:
         name = ctx.access.users[ctx.owner.id].name
+        await ctx.metrics.note("app", "open")
     screens = ["time", "access", "all"] if owner else ["time", "access"]
     return web.json_response({"owner": owner, "name": name, "screens": screens,
                               "intro": not await ctx.kv.get(INTRO), "wizard": await setup.is_open(ctx)})

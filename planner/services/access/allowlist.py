@@ -5,7 +5,9 @@ import logging
 import re
 from datetime import datetime
 from html import escape
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+
+from planner.storage import log_tag
 
 if TYPE_CHECKING:
     from planner.services.access import Access
@@ -66,3 +68,35 @@ async def listing(acc: Access) -> str:
         lines.append(f"• {shown(e.who)} — зашёл {name}{day}")
     return "\n".join(lines)
 
+
+async def match(acc: Access, user: Any) -> str | None:
+    """His unused entry: by his id first, then by his nick; None when he has none."""
+    nick = (getattr(user, "username", None) or "").lower()
+    found = {e.who for e in await acc.repo.allowed() if e.used_by is None}
+    for who in (str(user.id), nick):
+        if who and who in found:
+            return who
+    return None
+
+
+async def let_in(acc: Access, user: Any) -> bool:
+    """A stranger with no row and an unused entry: his request and the owner's «Пустить» in one go, the entry bound
+    to him. False (nothing changed but maybe a pending row): the caller goes on with the usual card."""
+    uid = user.id
+    who = await match(acc, user)
+    if who is None or await acc.places_left() <= 0:
+        return False
+    acc.users[uid] = await acc.repo.request(uid, getattr(user, "full_name", "") or "",
+                                            getattr(user, "username", None), acc.now())
+    line, _ = await acc._decide(uid, "ok")
+    if line is None:  # the last place went meanwhile: he waits as anyone
+        return False
+    await acc.repo.use_allowed(who, uid, acc.now())
+    log.info("access granted to %s by the whitelist", log_tag(uid))
+    from planner.services.access import who as named
+
+    try:  # through the notifier: his quiet hours hold it in the outbox
+        await acc.main.notifier.send("access", f"{named(acc.users[uid])} зашёл по белому списку", topic="bot")
+    except Exception:  # noqa: BLE001 - a bonus line; /allow shows who came
+        log.warning("the whitelist line was not sent to the owner")
+    return True

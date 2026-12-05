@@ -31,7 +31,7 @@ from planner.services.access import (
     who,
 )
 from planner.services import people_stats
-from planner.services.access import entry
+from planner.services.access import allowlist, entry
 from planner.storage import log_tag
 
 if TYPE_CHECKING:
@@ -77,6 +77,12 @@ async def outsider(acc: Access, user: Any, text: str | None) -> None:
     if command != "/start":
         if not acc._throttled(uid):
             await acc._tell(uid, ASK_START)
+        return
+    if known is None and await allowlist.let_in(acc, user):  # the owner named him: no card, the «пустили» at once
+        acc._told[uid] = acc.monotonic()
+        from planner.webapp import menu
+
+        await menu.place(acc.main, uid)
         return
     if not acc._room_for_request():
         await acc._dropped(now)

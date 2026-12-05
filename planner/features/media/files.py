@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
+from planner.services.chat import chat_text
 from planner.services.dispatch import dispatch_text
 
 if TYPE_CHECKING:
@@ -127,3 +128,8 @@ async def caption_fallback(ctx: AppContext, msg: IncomingMessage) -> None:
     """The file could not be read: its caption is still a normal message (cards, or plain cards without LLM)."""
     if msg.text.strip():
         await dispatch_text(ctx, replace(msg, reply_to_msg_id=None))
+
+
+async def chat_caption(ctx: AppContext, msg: IncomingMessage) -> None:
+    if msg.text.strip():
+        await chat_text(ctx, replace(msg, reply_to_msg_id=None))

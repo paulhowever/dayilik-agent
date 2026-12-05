@@ -8,12 +8,11 @@ from typing import TYPE_CHECKING
 from planner.features.base import Feature, ctx_state
 from planner.features.media import gate, longform, sheets, vision
 from planner.features.media.albums import ALBUM_WAIT, AlbumBuffer
-from planner.features.media.files import TOO_BIG, FileRef, caption_fallback, reply
+from planner.features.media.files import TOO_BIG, FileRef, caption_fallback, chat_caption, reply
 from planner.features.media.transcribe import Transcriber, shutdown_executor
 from planner.features.media.voice import handle_voice
 from planner.lifecycle import STOPPING
 from planner.services import capture, capture_edits, hints
-from planner.services.chat import chat_text
 from planner.topics import CHAT_ROLES, IGNORED_ROLES, NO_LLM_ROLES, reads
 
 if TYPE_CHECKING:
@@ -155,18 +154,20 @@ class MediaFeature(Feature):
         hint."""
         if not await capture.enabled(ctx):
             await reply(ctx, msg, CHAT_HINT)
+            await chat_caption(ctx, msg)  # capture off: the file is not read, the caption is still his message
             return
         if not ctx.forum and len(files) == 1 and files[0].is_xlsx and not files[0].too_big:
             await sheets.chat_xlsx(ctx, msg, files[0])  # no summary or itmo to send it to: the table is his message
             return
         if not all(f.is_image or f.is_pdf for f in files):
             if msg.text.strip():
-                await chat_text(ctx, replace(msg, reply_to_msg_id=None))
+                await chat_caption(ctx, msg)
             else:
                 await reply(ctx, msg, FILES_HINT)
             return
         if any(f.too_big for f in files):
             await reply(ctx, msg, TOO_BIG)
+            await chat_caption(ctx, msg)  # not a plan line, but a message of the chat
             return
         topic = capture.caption_topic(msg.text) or capture.DEFAULT_ROLE
         await vision.handle_files(ctx, replace(msg, topic=topic), files, chat_role=msg.topic)

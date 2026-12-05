@@ -21,6 +21,7 @@ from planner.features.media.files import (
     VISION_IMAGE_TYPES,
     FileRef,
     caption_fallback,
+    chat_caption,
     reply,
     sniff_media_type,
 )
@@ -378,6 +379,8 @@ async def handle_files(ctx: AppContext, msg: IncomingMessage, files: list[FileRe
             await reply(ctx, msg, notice)
         if chat_role is None:
             await caption_fallback(ctx, msg)
+        else:  # the chat with the bot: the caption is a message there, not a plan line
+            await chat_caption(ctx, replace(msg, topic=chat_role))
 
     try:
         got = await _read(ctx, msg, files)

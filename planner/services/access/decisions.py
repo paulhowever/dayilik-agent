@@ -23,6 +23,9 @@ from planner.services.access import (
     REJECTED,
     RESTORED,
     REVOKED,
+    TERMS,
+    TERMS_NEWS,
+    TERMS_SEEN,
     WIPED,
     entry,
     setup,
@@ -30,7 +33,7 @@ from planner.services.access import (
 )
 from planner.services import people_stats
 from planner.services.hints import WELCOMED_DAY
-from planner.services.notify import in_quiet_hours
+from planner.services.notify import QUEUED, in_quiet_hours
 from planner.storage import USERS, log_tag
 from planner.text.schedule import hhmm
 
@@ -318,8 +321,16 @@ def quiet_till_another_day(now: datetime, spec: str) -> bool:
 
 async def resume(acc: Access, ctx: AppContext) -> None:
     """The wizard's lost question and the features' resume steps: a failing one is a log line, the rest still run."""
-    for step in (partial(go_on, acc, resumed=True), *ctx.resume):
+    for step in (partial(go_on, acc, resumed=True), partial(tell_terms, acc), *ctx.resume):
         try:
             await step(ctx)
         except Exception:
             log.exception("a resume step failed for %s", log_tag(ctx.owner.id))
+
+
+async def tell_terms(acc: Access, ctx: AppContext) -> None:
+    if int(await ctx.kv.get(TERMS_SEEN) or 0) >= TERMS:
+        return
+    _, why = await ctx.notifier.send_why("terms", await acc.named_text(TERMS_NEWS), topic="bot")
+    if why in (None, QUEUED):
+        await ctx.kv.set(TERMS_SEEN, TERMS)

@@ -15,6 +15,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from planner.db import Database
 from planner.repo.users import User, UsersRepo
+from planner.services import ceilings
 from planner.services.notify import ping_owner
 from planner.storage import log_tag, user_dir
 
@@ -66,6 +67,9 @@ CONSENT_POINTS = (
     "• Твои дела живут в отдельной базе, только твоей.",
     "• {owner} в неё не заходит — а если откроет для починки, ты увидишь это сам, с причиной.",
     "…",
+    "• {owner} видит твоё имя и только числа — сколько записей, вопросов, ошибок, — но не тексты. Общие числа по трём "
+    "и больше людям, без имён, остаются и после /forget.",
+    "• В день — до {messages} сообщений и {files} фото или файлов, PDF — до 5 МБ.",
     "• Удалить всё — /forget (копии станут нечитаемыми за 14 дней; имя, @ник и id в копиях общей "
     "базы — до шести месяцев), забрать копию — /export.",
 )
@@ -86,11 +90,22 @@ CONSENT_FULL = (
     "починки, ты получишь строку с причиной; список — в /memory. Это обещание: обойти его технически можно.\n"
     "…"
     "…"
+    "…"
+    "…"
+    "…"
+    "…"
+    "…"
     "• <b>Удаление.</b> /forget удаляет всё твоё сразу; копии на сервере и вне его через 14 дней становятся "
     "нечитаемыми. Имя, @ник и id лежат и в общей базе: её копии вне сервера живут до шести месяцев. "
     "Жалоба (/bug) уходит владельцу с тем, что ты сам выберешь, и остаётся у него.\n\n"
     "Согласен — жми кнопку, без неё бот молчит."
 )
+# a guest who agreed before the terms' last change (TERMS): this line once, after the deploy, no new «Согласен»
+TERMS = 2
+TERMS_SEEN = "state:terms"  # his base: the terms he has read, set at «Согласен» and when the line is out
+TERMS_NEWS = ("Новое в условиях: {owner} видит твоё имя и только числа — сколько записей, вопросов, ошибок, — но не "
+              "тексты; общие числа по трём и больше людям, без имён, остаются и после /forget. В день — до "
+              "{messages} сообщений и {files} фото или файлов, PDF — до 5 МБ.")
 MORE = "acc:more"  # «Подробнее» under the consent: the same message becomes CONSENT_FULL
 LET_IN = "{owner} пустил тебя.\nОткрой daylik: условия и настройка утра, это минута."
 LET_IN_NO_APP = ("{owner} пустил тебя.\nУсловия и настройка утра — в приложении: кнопка daylik слева от поля "
@@ -250,6 +265,9 @@ class Access:
             return None
 
     async def _named(self, text: str) -> str:
+        for what in ceilings.SETTING:  # the caps as the owner set them now, never a number written in the text
+            if f"{{{what}}}" in text:
+                text = text.replace(f"{{{what}}}", str(await ceilings.of(self.main, what)))
         return named(text, str(await self.main.kv.get("owner_name") or ""))
 
     async def named_text(self, text: str) -> str:

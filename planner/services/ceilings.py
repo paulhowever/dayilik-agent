@@ -35,6 +35,12 @@ def exempt(text: str | None) -> bool:
     return word in FREE
 
 
+async def of(main: AppContext, what: str) -> int:
+    """A guest's ceiling on `what` (messages, files) a day: the owner's setting, its default when blank."""
+    raw = await main.kv.get(SETTING[what])
+    return int(raw) if raw not in (None, "") else int(default_of(SETTING[what]))
+
+
 async def _day(main: AppContext) -> dict[str, Any]:
     today = main.clock.today().isoformat()
     day = main.extras.get(MEMO)
@@ -53,8 +59,7 @@ async def count(ctx: AppContext, what: str, n: int = 1, *, main: AppContext | No
     if ctx.runs_instance:
         return OK
     main = main or owner_of(ctx)
-    raw = await main.kv.get(SETTING[what])
-    ceiling = int(raw) if raw not in (None, "") else int(default_of(SETTING[what]))
+    ceiling = await of(main, what)
     day = await _day(main)
     his = day["people"].setdefault(str(ctx.owner.id), {})
     was = int(his.get(what) or 0)

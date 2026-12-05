@@ -19,6 +19,8 @@ from planner.services.access import (
     CONSENT_FULL,
     HERE,
     MORE,
+    TERMS,
+    TERMS_SEEN,
     consent_kb,
     DAILY_MAX,
     DROPPED,
@@ -148,6 +150,7 @@ async def consent(acc: Access, uid: int, data: str | None, msg_id: int | None) -
     if ctx is None:
         await acc._tell(uid, BROKEN)
         return
+    await ctx.kv.set(TERMS_SEEN, TERMS)  # he read today's terms: no line about what changed in them
     await acc._owner_line(f"✅ {who(acc.users[uid])} согласился и начал {'в приложении' if app else 'в чате'}")
     await acc._welcome(ctx, app=app)
     from planner.webapp import menu

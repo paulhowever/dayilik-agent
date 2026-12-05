@@ -28,7 +28,7 @@ from planner.features.media import gate, study_files
 from planner.features.media.transcribe import media_state
 from planner.llm.base import BudgetExceeded, LLMError, ProviderUnavailable
 from planner.models import IncomingMessage, Item, ItemStatus, ItemType, stage_label
-from planner.services import capture, capture_edits, chat_actions, subjects
+from planner.services import capture, capture_edits, ceilings, chat_actions, subjects
 from planner.services.parse import PARSE_SCHEMA
 from planner.text import deadlines
 from planner.text.dates import calendar_block, fmt_when, message_stamp, week_monday
@@ -120,9 +120,13 @@ BUSY = "Сейчас читаю много файлов, до этого оче�
 UNSUPPORTED = "Этот формат не читаю (GIF, WebP и прочие): пришли фото, PNG, JPEG или PDF."
 WIDE = "широкий скрин: лучше пришли как файл (без сжатия)"
 IMAGE_TOO_BIG = "Картинка больше 5 МБ: пришли её как фото (Telegram сожмёт) или в PDF."
+# a guest's ceilings: files a day, the chat's and the Mini App's together; his PDF
+# up to 5 MB, as a picture (a big PDF is his most expensive call)
+FILES_DONE = "На сегодня файлов хватит: дневной лимит. Завтра пришли ещё."
+PDF_TOO_BIG = "PDF больше 5 МБ: сохрани нужные страницы отдельно."
 # the Mini App's word for each notice (webapp/upload): the screen says it in its own words
 WORDS = {FAILED: "failed", UNREADABLE: "unreadable", BUDGET: "budget", BUSY: "busy", UNSUPPORTED: "type",
-         IMAGE_TOO_BIG: "too_big"}
+         IMAGE_TOO_BIG: "too_big", FILES_DONE: "files", PDF_TOO_BIG: "pdf_guest"}
 
 
 def _btn(text: str, data: str) -> InlineKeyboardButton:
@@ -211,10 +215,16 @@ async def _fetch(ctx: AppContext, file: FileRef) -> tuple[dict[str, Any], str] |
     except Exception as exc:  # noqa: BLE001 - any Telegram/network failure ends with a short notice
         log.warning("file download failed: %s", type(exc).__name__)
         return DOWNLOAD_FAILED
-    return checked(data, file.mime if file.mime in VISION_IMAGE_TYPES or file.mime == PDF else None)
+    return checked(data, file.mime if file.mime in VISION_IMAGE_TYPES or file.mime == PDF else None,
+                   pdf_limit=pdf_limit(ctx))
 
 
-def checked(data: bytes, declared: str | None) -> tuple[dict[str, Any], str] | str:
+def pdf_limit(ctx: AppContext) -> int:
+    """The biggest PDF read for him: the owner's as Telegram allows, a guest's as a picture."""
+    return TELEGRAM_LIMIT if ctx.runs_instance else IMAGE_LIMIT
+
+
+def checked(data: bytes, declared: str | None, *, pdf_limit: int = TELEGRAM_LIMIT) -> tuple[dict[str, Any], str] | str:
     """(the model's block, media type) of a file's bytes, or the notice why they are not read: the first bytes say
     the type, the declared one only fills in where they say nothing."""
     media_type = sniff_media_type(data) or declared
@@ -222,6 +232,8 @@ def checked(data: bytes, declared: str | None) -> tuple[dict[str, Any], str] | s
         return UNSUPPORTED
     if media_type != PDF and len(data) > IMAGE_LIMIT:
         return IMAGE_TOO_BIG
+    if media_type == PDF and len(data) > pdf_limit:
+        return PDF_TOO_BIG
     return file_block(data, media_type), media_type
 
 
@@ -254,7 +266,8 @@ async def _read(ctx: AppContext, msg: IncomingMessage, files: list[FileRef]) -> 
     weight = 0
     notice = IMAGE_TOO_BIG
     for file in files[:MAX_ALBUM_FILES]:
-        if not file.is_pdf and (file.size or 0) > IMAGE_LIMIT:
+        if (file.size or 0) > (pdf_limit(ctx) if file.is_pdf else IMAGE_LIMIT):
+            notice = PDF_TOO_BIG if file.is_pdf else IMAGE_TOO_BIG
             continue
         if taken and weight + _weight(file) > gate.PART:
             continue  # an album over the model's request: it would be refused whole
@@ -278,14 +291,18 @@ async def _read(ctx: AppContext, msg: IncomingMessage, files: list[FileRef]) -> 
             pdf = pdf and got[1] == PDF
         return (blocks, used, pdf) if blocks else failed
 
-    return await _ask(ctx, msg, weight, load)
+    return await _ask(ctx, msg, weight, load, len(taken))
 
 
 Loaded = tuple[list[dict[str, Any]], list[FileRef], bool]  # the model's blocks, their files, all of them PDFs
 
 
 async def _ask(ctx: AppContext, msg: IncomingMessage, weight: int,
-               load: Callable[[], Awaitable[Loaded | str]]) -> FileAnswer | str:
+               load: Callable[[], Awaitable[Loaded | str]], files: int) -> FileAnswer | str:
+    """The model's answer to the `files` files `load` gives (at most `weight` bytes), within a guest's files a day,
+    the gate and the budget."""
+    if await ceilings.count(ctx, "files", files) != ceilings.OK:
+        return FILES_DONE
     try:
         async with GATE.place(ctx.owner.id, weight):
             await _check_budget(ctx)
@@ -318,10 +335,12 @@ async def read_bytes(ctx: AppContext, data: bytes, media_type: str) -> FileAnswe
                           kind="miniapp")
 
     async def load() -> Loaded | str:
-        got = checked(data, None) if sniff_media_type(data) == media_type else UNSUPPORTED
+        got = checked(data, None, pdf_limit=pdf_limit(ctx)) if sniff_media_type(data) == media_type else UNSUPPORTED
         return got if isinstance(got, str) else ([got[0]], [file], got[1] == PDF)
 
-    return await _ask(ctx, msg, len(data), load)
+    if media_type == PDF and len(data) > pdf_limit(ctx):  # refused before it counts as one of his files
+        return PDF_TOO_BIG
+    return await _ask(ctx, msg, len(data), load, 1)
 
 
 async def study_file(ctx: AppContext, data: bytes, media_type: str) -> dict[str, Any] | str:

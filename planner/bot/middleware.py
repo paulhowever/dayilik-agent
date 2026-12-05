@@ -11,6 +11,7 @@ from aiogram.types import TelegramObject
 
 from planner import logtag
 from planner.config import Settings
+from planner.services import ceilings
 from planner.storage import log_tag
 
 if TYPE_CHECKING:
@@ -87,15 +88,29 @@ class AccessMiddleware(BaseMiddleware):
         log.debug("update dropped by access control")
         return None
 
-    @staticmethod
-    async def _his(person: Any, handler: Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]],
+    async def _his(self, person: Any, handler: Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]],
                    event: TelegramObject, data: dict[str, Any]) -> Any:
         if person.access is not None and person.owner.id is not None:
             try:
                 await person.access.seen(person.owner.id)
             except Exception:  # bookkeeping for the 90-day cleanup: never worth his message
                 log.exception("last_seen not written")
+        if await self._past_ceiling(person, event):
+            return None
         return await handler(event, data)
+
+    async def _past_ceiling(self, person: Any, event: Any) -> bool:
+        """His messages a day (services/ceilings; buttons are free): the first past the ceiling gets one line as an
+        answer to it, the rest of the day silence."""
+        message = getattr(event, "message", None) or getattr(event, "edited_message", None)
+        if message is None or ceilings.exempt(message.text):
+            return False
+        main = self.tenants.main if self.tenants is not None else None
+        verdict = await ceilings.count(person, "messages", main=main)
+        if verdict == ceilings.FIRST:
+            await person.tg.send(ceilings.DAY_DONE, chat_id=message.chat.id, thread_id=message.message_thread_id,
+                                 reply_to=message.message_id)
+        return verdict != ceilings.OK
 
     @staticmethod
     async def _before_consent(person: Any, event: Any) -> bool:

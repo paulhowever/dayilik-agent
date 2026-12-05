@@ -111,6 +111,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "max_users": 5,
     # A guest's tokens per day (the owner's and the guests' shared ceiling is this × max_users)
     "guest_daily_tokens": 40000,
+    "access_open": False,
+    "open_daily_joins": 3,
+    "guest_daily_messages": 150,
+    "guest_daily_files": 10,
     "plan_source": "board",
     # The instance owner's name in the texts other people get («Аня посмотрит заявку»); blank: «владелец»
     "owner_name": "",
@@ -142,7 +146,7 @@ _NOT_EDITABLE = {
 }
 _FLAGS = {"ask_mood", "markets_on", "market_morning", "confirm_cards",
           "evening_check", "sport", "sport_ucl", "rhythm", "busy_calendar", "asks_capture",
-          "vault_out", "mail_watch", "hints", "morning_sticker", "important_undated_weekly"}
+          "vault_out", "mail_watch", "hints", "morning_sticker", "important_undated_weekly", "access_open"}
 _RU_WEEKDAYS: dict[str, str] = dict(zip(WEEKDAY_SHORT, WEEKDAY_KEYS, strict=True))
 
 
@@ -431,6 +435,9 @@ _RULES: dict[str, Callable[..., Any]] = {
     "vault_daily_tokens": _int_in(0, 1_000_000, "нужно число токенов от 0 до 1000000"),
     "max_users": _int_in(1, 20, "нужно число людей от 1 до 20"),
     "guest_daily_tokens": _int_in(1000, 1_000_000, "нужно число токенов от 1000 до 1000000"),
+    "open_daily_joins": _int_in(1, 20, "нужно число входов от 1 до 20"),
+    "guest_daily_messages": _int_in(10, 1000, "нужно число сообщений от 10 до 1000"),
+    "guest_daily_files": _int_in(1, 100, "нужно число файлов от 1 до 100"),
     "owner_name": _owner_name_value,
     "call_name": _call_name_value,
     "bot_topic": _bot_topic_value,
@@ -526,6 +533,11 @@ _CORE_TEXTS = {
     "max_users": ("Мест в боте", "людей в планере, с тобой; чтобы пустить ещё одного, нужно свободное место"),
     "guest_daily_tokens": ("Токены гостя в день",
                            "на гостя за день; общий потолок гостей — это число × места в боте"),
+    "access_open": ("Свободный вход",
+                    "вход без заявки, с потолками; пока включает только /bug 2 в день, сам вход — следующим шагом"),
+    "open_daily_joins": ("Входов в день", "сколько людей за сутки входят сами при свободном входе; пока не действует"),
+    "guest_daily_messages": ("Сообщений гостя в день", "сверх — одна строка «на сегодня всё» и тишина до полуночи"),
+    "guest_daily_files": ("Файлов гостя в день", "фото и PDF из чата и Mini App вместе"),
     "owner_name": ("Имя владельца в текстах", "как тебя зовут в сообщениях другим людям; пусто — «владелец»"),
     "plan_source": ("Где план", "board — посты бота в summary и itmo; pin — твои закрепы, как раньше"),
     "asks_capture": ("Новости из «бот» в план", "новость уходит в план с квитанцией; выкл — бот только отвечает"),

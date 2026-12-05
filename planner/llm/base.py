@@ -153,6 +153,8 @@ class TokenLimits:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     reserved: Reserved = field(default_factory=Reserved)  # shared the same way
     on_tokens: Callable[[int], None] | None = None  # called with the tokens a call booked (the group's running count)
+    # his usage event (kind, key): limit:tokens when a ceiling stops a call, model:refused
+    on_event: Callable[[str, str], Awaitable[None]] | None = None
 
     async def day(self) -> int:
         return self.daily if isinstance(self.daily, int) else await self.daily()
@@ -259,6 +261,9 @@ class LLM:
             self.limits.lock.release()
         try:
             return await self._call(req, deadline)  # outside the lock: the people's calls overlap
+        except LLMRefused:
+            await self._event("model", "refused")
+            raise
         finally:  # the actual tokens are booked by now (_count_tokens); plain sums, so no lock needed
             self._reserved -= CALL_ESTIMATE
             self.limits.reserved.total -= CALL_ESTIMATE
@@ -289,7 +294,18 @@ class LLM:
             raise PoolExhausted(f"paid providers have no tokens left: {[n for n, _ in failed]}")
         raise ProviderUnavailable(f"paid providers failed: {[n for n, _ in failed]}")
 
+    async def _event(self, kind: str, key: str) -> None:
+        if self.limits is not None and self.limits.on_event is not None:
+            await self.limits.on_event(kind, key)
+
     async def _within_limits(self) -> None:
+        try:
+            await self._check_limits()
+        except BudgetExceeded:
+            await self._event("limit", "tokens")
+            raise
+
+    async def _check_limits(self) -> None:
         limits = self.limits
         if limits is None:
             return

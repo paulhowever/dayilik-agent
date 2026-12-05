@@ -403,7 +403,8 @@ async def build_tenant(
 
             group = main.tenants.tokens_today if main.tenants is not None else None
             counted = main.tenants.note_tokens if main.tenants is not None else None
-            llm = tenant_llm(main, UsageRepo(db), user_id, group_today=group, on_tokens=counted)
+            llm = tenant_llm(main, UsageRepo(db), user_id, group_today=group, on_tokens=counted,
+                             note=Metrics(db, main.clock).note)
         ctx = await build_context(settings, tg=tg, llm=llm, calendar_port=None, clock=main.clock, features=features,
                                   db=db, layout=layout, person=Owner(user_id, chat_id), inflight=main.inflight.child(),
                                   extras={k: main.extras[k] for k in SHARED_EXTRAS if k in main.extras})

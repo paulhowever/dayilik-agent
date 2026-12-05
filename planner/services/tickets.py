@@ -43,6 +43,7 @@ log = logging.getLogger(__name__)
 
 FOLDER = "tickets"
 DAILY = 5  # tickets a day for a person; the owner has no cap
+DAILY_OPEN = 2
 CHARS = 2000  # the complaint kept; past it cut with a mark
 CARD_CHARS = 300  # the complaint as the card shows it: one line
 NEXT = f"{STATE}tickets:next"  # the process's counter, in the owner's base
@@ -56,6 +57,7 @@ MEMORY = frozenset({"memory_facts", "memory_refused"})  # what the bot remembers
 
 ASK = "Опиши текстом, одним сообщением, что не так, — ответом на это."
 ENOUGH = "На сегодня хватит, владелец уже читает пять. Завтра — снова можно."
+ENOUGH_OPEN = "На сегодня хватит, владелец уже читает две. Завтра — снова можно."
 SENT = "Передал владельцу (тикет {n})."
 HELD = "Записал (тикет {n}): у владельца тихие часы, передам утром."
 LATER = "Записал (тикет {n}), владельцу передам чуть позже."
@@ -296,13 +298,22 @@ def card(ctx: AppContext, n: int, complaint: Complaint, now: datetime) -> str:
     return "\n".join(lines)
 
 
+async def daily_cap(ctx: AppContext, main: AppContext) -> int | None:
+    """His tickets a day: DAILY, DAILY_OPEN while the owner's access_open is on; None for the owner."""
+    if ctx.runs_instance:
+        return None
+    return DAILY_OPEN if await main.kv.get("access_open") else DAILY
+
+
 async def write(ctx: AppContext, complaint: Complaint, *, only: bool = False) -> tuple[int, Path] | None:
+    """His complaint as the file tickets/<N>.md in his folder: its number and path, or None past his daily cap."""
     complaint.text = redact(complaint.text)  # cards and codes, as before the model
     main = _main(ctx)
     now = ctx.clock.now()
     folder = ctx.path(FOLDER)
+    cap = await daily_cap(ctx, main)
     async with _lock(main):
-        if not ctx.runs_instance and folder.exists() and _opened_today(folder, now.date().isoformat()) >= DAILY:
+        if cap is not None and folder.exists() and _opened_today(folder, now.date().isoformat()) >= cap:
             log.info("%s: ticket refused, daily cap", log_tag(ctx.owner.id))
             return None
         n = int(await main.kv.get(NEXT) or 0) + 1
@@ -323,7 +334,7 @@ async def file(ctx: AppContext, complaint: Complaint, *, only: bool = False) -> 
     Returns the line he is answered with."""
     written = await write(ctx, complaint, only=only)
     if written is None:
-        return ENOUGH
+        return ENOUGH_OPEN if await daily_cap(ctx, _main(ctx)) == DAILY_OPEN else ENOUGH
     n, path = written
     main = _main(ctx)
     entry = {"path": str(path), "card": card(ctx, n, complaint, ctx.clock.now()), "n": n}

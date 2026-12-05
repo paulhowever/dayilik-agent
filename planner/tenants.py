@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 from planner.features.base import JobSpec
 from planner.llm.base import LLM, Reserved, TokenLimits
+from planner.settings import STATE
 from planner.storage import log_tag
 
 if TYPE_CHECKING:
@@ -36,6 +37,7 @@ MONTHLY_TOKENS = 1_000_000
 # Everyone but the owner together: his daily tokens × max_users, a net under the personal ceilings, not a shared pot
 LIMITS_LOCK = "llm:tenant_limits"  # main.extras: one lock over all the people's ceilings (check + reservation)
 LIMITS_RESERVED = "llm:tenant_reserved"  # main.extras: the tokens of the calls in flight, all the people's
+LEFT_TODAY = f"{STATE}tenants:left_today"
 # Removing one person (revoke, /forget, the 90-day cleanup) waits this long for his handlers and jobs, not the
 # process shutdown's GRACE: a GigaChat call alone may take 90 s. What still runs after it is cancelled, so his base
 # never closes under it.
@@ -56,7 +58,8 @@ async def group_daily_tokens(main: AppContext) -> int:
 
 def tenant_llm(main: AppContext, usage: UsageRepo, user_id: int, *,
                group_today: Callable[[], Awaitable[int]] | None = None,
-               on_tokens: Callable[[int], None] | None = None) -> LLM:
+               on_tokens: Callable[[int], None] | None = None,
+               note: Callable[[str, str], Awaitable[None]] | None = None) -> LLM:
     """His LLM over the owner's providers in the owner's LLM_ORDER (one key, token and stream for the process), his
     model on GigaChat, his cache sessions and ceilings; his tokens are counted in his own base."""
     return LLM(providers=main.llm.providers, usage=usage, clock=main.clock, paid_order=main.llm.paid_order,
@@ -64,7 +67,7 @@ def tenant_llm(main: AppContext, usage: UsageRepo, user_id: int, *,
                limits=TokenLimits(lambda: guest_daily_tokens(main), MONTHLY_TOKENS, lambda: group_daily_tokens(main),
                                   group_today, lock=main.extras.setdefault(LIMITS_LOCK, asyncio.Lock()),
                                   reserved=main.extras.setdefault(LIMITS_RESERVED, Reserved()),
-                                  on_tokens=on_tokens))
+                                  on_tokens=on_tokens, on_event=note))
 
 
 class Tenants:
@@ -188,12 +191,28 @@ class Tenants:
         if self._today_for == today:
             return self._today_total
         joined = self._joined
-        total = 0
+        total = await self._left(today)
         for ctx in list(self._people.values()):  # a person may join or leave while one count awaits
             total += sum(p + c for p, c in (await ctx.usage.tokens_between(today, today)).values())
         if joined == self._joined:  # nobody joined or left meanwhile: it is whole
             self._today_for, self._today_total = today, total
         return total
+
+    async def _left(self, today: date) -> int:
+        left = await self.main.kv.get(LEFT_TODAY)
+        return int(left.get("tokens") or 0) if isinstance(left, dict) and left.get("day") == today.isoformat() else 0
+
+    async def _leave(self, ctx: AppContext) -> None:
+        """His tokens today stay in the group's day after his base closes (and after a restart: LEFT_TODAY)."""
+        today = self.main.clock.today()
+        try:
+            spent = sum(p + c for p, c in (await ctx.usage.tokens_between(today, today)).values())
+            await self.main.kv.set(LEFT_TODAY, {"day": today.isoformat(), "tokens": await self._left(today) + spent})
+        except Exception:  # his removal goes on; the running count of this process still holds his tokens
+            log.exception("the tokens of a leaving tenant were not kept")
+            return
+        self._joined += 1
+        self._today_for = None  # the next ask sums the rest and LEFT_TODAY
 
     def note_tokens(self, tokens: int) -> None:
         """A guest's call booked `tokens`: added to the running count (the model's `on_tokens`)."""
@@ -217,7 +236,10 @@ class Tenants:
         ctx.scheduler = Scheduler(ctx, shared=self.main.scheduler)
         await ctx.scheduler.start(jobs)
 
-    async def remove(self, user_id: int, *, grace: float | None = None) -> None:
+    async def remove(self, user_id: int, *, grace: float | None = None, leaving: bool = True) -> None:
+        """Unload his context: jobs off, his running work finished or cancelled (`grace`, REMOVE_GRACE by default),
+        features shut down, his base closed (his files stay). `leaving` (all but the shutdown): his tokens today stay
+        in the group's day."""
         if user_id in self._moving:  # his context is being swapped: the new one is what goes
             await self._moving[user_id].wait()
         if user_id in self._removing:
@@ -228,20 +250,23 @@ class Tenants:
         ctx = self._people.pop(user_id, None)
         if ctx is None:
             return
-        self._joined += 1
-        self._today_for = None
+        self._joined += 1  # a count in progress may have missed him: not kept
+        if not leaving:
+            self._today_for = None
         gone = asyncio.Event()
         self._removing[user_id] = (ctx, gone)
         try:
-            await self._unload(ctx, REMOVE_GRACE if grace is None else grace)
+            await self._unload(ctx, REMOVE_GRACE if grace is None else grace, leaving=leaving)
         finally:
             del self._removing[user_id]
             gone.set()
 
-    async def _unload(self, ctx: AppContext, grace: float) -> None:
+    async def _unload(self, ctx: AppContext, grace: float, *, leaving: bool) -> None:
         if ctx.scheduler is not None:
             ctx.scheduler.shutdown()
         await self._settle(ctx, grace)  # his running job or handler finishes (or is cancelled) before his base closes
+        if leaving:  # after his work in flight booked its tokens
+            await self._leave(ctx)
         for feature in ctx.features:
             try:
                 await feature.on_shutdown(ctx)
@@ -266,4 +291,4 @@ class Tenants:
         """On the process shutdown, after the owner's scheduler and the in-flight work had their GRACE: whatever of
         theirs still runs is cancelled at once (docker stops the container soon)."""
         for user_id in list(self._people):
-            await self.remove(user_id, grace=0)
+            await self.remove(user_id, grace=0, leaving=False)

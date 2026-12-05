@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from planner.models import IncomingMessage, Item, ItemType
+from planner.models import IncomingMessage, Item, ItemStatus, ItemType
 from planner.services import hints, parse_misses, plan_input, share, subjects
 from planner.text import importance
 from planner.text.dates import WEEKDAY_SHORT
@@ -173,6 +173,14 @@ async def kept_toast(ctx: AppContext) -> str:
     if not ctx.forum:  # a private chat has no pin and no board
         return KEPT_TOAST_PERSON
     return KEPT_TOAST_BOARD if await plan_input.board(ctx) else KEPT_TOAST
+
+
+async def gone_toast(ctx: AppContext, row: Any) -> str:
+    """A reply to a receipt none of whose items is open: a dropped one is said so, with no word of a pin (it was
+    taken off the plan, not taken over by a pinned line); closed or taken over, it is kept_toast's."""
+    if any(i.status == ItemStatus.DROPPED for i in await _all_owned(ctx, row)):
+        return "Уже убрал."
+    return await kept_toast(ctx) + "."
 
 
 async def enabled(ctx: AppContext) -> bool:

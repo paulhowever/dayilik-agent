@@ -11,18 +11,19 @@ import json
 import logging
 import re
 from dataclasses import replace
+from datetime import date, datetime
 from html import escape
 from typing import TYPE_CHECKING
 
 from planner.services import assistant, chat_actions, reminders, share, subjects
 from planner.services.capture import (
-    MANY_HINT, SHARED, UNDONE, WHICH, answer_subject, asks, capture_row, edit_receipt, enabled, is_plain_note,
-    kept_toast, lock, owned_items, receipt_row, receipt_text, recorded_kb, set_share, undo_capture,
+    MANY_HINT, SHARED, UNDONE, WHICH, answer_subject, asks, capture_row, edit_receipt, enabled, gone_toast,
+    is_plain_note, lock, owned_items, receipt_row, receipt_text, recorded_kb, set_share, undo_capture,
 )
 from planner.services.replies import UNDO_WORDS, claim, mark_handled, reply_to_card
 from planner.models import ItemType
 from planner.text import importance
-from planner.text.dates import parse_date_input, parse_time_input
+from planner.text.dates import TimeInput, parse_date_input, parse_time_input
 from planner.topics import NOTE_ROLES
 
 if TYPE_CHECKING:
@@ -160,7 +161,7 @@ async def _share_reply(ctx: AppContext, msg: IncomingMessage, reply_id: int) -> 
         row = await receipt_row(ctx, msg.chat_id, reply_id)
         owned = await owned_items(ctx, row) if row is not None else []
         if row is None or not owned:
-            await ctx.tg.send("Уже убрал." if row is None else await kept_toast(ctx) + ".", **where)
+            await ctx.tg.send("Уже убрал." if row is None else await gone_toast(ctx, row), **where)
             return True
         said = await set_share(ctx, row, True)
         if said != SHARED:
@@ -188,6 +189,43 @@ async def set_level(ctx: AppContext, item: Item, level: str) -> None:
         await ctx.actions.update(item.id, action="importance", meta=meta)
 
 
+def _when(text: str, today: date) -> tuple[date | None, TimeInput | None] | None:
+    """What a reply names: a day, a time, or a day and a time («пн 18:30»); None: neither. The day is the one being
+    set, so today's weekday is the next one (as on a card)."""
+    day, ti = parse_date_input(text, today, ahead=True), parse_time_input(text)
+    if day is not None or ti is not None:
+        return day, ti
+    head, _, tail = text.rpartition(" ")
+    day, ti = parse_date_input(head, today, ahead=True), parse_time_input(tail)
+    return (day, ti) if day is not None and ti is not None and not ti.all_day else None
+
+
+def _already(ctx: AppContext, item: Item, day: date | None, ti: TimeInput | None) -> str | None:
+    """What the item already is, if the reply's day and time change nothing («Уже на 09.11: ничего не менял.")."""
+    if item.start_at is None:
+        return None
+    start = ctx.clock.local(item.start_at)
+    said = []
+    if day is not None:
+        if start.date() != day:
+            return None
+        said.append(f"на {day:%d.%m}")
+    if ti is not None:
+        end = ctx.clock.local(item.end_at).time() if item.end_at else None
+        if item.all_day != ti.all_day or (not ti.all_day and (start.time() != ti.start or end != ti.end)):
+            return None
+        said.append("весь день" if ti.all_day else f"в {ti.start:%H:%M}")
+    return " ".join(said)
+
+
+async def _set_when(ctx: AppContext, item_id: int, day: date, ti: TimeInput) -> None:
+    """A day and a time in one journal group (one /undo): the day's own start, then the time's."""
+    assert ti.start is not None  # a timed reply, never «весь день»
+    start = datetime.combine(day, ti.start, tzinfo=ctx.clock.tz)
+    end = datetime.combine(day, ti.end, tzinfo=ctx.clock.tz) if ti.end else None
+    await ctx.actions.update(item_id, action="set_time", start_at=start, end_at=end, all_day=False)
+
+
 async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
     """A reply to a receipt: with one item a date, a time or «отмена» works as on a card, a topic («в itmo», «это
     учёба») moves it there and «без даты» takes its date off, a subject of his classes («это по общему
@@ -208,8 +246,8 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
         return await _share_reply(ctx, msg, reply_id)
     undo = text in UNDO_WORDS
     level = None if undo else importance.answer(text)  # «важно», «не горит», «обычное»
-    dated = level is None and (parse_date_input(text, ctx.clock.today()) is not None
-                               or parse_time_input(text) is not None)
+    when = None if undo or level is not None else _when(text, ctx.clock.today())
+    dated = when is not None
     moved = None if undo or dated or level is not None else chat_actions.move_asked(text)
     # another person's chat: a topic he does not have (ctx.plan_roles) moves nothing, «без даты» with it still works
     stray = moved is not None and moved[0] is not None and moved[0] not in await ctx.plan_roles()
@@ -254,7 +292,7 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
             await ctx.tg.send(MANY_HINT, **where)
             return True
         if not owned:
-            await ctx.tg.send(await kept_toast(ctx) + ".", **where)
+            await ctx.tg.send(await gone_toast(ctx, row), **where)
             return True
         if undo:
             await undo_capture(ctx, row)
@@ -273,6 +311,12 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
         if level is not None:
             await set_level(ctx, item, level)
             await ctx.tg.send(LEVEL_SAID[level], **where)
+        elif when is not None and (said := _already(ctx, item, *when)) is not None:
+            await ctx.tg.send(f"Уже {said}: ничего не менял.", **where)
+            return True
+        elif subject is not None and item.subject == subject and item.topic == subjects.STUDY_ROLE:
+            await ctx.tg.send(f"Уже по предмету {escape(subject)}: ничего не менял.", **where)
+            return True
         elif subject is not None:
             if item.topic != subjects.STUDY_ROLE:
                 await chat_actions.move(ctx, item.id, subjects.STUDY_ROLE, False)
@@ -280,6 +324,8 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
             await ctx.tg.send(f"📚 предмет: {escape(subject)}", **where)
         elif moved is not None:
             await chat_actions.move(ctx, item.id, *moved)
+        elif when is not None and (day := when[0]) is not None and (ti := when[1]) is not None:
+            await _set_when(ctx, item.id, day, ti)
         else:
             await reply_to_card(ctx, item.id, msg)
         await ctx.metrics.note("capture", "reply")

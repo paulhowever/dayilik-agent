@@ -28,6 +28,7 @@ from planner.services.access import (
     setup,
     wizard,
 )
+from planner.services import people_stats
 from planner.services.hints import WELCOMED_DAY
 from planner.services.notify import in_quiet_hours
 from planner.storage import USERS, log_tag
@@ -103,6 +104,7 @@ async def revoke(acc: Access, uid: int, *, wipe: bool) -> str:
         await entry.invite_closed(acc, uid)
         await _take_button(acc, uid)
         return "отозвал: он ещё не начинал"
+    await people_stats.note_gone(acc, uid)
     await acc.tenants.remove(uid)
     acc.users[uid] = await acc.repo.revoke(uid, acc.owner_id, acc.now())
     log.info("access revoked for %s (wipe=%s)", log_tag(uid), wipe)

@@ -6,7 +6,7 @@ import logging
 import shutil  # noqa: F401 - tests patch acc.shutil.rmtree (the wipe in decisions)
 import time
 from collections.abc import Awaitable, Callable
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from html import escape
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -436,9 +436,10 @@ class Access:
         """Revoked folders past 30 days, the inactivity warning and cleanup, yesterday's turned-away requests; the
         ticket cards the owner's quiet hours held back, if their timer was lost (services/tickets)."""
         await lifetime.daily(self)
-        from planner.services import tickets
+        from planner.services import people_stats, tickets
 
         await tickets.flush(self.main)
+        await people_stats.write_day(self, self.main.clock.today() - timedelta(days=1))
 
     async def _daily_one(self, uid: int, now: datetime) -> None:
         await lifetime.daily_one(self, uid, now)

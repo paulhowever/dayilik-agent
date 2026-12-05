@@ -33,6 +33,7 @@ from planner.services.access import (
     kb,
 )
 from planner.repo.items import export_rows
+from planner.services import people_stats
 from planner.storage import DB_NAME, log_tag
 
 if TYPE_CHECKING:
@@ -88,6 +89,7 @@ def export_bytes(folder: Path, tz: ZoneInfo | None = None) -> bytes:
 
 
 async def forget(acc: Access, uid: int) -> None:
+    await people_stats.note_gone(acc, uid)
     await acc.tenants.remove(uid)
     menu = acc.main.extras.get("webapp:menu")  # planner/webapp/menu.MENU: the Mini App button goes, as in revoke
     if menu is not None:
@@ -199,6 +201,7 @@ async def daily_one(acc: Access, uid: int, now: datetime) -> None:
         await acc._refresh(uid)
     elif warned is not None and now - seen >= timedelta(days=INACTIVE_DAYS) \
             and now - warned >= timedelta(days=WARN_BEFORE):
+        await people_stats.note_gone(acc, uid)
         await acc.tenants.remove(uid)
         if await acc._wipe(uid):  # failed: his row stays, tried again tomorrow
             await acc.repo.delete(uid)

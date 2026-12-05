@@ -21,6 +21,7 @@ from planner.services.chat_actions import memory
 from planner.services.setting_save import save_setting
 from planner.settings import REGISTRY, default_of, kind_of, validate_setting
 from planner.storage import log_tag
+from planner.text.links import message_link
 from planner.webapp import schema, upload
 from planner.webapp.auth import AuthError, verify_init_data
 
@@ -31,6 +32,7 @@ log = logging.getLogger(__name__)
 
 STATIC = Path(__file__).parent / "static"
 STATE = "webapp"  # main.extras: (runner, the loop watch)
+PLAN_POST = "state:plan_board"  # features/board's own key (the core imports no feature): role -> {id, thread, hash}
 INTRO = "state:webapp_intro"
 REOPEN = "Открой заново из меню бота"
 NO_QUESTION = "вопросов нет"
@@ -497,7 +499,13 @@ async def _today(request: web.Request) -> web.Response:
     ctx = request[CTX]
     if rights.is_person(ctx):
         return _error(403, "нет доступа")
-    return web.json_response(await days.today(ctx))
+    return web.json_response({**await days.today(ctx), "post": await _plan_post(ctx)})
+
+
+async def _plan_post(ctx: AppContext) -> str | None:
+    post = (await ctx.kv.get(PLAN_POST) or {}).get("summary") or {}
+    chat = ctx.tg.chat_id
+    return message_link(chat, int(post["id"]), post.get("thread")) if chat and post.get("id") else None
 
 
 async def _intro(request: web.Request) -> web.Response:

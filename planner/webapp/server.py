@@ -21,6 +21,7 @@ from planner.services.chat_actions import memory
 from planner.services.setting_save import save_setting
 from planner.settings import REGISTRY, default_of, kind_of, validate_setting
 from planner.storage import log_tag
+from planner.text.dates import fmt_day
 from planner.text.links import message_link
 from planner.webapp import schema, upload
 from planner.webapp.auth import AuthError, verify_init_data
@@ -499,13 +500,21 @@ async def _today(request: web.Request) -> web.Response:
     ctx = request[CTX]
     if rights.is_person(ctx):
         return _error(403, "нет доступа")
-    return web.json_response({**await days.today(ctx), "post": await _plan_post(ctx)})
+    got = await days.today(ctx)
+    label = fmt_day(date.fromisoformat(got["day"]))
+    return web.json_response({**got, "label": label, "post": await _plan_post(ctx)})
 
 
 async def _plan_post(ctx: AppContext) -> str | None:
-    post = (await ctx.kv.get(PLAN_POST) or {}).get("summary") or {}
-    chat = ctx.tg.chat_id
-    return message_link(chat, int(post["id"]), post.get("thread")) if chat and post.get("id") else None
+    board, chat = await ctx.kv.get(PLAN_POST), ctx.tg.chat_id
+    post = board.get("summary") if isinstance(board, dict) else None
+    if not chat or not isinstance(post, dict) or not post.get("id"):
+        return None
+    try:
+        thread = int(post["thread"]) if post.get("thread") else None
+        return message_link(chat, int(post["id"]), thread)
+    except (TypeError, ValueError):
+        return None
 
 
 async def _intro(request: web.Request) -> web.Response:

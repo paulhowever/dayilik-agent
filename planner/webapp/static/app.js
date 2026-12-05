@@ -198,21 +198,18 @@
   }
 
 
-  var MONTHS = ["…", "…", "…", "…", "…", "…", "…", "…", "…", "…", "…", "…"];
-
   function telegrams(url) {  // the plan's post is a t.me link; anything else is no line at all
     try { return new URL(url).host === "t.me"; } catch (e) { return false; }
   }
 
   function todayCard() {
-    var t = state.today, rest = (t.rest || []).slice(), head = t.next, d = t.day.split("-");
+    var t = state.today, rest = (t.rest || []).slice(), head = t.next;
     var ahead = rest.filter(function (x) { return !x.past; });
     if (!head && ahead.length) rest.splice(rest.indexOf(head = ahead[0]), 1);  // no time is ahead, an all-day deed is
     var title = head ? head.title : rest.length ? "Сегодня больше ничего" : "На сегодня ничего с датой";
     var sub = head ? [head.kind, head.time ? "" : "весь день"].filter(Boolean).join(" · ") :
       rest.length ? "" : "Кинь дело в чат — запишу";
-    var card = add(el("div", "today"), el("div", "day", "…" +
-        DAYS[(new Date(d[0], d[1] - 1, d[2]).getDay() + 6) % 7][1] + ", " + Number(d[2]) + " " + MONTHS[d[1] - 1]),
+    var card = add(el("div", "today"), el("div", "day", "…" + t.label),  // text/dates' words (t3b-3)
       add(el("div", "next"), head && head.time ? el("div", "time", head.time) : null,
         add(el("div", "what"), el("div", "title", title), sub ? el("div", "kind", sub) : null)));
     var all = telegrams(t.post) ? el("a", "all", "Весь план — в summary ›") : null;
@@ -1243,7 +1240,7 @@
   }
 
   function reload() {
-    var today = state.me.owner ? api("/api/today") : null;
+    var today = state.me.owner ? api("/api/today").catch(function () { return null; }) : null;
     return Promise.all([api("/api/schema"), api("/api/settings"), api("/api/access"), api(ROUTINES), today]).then(function (r) {
       state.fields = r[0].data.fields || [];
       state.values = r[1].data.values || {};
@@ -1490,7 +1487,10 @@
 
   function start() {
     return boot().catch(function (e) {
-      if (e && e.message !== "stop") app.replaceChildren(el("p", "note", "сервер не ответил"));
+      if (!e || e.message === "stop") return;
+      var retry = el("button", null, "Повторить");
+      retry.addEventListener("click", start);
+      app.replaceChildren(el("p", "note", "сервер не ответил"), add(el("div", "section"), add(el("div", "row"), retry)));
     }).then(unveil);
   }
 
@@ -1499,21 +1499,27 @@
     document.documentElement.dataset.scheme = dark ? "dark" : "light";
   }
 
+  var branded = false;
+
   function header(colour) {
-    if (tg && tg.isVersionAtLeast && tg.isVersionAtLeast(colour[0] === "#" ? "6.9" : "6.1")) tg.setHeaderColor(colour);
+    branded = colour[0] === "#";
+    if (colour && tg && tg.isVersionAtLeast && tg.isVersionAtLeast(branded ? "6.9" : "6.1")) tg.setHeaderColor(colour);
+  }
+
+  function brand() {
+    header(getComputedStyle(document.documentElement).getPropertyValue("--brand-a").trim());
   }
 
   scheme();
   document.getElementById("splash").addEventListener("animationstart", function (e) {
-    var brand = getComputedStyle(document.documentElement).getPropertyValue("--brand-a").trim();
-    if (e.animationName === "splash-on") header(brand);
+    if (e.animationName === "splash-on") brand();
     if (e.animationName === "splash-off") header("secondary_bg_color");
   });
   if (tg) {
     tg.ready();
     tg.expand();
     tg.BackButton.onClick(main);
-    if (tg.onEvent) tg.onEvent("themeChanged", scheme);
+    if (tg.onEvent) tg.onEvent("themeChanged", function () { scheme(); if (branded) brand(); });
   }
   start();
 })();

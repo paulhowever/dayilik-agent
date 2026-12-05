@@ -46,6 +46,7 @@ CORE_HELP = [
     "/status — вызовы и токены модели за сегодня и неделю, когда пришёл ваулт",
     "/mute <топик> [часы] и /unmute <топик> — тишина для проактивных сообщений",
     "/users — кто ещё в планере: заявки, отозвать, разблокировать",
+    "/allow @ник — пустить его сразу после /start, без заявки; /allow — список, /disallow — убрать",
 ]
 SELF_DOING = "Что я делаю сам"
 THROW = "Что мне кидать"
@@ -110,7 +111,7 @@ HELP_ALL = "help:all"
 # (planner/tenants.py) gets one line instead; his /help does not list them, nor a feature's line for one of them.
 # /day and /week draw the update's own plan by code (services/days).
 # /memory is everyone's: it reads and edits the kv of the update's own context (a person's own base).
-MAIN_ONLY = ("topic", "topics", "settings", "q", "status", "mute", "unmute", "users",
+MAIN_ONLY = ("topic", "topics", "settings", "q", "status", "mute", "unmute", "users", "allow", "disallow",
              "month", "review", "routines")
 NOT_YOURS = "эта команда пока только у владельца бота"
 

@@ -27,6 +27,14 @@ CREATE TABLE IF NOT EXISTS request_lines (
     user_id INTEGER PRIMARY KEY,
     msg_id  INTEGER NOT NULL
 );
+-- the owner's whitelist (/allow, services/access/allowlist.py): `who` is a lowercase nick without @ or a numeric id
+-- (a nick never starts with a digit); used_by: the uid whose /start used it, once — a later holder of the nick asks
+CREATE TABLE IF NOT EXISTS allowed (
+    who      TEXT PRIMARY KEY,
+    added_at TEXT NOT NULL,
+    used_by  INTEGER,
+    used_at  TEXT
+);
 """
 
 
@@ -156,11 +164,39 @@ class UsersRepo:
             await self.db.execute("DELETE FROM request_lines WHERE user_id = ?", (user_id,))
         return found
 
+    async def allowed(self) -> list[Allowed]:
+        return [Allowed(**dict(r)) for r in await self.db.fetchall("SELECT * FROM allowed ORDER BY added_at, who")]
+
+    async def allow(self, who: str, at: datetime) -> None:
+        """A new entry, or a used one armed again (the owner's explicit choice)."""
+        await self.db.execute("INSERT INTO allowed (who, added_at) VALUES (?, ?) ON CONFLICT(who) DO UPDATE SET "
+                              "added_at = excluded.added_at, used_by = NULL, used_at = NULL", (who, at.isoformat()))
+
+    async def disallow(self, who: str) -> bool:
+        """Removes an unused entry; a used one stays as the record of who came."""
+        found = await self.db.fetchone("SELECT used_by FROM allowed WHERE who = ?", (who,))
+        if found is None or found["used_by"] is not None:
+            return False
+        await self.db.execute("DELETE FROM allowed WHERE who = ? AND used_by IS NULL", (who,))
+        return True
+
+    async def use_allowed(self, who: str, user_id: int, at: datetime) -> None:
+        await self.db.execute("UPDATE allowed SET used_by = ?, used_at = ? WHERE who = ? AND used_by IS NULL",
+                              (user_id, at.isoformat(), who))
+
     async def _must(self, user_id: int) -> User:
         user = await self.get(user_id)
         if user is None:
             raise LookupError(f"no users row for {user_id}")
         return user
+
+
+@dataclass(frozen=True)
+class Allowed:
+    who: str
+    added_at: str
+    used_by: int | None
+    used_at: str | None
 
 
 @dataclass(frozen=True)

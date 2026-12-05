@@ -7,10 +7,10 @@ from typing import TYPE_CHECKING
 
 from aiogram import F, Router
 from aiogram.exceptions import TelegramAPIError
-from aiogram.filters import Command
+from aiogram.filters import Command, CommandObject
 from aiogram.types import BufferedInputFile, CallbackQuery, Message
 
-from planner.services.access import BLOCKED_HEAD, FORGET_ASK, FORGETTING, USERS_HEAD, kb, setup, wizard
+from planner.services.access import BLOCKED_HEAD, FORGET_ASK, FORGETTING, USERS_HEAD, allowlist, kb, setup, wizard
 
 if TYPE_CHECKING:
     from planner.context import AppContext
@@ -132,6 +132,17 @@ def build_router() -> Router:
         assert ctx.access is not None
         text, markup = await ctx.access.users_view()
         await message.reply(text, reply_markup=markup)
+
+    @owner.message(Command("allow", "disallow"))
+    async def whitelist(message: Message, command: CommandObject, ctx: AppContext) -> None:
+        """The owner's whitelist: /allow lists, /allow @nick or an id adds, /disallow @nick removes."""
+        assert ctx.access is not None
+        if message.from_user is None or not ctx.owner.is_owner(message.from_user.id):
+            return  # it lets people in: only his own word
+        arg = command.args or ""
+        text = await (allowlist.allow(ctx.access, arg) if command.command == "allow"
+                      else allowlist.disallow(ctx.access, arg))
+        await message.reply(text)
 
     @owner.callback_query(F.data.startswith("acc:"))
     async def owner_button(cb: CallbackQuery, ctx: AppContext) -> None:

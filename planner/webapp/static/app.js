@@ -1278,8 +1278,8 @@
       state.notes = {};
       return reload().then(function () {
         rerender();
-        var stale = res.data.stale || [];
-        say(stale.length ? "Не откатил: ключ уже поменяли" : "Отменено");
+        var stale = res.data.stale || [], kept = res.data.kept || [];
+        say(kept.length ? "Не откатил: дело уже поменяли" : stale.length ? "Не откатил: ключ уже поменяли" : "Отменено");
       });
     }).catch(function () { say("Нет связи, не отменил"); });
   }

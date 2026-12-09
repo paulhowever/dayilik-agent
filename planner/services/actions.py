@@ -5,11 +5,12 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import fields
 from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from planner.cal.sync import keep_sync_meta
+from planner.cal.sync import SYNC_KEYS, keep_sync_meta
 from planner.models import Item, ItemStatus, ItemType, PlanEventKind, Stage
 from planner.services import share
 from planner.services.bus import ItemEvent
@@ -276,26 +277,36 @@ class Actions:
         """The items restored by _undo (a setting it puts back is not one of them)."""
         return (await self._undo(group_id=group_id, item_id=item_id))[0]
 
-    async def undo_last(self) -> tuple[list[Item], list[str], list[str]]:
+    async def undo_last(self) -> tuple[list[Item], list[str], list[str], list[Item]]:
         return await self._undo()
 
     async def _undo(self, *, group_id: str | None = None,
-                    item_id: int | None = None) -> tuple[list[Item], list[str], list[str]]:
+                    item_id: int | None = None) -> tuple[list[Item], list[str], list[str], list[Item]]:
         restored: dict[int, Item] = {}
         settings: list[str] = []
         stale: list[str] = []
+        kept: dict[int, Item] = {}
         async with self.group("undo", "user") as g:
             # The group and its entries are read inside the transaction: two /undo at once undo two actions (or one
             # and nothing), never the same group twice.
             gid = group_id or await self.ctx.journal.last_group(item_id)
             if gid is None:
-                return [], [], []
+                return [], [], [], []
             entries = [
                 e for e in await self.ctx.journal.entries(gid)
                 if not e.undone and (e.item_id is not None or e.action == "setting")
                 and (item_id is None or e.item_id == item_id)
             ]
+            for iid in dict.fromkeys(e.item_id for e in entries if e.item_id is not None):
+                own = [e for e in entries if e.item_id == iid]
+                first, last = own[0].before, own[-1].after
+                current = await self.ctx.items.get(iid)
+                if first is not None and last is not None and current is not None \
+                        and _written_since(first, last, current):
+                    kept[iid] = current
             for entry in reversed(entries):
+                if entry.item_id in kept:
+                    continue
                 if entry.action == "setting":
                     assert entry.before is not None and entry.after is not None
                     if await self.ctx.kv.get(entry.after["key"]) != entry.after["value"]:
@@ -317,6 +328,8 @@ class Actions:
                     target.meta.pop("calendar_hash", None)  # whatever the calendar holds now, push it again
                     restored[entry.item_id] = await g.restore(target)
                     continue
+                if entry.after is not None:
+                    target = _only_its_change(target, Item.from_snapshot(entry.after), current)
                 # Keep the live calendar link and bookkeeping so reconcile can remove or update the real event.
                 target.calendar_uid = current.calendar_uid
                 # and its line: /undo takes back the item, not the message text, which still has the new line
@@ -330,7 +343,40 @@ class Actions:
             await self.ctx.plan_events.forget_group(gid, item_id)  # the week's numbers must not keep them
         for key in dict.fromkeys(settings):
             await apply_setting(self.ctx, key)  # the jobs and the hooks follow the old value, as on a save
-        return list(restored.values()), list(dict.fromkeys(settings)), list(dict.fromkeys(stale))
+        return list(restored.values()), list(dict.fromkeys(settings)), list(dict.fromkeys(stale)), list(kept.values())
+
+
+_UNDO_LIVE = {"id", "uid", "created_at", "updated_at", "calendar_uid", "meta",
+              "source_chat_id", "source_msg_id", "source_thread_id", "source_line_hash"}
+_UNDO_LIVE_META = {*SYNC_KEYS, "share", "hw"}
+_FIELDS = tuple(f.name for f in fields(Item) if f.name not in _UNDO_LIVE)
+
+
+def _meta_keys(before: Item, after: Item) -> set[str]:
+    """The meta keys the action changed."""
+    return {k for k in {*before.meta, *after.meta} - _UNDO_LIVE_META if before.meta.get(k) != after.meta.get(k)}
+
+
+def _written_since(before: dict[str, Any], after: dict[str, Any], current: Item) -> bool:
+    """A field (or meta key) the action changed holds another value now: someone wrote it after the action."""
+    was, made = Item.from_snapshot(before), Item.from_snapshot(after)
+    return any(getattr(was, f) != getattr(made, f) and getattr(current, f) != getattr(made, f) for f in _FIELDS) \
+        or any(current.meta.get(k) != made.meta.get(k) for k in _meta_keys(was, made))
+
+
+def _only_its_change(target: Item, after: Item, current: Item) -> Item:
+    """The item as it is now with only the action's own change taken back (`target` is the state before it): a field
+    the action left alone keeps whatever was written since."""
+    out = target.copy(**{f: getattr(current, f) for f in _FIELDS if getattr(target, f) == getattr(after, f)})
+    meta = {k: v for k, v in current.meta.items() if k not in _UNDO_LIVE_META}
+    for key in _meta_keys(target, after):
+        if key in target.meta:
+            meta[key] = target.meta[key]
+        else:
+            meta.pop(key, None)
+    meta.update({k: v for k, v in target.meta.items() if k in _UNDO_LIVE_META})
+    out.meta = meta
+    return out
 
 
 COURSE_WORDS = ("title", "due", "done")  # the homework sync's words on a glued line

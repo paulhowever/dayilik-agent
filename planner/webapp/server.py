@@ -339,10 +339,11 @@ async def _change(request: web.Request) -> web.Response:
 
 async def _undo(request: web.Request) -> web.Response:
     ctx = request[CTX]
-    restored, settings, stale = await ctx.actions.undo_last()
-    log.info("webapp: %s undo (%d items, keys %s, stale %s)", log_tag(ctx.owner.id), len(restored), settings, stale)
+    restored, settings, stale, kept = await ctx.actions.undo_last()
+    log.info("webapp: %s undo (%d items, keys %s, stale %s, kept %d)", log_tag(ctx.owner.id), len(restored), settings,
+             stale, len(kept))
     return web.json_response({"settings": {k: await ctx.kv.get(k) for k in settings}, "stale": stale,
-                              "items": [i.title for i in restored]})
+                              "items": [i.title for i in restored], "kept": [i.title for i in kept]})
 
 
 SEEN_ALWAYS = ("постоянное расписание (пары, тренировки)", "то, что просил запомнить",

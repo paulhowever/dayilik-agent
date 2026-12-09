@@ -33,8 +33,9 @@ GUEST_PACK = "hotcherry"  # what a guest's switch `morning_sticker` means
 
 
 async def send_random(ctx: AppContext, *, chat_id: int | None = None, thread_id: int | None = None,
-                      morning: bool = False) -> int | None:
-    name = str(await ctx.kv.get("ping_stickers") or "").strip().removeprefix("https://t.me/addstickers/")
+                      morning: bool = False, pack: str | None = None) -> int | None:
+    """pack: this pack, not ping_stickers (a closed deed's sticker is always hotcherry: the caller read the switch)."""
+    name = pack or str(await ctx.kv.get("ping_stickers") or "").strip().removeprefix("https://t.me/addstickers/")
     if not name and morning and await ctx.kv.get("morning_sticker"):  # a person's own switch, only for the morning
         name = GUEST_PACK
     if name.lower() in OFF:

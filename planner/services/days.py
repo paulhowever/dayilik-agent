@@ -69,7 +69,7 @@ async def days_text(ctx: AppContext, count: int) -> str:
     return _fit(blocks) or f"🗓 <b>Неделя</b>: {EMPTY}"
 
 
-_MARKS = "\u2022\U0001f4cc "  # the bullet and the pin a line may start with
+_MARKS = re.compile(r"^[\u2022\U0001f4cc\s]+")  # the bullet and the pin a line may start with
 _TAGS = re.compile(r"<[^>]+>")
 _SPAN = re.compile(r"^(\d\d:\d\d)(?:–\d\d:\d\d)?\s+(.*)$")
 
@@ -77,7 +77,7 @@ _SPAN = re.compile(r"^(\d\d:\d\d)(?:–\d\d:\d\d)?\s+(.*)$")
 def _section_deed(line: str) -> dict[str, Any]:
     """A feature's day line (HTML: «<code>10:00–11:30</code> статистика», «📌 лаба 3 · до сб») as a card deed: the
     span's start is the time, the rest the title; a line without a span is an all-day one."""
-    text = " ".join(unescape(_TAGS.sub("", line)).split()).lstrip(_MARKS)
+    text = _MARKS.sub("", " ".join(unescape(_TAGS.sub("", line)).split()))
     span = _SPAN.match(text)
     return {"time": span[1] if span else None, "title": span[2] if span else text, "kind": None}
 

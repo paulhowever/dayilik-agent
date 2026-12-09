@@ -212,7 +212,7 @@
     var card = add(el("div", "today"), el("div", "day", ["Сегодня", t.label].filter(Boolean).join(" · ")),  // text/dates' words (t3b-3)
       add(el("div", "next"), head && head.time ? el("div", "time", head.time) : null,
         add(el("div", "what"), el("div", "title", title), sub ? el("div", "kind", sub) : null)));
-    var all = telegrams(t.post) ? el("a", "all", "Весь план — в summary ›") : null;
+    var all = state.me.owner && telegrams(t.post) ? el("a", "all", "Весь план — в summary ›") : null;
     if (all) {
       all.href = t.post;
       all.target = "_blank";
@@ -1298,17 +1298,20 @@
   }
 
   function reload() {
-    var today = state.me.owner ? api("/api/today").catch(function (e) {
+    // no answer at all is no card, not a lost screen (t3b-2)
+    var today = api("/api/today").catch(function (e) {
       if (e && e.message === "stop") throw e;
       console.warn("/api/today: no answer");
       return null;
-    }) : null;
+    });
     return Promise.all([api("/api/schema"), api("/api/settings"), api("/api/access"), api(ROUTINES), today]).then(function (r) {
       state.fields = r[0].data.fields || [];
       state.values = r[1].data.values || {};
       state.access = r[2].data;
       state.routines = r[3].ok ? r[3].data.routines || [] : null;  // null: this instance has none (a 404), no row
       state.today = r[4] && r[4].ok && r[4].data.day ? r[4].data : null;  // null: no answer, the screen without it
+      var t = state.today;
+      if (t && !state.me.owner && !t.next && !(t.rest || []).length) state.today = null;  // a guest's empty day: no card
       if (r[4] && !r[4].ok) console.warn("/api/today: " + r[4].status);
     });
   }

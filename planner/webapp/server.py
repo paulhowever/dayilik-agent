@@ -523,11 +523,10 @@ async def _decide(request: web.Request) -> web.Response:
 
 async def _today(request: web.Request) -> web.Response:
     ctx = request[CTX]
-    if rights.is_person(ctx):
-        return _error(403, "нет доступа")
     got = await days.today(ctx)
     label = fmt_day(date.fromisoformat(got["day"]))
-    return web.json_response({**got, "label": label, "post": await _plan_post(ctx)})
+    post = None if rights.is_person(ctx) else await _plan_post(ctx)
+    return web.json_response({**got, "label": label, "post": post})
 
 
 async def _plan_post(ctx: AppContext) -> str | None:

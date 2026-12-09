@@ -348,7 +348,8 @@ class Actions:
 
 _UNDO_LIVE = {"id", "uid", "created_at", "updated_at", "calendar_uid", "meta",
               "source_chat_id", "source_msg_id", "source_thread_id", "source_line_hash"}
-_UNDO_LIVE_META = {*SYNC_KEYS, "share", "hw"}
+_UNDO_LIVE_META = set(SYNC_KEYS)  # keep_sync_meta copies them from the live item
+_MERGED_META = {"share", "hw"}  # share.keep and _keep_course_words merge them: never a reason to refuse
 _FIELDS = tuple(f.name for f in fields(Item) if f.name not in _UNDO_LIVE)
 
 
@@ -361,7 +362,7 @@ def _written_since(before: dict[str, Any], after: dict[str, Any], current: Item)
     """A field (or meta key) the action changed holds another value now: someone wrote it after the action."""
     was, made = Item.from_snapshot(before), Item.from_snapshot(after)
     return any(getattr(was, f) != getattr(made, f) and getattr(current, f) != getattr(made, f) for f in _FIELDS) \
-        or any(current.meta.get(k) != made.meta.get(k) for k in _meta_keys(was, made))
+        or any(current.meta.get(k) != made.meta.get(k) for k in _meta_keys(was, made) - _MERGED_META)
 
 
 def _only_its_change(target: Item, after: Item, current: Item) -> Item:
@@ -374,7 +375,7 @@ def _only_its_change(target: Item, after: Item, current: Item) -> Item:
             meta[key] = target.meta[key]
         else:
             meta.pop(key, None)
-    meta.update({k: v for k, v in target.meta.items() if k in _UNDO_LIVE_META})
+    meta.update({k: v for k, v in target.meta.items() if k in _UNDO_LIVE_META})  # keep_sync_meta decides them
     out.meta = meta
     return out
 

@@ -1,8 +1,9 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date, timedelta
-from html import escape
+from html import escape, unescape
 from typing import TYPE_CHECKING, Any
 
 from planner.models import ItemStatus, ItemType
@@ -68,20 +69,34 @@ async def days_text(ctx: AppContext, count: int) -> str:
     return _fit(blocks) or f"🗓 <b>Неделя</b>: {EMPTY}"
 
 
+_MARKS = "\u2022\U0001f4cc "  # the bullet and the pin a line may start with
+_TAGS = re.compile(r"<[^>]+>")
+_SPAN = re.compile(r"^(\d\d:\d\d)(?:–\d\d:\d\d)?\s+(.*)$")
+
+
+def _section_deed(line: str) -> dict[str, Any]:
+    """A feature's day line (HTML: «<code>10:00–11:30</code> статистика», «📌 лаба 3 · до сб») as a card deed: the
+    span's start is the time, the rest the title; a line without a span is an all-day one."""
+    text = " ".join(unescape(_TAGS.sub("", line)).split()).lstrip(_MARKS)
+    span = _SPAN.match(text)
+    return {"time": span[1] if span else None, "title": span[2] if span else text, "kind": None}
+
+
 async def today(ctx: AppContext) -> dict[str, Any]:
     now = ctx.clock.now()
     day = now.date()
     items = [i for i in (await by_day(ctx, day, 1))[day] if i.topic not in NON_PLAN_TOPICS]
-    timed = [i for i in items if hhmm(ctx, i)]
-    past = sum(1 for i in timed if (hhmm(ctx, i) or "") < f"{now:%H:%M}")
+    deeds = [{"time": hhmm(ctx, i), "title": " ".join(i.title.split()), "kind": KINDS.get(i.topic or "")}
+             for i in items]
+    for section in ctx.day_sections:
+        deeds += [_section_deed(x) for x in await section(ctx, day)]
+    timed = sorted((d for d in deeds if d["time"]), key=lambda d: d["time"])  # stable: his deeds first at a time
+    allday = [d for d in deeds if not d["time"]]
+    past = sum(1 for d in timed if d["time"] < f"{now:%H:%M}")
     first = timed[past] if past < len(timed) else None
-
-    def deed(i: Item) -> dict[str, Any]:
-        return {"time": hhmm(ctx, i), "title": " ".join(i.title.split()), "kind": KINDS.get(i.topic or "")}
-
-    rest = [{**deed(i), "past": n < past} for n, i in enumerate(timed) if n != past]
-    rest += [{**deed(i), "past": False} for i in items if not hhmm(ctx, i)]
-    return {"day": day.isoformat(), "next": deed(first) if first else None, "rest": rest,
+    rest = [{**d, "past": n < past} for n, d in enumerate(timed) if n != past]
+    rest += [{**d, "past": False} for d in allday]
+    return {"day": day.isoformat(), "next": first, "rest": rest,
             "overdue": await _overdue(ctx, day), "read_at": now.isoformat(timespec="minutes")}
 
 

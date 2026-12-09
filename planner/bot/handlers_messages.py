@@ -202,8 +202,8 @@ async def on_chat_action(query: CallbackQuery, ctx: AppContext) -> None:
             await ctx.tg.edit(message.message_id, f"{message.html_text}\n{question}", chat_id=message.chat.id,
                               kb=InlineKeyboardMarkup(inline_keyboard=[*rest, chat_actions.yes_no(int(parts[1]))]))
         return
-    result = await chat_actions.resolve(ctx, int(parts[1]), parts[2] == "y")
     await query.answer()
+    result = await chat_actions.resolve(ctx, int(parts[1]), parts[2] == "y")
     await ctx.tg.edit(message.message_id, f"{message.html_text}\n{result}", chat_id=message.chat.id,
                       kb=InlineKeyboardMarkup(inline_keyboard=rest) if rest else None)
 

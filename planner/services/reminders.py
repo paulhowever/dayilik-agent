@@ -140,10 +140,11 @@ async def _without_model(ctx: AppContext, text: str, msg: IncomingMessage, exc: 
     return True
 
 
-async def add(ctx: AppContext, text: str, due: datetime, *, chat_id: int, thread_id: int | None) -> int:
+async def add(ctx: AppContext, text: str, due: datetime, *, chat_id: int, thread_id: int | None,
+              item_id: int | None = None) -> int:
     return await ctx.db.execute(
-        "INSERT INTO reminders (chat_id, thread_id, text, due_at, created_at) VALUES (?, ?, ?, ?, ?)",
-        (chat_id, thread_id, text, due.isoformat(), ctx.clock.now().isoformat()),
+        "INSERT INTO reminders (chat_id, thread_id, text, due_at, created_at, item_id) VALUES (?, ?, ?, ?, ?, ?)",
+        (chat_id, thread_id, text, due.isoformat(), ctx.clock.now().isoformat(), item_id),
     )
 
 

@@ -145,6 +145,10 @@ async def _llm_tokens_precached(db: Database) -> None:
     await add_column(db, "llm_tokens", "precached", "INTEGER NOT NULL DEFAULT 0")
 
 
+async def _reminders_item_id(db: Database) -> None:
+    await add_column(db, "reminders", "item_id", "INTEGER")
+
+
 CORE_MIGRATIONS: list[Migration] = [
     ("0001_schema", Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")),
     ("0002_plan_events_group_id", _plan_events_group_id),
@@ -155,4 +159,5 @@ CORE_MIGRATIONS: list[Migration] = [
     ("0007_plan_topics", PLAN_TOPICS),
     ("0008_vault_pages", VAULT_PAGES),
     ("0009_llm_tokens_precached", _llm_tokens_precached),
+    ("0010_reminders_item_id", _reminders_item_id),
 ]

@@ -121,11 +121,14 @@ def offer_due(ctx: AppContext, kind: str, item: Item) -> datetime | None:
     return due if due > now else None
 
 
+async def pending_for(ctx: AppContext, item_id: int) -> bool:
+    return bool(await ctx.db.fetchval("SELECT 1 FROM reminders WHERE sent = 0 AND item_id = ? LIMIT 1", (item_id,)))
+
+
 def _offer_button(kind: str, label: str) -> Callable[[AppContext, Occasion], Awaitable[InlineKeyboardButton | None]]:
     async def make(ctx: AppContext, event: Occasion) -> InlineKeyboardButton | None:
         for item in event.items:
-            if item.id is not None and offer_due(ctx, kind, item) is not None and not await ctx.db.fetchval(
-                    "SELECT 1 FROM reminders WHERE sent = 0 AND text = ? LIMIT 1", (item.title,)):
+            if item.id is not None and offer_due(ctx, kind, item) is not None and not await pending_for(ctx, item.id):
                 return InlineKeyboardButton(text=label, callback_data=f"of:{item.id}:{kind}")
         return None
     return make

@@ -144,11 +144,11 @@ async def on_offer_button(query: CallbackQuery, ctx: AppContext) -> None:
         await query.answer("Устарело")
         return
     async with ctx.db.transaction():  # a double tap sets one reminder
-        if await ctx.db.fetchval("SELECT 1 FROM reminders WHERE sent = 0 AND text = ? LIMIT 1", (item.title,)):
+        if await hints.pending_for(ctx, int(parts[1])):
             rid = None
         else:
             rid = await reminders.add(ctx, item.title, due, chat_id=message.chat.id,
-                                      thread_id=message.message_thread_id)
+                                      thread_id=message.message_thread_id, item_id=int(parts[1]))
     if rid is None:
         await query.answer("Уже напомню")
         return

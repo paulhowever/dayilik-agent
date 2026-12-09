@@ -88,8 +88,9 @@ async def access_view(ctx: AppContext) -> dict[str, Any]:
     month = _tokens(await ctx.usage.tokens_between(today.replace(day=1), today))
     if rights.is_person(ctx):
         ceiling = await ctx.llm.limits.day() if ctx.llm.limits is not None else DAILY_TOKENS  # the owner's setting
+        monthly = await ctx.llm.limits.month() if ctx.llm.limits is not None else MONTHLY_TOKENS
         return {"kind": "beta", "model": model, "today_pct": min(100, round(100 * day / max(1, ceiling))),
-                "month_pct": min(100, round(100 * month / MONTHLY_TOKENS)), "facts": facts,
+                "month_pct": min(100, round(100 * month / max(1, monthly))), "facts": facts,
                 "study": await study_of(ctx), "asks": await layer_ask.view(ctx)}
     places = int(await ctx.kv.get("max_users") or 0)
     left = await ctx.access.places_left() if ctx.access is not None else places - 1

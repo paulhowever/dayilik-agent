@@ -143,8 +143,9 @@ class TokenLimits:
     """A person's token ceilings: his own per day and month, and all the people's together per day
     (group_today sums them over every tenant's base). None of this applies to the owner."""
 
+    # daily, monthly and group_daily are numbers or async readers of one (the owner's settings, read at every check)
     daily: int | Callable[[], Awaitable[int]]
-    monthly: int
+    monthly: int | Callable[[], Awaitable[int]]
     group_daily: int | Callable[[], Awaitable[int]] = 0
     group_today: Callable[[], Awaitable[int]] | None = None
     # the check and the reservation of the call's tokens are one step under it (parallel messages at zero usage would
@@ -158,6 +159,9 @@ class TokenLimits:
 
     async def day(self) -> int:
         return self.daily if isinstance(self.daily, int) else await self.daily()
+
+    async def month(self) -> int:
+        return self.monthly if isinstance(self.monthly, int) else await self.monthly()
 
     async def group_day(self) -> int:
         return self.group_daily if isinstance(self.group_daily, int) else await self.group_daily()
@@ -315,8 +319,9 @@ class LLM:
         if day + self._reserved >= daily:
             raise BudgetExceeded(f"{daily} tokens used today")
         month = sum(p + c for p, c in (await self.usage.tokens_between(today.replace(day=1), today)).values())
-        if month + self._reserved >= limits.monthly:
-            raise BudgetExceeded(f"{limits.monthly} tokens used this month")
+        monthly = await limits.month()
+        if month + self._reserved >= monthly:
+            raise BudgetExceeded(f"{monthly} tokens used this month")
         if limits.group_today is not None:
             ceiling = await limits.group_day()
             if await limits.group_today() + limits.reserved.total >= ceiling:

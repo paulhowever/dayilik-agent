@@ -111,6 +111,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "max_users": 5,
     # A guest's tokens per day (the owner's and the guests' shared ceiling is this × max_users)
     "guest_daily_tokens": 40000,
+    # ...and per month (a big day would run the default million out in days)
+    "guest_monthly_tokens": 1_000_000,
     "access_open": False,
     "open_daily_joins": 3,
     "guest_daily_messages": 150,
@@ -435,6 +437,7 @@ _RULES: dict[str, Callable[..., Any]] = {
     "vault_daily_tokens": _int_in(0, 1_000_000, "нужно число токенов от 0 до 1000000"),
     "max_users": _int_in(1, 20, "нужно число людей от 1 до 20"),
     "guest_daily_tokens": _int_in(1000, 1_000_000, "нужно число токенов от 1000 до 1000000"),
+    "guest_monthly_tokens": _int_in(10_000, 30_000_000, "нужно число токенов от 10000 до 30000000"),
     "open_daily_joins": _int_in(1, 20, "нужно число входов от 1 до 20"),
     "guest_daily_messages": _int_in(10, 1000, "нужно число сообщений от 10 до 1000"),
     "guest_daily_files": _int_in(1, 100, "нужно число файлов от 1 до 100"),
@@ -533,6 +536,8 @@ _CORE_TEXTS = {
     "max_users": ("Мест в боте", "людей в планере, с тобой; чтобы пустить ещё одного, нужно свободное место"),
     "guest_daily_tokens": ("Токены гостя в день",
                            "на гостя за день; общий потолок гостей — это число × места в боте"),
+    "guest_monthly_tokens": ("Токены гостя в месяц",
+                             "на гостя за месяц; поднимай вместе с дневным, иначе месяц кончится за дни"),
     "access_open": ("Свободный вход",
                     "вход без заявки, с потолками; пока включает только /bug 2 в день, сам вход — следующим шагом"),
     "open_daily_joins": ("Входов в день", "сколько людей за сутки входят сами при свободном входе; пока не действует"),

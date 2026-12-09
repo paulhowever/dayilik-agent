@@ -33,7 +33,7 @@ log = logging.getLogger(__name__)
 # On GigaChat: then Pro when Max's pool is dry (the provider's fallbacks); never Ultra. Claude ignores this name.
 TENANT_MODEL = "GigaChat-2-Max"
 DAILY_TOKENS = 40_000  # a person's day by default: the owner's setting guest_daily_tokens (settings.py)
-MONTHLY_TOKENS = 1_000_000
+MONTHLY_TOKENS = 1_000_000  # likewise: the owner's setting guest_monthly_tokens
 # Everyone but the owner together: his daily tokens × max_users, a net under the personal ceilings, not a shared pot
 LIMITS_LOCK = "llm:tenant_limits"  # main.extras: one lock over all the people's ceilings (check + reservation)
 LIMITS_RESERVED = "llm:tenant_reserved"  # main.extras: the tokens of the calls in flight, all the people's
@@ -51,6 +51,12 @@ async def guest_daily_tokens(main: AppContext) -> int:
     return int(raw) if raw not in (None, "") else DAILY_TOKENS
 
 
+async def guest_monthly_tokens(main: AppContext) -> int:
+    """A person's month, the owner's setting; read at every check, so a change is live at once."""
+    raw = await main.kv.get("guest_monthly_tokens")
+    return int(raw) if raw not in (None, "") else MONTHLY_TOKENS
+
+
 async def group_daily_tokens(main: AppContext) -> int:
     """Everyone but the owner together: the personal day × the places (max_users, the owner's among them)."""
     return await guest_daily_tokens(main) * int(await main.kv.get("max_users") or 0)
@@ -64,8 +70,9 @@ def tenant_llm(main: AppContext, usage: UsageRepo, user_id: int, *,
     model on GigaChat, his cache sessions and ceilings; his tokens are counted in his own base."""
     return LLM(providers=main.llm.providers, usage=usage, clock=main.clock, paid_order=main.llm.paid_order,
                paid_daily_limit=main.settings.paid_daily_limit, only_model=TENANT_MODEL, session_tag=log_tag(user_id),
-               limits=TokenLimits(lambda: guest_daily_tokens(main), MONTHLY_TOKENS, lambda: group_daily_tokens(main),
-                                  group_today, lock=main.extras.setdefault(LIMITS_LOCK, asyncio.Lock()),
+               limits=TokenLimits(lambda: guest_daily_tokens(main), lambda: guest_monthly_tokens(main),
+                                  lambda: group_daily_tokens(main), group_today,
+                                  lock=main.extras.setdefault(LIMITS_LOCK, asyncio.Lock()),
                                   reserved=main.extras.setdefault(LIMITS_RESERVED, Reserved()),
                                   on_tokens=on_tokens, on_event=note))
 

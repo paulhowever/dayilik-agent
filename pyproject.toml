@@ -3,18 +3,18 @@ name = "planner-bot"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
-    "aiogram>=3.13",
+    "aiogram>=3.34.0",
     "aiosqlite>=0.22.1",
-    "anthropic>=2.3.0",
+    "anthropic>=2.14.0",
     "apscheduler>=3.10,<4",
-    "caldav>=3.6.0",
-    "httpx>=0.28.1",
-    "icalendar>=7.3.0",
+    "caldav>=3.7.0",
+    "httpx>=0.29.0",
+    "icalendar>=7.3.2",
     "matplotlib>=3.9",
-    "niquests>=3.21.2",
+    "niquests>=3.21.3",
     "openpyxl>=3.1.5",
-    "pandas>=3.1.0",
-    "pydantic-settings>=2.16.2",
+    "pandas>=3.1.1",
+    "pydantic-settings>=2.16.3",
     "python-dateutil>=2.9",
     "tzdata>=2026.6",
 ]
@@ -29,11 +29,11 @@ dev = [
     "playwright>=1.55",
     "pyright>=1.1.400",
     "pytest>=9.2.0",
-    "pytest-asyncio>=1.4.1",
+    "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
-    "pytest-randomly>=5.0.0",
+    "pytest-randomly>=5.1.0",
     "pytest-timeout>=2.3",
-    "ruff>=0.15",
+    "ruff>=0.17.6",
 ]
 
 [tool.pytest.ini_options]

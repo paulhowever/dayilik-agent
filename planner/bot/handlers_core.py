@@ -15,6 +15,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 
 from planner.bot import handlers_tickets
 from planner.bot.convert import resolve_topic, thread_of
+from planner.cal import feed
 from planner.context import AppContext
 from planner.packs import default_for
 from planner.services import access_log, groupchat, hints, rights, tickets
@@ -41,6 +42,7 @@ CORE_HELP = [
     "/what — ответом на своё сообщение: что бот из него понял",
     "/glossary — ответом на сообщение: взять словарь сокращений из него; без ответа — показать",
     "/settings [ключ значение] — настройки (время рассылок, лимиты, тихие часы)",
+    "/calendar — дела с датой в календаре телефона по секретной ссылке (подписка); /calendar off — выключить",
     "/memory — что бот запомнил по твоим просьбам в «бот» («запомни: …»); /memory -2 — забыть пункт",
     "/q <вопрос> — вопрос по истории («когда я последний раз сдавал лабу по стате?»), ответ в «бот»",
     "/status — вызовы и токены модели за сегодня и неделю, когда пришёл ваулт",
@@ -60,7 +62,8 @@ GUEST_MAP: dict[str, list[str]] = {
     ASK: ["/day — сегодня и завтра, /day пт — один день; /week — неделя вперёд",
           "вопросы словами: «что завтра?», «какие сроки на неделе?»",
           "/what ответом на своё — что я понял; /undo — откатить"],
-    TURN_ON: ["daylik (кнопка внизу) — время, тихие часы, рынки, память; /settings — то же текстом"],
+    TURN_ON: ["daylik (кнопка внизу) — время, тихие часы, рынки, память; /settings — то же текстом",
+              "/calendar — твои дела с датой сами в календаре телефона"],
     YOURS: ["/memory — что я запомнил; /export — архив; /forget — удалить всё; "
             "/bug — пожаловаться владельцу; /tickets — мои обращения"],
 }
@@ -602,6 +605,13 @@ async def memory_cmd(message: Message, command: CommandObject, ctx: AppContext) 
     await message.reply(text)
 
 
+async def calendar_cmd(message: Message, command: CommandObject, ctx: AppContext) -> None:
+    """Everyone's: his own feed (cal/feed.py) on the bot's permanent address only (WEBAPP_URL, not a quick tunnel)."""
+    base = ctx.settings.webapp_url if ctx.settings.webapp_port else ""
+    text = await feed.answer(ctx, command.args or "", base=base, private=message.chat.type == "private")
+    await message.reply(escape(text))
+
+
 def build_router() -> Router:
     """Commands first in the dispatcher, so features never swallow them.
     A fresh router per call: an aiogram router can be attached to one dispatcher only."""
@@ -631,4 +641,5 @@ def build_router() -> Router:
     router.message.register(mute, Command("mute"))
     router.message.register(unmute, Command("unmute"))
     router.message.register(memory_cmd, Command("memory"))
+    router.message.register(calendar_cmd, Command("calendar", "календарь"))
     return router

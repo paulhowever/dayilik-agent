@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
 
+from planner.cal import feed
 from planner.services import access_log, assistant, days, layer_ask, memory_graph, rights
 from planner.services.access import (CONSENT_FULL, CONSENT_HEAD, CONSENT_INTRO, CONSENT_POINTS, CONSENT_TAIL, NO_PLACE,
                                      NOT_LOADED, OWNER_WORD, requests, setup, wizard)
@@ -46,6 +47,8 @@ NOW: web.AppKey[Callable[[], float]] = web.AppKey("now")
 CTX: web.RequestKey[Any] = web.RequestKey("ctx")  # request: the asker's context
 UID: web.RequestKey[int] = web.RequestKey("uid")  # request: the signed uid on the status path (no context)
 LIMITS: web.AppKey[Limits] = web.AppKey("limits")
+FEEDS: web.AppKey[deque[float]] = web.AppKey("feeds")
+FEED_PER_MINUTE = 120
 # the only /api/* a signed person without a context reaches; the rest is 403 for him
 STRANGER_ROUTES = frozenset({("GET", "/api/status"), ("POST", "/api/consent")})
 
@@ -547,6 +550,24 @@ async def _intro(request: web.Request) -> web.Response:
     return web.json_response({"intro": False})
 
 
+async def _feed(request: web.Request) -> web.Response:
+    main, now = request.app[MAIN], request.app[NOW]()
+    calls = request.app[FEEDS]
+    while calls and now - calls[0] >= 60:
+        calls.popleft()
+    if len(calls) >= FEED_PER_MINUTE:
+        return web.Response(status=429, text="later")
+    calls.append(now)
+    token = request.match_info["token"]
+    people = main.tenants.contexts() if main.tenants is not None else [main]
+    for ctx in people:
+        if _consented(main, ctx) and feed.same(token, await feed.token_of(ctx)):
+            body = await ctx.inflight.run(feed.feed_text(ctx))
+            return web.Response(text=body, content_type="text/calendar", charset="utf-8",
+                                headers={"Cache-Control": "private, max-age=300"})
+    return web.Response(status=404, text="not found")
+
+
 async def _index(_: web.Request) -> web.FileResponse:
     return web.FileResponse(STATIC / "index.html")
 
@@ -556,8 +577,10 @@ def build_app(main: AppContext, *, now: Callable[[], float] = time.time) -> web.
     app[MAIN] = main
     app[NOW] = now
     app[LIMITS] = Limits()
+    app[FEEDS] = deque()
     app.on_response_prepare.append(_headers)
     app.router.add_get("/", _index)
+    app.router.add_get(f"/cal/{{token:{feed.TOKEN_RE}}}.ics", _feed)  # outside /api: no initData (_guard)
     app.router.add_static("/static/", STATIC)
     app.router.add_get("/api/me", _me)
     app.router.add_get("/api/schema", _schema)

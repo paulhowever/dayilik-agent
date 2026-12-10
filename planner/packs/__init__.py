@@ -19,7 +19,8 @@ log = logging.getLogger(__name__)
 # The loader's order (planner.features.FEATURE_NAMES); the order of routers and pre_intake is Feature.priority.
 GLOSSARY_STAMP = "state:owner_glossary"  # which OWNER_GLOSSARY his seeded rows are from
 FEATURE_ORDER = ("praise", "media", "proactive", "links", "mail", "rhythm", "markets", "schedule", "sport", "myitmo",
-                 "signup", "group", "homework", "board", "study", "coach", "memory", "devpulse", "phrase", "mycal")
+                 "signup", "group", "homework", "board", "study", "coach", "memory", "devpulse", "mycal",
+                 "phrase")  # the phrase last: the morning's last block
 
 
 @dataclass(frozen=True)

@@ -550,10 +550,10 @@ class Parser:
                 kept.append(d)
                 continue
             main = next((k for k in kept if k.segment.idx == d.segment.idx), None)
-            if main is not None and d.item.start_at is not None and main.item.start_at is None:
+            term = bool(_DD_RE.search(d.item.title))  # «дд завтра»: the line's term, never words of its deed
+            if main is not None and term and d.item.start_at is not None and main.item.start_at is None:
                 Parser._takes_term(main, d)
-            elif main is not None and not _ASK_TASK_RE.search(d.item.title) \
-                    and any(not _droppable(w) for w in _words(d.item.title)):
+            elif main is not None and not term and not _ASK_TASK_RE.search(d.item.title) and _words(d.item.title):
                 add = d.item.title.strip().lstrip("+ ")
                 if add.lower() not in main.item.title.lower():
                     main.item.title = f"{main.item.title} + {add}"[:200]

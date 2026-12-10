@@ -186,8 +186,14 @@ class PlanLine:
     own: str
 
 
+_DAY_LINE_RE = re.compile(rf"^(?P<before>[^·\n]*?)(?P<left>(?:⚠️?\s*)?(?:{'|'.join(WEEKDAY_SHORT)}), "
+                          r"\d{1,2} [а-яё]+\.?(?: 20\d\d)?(?:, \d{1,2}:\d\d)?)\s+·\s+(?P<right>.*)")
+_QUOTES_RE = re.compile(r"[«»“”\"]")
+
+
 def plan_line(line: str) -> PlanLine | None:
-    m = QUOTED_RE.match(line)
+    line = _QUOTES_RE.sub("", line)
+    m = QUOTED_RE.match(line) or _DAY_LINE_RE.match(line)
     if m is None:
         return None
     if not _DAY_FIRST_RE.fullmatch(m["left"]):
@@ -250,6 +256,9 @@ async def _line_items(ctx: AppContext, title: str) -> list[Item]:
 
     prefix, colon, rest = title.partition(": ")
     found = {i.id: i for words in (title, rest) for i in await items_matched(ctx, words)}
+    if not found and _plain(title):  # «дд», a title of filler words only: the line names it by its very title
+        found = {i.id: i for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE])
+                 if _plain(i.title) == _plain(title)}
     glossary, words = await subjects.glossary(ctx), await subjects.words(ctx)
 
     def of_subject(item: Item) -> bool:

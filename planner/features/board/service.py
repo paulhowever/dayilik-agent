@@ -277,6 +277,10 @@ def blank(text: str) -> bool:
     return all(line.startswith("<b>") or line in ("—", "") for line in text.split("\n")[1:])
 
 
+async def _quiet(ctx: AppContext) -> bool:
+    return in_quiet_hours(ctx.clock.now(), await ctx.kv.get("quiet_hours") or "00:00-00:00")
+
+
 async def _put(ctx: AppContext, state: dict[str, Any], role: str, text: str, force: bool,
                pin: bool = False) -> None:
     """Edit the role's message when its text changed (force: always, so a deleted one is found); send a new one
@@ -287,6 +291,8 @@ async def _put(ctx: AppContext, state: dict[str, Any], role: str, text: str, for
             await ctx.kv.set(STATE, state)
         return
     entry = state.get(role) or {}
+    if entry.get("id") and entry.get("chat", ctx.owner.chat_id) != ctx.owner.chat_id:
+        entry = {}  # made in a group he left: its id means nothing here (the old message stays there)
     new_hash = digest(text)
     if entry.get("id") and entry.get("thread") != thread:  # the topic moved: the old message must not stay
         await ctx.tg.delete(int(entry["id"]))
@@ -301,9 +307,16 @@ async def _put(ctx: AppContext, state: dict[str, Any], role: str, text: str, for
             state[role] = {**entry, "hash": new_hash}
             await ctx.kv.set(STATE, state)
             return
-    with plan_post(role):
-        msg_id = await ctx.tg.send(text, thread_id=thread)
+    if not ctx.runs_instance:  # a guest's group: made silently, not empty, not in his quiet hours (like his private)
+        if role == "summary" and blank(text) or await _quiet(ctx):
+            return
+        msg_id = await send_silently(ctx.tg, text, thread_id=thread)
+    else:
+        with plan_post(role):
+            msg_id = await ctx.tg.send(text, thread_id=thread)
     state[role] = {"id": msg_id, "thread": thread, "hash": new_hash}
+    if not ctx.runs_instance:  # a guest's groups change («верни в личку», another group): whose id this is
+        state[role]["chat"] = ctx.owner.chat_id
     await ctx.kv.set(STATE, state)
     if pin:  # once, when it is made: unpinned by him, it is not pinned again
         await ctx.tg.pin(msg_id)
@@ -341,7 +354,7 @@ async def _private(ctx: AppContext, state: dict[str, Any], force: bool) -> None:
             state[DM] = {**entry, "hash": new_hash}
             await ctx.kv.set(STATE, state)
             return
-    if blank(text) or in_quiet_hours(ctx.clock.now(), await ctx.kv.get("quiet_hours") or "00:00-00:00"):
+    if blank(text) or await _quiet(ctx):
         return
     msg_id = await send_silently(ctx.tg, text)
     state[DM] = {"id": msg_id, "thread": None, "hash": new_hash}

@@ -558,7 +558,7 @@ async def capture_again(ctx: AppContext, msg: IncomingMessage, exclude: frozense
     if isinstance(data, str) or chat_actions.normalize(str(data.get("action") or ""),
                                                        str(data.get("action_arg") or "")) is not None:
         return None
-    wanted = capture.from_answer(data, await ctx.plan_roles())
+    wanted = capture.from_answer(data, await ctx.plan_roles(), said=msg.text)
     return wanted if wanted is not None and wanted.mode == "yes" else None
 
 
@@ -585,7 +585,7 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
         await _remember(ctx, chat_id, thread_id, "user", said or question)
         await _remember(ctx, chat_id, thread_id, "assistant", re.sub(r"<[^>]+>", "", html))
         return html, None, None, None
-    wanted = capture.from_answer(data, await ctx.plan_roles()) if capture_on else None
+    wanted = capture.from_answer(data, await ctx.plan_roles(), said=said or question) if capture_on else None
     dropped = None
     if proposed is not None and wanted is not None and proposed.kind not in WITH_NEWS:  # the news is not lost
         dropped, wanted = wanted.lines or None, None

@@ -29,7 +29,7 @@ from planner.models import IncomingMessage, Item, ItemStatus, ItemType
 from planner.services import hints, parse_misses, plan_input, share, subjects
 from planner.text import importance
 from planner.text.dates import WEEKDAY_SHORT
-from planner.text.deeds import _ASK_TASK_RE, mentions_when
+from planner.text.deeds import _ASK_TASK_RE, deed_for_a_day, mentions_when
 from planner.text.repeat import describe
 from planner.text.ru import clip
 from planner.text.subjects import named_in
@@ -127,10 +127,12 @@ class Wanted:
     lines: str
 
 
-def from_answer(data: dict[str, Any], roles: tuple[str, ...] = ROLES) -> Wanted | None:
+def from_answer(data: dict[str, Any], roles: tuple[str, ...] = ROLES, *, said: str = "") -> Wanted | None:
     mode = str(data.get("capture") or "").strip().lower()
     if mode not in MODES:
         return None
+    if mode == "maybe" and deed_for_a_day(said):
+        mode = "yes"
     topic = str(data.get("capture_topic") or "").strip().lower()
     topic = ALIASES.get(topic, topic)
     topic = topic if topic in roles else DEFAULT_ROLE

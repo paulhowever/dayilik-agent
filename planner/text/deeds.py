@@ -68,6 +68,23 @@ def names_day(text: str) -> bool:
     return has_explicit_date(text) or bool(_DAY_WORD_RE.search(text)) or bool(_TODAY_SLANG_RE.search(text))
 
 
+# An infinitive opens a deed («позвонить», «сдать», «нести», «лечь»); these words only look like one
+_INFINITIVE_RE = re.compile(r"[а-я]{2,}(?:ть|ти|чь)(?:ся|сь)?")
+_NOT_INFINITIVE = {"быть", "есть", "опять", "чуть", "путь", "мать", "пять", "сеть", "дети", "кости", "гости",
+                   "части", "почти", "лишь"}
+_LEAD_WHEN = {"седня", "щас", "конца", "дня", "утром", "днем", "вечером", "ночью"}
+
+
+def deed_for_a_day(text: str) -> bool:
+    if "?" in text or not names_day(text):
+        return False
+    for word in _words(text):
+        if word.isdigit() or word in _WHEN_ONLY or word in _LEAD_WHEN or _DAY_WORD_RE.fullmatch(word):
+            continue
+        return word not in _NOT_INFINITIVE and bool(_INFINITIVE_RE.fullmatch(word))
+    return False
+
+
 def mentions_when(text: str) -> bool:
     """A date, a time or a day word: worth a model call even in a notes topic."""
     return has_explicit_date(text) or bool(_WHEN_RE.search(text))

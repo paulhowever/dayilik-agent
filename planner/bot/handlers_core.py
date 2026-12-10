@@ -115,7 +115,7 @@ HELP_ALL = "help:all"
 # /day and /week draw the update's own plan by code (services/days).
 # /memory is everyone's: it reads and edits the kv of the update's own context (a person's own base).
 MAIN_ONLY = ("topic", "topics", "settings", "q", "status", "mute", "unmute", "users", "allow", "disallow",
-             "month", "review", "routines")
+             "month", "review")
 NOT_YOURS = "эта команда пока только у владельца бота"
 
 

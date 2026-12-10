@@ -40,13 +40,16 @@ OWNER = "owner"
 PACKS: tuple[Pack, ...] = (
     Pack(CORE, "Ядро", ("praise", "media", "proactive", "board", "phrase", "mycal", "forum"),
          guest_ready=("praise", "media", "proactive", "mycal", "forum", "board", "phrase"),
-         guest_jobs=("proactive.morning", "proactive.deadlines", "mycal.sync", "board.daily"),
+         # no evening or week for a guest; his month on the 1st (a picture of his own closed lines)
+         guest_jobs=("proactive.morning", "proactive.deadlines", "mycal.sync", "board.daily", "proactive.monthly"),
          guest_settings=("morning_time", "deadlines_time", "quiet_hours", "hints", "morning_sticker",
                          "praise_sticker", "important_offsets", "important_kinds", "call_name", "phrase_on",
                          "phrase_themes"), screen="time"),
     Pack("itmo", "Учёба ИТМО", ("myitmo", "signup", "homework", "group", "study", "schedule"),
          guest_ready=("study", "schedule"), guest_settings=("study_hide", "classes"), screen="study"),
-    Pack("sport", "Спорт", ("sport",), screen="sport"),
+    # A guest: his own matches after his «включи футбол» (sport, off by default); his teams and the UCL on his keys
+    Pack("sport", "Спорт", ("sport",), guest_ready=("sport",), guest_jobs=("sport.sync",),
+         guest_settings=("sport", "sport_ucl", "sport_teams"), screen="sport"),
     Pack("money", "Деньги", ("markets",), guest_ready=("markets",), guest_jobs=("markets.alert",),
          guest_settings=("markets_on", "market_morning", "market_crypto", "market_currencies", "market_shares",
                          "market_alert_pct", "market_alert_crypto_pct"), screen="money"),

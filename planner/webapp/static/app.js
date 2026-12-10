@@ -17,8 +17,14 @@
     quiet_hours: ["Тихие часы", "в них бот молчит, сообщения придут после"],
     push_limit: ["Пингов в день", ""],
     important_offsets: ["Напоминать за", "дни до срока важного дела"],
-    important_kinds: ["Важные сами", "без слова «важно»: экзамен, зачёт, защита, кр, собес"]
+    important_kinds: ["Важные сами", "без слова «важно»: экзамен, зачёт, защита, кр, собес"],
+    bot_pins: ["Закреплять план", "бот закрепит сообщение плана сам; выкл — открепит, в личке уберёт"],
+    plan_pin_days: ["Дней в окне", "сегодня и дальше, в сообщении плана в личке"],
+    phrase_on: ["Фраза дня", "…"],
+    phrase_themes: ["Темы", "через запятую; пусто — все"]
   };
+  var PLAN = ["bot_pins", "plan_pin_days"];
+  var PHRASE = ["phrase_on", "phrase_themes"];
   var LEVEL = ["important_offsets", "important_kinds"];
   var SUMMARIES = ["morning_time", "call_name", "deadlines_time", "evening_time", "weekly_time", "monthly_time"];
   var SILENCE = ["quiet_hours", "push_limit"];
@@ -186,7 +192,7 @@
     };
     part("Когда пишу", [timeRow()]);
     part("Что знаю", [memoryRow(), routinesRow()]);
-    part("Откуда беру", [studyRow(), gymRow(), marketsRow(), sportRow()]);
+    part("Откуда беру", [studyRow(), calendarRow(), gymRow(), marketsRow(), sportRow()]);
     if (me.owner) {
       part("Кто здесь", [peopleRow(), accessRow()]);
       part("Служебное", [allRow()]);
@@ -777,6 +783,68 @@
     return goRow("🔁 Рутины", value, routinesScreen);
   }
 
+
+  var CALENDAR = "/api/calendar";
+  var CALENDAR_HOW = "Закрытая ссылка iCal: в Google — настройки календаря, «Интеграция календаря», «Закрытый адрес " +
+    "в формате iCal»; в Яндексе — «Экспорт»; в iCloud — публичный календарь. Бот только читает встречи.";
+
+  function calendarRow() {  // «4 события», «не открывается», «нет»; the owner's calendar is his iCloud: no row
+    var c = state.calendar;
+    if (!c || state.me.owner) return null;
+    var value = !c.connected ? "нет" : c.failing ? "не открывается" :
+      c.events + " " + many(c.events, ["событие", "события", "событий"]);
+    return goRow("📅 Календарь", value, calendarScreen);
+  }
+
+  function calendarScreen() {
+    return opened("calendar", "Календарь", function () { return api(CALENDAR); }, function (res) {
+      state.calendar = res.data;
+      drawCalendar();
+    });
+  }
+
+  function drawCalendar() {
+    var c = state.calendar, page = [el("h1", null, "Календарь")];
+    if (c.connected) {
+      var off = el("button", "danger", "Отключить");
+      off.addEventListener("click", function () { calendarSend({ off: true }, null, null); });
+      page.push(el("p", "under", "Встречи видны в утре, /day и ответах бота"),
+        add(el("div", "section"), row("Подключён", c.failing ? "не открывается: пришли ссылку заново" :
+          c.events + " " + many(c.events, ["событие", "события", "событий"]) + " на две недели"),
+        add(el("div", "row"), off)));
+    } else {
+      page.push(el("p", "under", CALENDAR_HOW));
+    }
+    var link = el("input");  // a password field: the link is a secret, nobody behind him reads it off the screen
+    link.type = "password";
+    link.autocomplete = "off";
+    link.placeholder = c.connected ? "новая ссылка" : "вставь ссылку";
+    link.setAttribute("aria-label", "закрытая ссылка iCal");
+    var err = el("div", "err"), go = el("button", "strong", c.connected ? "Заменить" : "Подключить");
+    var send = function () {
+      if (!link.value.trim()) { link.focus(); return; }
+      calendarSend({ link: link.value.trim() }, link, err);
+    };
+    link.addEventListener("input", function () { err.textContent = ""; link.classList.remove("bad"); });
+    link.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); send(); } });
+    go.addEventListener("click", send);
+    page.push(el("div", "head", c.connected ? "Другая ссылка" : "Подключить"),
+      add(el("div", "section"), add(el("div", "row wrap phrase"), add(el("div", "full rows"),
+        add(el("div", "entry add"), link, go)), err)));
+    app.replaceChildren.apply(app, page);
+  }
+
+  function calendarSend(body, link, err) {  // a refusal says why under the field and keeps nothing of the link
+    api(CALENDAR, body).then(function (res) {
+      if (res.ok) {
+        state.calendar = { connected: res.data.connected, events: res.data.events, failing: res.data.failing };
+        if (state.screen === "calendar") drawCalendar();  // he went back meanwhile: the toast says it, no redraw
+        return say(res.data.text);
+      }
+      if (link) { link.value = ""; refusedPhrase(link, err, res.data.error); } else say(res.data.error || "Не вышло");
+    }).catch(function (e) { if (!e || e.message !== "stop") say("Нет связи, не сохранил"); });
+  }
+
   function routinesScreen() {
     return opened("routines", "Рутины", function () { return api(ROUTINES); }, function (res) {
       state.routines = res.data.routines || [];
@@ -956,11 +1024,15 @@
     if (tg) tg.BackButton.show();
     var mine = {};
     state.fields.forEach(function (f) { if (f.screen === "time") mine[f.key] = f; });
-    if (state.me.owner) delete mine.call_name;
+    if (state.me.owner) {  // a guest's rows; the owner's keys are in «Все настройки» (he pins in his group himself)
+      delete mine.call_name;
+      PLAN.forEach(function (k) { delete mine[k]; });
+    }
     var page = [el("h1", null, "Время"),
       add(el("div", "section"), row("Часовой пояс", null, el("div", "value", "Москва, UTC+3"))),
       el("p", "under", "пока у всех по Москве")];
-    [["Сводки", SUMMARIES], ["Тишина", SILENCE]].forEach(function (part) {
+    var parts = [["Сводки", SUMMARIES], ["Тишина", SILENCE], ["Сообщение плана", PLAN], ["Фраза дня", PHRASE]];
+    parts.forEach(function (part) {
       var keys = part[1].filter(function (k) { return mine[k]; });
       if (!keys.length) return;
       var section = el("div", "section");
@@ -1324,12 +1396,16 @@
       console.warn("/api/today: no answer");
       return null;
     });
-    return Promise.all([api("/api/schema"), api("/api/settings"), api("/api/access"), api(ROUTINES), today]).then(function (r) {
+    var calendar = state.me.owner ? Promise.resolve(null) :  // his calendar is iCloud's: no row, no question
+      api(CALENDAR).catch(function (e) { if (e && e.message === "stop") throw e; return null; });
+    return Promise.all([api("/api/schema"), api("/api/settings"), api("/api/access"), api(ROUTINES), today,
+      calendar]).then(function (r) {
       state.fields = r[0].data.fields || [];
       state.values = r[1].data.values || {};
       state.access = r[2].data;
       state.routines = r[3].ok ? r[3].data.routines || [] : null;  // null: this instance has none (a 404), no row
       state.today = r[4] && r[4].ok && r[4].data.day ? r[4].data : null;  // null: no answer, the screen without it
+      state.calendar = r[5] && r[5].ok ? r[5].data : null;  // null: no mycal here (a 404) or no answer, no row
       var t = state.today;
       if (t && !state.me.owner && !t.next && !(t.rest || []).length) state.today = null;  // a guest's empty day: no card
       if (r[4] && !r[4].ok) console.warn("/api/today: " + r[4].status);

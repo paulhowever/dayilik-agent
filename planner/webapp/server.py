@@ -467,6 +467,37 @@ async def _routine_change(request: web.Request) -> web.Response:
     return web.json_response(removed)
 
 
+async def _calendar(request: web.Request) -> web.Response:
+    ctx = request[CTX]
+    if ctx.calendar_api is None:
+        return _error(404, "календаря здесь нет")
+    return web.json_response(await ctx.calendar_api.state(ctx))
+
+
+async def _calendar_change(request: web.Request) -> web.Response:
+    """{"link": his secret iCal link} — read and kept as his message in private would be (400 with the reason when it
+    is no link or does not open); {"off": true} — forgotten, the link and the events. The answer and the log hold no
+    link."""
+    ctx = request[CTX]
+    api = ctx.calendar_api
+    if api is None:
+        return _error(404, "календаря здесь нет")
+    try:
+        body = await request.json()
+    except ValueError:
+        return _error(400, "не JSON")
+    if isinstance(body, dict) and body.get("off") is True:
+        log.info("webapp: %s turned his calendar off", log_tag(ctx.owner.id))
+        return web.json_response({**await api.disconnect(ctx), **await api.state(ctx)})
+    if not isinstance(body, dict) or not isinstance(body.get("link"), str) or len(body["link"]) > 2048:
+        return _error(400, "нужны link или off")
+    got = await api.connect(ctx, body["link"])
+    log.info("webapp: %s calendar link %s", log_tag(ctx.owner.id), "kept" if got["connected"] else "refused")
+    if not got["connected"]:
+        return _error(400, got["text"])
+    return web.json_response({"text": got["text"], **await api.state(ctx)})
+
+
 ASK_REFUSED = {"on": "уже включено", "asked": "запрос уже отправлен"}
 
 
@@ -619,6 +650,8 @@ def build_app(main: AppContext, *, now: Callable[[], float] = time.time) -> web.
     app.router.add_get("/api/routines", _routines)
     app.router.add_get("/api/today", _today)
     app.router.add_post("/api/routines", _routine_change)
+    app.router.add_get("/api/calendar", _calendar)
+    app.router.add_post("/api/calendar", _calendar_change)
     app.router.add_get("/api/people", _people)
     app.router.add_post("/api/people", _decide)
     app.router.add_post("/api/undo", _undo)

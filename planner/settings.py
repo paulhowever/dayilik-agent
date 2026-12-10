@@ -585,7 +585,7 @@ _TITLES = {
     "market_alert_crypto_pct": "Порог алерта по крипте", "market_crypto": "Монеты",
     "market_currencies": "Валюты ЦБ", "market_morning": "Рынки в утре", "market_shares": "Акции",
     "myitmo_hide": "Скрыть пары my.itmo", "study_hide": "Скрыть пары по слову",
-    "praise": "Похвала за дела плана", "praise_sound": "Звук после похвалы",
+    "praise": "Похвала за дела плана", "praise_sound": "Звук после похвалы", "praise_sticker": "Стикер за сделанное",
     "ask_mood": "Оценка дня вечером", "evening_check": "Вечер — проверка плана",
     "vault_out": "Итоги в Obsidian",
     "rhythm": "Вопросы Ритма", "rhythm_question_time": "Вопрос Ритма за день",

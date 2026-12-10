@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
 
 from aiogram import Router
@@ -16,6 +17,7 @@ if TYPE_CHECKING:
     from planner.services.bus import ItemEvent
 
 
+log = logging.getLogger(__name__)
 PIN_DAYS = int_in(1, 7, "нужно число дней от 1 до 7")  # one rule object: settings() is asked more than once
 
 
@@ -66,9 +68,12 @@ class BoardFeature(Feature):
         async def follow(ctx: AppContext) -> None:
             """bot_pins or plan_pin_days changed (the Mini App, /settings): the plan message follows now, not at
             the next change of his deeds; pins off also unpins what the bot pinned in his group."""
-            if not await service.pins(ctx):
-                await service.unpin_group(ctx)
-            await self.board(ctx).refresh(ctx)
+            try:  # the value is saved and journaled already: a refused Telegram call must not fail the save
+                if not await service.pins(ctx):
+                    await service.unpin_group(ctx)
+                await self.board(ctx).refresh(ctx)
+            except Exception:
+                log.warning("board: the plan message did not follow the setting", exc_info=True)
 
         for key in ("bot_pins", "plan_pin_days"):
             ctx.setting_hooks.setdefault(key, []).append(follow)

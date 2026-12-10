@@ -838,7 +838,7 @@
     api(CALENDAR, body).then(function (res) {
       if (res.ok) {
         state.calendar = { connected: res.data.connected, events: res.data.events, failing: res.data.failing };
-        drawCalendar();
+        if (state.screen === "calendar") drawCalendar();  // he went back meanwhile: the toast says it, no redraw
         return say(res.data.text);
       }
       if (link) { link.value = ""; refusedPhrase(link, err, res.data.error); } else say(res.data.error || "Не вышло");

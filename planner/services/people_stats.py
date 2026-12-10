@@ -51,8 +51,8 @@ COMMANDS = frozenset({
     "unmute", "users", "watch", "week", "what", "whoami", "wishlist",
 })
 BUTTONS = frozenset({
-    "acc", "c", "cap", "co", "gr", "help", "hw", "ia", "l", "m", "mail", "mem", "oc", "of", "p", "r", "rm", "st",
-    "tk", "ud", "wiz",
+    "acc", "c", "cap", "co", "forum", "gr", "help", "hw", "ia", "l", "m", "mail", "mem", "oc", "of", "p", "r", "rm",
+    "st", "tk", "ud", "wiz",
 })
 GATED = ("active", "records", "questions", "tokens", "cost_microusd", "errors", "refused", "limit_hits")
 

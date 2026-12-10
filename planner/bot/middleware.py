@@ -44,6 +44,12 @@ def is_allowed(
     return owner.in_planner(chat_id) or chat_type == "private"
 
 
+def _bot_left(event: Any) -> bool:
+    """The bot itself removed from a chat (a my_chat_member update)."""
+    member = getattr(event, "my_chat_member", None)
+    return member is not None and member.new_chat_member.status in ("left", "kicked")
+
+
 class AccessMiddleware(BaseMiddleware):
     def __init__(self, settings: Settings, *, group_open: bool = False, tenants: Tenants | None = None) -> None:
         self.settings = settings
@@ -61,6 +67,8 @@ class AccessMiddleware(BaseMiddleware):
         message = getattr(event, "message", None) or getattr(event, "edited_message", None)
         text = getattr(message, "text", None) if message is not None else None
         person = self._person(user, chat)
+        if person is DROP and _bot_left(event) and self.tenants is not None and chat is not None:
+            person = self.tenants.get(self.tenants.host(chat.id))  # removed by anyone: its host goes home
         if person is DROP:
             log.debug("update in a person's group from someone else dropped")
             return None

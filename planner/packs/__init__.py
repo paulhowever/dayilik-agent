@@ -39,8 +39,8 @@ CORE = "core"
 OWNER = "owner"
 PACKS: tuple[Pack, ...] = (
     Pack(CORE, "Ядро", ("praise", "media", "proactive", "board", "phrase", "mycal", "forum"),
-         guest_ready=("praise", "media", "proactive", "mycal", "forum"),
-         guest_jobs=("proactive.morning", "proactive.deadlines", "mycal.sync"),
+         guest_ready=("praise", "media", "proactive", "mycal", "forum", "board"),
+         guest_jobs=("proactive.morning", "proactive.deadlines", "mycal.sync", "board.daily"),
          guest_settings=("morning_time", "deadlines_time", "quiet_hours", "hints", "morning_sticker",
                          "praise_sticker", "important_offsets", "important_kinds", "call_name"), screen="time"),
     Pack("itmo", "Учёба ИТМО", ("myitmo", "signup", "homework", "group", "study", "schedule"),

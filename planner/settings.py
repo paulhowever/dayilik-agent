@@ -570,7 +570,7 @@ GROUPS = {"board": "План", "group": "Беседа", "homework": "Задан�
 _TITLES = {
     "watch_sheets": "Таблицы записи", "watch_group": "Таблицы записи в беседе",
     "watch_subjects": "Предметы таблиц записи", "watch_teachers": "Любимые преподаватели",  # hidden: /undo says them
-    "plan_board": "Живой план в топиках",
+    "plan_board": "Живой план в топиках", "bot_pins": "Бот закрепляет план сам",
     "group_relay": "Пункты учёбы в беседу", "group_ask": "Модель отвечает на @бот",
     "group_capture": "Переносы и дедлайны из беседы", "group_daily": "Сообщений в день",
     "group_daily_tokens": "Токены беседы в день", "group_hide": "Скрыть пары в беседе",

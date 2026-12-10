@@ -51,6 +51,7 @@ class Month:
     dated: int = 0
     on_time: int = 0
     dropped: int = 0
+    gym: bool = True  # he has gym days: the trainings tile shows even at zero
 
     @property
     def closed(self) -> int:
@@ -218,6 +219,7 @@ async def gather(ctx: AppContext, first: date) -> Month:
     month = Month(first, days, done, total, by_topic, carried=len(still_open))
     month.dated, month.on_time, month.dropped = await _dated(ctx, first, end, today)
     month.trainings, month.week_labels = await _trainings(ctx, first, end, today)
+    month.gym = bool(await ctx.kv.get("gym_days"))
     started = await ctx.db.fetchval("SELECT MIN(ts) FROM plan_events")
     if started:
         began = ctx.clock.local(datetime.fromisoformat(started)).date()
@@ -230,7 +232,8 @@ async def gather(ctx: AppContext, first: date) -> Month:
     scores = {r["day"]: int(r["score"]) for r in await ctx.db.fetchall(
         "SELECT day, score FROM day_scores WHERE day >= ? AND day < ?", (first.isoformat(), end.isoformat()))}
     month.mood = [scores.get((first + timedelta(days=i)).isoformat()) for i in range(days)]
-    month.portfolio, month.imoex = await _series(ctx, first, end)
+    if ctx.runs_instance:  # the portfolio and IMOEX are the owner's: a guest's month is his plan alone
+        month.portfolio, month.imoex = await _series(ctx, first, end)
     prev_first = month_of(first, previous=True)
     if started and started < day_start(ctx, prev_first + timedelta(days=20)).isoformat():
         prev_by_day, _ = await _closed_by_day(ctx, prev_first, first)
@@ -296,7 +299,8 @@ def tiles(m: Month) -> list[tuple[str, str]]:
     out = [(str(m.closed), "закрыто пунктов")]
     if m.share is not None:
         out.append((f"{m.share}%", "в срок"))
-    out.append((str(sum(m.trainings)), "тренировок"))
+    if m.gym or sum(m.trainings):  # no gym days and no training (a guest): no «0 тренировок»
+        out.append((str(sum(m.trainings)), "тренировок"))
     if m.prev_done is not None:
         out.append((str(m.prev_done), f"в {MONTH_IN[m.first.month - 2]}"))
     return out

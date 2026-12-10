@@ -46,7 +46,10 @@ def render(d: ChartData, dpi: int = 100) -> bytes:
     show_mood = sum(1 for m in d.mood if m) >= 5
     lines = [(n, pts, c) for n, pts, c in (("портфель", d.portfolio, MINE), ("IMOEX", d.imoex, BENCH)) if len(pts) >= 5]
     show_series = bool(lines)
-    rows = [.55, 1.6, 1] + ([.75] if show_series else [])
+    # A person with no gym days and no training in the month (a guest) gets no empty trainings panel
+    show_trainings = bool(d.training_target or sum(d.trainings))
+    middle = show_trainings or show_mood
+    rows = [.55, 1.6] + ([1] if middle else []) + ([.75] if show_series else [])
     gs = fig.add_gridspec(len(rows), 2, height_ratios=rows, hspace=.5, wspace=.25,
                           left=.06, right=.96, top=.95, bottom=.05)
 
@@ -68,20 +71,22 @@ def render(d: ChartData, dpi: int = 100) -> bytes:
     for c, name in enumerate(WEEKDAYS):
         ax.text(c + .5, .12, name, ha="center", color=MUTED, fontsize=14)
 
-    a = panel(fig, gs[2, 0] if show_mood else gs[2, :], "Тренировки по неделям")
-    xs = list(range(len(d.trainings)))
-    a.bar(xs, d.trainings, width=.6, color=BODY)
-    if d.training_target:
-        a.axhline(d.training_target, color=MUTED, ls=(0, (4, 4)), lw=2)
-    a.set_xticks(xs, d.week_labels if len(d.week_labels) == len(xs) else [f"{i + 1} нед" for i in xs])
-    a.set_ylim(0, max([*d.trainings, d.training_target or 0, 1]) + .8)
-    a.set_xlim(-.6, max(len(xs), 5) - .4)  # a short month (or the bot's first week) keeps narrow bars
-    for x, v in zip(xs, d.trainings, strict=False):
-        a.text(x, v + .1, str(v), ha="center", color=INK, fontsize=14)
+    if show_trainings:
+        a = panel(fig, gs[2, 0] if show_mood else gs[2, :], "Тренировки по неделям")
+        xs = list(range(len(d.trainings)))
+        a.bar(xs, d.trainings, width=.6, color=BODY)
+        if d.training_target:
+            a.axhline(d.training_target, color=MUTED, ls=(0, (4, 4)), lw=2)
+        a.set_xticks(xs, d.week_labels if len(d.week_labels) == len(xs) else [f"{i + 1} нед" for i in xs])
+        a.set_ylim(0, max([*d.trainings, d.training_target or 0, 1]) + .8)
+        a.set_xlim(-.6, max(len(xs), 5) - .4)  # a short month (or the bot's first week) keeps narrow bars
+        for x, v in zip(xs, d.trainings, strict=False):
+            a.text(x, v + .1, str(v), ha="center", color=INK, fontsize=14)
 
     if show_mood:
         known = [m for m in d.mood if m]
-        m = panel(fig, gs[2, 1], f"Настроение · в среднем {num(round(sum(known) / len(known), 1))}")
+        m = panel(fig, gs[2, 1] if show_trainings else gs[2, :],
+                  f"Настроение · в среднем {num(round(sum(known) / len(known), 1))}")
         m.plot(range(1, len(d.mood) + 1), [v or float("nan") for v in d.mood], color=MOOD, lw=3, marker="o", ms=6)
         m.set_ylim(.5, 5.5)
         m.set_yticks([1, 3, 5])
@@ -89,7 +94,7 @@ def render(d: ChartData, dpi: int = 100) -> bytes:
 
     if show_series:
         shown = [(n.capitalize() if n == "портфель" else n, signed(pts[-1][1])) for n, pts, _ in lines]
-        p = panel(fig, gs[3, :], " · ".join(f"{n} {v}%" for n, v in shown) if len(shown) > 1
+        p = panel(fig, gs[len(rows) - 1, :], " · ".join(f"{n} {v}%" for n, v in shown) if len(shown) > 1
                   else f"{shown[0][0]}: {shown[0][1]}% за месяц")
         span = max(abs(v) for _, pts, _ in lines for _, v in pts) or 1
         last_day = max(pts[-1][0] for _, pts, _ in lines)

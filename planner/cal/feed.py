@@ -8,7 +8,9 @@ kills the old address at once. The address is a secret: never logged, never in a
 
 from __future__ import annotations
 
+import asyncio
 import hmac
+import logging
 import secrets
 from collections.abc import Iterable
 from datetime import datetime, timedelta
@@ -24,6 +26,8 @@ from planner.settings import STATE
 
 if TYPE_CHECKING:
     from planner.context import AppContext
+
+log = logging.getLogger(__name__)
 
 TOKEN = f"{STATE}calendar_feed_token"  # his base: the feed's secret, absent while the feed is off
 TOKEN_RE = "[A-Za-z0-9_-]{32}"  # what token_urlsafe(24) gives; the route takes nothing else
@@ -92,10 +96,14 @@ async def answer(ctx: AppContext, args: str, *, base: str, private: bool) -> str
 
 
 def kept(items: Iterable[Item], now: datetime) -> list[Item]:
+    """What his calendar gets: what iCloud would (cal/sync.wants_event), minus what passed long ago. Over the cap the
+    series stay (each is one event) and the oldest single items go."""
     since = now - PAST
-    out = [i for i in items if wants_event(i) and i.start_at is not None
-           and (i.meta.get("rrule") or i.start_at >= since)]
-    return out[-MAX_EVENTS:]
+    wanted = [i for i in items if wants_event(i) and i.start_at is not None]
+    series = [i for i in wanted if i.meta.get("rrule")]
+    single = [i for i in wanted if not i.meta.get("rrule") and i.start_at is not None and i.start_at >= since]
+    room = max(MAX_EVENTS - len(series), 0)
+    return series[:MAX_EVENTS] + (single[-room:] if room else [])
 
 
 def build_feed(items: Iterable[Item], *, now: datetime, name: str = NAME) -> str:
@@ -109,11 +117,19 @@ def build_feed(items: Iterable[Item], *, now: datetime, name: str = NAME) -> str
     cal.add("refresh-interval", vDuration.from_ical(REFRESH), parameters={"VALUE": "DURATION"})
     cal.add("x-published-ttl", REFRESH)
     for item in kept(items, now):
-        cal.add_component(build_event(item, description=str(item.meta.get("description") or ""), now=now))
+        try:
+            event = build_event(item, description=str(item.meta.get("description") or ""), now=now)
+        except ValueError as exc:  # a broken rrule, skip or alarm: that item is left out, not the whole feed
+            log.warning("feed: item %s left out (%s)", item.id, type(exc).__name__)
+            continue
+        cal.add_component(event)
     cal.add_missing_timezones()
     return cal.to_ical().decode("utf-8")
 
 
 async def feed_text(ctx: AppContext) -> str:
-    items = await ctx.items.query(statuses=(ItemStatus.ACTIVE, ItemStatus.DONE), undated=False)
-    return build_feed(items, now=ctx.clock.now())
+    """His feed; the build runs off the loop the bot shares with the server (a full feed takes a few hundred ms)."""
+    now, kinds = ctx.clock.now(), (ItemStatus.ACTIVE, ItemStatus.DONE)
+    series = await ctx.items.query(statuses=kinds, undated=False, recurring=True)
+    single = await ctx.items.query(statuses=kinds, start_from=now - PAST, recurring=False)
+    return await asyncio.to_thread(build_feed, series + single, now=now)

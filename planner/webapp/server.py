@@ -47,8 +47,9 @@ NOW: web.AppKey[Callable[[], float]] = web.AppKey("now")
 CTX: web.RequestKey[Any] = web.RequestKey("ctx")  # request: the asker's context
 UID: web.RequestKey[int] = web.RequestKey("uid")  # request: the signed uid on the status path (no context)
 LIMITS: web.AppKey[Limits] = web.AppKey("limits")
-FEEDS: web.AppKey[deque[float]] = web.AppKey("feeds")
-FEED_PER_MINUTE = 120
+FEEDS: web.AppKey[FeedIndex] = web.AppKey("feeds")
+FEED_RESCAN = 30.0  # seconds: an unknown token reads the bases at most this often, however many guesses come
+FEED_GAP = 10.0  # seconds: one feed is built at most this often; a calendar app polls every few minutes at most
 # the only /api/* a signed person without a context reaches; the rest is 403 for him
 STRANGER_ROUTES = frozenset({("GET", "/api/status"), ("POST", "/api/consent")})
 
@@ -550,22 +551,47 @@ async def _intro(request: web.Request) -> web.Response:
     return web.json_response({"intro": False})
 
 
+class FeedIndex:
+    """token -> uid of the calendar feeds, read from the bases. The feed has no signature, so a miss must cost
+    nothing: the bases are read again at most every FEED_RESCAN seconds, and a guess between reads is a plain 404.
+    The base stays the truth: a hit is checked against his stored token before anything is served."""
+
+    def __init__(self) -> None:
+        self.uids: dict[str, int] = {}
+        self.scanned = float("-inf")
+        self.built: dict[int, float] = {}  # uid -> when his feed was last built
+
+    async def find(self, main: AppContext, token: str, now: float) -> AppContext | None:
+        uid = self.uids.get(token)
+        if uid is None and now - self.scanned >= FEED_RESCAN:
+            self.scanned = now
+            people = main.tenants.contexts() if main.tenants is not None else [main]
+            self.uids = {t: p.owner.id for p in people if (t := await feed.token_of(p)) and p.owner.id is not None}
+            uid = self.uids.get(token)
+        if uid is None:
+            return None
+        ctx = main.tenants.person(uid) if main.tenants is not None else main
+        if ctx is None or not _consented(main, ctx) or not feed.same(token, await feed.token_of(ctx)):
+            self.uids.pop(token, None)  # a new link, «off», revoked or gone
+            return None
+        return ctx
+
+
 async def _feed(request: web.Request) -> web.Response:
-    main, now = request.app[MAIN], request.app[NOW]()
-    calls = request.app[FEEDS]
-    while calls and now - calls[0] >= 60:
-        calls.popleft()
-    if len(calls) >= FEED_PER_MINUTE:
-        return web.Response(status=429, text="later")
-    calls.append(now)
-    token = request.match_info["token"]
-    people = main.tenants.contexts() if main.tenants is not None else [main]
-    for ctx in people:
-        if _consented(main, ctx) and feed.same(token, await feed.token_of(ctx)):
-            body = await ctx.inflight.run(feed.feed_text(ctx))
-            return web.Response(text=body, content_type="text/calendar", charset="utf-8",
-                                headers={"Cache-Control": "private, max-age=300"})
-    return web.Response(status=404, text="not found")
+    """A person's calendar feed (cal/feed.py): the token in the address is the only lock, as a calendar app sends no
+    initData. Whose it is comes from the bases, never from the address; the same consent as the Mini App. An unknown
+    token, «off» and a revoked person all look alike: 404."""
+    main, now, index = request.app[MAIN], request.app[NOW](), request.app[FEEDS]
+    ctx = await index.find(main, request.match_info["token"], now)
+    if ctx is None:
+        return web.Response(status=404, text="not found")
+    uid = ctx.owner.id or 0  # never None here: the index holds only people with an id
+    if now - index.built.get(uid, float("-inf")) < FEED_GAP:
+        return web.Response(status=429, text="later", headers={"Retry-After": str(int(FEED_GAP))})
+    index.built[uid] = now
+    body = await ctx.inflight.run(feed.feed_text(ctx))
+    return web.Response(text=body, content_type="text/calendar", charset="utf-8",
+                        headers={"Cache-Control": "private, max-age=300"})
 
 
 async def _index(_: web.Request) -> web.FileResponse:
@@ -577,7 +603,7 @@ def build_app(main: AppContext, *, now: Callable[[], float] = time.time) -> web.
     app[MAIN] = main
     app[NOW] = now
     app[LIMITS] = Limits()
-    app[FEEDS] = deque()
+    app[FEEDS] = FeedIndex()
     app.on_response_prepare.append(_headers)
     app.router.add_get("/", _index)
     app.router.add_get(f"/cal/{{token:{feed.TOKEN_RE}}}.ics", _feed)  # outside /api: no initData (_guard)

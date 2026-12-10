@@ -83,6 +83,11 @@ def _section_deed(line: str) -> dict[str, Any]:
 
 
 async def today(ctx: AppContext) -> dict[str, Any]:
+    """The «Сегодня» card: today's items as /day lists them, the first timed one
+    not before now as `next`, the others in `rest` (timed with the past ones marked, then all-day), so 1 + rest is
+    /day's count of today. A feature's lines of the day (ctx.day_sections: a guest's group classes) count as his
+    deeds, by time. Undated items are not here, not even counted; `late` is the dated work before today the summary
+    post marks ⚠️ (features/board), oldest first, and `overdue` its count."""
     now = ctx.clock.now()
     day = now.date()
     items = [i for i in (await by_day(ctx, day, 1))[day] if i.topic not in NON_PLAN_TOPICS]
@@ -96,15 +101,26 @@ async def today(ctx: AppContext) -> dict[str, Any]:
     first = timed[past] if past < len(timed) else None
     rest = [{**d, "past": n < past} for n, d in enumerate(timed) if n != past]
     rest += [{**d, "past": False} for d in allday]
-    return {"day": day.isoformat(), "next": first, "rest": rest,
-            "overdue": await _overdue(ctx, day), "read_at": now.isoformat(timespec="minutes")}
+    late = [_late(ctx, i, day) for i in await overdue(ctx, day)]
+    return {"day": day.isoformat(), "next": first, "rest": rest, "overdue": len(late), "late": late,
+            "read_at": now.isoformat(timespec="minutes")}
 
 
-async def _overdue(ctx: AppContext, today: date) -> int:
-    return sum(1 for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE], types=DAY_TYPES, recurring=False)
-               if i.start_at is not None and i.type != ItemType.EVENT and not i.meta.get("schedule_key")
-               and i.topic not in NON_PLAN_TOPICS and i.topic not in IGNORED_ROLES
-               and local_day(ctx, i.start_at) < today)
+async def overdue(ctx: AppContext, today: date) -> list[Item]:
+    """Dated one-off work left before today, oldest first, one line per deed (twins: services/dedupe): the summary's
+    ⚠️ lines and the «Сегодня» card's «просрочено» (an event passes, a class is on its day only)."""
+    items = [i for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE], types=DAY_TYPES, recurring=False)
+             if i.start_at is not None and i.type != ItemType.EVENT and not i.meta.get("schedule_key")
+             and i.topic not in NON_PLAN_TOPICS and i.topic not in IGNORED_ROLES
+             and local_day(ctx, i.start_at) < today]
+    return unique(ctx, items)
+
+
+def _late(ctx: AppContext, item: Item, today: date) -> dict[str, Any]:
+    """An overdue deed on the card: its day, time and title, its kind."""
+    assert item.start_at is not None
+    return {"day": fmt_day(ctx.clock.local(item.start_at), today), "time": hhmm(ctx, item),
+            "title": " ".join(item.title.split()), "kind": KINDS.get(item.topic or "")}
 
 
 def _fit(blocks: list[str]) -> str:

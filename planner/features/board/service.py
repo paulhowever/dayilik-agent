@@ -219,7 +219,7 @@ async def summary_text(ctx: AppContext, names: Naming | None = None, *, window: 
     count = DAYS if window is None else window
     today = ctx.clock.today()
     by_day = await days.by_day(ctx, today, count)
-    overdue: list[tuple[str, Item]] = []
+    overdue = [(_dated(ctx, i, _label(i, names, own), "⚠️ "), i) for i in await days.overdue(ctx, today)]  # today, first
     extra: dict[date, list[tuple[str, Item]]] = {day: [] for day in by_day}  # a long event's days after its first
     later: list[tuple[str, Item]] = []
     undated: list[tuple[str, Item]] = []
@@ -237,9 +237,7 @@ async def summary_text(ctx: AppContext, names: Naming | None = None, *, window: 
                 extra[day].append((f"• {importance.mark(item.meta)}{label}", item))
         if item.meta.get("schedule_key"):
             continue  # a class is on its day or nowhere
-        if start < today and item.type != ItemType.EVENT:
-            overdue.append((_dated(ctx, item, label, "⚠️ "), item))
-        elif start >= today + timedelta(days=count):
+        if start >= today + timedelta(days=count):
             later.append((_dated(ctx, item, label), item))
     undated.sort(key=lambda row: importance.rank(row[1].meta))
     sections = []

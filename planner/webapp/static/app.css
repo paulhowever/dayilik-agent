@@ -155,6 +155,12 @@ input.toggle:checked::after { left: calc(100% - 28px); }
 .today .rest .n { min-width: 0; overflow-wrap: anywhere; }
 .today .rest .past .n { color: var(--on-brand-soft); }  /* a deed whose time has passed steps back; it is not crossed out */
 .today .late { margin-top: 12px; }
+/* the overdue count is a button of 44 px with the day's caret; its deeds keep the day's rows, the day column wider */
+.today .late.open { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin: 4px 0 -8px; padding: 0; }
+.today .late.open::after { content: ""; width: 6px; height: 6px; border-right: 2px solid; border-bottom: 2px solid;
+  transform: translateY(-2px) rotate(45deg); }
+.today .late.open[aria-expanded="true"]::after { transform: translateY(2px) rotate(225deg); }
+.today .gone .t { min-width: 88px; }
 .today .all { display: block; margin-bottom: -14px; padding: 14px 0; text-decoration: none; }
 .today .all[hidden] { display: none; }
 

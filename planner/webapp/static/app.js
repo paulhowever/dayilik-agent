@@ -238,7 +238,27 @@
       turn();  // folded at first
       add(card, more, list);
     }
-    return add(card, t.overdue ? el("div", "late", "просрочено: " + t.overdue) : null, all);
+    return add(card, lateFold(t), all);
+  }
+
+  // «просрочено: 2» opens to the deeds themselves (day, time, title): what the summary marks ⚠️ (services/days)
+  function lateFold(t) {
+    if (!t.overdue) return null;
+    var late = t.late || [];
+    if (!late.length) return el("div", "late", "просрочено: " + t.overdue);  // an older server: the count only
+    var more = el("button", "late open", "просрочено: " + t.overdue);
+    var list = el("ul", "rest gone");
+    late.forEach(function (x) {
+      add(list, add(el("li"), el("span", "t", [x.day, x.time].filter(Boolean).join(", ")),
+        el("span", "n", [x.kind, x.title].filter(Boolean).join(" · "))));
+    });
+    var turn = function () {
+      list.hidden = !list.hidden;
+      more.setAttribute("aria-expanded", String(!list.hidden));
+    };
+    more.addEventListener("click", turn);
+    turn();  // folded at first
+    return add(el("div"), more, list);
   }
 
   function has(screen) { return state.fields.some(function (f) { return f.screen === screen; }); }

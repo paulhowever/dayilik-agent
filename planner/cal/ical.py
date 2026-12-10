@@ -42,12 +42,10 @@ def summary_for(item: Item) -> str:
     return f"✓ {title}" if item.status == ItemStatus.DONE else title
 
 
-def build_ics(item: Item, *, description: str, now: datetime) -> str:
+def build_event(item: Item, *, description: str, now: datetime) -> Event:
+    """The item's VEVENT alone: one per CalDAV object (build_ics), many in a person's feed (cal/feed.py)."""
     if item.start_at is None:
         raise ValueError("an item without a date has no calendar event")
-    cal = Calendar()
-    cal.add("prodid", "-//planner-bot//RU")
-    cal.add("version", "2.0")
     ev = Event()
     ev.add("uid", item.calendar_uid or event_uid(item))
     ev.add("dtstamp", now)
@@ -78,6 +76,13 @@ def build_ics(item: Item, *, description: str, now: datetime) -> str:
         alarm.add("description", summary_for(item))
         alarm.add("trigger", vDuration.from_ical(trigger))
         ev.add_component(alarm)
-    cal.add_component(ev)
+    return ev
+
+
+def build_ics(item: Item, *, description: str, now: datetime) -> str:
+    cal = Calendar()
+    cal.add("prodid", "-//planner-bot//RU")
+    cal.add("version", "2.0")
+    cal.add_component(build_event(item, description=description, now=now))
     cal.add_missing_timezones()
     return cal.to_ical().decode("utf-8")

@@ -77,6 +77,11 @@ class TopicsRepo:
             return await self.thread_for("feed")
         return await self.bot_thread(bot_topic)
 
+    async def forget(self, thread_ids: list[int]) -> None:
+        """Drop these topics' rows (a person's group unbound: his private chat has no topics)."""
+        for thread_id in thread_ids:
+            await self.db.execute("DELETE FROM topics WHERE thread_id = ?", (thread_key(thread_id),))
+
     async def known(self, role: str) -> bool:
         return await self.db.fetchone("SELECT 1 FROM topics WHERE role = ?", (role,)) is not None
 

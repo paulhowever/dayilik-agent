@@ -20,7 +20,7 @@ log = logging.getLogger(__name__)
 GLOSSARY_STAMP = "state:owner_glossary"  # which OWNER_GLOSSARY his seeded rows are from
 FEATURE_ORDER = ("praise", "media", "proactive", "links", "mail", "rhythm", "markets", "schedule", "sport", "myitmo",
                  "signup", "group", "homework", "board", "study", "coach", "memory", "devpulse", "mycal",
-                 "phrase")  # the phrase last: the morning's last block
+                 "forum", "phrase")  # the phrase last: the morning's last block
 
 
 @dataclass(frozen=True)
@@ -38,8 +38,8 @@ class Pack:
 CORE = "core"
 OWNER = "owner"
 PACKS: tuple[Pack, ...] = (
-    Pack(CORE, "Ядро", ("praise", "media", "proactive", "board", "phrase", "mycal"),
-         guest_ready=("praise", "media", "proactive", "mycal"),
+    Pack(CORE, "Ядро", ("praise", "media", "proactive", "board", "phrase", "mycal", "forum"),
+         guest_ready=("praise", "media", "proactive", "mycal", "forum"),
          guest_jobs=("proactive.morning", "proactive.deadlines", "mycal.sync"),
          guest_settings=("morning_time", "deadlines_time", "quiet_hours", "hints", "morning_sticker",
                          "praise_sticker", "important_offsets", "important_kinds", "call_name"), screen="time"),

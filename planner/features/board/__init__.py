@@ -9,11 +9,14 @@ from aiogram.types import Message
 
 from planner.features.base import Feature, JobSpec, ctx_state
 from planner.features.board import service
-from planner.settings import SettingSpec, parse_flag
+from planner.settings import SettingSpec, int_in, parse_flag
 
 if TYPE_CHECKING:
     from planner.context import AppContext
     from planner.services.bus import ItemEvent
+
+
+PIN_DAYS = int_in(1, 7, "нужно число дней от 1 до 7")  # one rule object: settings() is asked more than once
 
 
 class BoardFeature(Feature):
@@ -32,7 +35,9 @@ class BoardFeature(Feature):
                             doc="живые сообщения плана в summary и itmo: бот правит их сам, закрепляешь ты"),
                 SettingSpec("bot_pins", True, parse_flag,
                             doc="бот сам закрепляет своё сообщение плана в личке и в группе гостя; "
-                                "в твоей группе — никогда")]
+                                "в твоей группе — никогда", screen="time"),
+                SettingSpec("plan_pin_days", service.WINDOW, PIN_DAYS,
+                            doc="сколько дней в сообщении плана в личке, от 1 до 7", screen="time")]
 
     def jobs(self) -> list[JobSpec]:
         return [JobSpec("board.daily", self.refresh_job, schedule="00:05", after_start=self.refresh_job)]
@@ -57,6 +62,16 @@ class BoardFeature(Feature):
     async def on_startup(self, ctx: AppContext) -> None:
         for key in ("plan_source", "plan_board"):  # /settings warns when the plan is shown nowhere
             ctx.setting_hooks.setdefault(key, []).append(service.nowhere_warning)
+
+        async def follow(ctx: AppContext) -> None:
+            """bot_pins or plan_pin_days changed (the Mini App, /settings): the plan message follows now, not at
+            the next change of his deeds; pins off also unpins what the bot pinned in his group."""
+            if not await service.pins(ctx):
+                await service.unpin_group(ctx)
+            await self.board(ctx).refresh(ctx)
+
+        for key in ("bot_pins", "plan_pin_days"):
+            ctx.setting_hooks.setdefault(key, []).append(follow)
 
     async def on_shutdown(self, ctx: AppContext) -> None:
         self.board(ctx).cancel()

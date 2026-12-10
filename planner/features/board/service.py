@@ -331,6 +331,18 @@ async def _drop(ctx: AppContext, state: dict[str, Any], role: str, chat_id: int 
     await ctx.kv.set(STATE, state)
 
 
+async def unpin_group(ctx: AppContext) -> None:
+    """bot_pins off in a guest's own group: the bot takes off the pins it made there (the messages stay, edited in
+    place); the owner's group has no pin of the bot's to take off."""
+    if ctx.runs_instance or ctx.owner.chat_id is None:
+        return
+    state = await ctx.kv.get(STATE) or {}
+    for role in ("summary", "itmo"):
+        entry = state.get(role) or {}
+        if entry.get("id") and entry.get("chat", ctx.owner.chat_id) == ctx.owner.chat_id:
+            await ctx.tg.unpin(int(entry["id"]))
+
+
 async def _private(ctx: AppContext, state: dict[str, Any], force: bool) -> None:
     """His private chat's one plan message (a guest, a solo owner): WINDOW days, made silently and pinned once
     outside his quiet hours when there is something in it, edited in place since (an edit makes no sound)."""
@@ -338,7 +350,7 @@ async def _private(ctx: AppContext, state: dict[str, Any], force: bool) -> None:
         if DM in state:
             await _drop(ctx, state, DM, None)
         return
-    text = await summary_text(ctx, await naming(ctx), window=WINDOW)
+    text = await summary_text(ctx, await naming(ctx), window=int(await ctx.kv.get("plan_pin_days") or WINDOW))
     entry = state.get(DM) or {}
     new_hash = digest(text)
     if entry.get("id"):

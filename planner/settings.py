@@ -238,7 +238,7 @@ def _quiet_hours_value(value: Any) -> str:
     return str(value).strip()
 
 
-def _int_in(low: int, high: int, reason: str) -> Callable[[Any], int]:
+def int_in(low: int, high: int, reason: str) -> Callable[[Any], int]:
     """An integer low..high; reason is the whole complaint (the same for a non-number and one out of range)."""
     def rule(value: Any) -> int:
         try:
@@ -424,7 +424,7 @@ _RULES: dict[str, Callable[..., Any]] = {
     **dict.fromkeys(_SCHEDULE_KEYS, _schedule_value),
     **dict.fromkeys(_FLAGS, parse_flag),
     "quiet_hours": _quiet_hours_value,
-    "push_limit": _int_in(0, 50, "нужно число от 0 до 50"),
+    "push_limit": int_in(0, 50, "нужно число от 0 до 50"),
     "market_crypto": _coin_list,
     "market_currencies": _market_list(str.upper),
     "market_shares": _market_list(str.upper),
@@ -433,14 +433,14 @@ _RULES: dict[str, Callable[..., Any]] = {
     "training_time": _hhmm_value,
     "quiet_topics": _quiet_topics_value,
     "history_topics": _history_topics_value,
-    "history_daily_tokens": _int_in(0, 1_000_000, "нужно число токенов от 0 до 1000000"),
-    "vault_daily_tokens": _int_in(0, 1_000_000, "нужно число токенов от 0 до 1000000"),
-    "max_users": _int_in(1, 20, "нужно число людей от 1 до 20"),
-    "guest_daily_tokens": _int_in(1000, 1_000_000, "нужно число токенов от 1000 до 1000000"),
-    "guest_monthly_tokens": _int_in(10_000, 30_000_000, "нужно число токенов от 10000 до 30000000"),
-    "open_daily_joins": _int_in(1, 20, "нужно число входов от 1 до 20"),
-    "guest_daily_messages": _int_in(10, 1000, "нужно число сообщений от 10 до 1000"),
-    "guest_daily_files": _int_in(1, 100, "нужно число файлов от 1 до 100"),
+    "history_daily_tokens": int_in(0, 1_000_000, "нужно число токенов от 0 до 1000000"),
+    "vault_daily_tokens": int_in(0, 1_000_000, "нужно число токенов от 0 до 1000000"),
+    "max_users": int_in(1, 20, "нужно число людей от 1 до 20"),
+    "guest_daily_tokens": int_in(1000, 1_000_000, "нужно число токенов от 1000 до 1000000"),
+    "guest_monthly_tokens": int_in(10_000, 30_000_000, "нужно число токенов от 10000 до 30000000"),
+    "open_daily_joins": int_in(1, 20, "нужно число входов от 1 до 20"),
+    "guest_daily_messages": int_in(10, 1000, "нужно число сообщений от 10 до 1000"),
+    "guest_daily_files": int_in(1, 100, "нужно число файлов от 1 до 100"),
     "owner_name": _owner_name_value,
     "call_name": _call_name_value,
     "bot_topic": _bot_topic_value,
@@ -455,7 +455,7 @@ _RULES: dict[str, Callable[..., Any]] = {
     "important_offsets": _deadline_offsets_value,
     "important_kinds": _important_kinds_value,
     "gym_goal_date": _iso_date_or_none,
-    "sport_days": _int_in(1, 30, "нужно число дней от 1 до 30"),
+    "sport_days": int_in(1, 30, "нужно число дней от 1 до 30"),
     "sport_teams": _sport_teams_value,
     "plan_source": _plan_source_value,
 }
@@ -570,7 +570,7 @@ GROUPS = {"board": "План", "group": "Беседа", "homework": "Задан�
 _TITLES = {
     "watch_sheets": "Таблицы записи", "watch_group": "Таблицы записи в беседе",
     "watch_subjects": "Предметы таблиц записи", "watch_teachers": "Любимые преподаватели",  # hidden: /undo says them
-    "plan_board": "Живой план в топиках", "bot_pins": "Бот закрепляет план сам",
+    "plan_board": "Живой план в топиках", "bot_pins": "Бот закрепляет план сам", "plan_pin_days": "Дней в окне",
     "group_relay": "Пункты учёбы в беседу", "group_ask": "Модель отвечает на @бот",
     "group_capture": "Переносы и дедлайны из беседы", "group_daily": "Сообщений в день",
     "group_daily_tokens": "Токены беседы в день", "group_hide": "Скрыть пары в беседе",

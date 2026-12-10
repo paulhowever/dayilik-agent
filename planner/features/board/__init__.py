@@ -29,13 +29,16 @@ class BoardFeature(Feature):
 
     def settings(self) -> list[SettingSpec]:
         return [SettingSpec("plan_board", True, parse_flag,
-                            doc="живые сообщения плана в summary и itmo: бот правит их сам, закрепляешь ты")]
+                            doc="живые сообщения плана в summary и itmo: бот правит их сам, закрепляешь ты"),
+                SettingSpec("bot_pins", True, parse_flag,
+                            doc="бот сам закрепляет своё сообщение плана в личке и в группе гостя; "
+                                "в твоей группе — никогда")]
 
     def jobs(self) -> list[JobSpec]:
         return [JobSpec("board.daily", self.refresh_job, schedule="00:05", after_start=self.refresh_job)]
 
     def help(self) -> list[str]:
-        return ["…"]
+        return ["/board — обновить сообщения плана (удалённое пришлю заново)"]
 
     def router(self) -> Router:
         router = Router(name="board")
@@ -46,7 +49,8 @@ class BoardFeature(Feature):
                 await message.reply("🗂 Сообщения плана выключены: /settings plan_board on")
                 return
             await self.board(ctx).refresh(ctx, force=True)
-            await message.reply("🗂 Обновил сообщения плана в summary и itmo")
+            await message.reply("🗂 Обновил сообщения плана в summary и itmo" if ctx.runs_instance
+                                else "🗂 Обновил сообщение плана")
 
         return router
 

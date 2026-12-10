@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import Protocol, TypeVar
 
 from aiogram import Bot
-from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramRetryAfter
 from aiogram.types import (
     BotCommand,
     BotCommandScopeChat,
@@ -162,6 +162,10 @@ class Messenger(Protocol):
 
     async def delete(self, msg_id: int, *, chat_id: int | None = None) -> None: ...
 
+    async def pin(self, msg_id: int, *, chat_id: int | None = None) -> bool: ...
+
+    async def unpin(self, msg_id: int, *, chat_id: int | None = None) -> None: ...
+
     async def download(self, file_id: str) -> bytes: ...
 
     async def set_commands(self, commands: list[tuple[str, str]], *, chat_id: int) -> None: ...
@@ -291,6 +295,21 @@ class BotMessenger:
         except TelegramBadRequest:
             pass
 
+    async def pin(self, msg_id: int, *, chat_id: int | None = None) -> bool:
+        """Pin quietly; False when Telegram refused (no right, the message gone): the message lives unpinned."""
+        try:
+            return await self.bot.pin_chat_message(chat_id=self._chat(chat_id), message_id=msg_id,
+                                                   disable_notification=True)
+        except TelegramAPIError as exc:
+            log.info("pin refused: %s", type(exc).__name__)
+            return False
+
+    async def unpin(self, msg_id: int, *, chat_id: int | None = None) -> None:
+        try:
+            await self.bot.unpin_chat_message(chat_id=self._chat(chat_id), message_id=msg_id)
+        except TelegramAPIError as exc:
+            log.info("unpin refused: %s", type(exc).__name__)
+
     async def set_commands(self, commands: list[tuple[str, str]], *, chat_id: int) -> None:
         """The «/» menu of one chat: (command, description) pairs, only there (the owner's chats keep theirs)."""
         await self.bot.set_my_commands([BotCommand(command=c, description=d) for c, d in commands],
@@ -306,12 +325,12 @@ class BotMessenger:
         return buffer.read()
 
 
-async def send_silently(tg: Messenger, text: str, *, thread_id: int | None = None) -> int:
+async def send_silently(tg: Messenger, text: str, *, thread_id: int | None = None, chat_id: int | None = None) -> int:
     """Without a sound where the port can (BotMessenger.send_silent); any other port (the tests' fake) sends it
     plainly. Not a Messenger method: one caller (services/changes.py) does not justify a new port method."""
     if isinstance(tg, BotMessenger):
-        return await tg.send_silent(text, thread_id=thread_id)
-    return await tg.send(text, thread_id=thread_id)
+        return await tg.send_silent(text, thread_id=thread_id, chat_id=chat_id)
+    return await tg.send(text, thread_id=thread_id, chat_id=chat_id)
 
 
 async def set_profile(bot: Bot, description: str, short: str) -> list[str]:

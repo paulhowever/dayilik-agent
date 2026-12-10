@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from planner.models import Item, ItemStatus, ItemType
 from planner.services import days, plan_input, subjects
 from planner.services.dedupe import unique
+from planner.services.notify import in_quiet_hours
 from planner.services.agenda import DAY_TYPES, hhmm, local_day
 from planner.text import importance
 from planner.text.dates import MONTH_SHORT, WEEKDAY_SHORT, fmt_day
@@ -20,6 +21,7 @@ from planner.text.links import linked, source_link
 from planner.text.study import when as study_when, work_url
 from planner.text.subjects import named_in
 from planner.text.ru import plural
+from planner.tg import send_silently
 from planner.topics import IGNORED_ROLES, NON_PLAN_TOPICS, plan_post
 
 if TYPE_CHECKING:
@@ -35,6 +37,8 @@ MAX_WAIT = 20.0  # …but no later than this after the first one, however long t
 RETRY = 120.0
 RETRIES = 5  # then the next change or the daily job
 DAYS = 14
+WINDOW = 3  # the private chat's plan message: today, tomorrow, the day after
+DM = "dm"  # its role in STATE
 
 
 def visible_len(html: str) -> int:
@@ -262,7 +266,19 @@ async def summary_text(ctx: AppContext, names: Naming | None = None, *, window: 
 
 # --- the messages --------------------------------------------------------------------------------------------
 
-async def _put(ctx: AppContext, state: dict[str, Any], role: str, text: str, force: bool) -> None:
+async def pins(ctx: AppContext) -> bool:
+    if ctx.runs_instance and ctx.owner.chat_id is not None:
+        return False
+    return bool(await ctx.kv.get("bot_pins"))
+
+
+def blank(text: str) -> bool:
+    """A window with nothing in it: every day «—» and no later or undated count."""
+    return all(line.startswith("<b>") or line in ("—", "") for line in text.split("\n")[1:])
+
+
+async def _put(ctx: AppContext, state: dict[str, Any], role: str, text: str, force: bool,
+               pin: bool = False) -> None:
     """Edit the role's message when its text changed (force: always, so a deleted one is found); send a new one
     once when it is gone or the topic moved. An unbound topic gets nothing, never General instead."""
     thread = await ctx.topics.thread_for(role)
@@ -289,16 +305,65 @@ async def _put(ctx: AppContext, state: dict[str, Any], role: str, text: str, for
         msg_id = await ctx.tg.send(text, thread_id=thread)
     state[role] = {"id": msg_id, "thread": thread, "hash": new_hash}
     await ctx.kv.set(STATE, state)
+    if pin:  # once, when it is made: unpinned by him, it is not pinned again
+        await ctx.tg.pin(msg_id)
+
+
+async def _drop(ctx: AppContext, state: dict[str, Any], role: str, chat_id: int | None) -> None:
+    """Unpin and delete a plan message no longer shown (pins off; his private chat's once he moved to his group)."""
+    entry = state.pop(role, None) or {}
+    if entry.get("id"):
+        await ctx.tg.unpin(int(entry["id"]), chat_id=chat_id)
+        await ctx.tg.delete(int(entry["id"]), chat_id=chat_id)
+    await ctx.kv.set(STATE, state)
+
+
+async def _private(ctx: AppContext, state: dict[str, Any], force: bool) -> None:
+    """His private chat's one plan message (a guest, a solo owner): WINDOW days, made silently and pinned once
+    outside his quiet hours when there is something in it, edited in place since (an edit makes no sound)."""
+    if not await pins(ctx):  # without the pin the message would scroll away: none at all
+        if DM in state:
+            await _drop(ctx, state, DM, None)
+        return
+    text = await summary_text(ctx, await naming(ctx), window=WINDOW)
+    entry = state.get(DM) or {}
+    new_hash = digest(text)
+    if entry.get("id"):
+        if entry.get("hash") == new_hash and not force:
+            return
+        try:
+            await ctx.tg.edit(int(entry["id"]), text)
+        except LookupError:
+            log.info("the private plan message is gone: a new one with the next change")
+            state.pop(DM, None)
+            await ctx.kv.set(STATE, state)
+        else:
+            state[DM] = {**entry, "hash": new_hash}
+            await ctx.kv.set(STATE, state)
+            return
+    if blank(text) or in_quiet_hours(ctx.clock.now(), await ctx.kv.get("quiet_hours") or "00:00-00:00"):
+        return
+    msg_id = await send_silently(ctx.tg, text)
+    state[DM] = {"id": msg_id, "thread": None, "hash": new_hash}
+    await ctx.kv.set(STATE, state)
+    await ctx.tg.pin(msg_id)
 
 
 async def refresh(ctx: AppContext, *, force: bool = False) -> None:
-    if not await ctx.kv.get("plan_board") or ctx.owner.chat_id is None:
+    """Both messages in a planner group: itmo, then summary; in a private chat its one window message."""
+    if not await ctx.kv.get("plan_board"):
         return
     state = dict(await ctx.kv.get(STATE) or {})
+    if ctx.owner.chat_id is None:
+        await _private(ctx, state, force)
+        return
+    if DM in state and ctx.owner.id is not None:  # moved from his private chat to his group: the plan lives there now
+        await _drop(ctx, state, DM, ctx.owner.id)
     study = await study_items(ctx)
     names = await naming(ctx)
-    await _put(ctx, state, "itmo", itmo_text(ctx, study, names), force)
-    await _put(ctx, state, "summary", await summary_text(ctx, names), force)
+    pin = await pins(ctx)
+    await _put(ctx, state, "itmo", itmo_text(ctx, study, names), force, pin)
+    await _put(ctx, state, "summary", await summary_text(ctx, names), force, pin)
 
 
 NOWHERE = ("⚠️ План сейчас не видно нигде: plan_source = board (закрепы — не план), а сообщения плана выключены. "

@@ -550,7 +550,9 @@ class Parser:
                 kept.append(d)
                 continue
             main = next((k for k in kept if k.segment.idx == d.segment.idx), None)
-            if main is not None and not _ASK_TASK_RE.search(d.item.title) \
+            if main is not None and d.item.start_at is not None and main.item.start_at is None:
+                Parser._takes_term(main, d)
+            elif main is not None and not _ASK_TASK_RE.search(d.item.title) \
                     and any(not _droppable(w) for w in _words(d.item.title)):
                 add = d.item.title.strip().lstrip("+ ")
                 if add.lower() not in main.item.title.lower():
@@ -558,6 +560,18 @@ class Parser:
         # every piece of a line can't go: the line keeps its first card then
         lost = {d.segment.idx for d in drafts} - {d.segment.idx for d in kept}
         return kept + [next(d for d in drafts if d.segment.idx == i) for i in sorted(lost)]
+
+    @staticmethod
+    def _takes_term(main: Draft, piece: Draft) -> None:
+        item, text = main.item, main.segment.text
+        if item.type == ItemType.NOTE:  # the line itself: its deed is the clauses that are not only its term
+            clauses = [c.strip() for c in re.split(r"[,;]", text)]
+            item.title = ", ".join(c for c in clauses if any(not _droppable(w) for w in _words(c)))[:200] or item.title
+        item.start_at, item.end_at, item.all_day = piece.item.start_at, piece.item.end_at, piece.item.all_day
+        if _DD_RE.search(text):
+            item.type = ItemType.DEADLINE
+        elif item.type == ItemType.NOTE:
+            item.type = ItemType.TASK
 
     def _one_note(self, msg: IncomingMessage, seg: Segment, noted: set[int]) -> list[Draft]:
         if seg.idx in noted:

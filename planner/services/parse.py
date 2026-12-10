@@ -29,6 +29,7 @@ from planner.text.deeds import (
     _DD_RE,
     _PART_OF_DAY_RE,
     _WEEK_RE,
+    _droppable,
     _names_time,
     _not_a_deed,
     _words,
@@ -549,7 +550,8 @@ class Parser:
                 kept.append(d)
                 continue
             main = next((k for k in kept if k.segment.idx == d.segment.idx), None)
-            if main is not None and not _ASK_TASK_RE.search(d.item.title) and _words(d.item.title):
+            if main is not None and not _ASK_TASK_RE.search(d.item.title) \
+                    and any(not _droppable(w) for w in _words(d.item.title)):
                 add = d.item.title.strip().lstrip("+ ")
                 if add.lower() not in main.item.title.lower():
                     main.item.title = f"{main.item.title} + {add}"[:200]

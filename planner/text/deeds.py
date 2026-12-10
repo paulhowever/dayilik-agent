@@ -157,7 +157,7 @@ def _not_a_deed(title: str, line: str, others: bool) -> bool:
     if not others:
         return False
     words = _words(title)
-    if title.lstrip().startswith("+") or not words or all(w in _ASK_WORDS for w in words):
+    if title.lstrip().startswith("+") or not words or all(_droppable(w) for w in words):
         return True
     at = line.lower().find(title.strip().lower())
     return at > 0 and line[:at].rstrip(" (").endswith("+")

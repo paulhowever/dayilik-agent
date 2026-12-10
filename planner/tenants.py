@@ -124,6 +124,10 @@ class Tenants:
         self.chats = repo
         self._hosts = {c.chat_id: c.user_id for c in await repo.all() if c.user_id != owner}
 
+    def refusal(self, user_id: int, chat_id: int) -> str | None:
+        """Why this chat can never be his group (the owner's chats, another person's group), None when it can."""
+        return self._refused(user_id, chat_id)
+
     def _refused(self, user_id: int, chat_id: int) -> str | None:
         settings = self.main.settings
         if chat_id >= 0:

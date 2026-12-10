@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from planner.features.base import Feature
     from planner.tenants import Tenants
 
-OBSERVERS = ("message", "edited_message", "callback_query")
+OBSERVERS = ("message", "edited_message", "callback_query", "my_chat_member")
 
 
 def install_session_middlewares(bot: Bot, ctx: AppContext) -> None:

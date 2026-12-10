@@ -99,7 +99,7 @@ async def main() -> None:
         # A 50 s long poll answers as fast as a 10 s one (Telegram replies on the first update) with 5x fewer calls.
         # The session stays open after polling: handlers still finishing may reply.
         await dp.start_polling(bot, polling_timeout=50, close_bot_session=False,
-                               allowed_updates=["message", "edited_message", "callback_query"])
+                               allowed_updates=["message", "edited_message", "callback_query", "my_chat_member"])
     finally:
         if people is not None and not people.done():  # stopped while the people still open: the rest stay closed
             people.cancel()

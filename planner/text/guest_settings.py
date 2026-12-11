@@ -39,7 +39,10 @@ DOCS = {"morning_time": "утренний план",
         # the sport pack: his switch, then the whole Champions League and his own teams (ESPN ids)
         "sport": "футбол в плане: матчи твоих команд, без пингов",
         "sport_ucl": "вся Лига чемпионов, а не только твои команды",
-        "sport_teams": "твои команды: Арсенал, Севилья — найду их сам; off — убрать все"}
+        "sport_teams": "твои команды: Арсенал, Севилья — найду их сам; off — убрать все",
+        # the bot's tone
+        "tone": "как я пишу: спокойный, свой или дерзкий; факты и даты те же",
+        "tone_swear": "мат при тоне «свой» или «дерзкий» (on или off)"}
 EXAMPLES = {"morning_time": "09:00", "deadlines_time": "09:05", "monthly_time": "10:00",
             "quiet_hours": "00:00-08:00", "hints": "off",
             "morning_sticker": "on", "praise_sticker": "on",
@@ -50,7 +53,7 @@ EXAMPLES = {"morning_time": "09:00", "deadlines_time": "09:05", "monthly_time": 
             "market_morning": "off",
             "market_crypto": "bitcoin,ethereum", "market_currencies": "USD,CNY", "market_shares": "TEST1,TEST2",
             "market_alert_pct": "5", "market_alert_crypto_pct": "8", "sport": "on", "sport_ucl": "off",
-            "sport_teams": "Севилья,Арсенал"}
+            "sport_teams": "Севилья,Арсенал", "tone": "свой", "tone_swear": "off"}
 FORMATS = {"morning_time": "время в формате 08:30", "deadlines_time": "время в формате 08:30",
            "monthly_time": "время в формате 08:30",
            "quiet_hours": "тихие часы в формате 23:30-08:00", "hints": "on или off", "morning_sticker": "on или off",
@@ -67,7 +70,8 @@ FORMATS = {"morning_time": "время в формате 08:30", "deadlines_time
            "market_currencies": "коды валют через запятую, например USD,CNY",
            "market_shares": "тикеры через запятую", "market_alert_pct": "число процентов, например 5",
            "market_alert_crypto_pct": "число процентов, например 8", "sport": "on или off", "sport_ucl": "on или off",
-           "sport_teams": "команды через запятую: Севилья, Арсенал (или с id на espn.com: Арсенал:101)"}
+           "sport_teams": "команды через запятую: Севилья, Арсенал (или с id на espn.com: Арсенал:101)",
+           "tone": "спокойный, свой или дерзкий", "tone_swear": "on или off"}
 # key → (its name at the start of a sentence, the word before its value)
 _NAMES = {"morning_time": ("Утро", "в "), "deadlines_time": ("Напоминания о сроках", "в "),
           "monthly_time": ("Итог месяца", "в "),
@@ -81,7 +85,8 @@ _NAMES = {"morning_time": ("Утро", "в "), "deadlines_time": ("Напоми�
           "market_morning": ("Рынки в утре", ""), "market_crypto": ("Монеты", ""),
           "market_currencies": ("Валюты", ""), "market_shares": ("Акции", ""),
           "market_alert_pct": ("Порог по акциям", ""), "market_alert_crypto_pct": ("Порог по крипте", ""),
-          "sport": ("Футбол", ""), "sport_ucl": ("Вся Лига чемпионов", ""), "sport_teams": ("Команды", "")}
+          "sport": ("Футбол", ""), "sport_ucl": ("Вся Лига чемпионов", ""), "sport_teams": ("Команды", ""),
+          "tone": ("Тон", ""), "tone_swear": ("Мат", "")}
 # key → the flag of his own base the key needs before his /settings and Mini App list it: study_hide once he joined the
 # group's study layer (features/study JOINED; after his «Нет» there is not a word about study); his market lists and
 # thresholds once he turned the markets on

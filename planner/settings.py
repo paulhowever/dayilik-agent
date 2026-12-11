@@ -20,6 +20,7 @@ from typing import Any
 
 from planner.text.coins import CRYPTO_TICKERS, TICKER_TO_COIN
 from planner.text.dates import WEEKDAY_KEYS, WEEKDAY_SHORT
+from planner.text import tone
 from planner.text.schedule import parse_classes, parse_schedule
 from planner.topics import ALWAYS_QUIET, HARD_QUIET, IGNORED_ROLES, KNOWN_ROLES, UNREAD_ROLES, topic_role
 
@@ -71,6 +72,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "important_offsets": [14, 7, 3, 2, 1, 0],
     "important_kinds": ["экзамен", "зачёт", "защита", "кр", "собес"],
     "important_undated_weekly": False,
+    "tone": "спокойный",
+    "tone_swear": False,
     "lab_day": None,  # the day labs are done (else the ITMO day); Rhythm may change it
     # Items are tracked silently, the bot only reacts 👌 to the message; /what (reply) shows what it understood.
     "classes_question_time": "sun 17:30",
@@ -148,7 +151,8 @@ _NOT_EDITABLE = {
 }
 _FLAGS = {"ask_mood", "markets_on", "market_morning",
           "evening_check", "sport", "sport_ucl", "rhythm", "busy_calendar", "asks_capture",
-          "vault_out", "mail_watch", "hints", "morning_sticker", "important_undated_weekly", "access_open"}
+          "vault_out", "mail_watch", "hints", "morning_sticker", "important_undated_weekly", "access_open",
+          "tone_swear"}
 _RU_WEEKDAYS: dict[str, str] = dict(zip(WEEKDAY_SHORT, WEEKDAY_KEYS, strict=True))
 
 
@@ -464,6 +468,7 @@ _RULES: dict[str, Callable[..., Any]] = {
     "sport_days": int_in(1, 30, "нужно число дней от 1 до 30"),
     "sport_teams": _sport_teams_value,
     "plan_source": _plan_source_value,
+    "tone": tone.level_of,
 }
 
 
@@ -537,6 +542,8 @@ _CORE_TEXTS = {
     "important_offsets": ("", "дни до срока важного дела, вместе с обычными"),
     "important_kinds": ("", "такие дела важные без слова: экзамен, зачёт, защита, кр, собес"),
     "call_name": ("", "имя в первой строке утреннего плана; пусто — без имени"),
+    "tone": ("Тон", "как я пишу: спокойный, свой или дерзкий; факты и даты не меняются"),
+    "tone_swear": ("Можно мат", "только при тоне «свой» или «дерзкий»"),
     "important_undated_weekly": ("Важное без даты в итоге недели",
                                  "одна строка в воскресном итоге, до трёх дел; выкл — о делах без даты бот молчит"),
     "max_users": ("Мест в боте", "людей в планере, с тобой; чтобы пустить ещё одного, нужно свободное место"),
@@ -602,7 +609,7 @@ _TITLES = {
     "phrase_on": "Фраза дня в утре", "phrase_themes": "Темы фразы дня", "phrases": "Свои фразы дня",
 }
 _SCREENS = {
-    **dict.fromkeys((*_TIME_SCREEN, "hints", "morning_sticker"), "time"),
+    **dict.fromkeys((*_TIME_SCREEN, "hints", "morning_sticker", "tone", "tone_swear"), "time"),
     **dict.fromkeys(("class_links", "myitmo_hide", "lab_day"), "study"),
     **dict.fromkeys(("gym_days", "training_time", "gym_goal_date", "sport", "sport_ucl", "sport_teams", "sport_days",
                      "sport_time"), "sport"),

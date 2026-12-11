@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from planner.models import IncomingMessage
 from planner.repo.small import PendingInput
+from planner.text import tone
 from planner.text.dates import fmt_day, parse_date_input, parse_time_input
 
 if TYPE_CHECKING:
@@ -69,7 +70,7 @@ async def reply_to_card(ctx: AppContext, item_id: int, msg: IncomingMessage) -> 
     text = msg.text.strip().lower()
     if text in UNDO_WORDS:
         restored = await ctx.actions.undo(item_id=item_id)
-        note = "↩️ откатил" if restored else "Нечего откатывать."
+        note = "↩️ откатил" if restored else await tone.said(ctx.kv, "undo_none")
         await ctx.tg.send(note, thread_id=msg.thread_id, reply_to=msg.msg_id, chat_id=msg.chat_id)
         return
     day = parse_date_input(text, ctx.clock.today(), ahead=True)  # «пт» on a Friday: the next one

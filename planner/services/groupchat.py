@@ -19,7 +19,7 @@ OUTBOX = "state:group_outbox"  # texts held by the quiet hours, oldest first
 
 
 # the model's work for the chat (the group feature says the same; a test holds them together): one cap
-CHAT_TASKS = ("group_ask", "group_capture", "group_record")
+CHAT_TASKS = ("group_ask", "group_record")
 
 
 def _n(n: int) -> str:

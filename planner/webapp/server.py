@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
 
+from planner import logtag
 from planner.cal import feed
 from planner.services import access_log, assistant, days, layer_ask, memory_graph, rights
 from planner.services.access import (CONSENT_FULL, CONSENT_HEAD, CONSENT_INTRO, CONSENT_POINTS, CONSENT_TAIL, NO_PLACE,
@@ -48,6 +49,7 @@ CTX: web.RequestKey[Any] = web.RequestKey("ctx")  # request: the asker's context
 UID: web.RequestKey[int] = web.RequestKey("uid")  # request: the signed uid on the status path (no context)
 LIMITS: web.AppKey[Limits] = web.AppKey("limits")
 FEEDS: web.AppKey[FeedIndex] = web.AppKey("feeds")
+PAGE_ERRORS: web.AppKey[dict[int, float]] = web.AppKey("page_errors")  # uid -> when his page last reported one
 FEED_RESCAN = 30.0  # seconds: an unknown token reads the bases at most this often, however many guesses come
 FEED_GAP = 10.0  # seconds: one feed is built at most this often; a calendar app polls every few minutes at most
 # the only /api/* a signed person without a context reaches; the rest is 403 for him
@@ -94,7 +96,18 @@ async def _guard(request: web.Request, handler: Handler) -> web.StreamResponse:
         log.info("webapp: %s is nobody here", log_tag(uid))
         return _error(403, "нет доступа")
     request[CTX] = ctx
-    return await ctx.inflight.run(handler(request))
+    with logtag.tagged(None if ctx is main else log_tag(uid)):
+        await _seen(ctx)
+        return await ctx.inflight.run(handler(request))
+
+
+async def _seen(ctx: AppContext) -> None:
+    if ctx.access is None or ctx.owner.id is None:
+        return
+    try:
+        await ctx.access.seen(ctx.owner.id)
+    except Exception:  # bookkeeping for the 90-day cleanup: never worth his screen
+        log.exception("webapp: last_seen not written")
 
 
 async def _stranger(request: web.Request, handler: Handler, uid: int) -> web.StreamResponse:
@@ -324,6 +337,9 @@ async def _change(request: web.Request) -> web.Response:
     if not rights.can_edit(ctx, key):
         log.info("webapp: %s may not change %s", log_tag(ctx.owner.id), key)
         return _error(403, "эту настройку здесь не поменять")
+    if "was" in body and (now := await ctx.kv.get(key)) != body["was"]:
+        log.info("webapp: %s %s changed since the screen", log_tag(ctx.owner.id), key)
+        return web.json_response({"error": "Уже поменялось — показал как сейчас", "value": now}, status=409)
     if value == "off" and isinstance(default_of(key), list):
         value = []
     if kind_of(REGISTRY[key]) == "json" and isinstance(value, str) and value.strip() not in ("", "off"):
@@ -340,6 +356,26 @@ async def _change(request: web.Request) -> web.Response:
     log.info("webapp: %s changed %s", log_tag(ctx.owner.id), key)
     value = await ctx.kv.get(key)  # as its hooks left it: sport_teams gets the ids of his names
     return web.json_response({"key": key, "value": value, "notes": notes})
+
+
+PAGE_ERROR = 300  # characters of the page's error kept in the log
+PAGE_ERROR_GAP = 60.0  # seconds: a page that breaks on every «Повторить» writes one line a minute
+
+
+async def _page_error(request: web.Request) -> web.Response:
+    ctx = request[CTX]
+    try:
+        body = await request.json()
+    except ValueError:
+        return _error(400, "не JSON")
+    text = body.get("error") if isinstance(body, dict) else None
+    if not isinstance(text, str):
+        return _error(400, "нужен error")
+    uid, now, last = ctx.owner.id or 0, request.app[NOW](), request.app[PAGE_ERRORS]
+    if now - last.get(uid, float("-inf")) >= PAGE_ERROR_GAP:
+        last[uid] = now
+        log.warning("webapp: %s page error: %r", log_tag(ctx.owner.id), text[:PAGE_ERROR])
+    return web.json_response({})
 
 
 async def _undo(request: web.Request) -> web.Response:
@@ -635,6 +671,7 @@ def build_app(main: AppContext, *, now: Callable[[], float] = time.time) -> web.
     app[MAIN] = main
     app[NOW] = now
     app[LIMITS] = Limits()
+    app[PAGE_ERRORS] = {}
     app[FEEDS] = FeedIndex()
     app.on_response_prepare.append(_headers)
     app.router.add_get("/", _index)
@@ -656,6 +693,7 @@ def build_app(main: AppContext, *, now: Callable[[], float] = time.time) -> web.
     app.router.add_get("/api/people", _people)
     app.router.add_post("/api/people", _decide)
     app.router.add_post("/api/undo", _undo)
+    app.router.add_post("/api/error", _page_error)
     app.router.add_post("/api/intro", _intro)
     app.router.add_get("/api/status", _status)
     app.router.add_post("/api/consent", _consent)

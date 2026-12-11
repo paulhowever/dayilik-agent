@@ -34,7 +34,6 @@ KEEP_DAYS = 30  # a revoked person's folder stays this long («Разблоки�
 INACTIVE_DAYS = 90  # no message this long: his folder goes (a warning WARN_BEFORE days earlier)
 WARN_BEFORE = 7
 DROPPED = "state:access_dropped"  # {"day": ISO, "n": requests turned away that day}, reported the next day
-DAILY_TIME = "10:00"
 USERS_HEAD = "Свободных мест"  # the first words of /users: the buttons under it redraw the list, not a card
 BLOCKED_HEAD = "Заблокированы"  # the first words of the blocked list (acc:bl:<page>)
 BLOCKED_PAGE = 20  # rows of the blocked list per message: /users itself shows them as a count

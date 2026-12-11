@@ -652,7 +652,7 @@
         add(box, row("PR " + pr.number + " · " + pr.title, pr.draft ? "в работе" : "ждёт слияния", null, "name"));
       });
     } else {
-      add(box, row(gh ? gh.error : "GitHub …", null, null));
+      add(box, row(gh ? gh.error : "GitHub не подключён: GITHUB_CI_TOKEN и GITHUB_REPO в .env сервера", null, null));
     }
     var night = t.waiting ? "в очереди на ночь есть" : "очередь на ночь пуста";
     add(box, row("Выкат", [t.version, night, "выкатов за неделю " + t.deploys_week].filter(Boolean).join(" · "), null));

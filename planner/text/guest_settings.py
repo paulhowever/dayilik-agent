@@ -15,6 +15,7 @@ from planner.text.schedule import parse_classes
 # key → what it is, as his /settings lists it
 DOCS = {"morning_time": "утренний план",
         "deadlines_time": "напоминания о сроках, в своё время: утро его не сдвигает",
+        "monthly_time": "итог месяца 1-го числа: картинка закрытого за месяц",
         "quiet_hours": "тихие часы: в них бот молчит, сообщения придут после",
         "hints": "подсказки о возможностях: строка под квитанцией или ответом, не чаще раза в день",
         "morning_sticker": "стикер после утреннего плана (on или off)",
@@ -39,7 +40,8 @@ DOCS = {"morning_time": "утренний план",
         "sport": "футбол в плане: матчи твоих команд, без пингов",
         "sport_ucl": "вся Лига чемпионов, а не только твои команды",
         "sport_teams": "…"}
-EXAMPLES = {"morning_time": "09:00", "deadlines_time": "09:05", "quiet_hours": "00:00-08:00", "hints": "off",
+EXAMPLES = {"morning_time": "09:00", "deadlines_time": "09:05", "monthly_time": "10:00",
+            "quiet_hours": "00:00-08:00", "hints": "off",
             "morning_sticker": "on", "praise_sticker": "on",
             "important_offsets": "14,7,3,1,0", "important_kinds": "экзамен,собес",
             "call_name": "Аня", "phrase_on": "on", "phrase_themes": "фокус,старт", "bot_pins": "off",
@@ -50,6 +52,7 @@ EXAMPLES = {"morning_time": "09:00", "deadlines_time": "09:05", "quiet_hours": "
             "market_alert_pct": "5", "market_alert_crypto_pct": "8", "sport": "on", "sport_ucl": "off",
             "sport_teams": "…"}
 FORMATS = {"morning_time": "время в формате 08:30", "deadlines_time": "время в формате 08:30",
+           "monthly_time": "время в формате 08:30",
            "quiet_hours": "тихие часы в формате 23:30-08:00", "hints": "on или off", "morning_sticker": "on или off",
            "praise_sticker": "on или off",
            "important_offsets": "дни через запятую, например 14,7,3,1,0",
@@ -67,6 +70,7 @@ FORMATS = {"morning_time": "время в формате 08:30", "deadlines_time
            "sport_teams": "…"}
 # key → (its name at the start of a sentence, the word before its value)
 _NAMES = {"morning_time": ("Утро", "в "), "deadlines_time": ("Напоминания о сроках", "в "),
+          "monthly_time": ("Итог месяца", "в "),
           "quiet_hours": ("Тихие часы", ""), "hints": ("Подсказки", ""), "morning_sticker": ("Стикер к утру", ""),
           "praise_sticker": ("Стикер за сделанное", ""),
           "important_offsets": ("Дни напоминаний о важном", ""), "important_kinds": ("Важные сами", ""),
@@ -86,7 +90,7 @@ NEEDS = {"study_hide": "study_group", "classes": "classes",  # his classes: once
                           "market_alert_crypto_pct"), "markets_on"),
          **dict.fromkeys(("sport_ucl", "sport_teams"), "sport")}  # his football's keys once he turned it on
 _HHMM_RE = re.compile(r"(\d{1,2}):(\d{2})", re.ASCII)  # «٠٩:٠٠» is no time: int() would half-convert it
-TIMES = ("morning_time", "deadlines_time")
+TIMES = ("morning_time", "deadlines_time", "monthly_time")
 NO_NAME = "без имени"  # call_name is the one key of his that may be blank
 
 

@@ -702,6 +702,8 @@
     return parts;
   }
 
+  // «Отозвать» keeps his data 30 days (/users brings him back), «Стереть» takes it at once: a second tap on the
+  // same button, which says so, as /users asks «Да, стереть» once more; after 5 s the ask falls back to «Стереть»
   function personActs(one) {
     var off = el("button", null, "Отозвать"), wipe = el("button", "danger", "Стереть");
     off.addEventListener("click", function () { decide(one, "revoke"); });
@@ -709,6 +711,7 @@
       if (wipe.dataset.sure) return decide(one, "wipe");
       wipe.dataset.sure = "1";
       wipe.textContent = "Точно стереть сразу?";
+      setTimeout(function () { delete wipe.dataset.sure; wipe.textContent = "Стереть"; }, 5000);
     });
     return add(el("div", "acts"), off, one.status === "in" ? wipe : null);  // not agreed yet: he has no data
   }

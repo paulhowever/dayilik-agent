@@ -200,32 +200,3 @@ async def admin_view(ctx: AppContext) -> dict[str, Any]:
                  funnel=dict(zip(("agreed", "recorded", "week_old", "alive_d7"), funnel, strict=True))
                  if funnel[0] >= people_stats.FLOOR else None)
     return {"waits": waits, "usage": usage, "cards": cards}
-    live: list[AppContext] = []
-    cost = 0
-    for user in list(acc.users.values()):
-        name = user.name[:NAME] or "без имени"
-        if user.status == "pending":
-            waits.append({"kind": "pending", "uid": user.user_id, "name": name, "n": 1})
-            continue
-        guest = ctx.tenants.get(user.user_id) if user.status == "approved" and user.consent_at else None
-        if guest is None or guest is ctx:
-            continue
-        try:
-            day = await people_stats.person(guest, today, today)
-            week = await people_stats.person(guest, today - timedelta(days=6), today)
-            month = await people_stats.person(guest, today.replace(day=1), today)
-        except Exception:  # his base closed meanwhile (/forget, «Отозвать»): the screen goes on without him
-            log.warning("webapp: one base not read for «Админка»", exc_info=True)
-            continue
-        live.append(guest)
-        if day.refused >= REFUSALS:
-            waits.append({"kind": "refused", "uid": user.user_id, "name": name, "n": day.refused})
-        if day.limit_hits:
-            waits.append({"kind": "limit", "uid": user.user_id, "name": name, "n": day.limit_hits})
-        usage["active_week"] += 1 if week.days else 0
-        usage["errors_week"] += week.errors
-        cost += month.cost_microusd
-        usage["tokens_month"] += month.tokens
-    usage.update(people=len(live), cost_month_usd=round(cost / 1e6, 2),
-                 features=await people_stats.features(live, today - timedelta(days=29), today))
-    return {"waits": waits, "usage": usage}

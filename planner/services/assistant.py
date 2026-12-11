@@ -20,7 +20,7 @@ from planner.models import IncomingMessage, Item, ItemStatus, ItemType
 from planner.text.answer import Numbered, Pick, picked, render
 from planner.text.asked import no_deed
 from planner.text.dates import WEEKDAY_UPPER, fmt_day
-from planner.text import importance
+from planner.text import importance, tone
 from planner.text.html import to_html
 from planner.text.study import when as study_when
 from planner.topics import IGNORED_ROLES, NO_LLM_ROLES
@@ -471,6 +471,9 @@ async def system_prompt(ctx: AppContext, *, capture_on: bool = False) -> str:
     if hidden:  # hidden classes are not in the plan below: without this the model offers to hide what is left
         parts.append("Уже скрытые пары my.itmo (их нет в плане, не предлагай скрыть другие вместо них): "
                      + "; ".join(hidden))
+    voice = await tone.part_of(ctx.kv)  # last: his tone changes only how it is said
+    if voice:
+        parts.append(voice)
     return "\n\n".join(parts)
 
 

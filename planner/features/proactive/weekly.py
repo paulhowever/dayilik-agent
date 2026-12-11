@@ -15,7 +15,7 @@ from planner.models import Item, ItemStatus, ItemType, stage_label
 from planner.services import plan_input
 from planner.services.agenda import trainings_done
 from planner.services.dedupe import unique
-from planner.text import importance
+from planner.text import importance, tone
 from planner.text.answer import tidy
 from planner.text.dates import WEEKDAY_UPPER, plan_week_monday
 from planner.text.segment import normalize, segment_message
@@ -150,7 +150,8 @@ async def week_comment(ctx: AppContext, stats: WeekStats) -> str | None:
         return None
     try:
         data = await ctx.llm.complete(
-            "weekly_review", WEEKLY_SCHEMA, "text", system=WEEKLY_SYSTEM, content=llm_content(stats), max_tokens=1000,
+            "weekly_review", WEEKLY_SCHEMA, "text", system=tone.with_tone(WEEKLY_SYSTEM, await tone.part_of(ctx.kv)),
+            content=llm_content(stats), max_tokens=1000,
         )
     except LLMError as exc:
         log.warning("weekly review comment skipped: %s", type(exc).__name__)

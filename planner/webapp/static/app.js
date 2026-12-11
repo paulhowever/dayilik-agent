@@ -574,11 +574,11 @@
   function peopleRow() {  // «4 из 5 · ждёт 1»
     var a = state.access;
     var wait = a.pending > 0 ? " · " + many(a.pending, ["ждёт", "ждут", "ждут"]) + " " + a.pending : "";
-    return goRow("👥 Люди", a.places_used + " из " + a.places + wait, peopleScreen);
+    return goRow("🛠 Админка", a.places_used + " из " + a.places + wait, peopleScreen);
   }
 
   function peopleScreen() {
-    return opened("people", "Люди", function () { return api("/api/people"); }, function (res) {
+    return opened("people", "Админка", function () { return api("/api/people"); }, function (res) {
       state.people = res.data;
       drawPeople();
     });
@@ -589,8 +589,12 @@
   }
 
   function drawPeople() {
-    var p = state.people, page = [el("h1", null, "Люди")];
+    var hub = githubOf(state.people), waits = (state.people.waits || []).slice();
+    if (hub && hub.ready) waits.push({ kind: "prs", n: hub.ready });
+    var p = state.people, page = [el("h1", null, "Админка"), waitsCard(waits)];
     if (!p.loaded) page.push(el("p", "note", "таблица доступа не загрузилась: перезапусти бота"));
+    if (p.tasks) page.push.apply(page, tasksParts(p.tasks));
+    if (p.usage) page.push.apply(page, usageParts(p.usage));
     page.push(el("div", "head", "Места"), add(el("div", "section"),
       row("Мест занято", null, el("div", "value", p.places_used + " из " + p.places)),
       meter("Токены сегодня", guestTokens(p), 100 * p.guests_tokens_today / p.guests_tokens_limit)));
@@ -616,6 +620,79 @@
     page.push(el("p", "under", "…"));
     app.replaceChildren.apply(app, page);
     window.scrollTo(0, 0);
+  }
+
+
+  var WAITS = {
+    pending: function (w) { return w.name + " просится в планер"; },
+    refused: function (w) { return w.name + ": " + w.n + " " + many(w.n, ["отказ", "отказа", "отказов"]) + " модели за день"; },
+    limit: function (w) { return w.name + " упёрся в лимит сегодня"; },
+    prs: function (w) { return "PR ждут слияния: " + w.n; }
+  };
+
+  function githubOf(p) { return p.tasks && p.tasks.github && !p.tasks.github.error ? p.tasks.github : null; }
+
+  var BOARD = [["merged_week", "влито за неделю", "b-done"], ["drafts", "в работе", "b-work"],
+    ["ready", "ждут слияния", "b-wait"], ["issues", "бэклог", "b-back"]];
+
+  function tasksParts(t) {
+    var gh = t.github, parts = [el("div", "head", "Задачи")], box = el("div", "section");
+    if (gh && !gh.error) {
+      var bar = el("div", "board"), legend = el("div", "legend");
+      BOARD.forEach(function (b) {
+        if (!gh[b[0]]) return;
+        var part = el("i", b[2]);
+        part.style.flexGrow = gh[b[0]];
+        add(bar, part);
+        add(legend, add(el("span"), el("b", b[2]), document.createTextNode(b[1] + " " + gh[b[0]])));
+      });
+      bar.setAttribute("aria-hidden", "true");
+      add(box, add(el("div", "boardbox"), bar, legend));
+      gh.prs.forEach(function (pr) {
+        add(box, row("PR " + pr.number + " · " + pr.title, pr.draft ? "в работе" : "ждёт слияния", null, "name"));
+      });
+    } else {
+      add(box, row(gh ? gh.error : "GitHub не подключён: GITHUB_CI_TOKEN и GITHUB_REPO в .env сервера", null, null));
+    }
+    var night = t.waiting ? "в очереди на ночь есть" : "очередь на ночь пуста";
+    add(box, row("Выкат", [t.version, night, "выкатов за неделю " + t.deploys_week].filter(Boolean).join(" · "), null));
+    if (t.p1 !== null && t.p1 !== undefined) add(box, row("Долг", "P1 " + t.p1 + " · P2 " + t.p2, null));
+    parts.push(box);
+    return parts;
+  }
+
+  function waitsCard(waits) {
+    var first = waits[0], card = add(el("div", "waits"), el("div", "day", "Ждёт тебя"),
+      el("div", "title", first ? WAITS[first.kind](first) : "Всё спокойно"));
+    if (!first) return add(card, el("div", "kind", "Заявок нет, отказов и лимитов сегодня не было"));
+    if (waits.length > 1) {
+      add(card, el("div", "kind", "Ещё: " + waits.slice(1).map(function (w) { return WAITS[w.kind](w); }).join("; ")));
+    }
+    if (first.kind === "pending") {
+      var yes = el("button", "yes", "Пустить"), no = el("button", null, "Отклонить");
+      yes.addEventListener("click", function () { decide(first, "ok"); });
+      no.addEventListener("click", function () { decide(first, "no"); });
+      add(card, add(el("div", "acts"), yes, no));
+    }
+    return card;
+  }
+
+  function usageParts(u) {
+    var money = u.cost_month_usd.toFixed(2).replace(".", ",") + " $";
+    var tile = function (n, words) { return add(el("div", "tile"), el("div", "n", n), el("div", "t", words)); };
+    var parts = [el("div", "head", "Как пользуются"), add(el("div", "tiles"),
+      tile(u.active_week + " из " + u.people, "активны за неделю"), tile(money, "модель за месяц"),
+      tile(amount(u.tokens_month), "токенов за месяц"), tile(String(u.errors_week), "ошибок за неделю"))];
+    var names = Object.keys(u.features);
+    if (names.length) {
+      var list = el("div", "section");
+      names.forEach(function (name) {
+        add(list, row(name.replace(/^command:/, "/").replace(/^button:/, "кнопка "), null,
+          el("div", "value", u.features[name] + " из " + u.people)));
+      });
+      parts.push(el("div", "head", "Чем пользуются · 30 дней"), list);
+    }
+    return parts;
   }
 
   function decide(p, action) {  // the card's own decide on the server: a second tap anywhere is «заявки уже нет»
@@ -1641,8 +1718,13 @@
     });
   }
 
+  var startWord = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) ||
+    new URLSearchParams(location.hash.slice(1)).get("tgWebAppStartParam") || "";
+
   function enter() {
-    return reload().then(main);
+    return reload().then(main).then(function () {
+      if (startWord === "admin" && state.me.owner) return peopleScreen();
+    });
   }
 
   // --- the start: everybody's page asks who he is; the one /api/me refuses goes to the door

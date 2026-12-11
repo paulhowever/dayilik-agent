@@ -371,12 +371,14 @@
 
   function dropPair(pairs, i) {  // ✕ of a pair: classes saved without it, one change «Отменить» takes back
     var gone = pairs[i];
-    api("/api/settings", { key: "classes", value: pairs.filter(function (_, j) { return j !== i; }) }).then(function (res) {
-      if (res.ok) {
+    var rest = pairs.filter(function (_, j) { return j !== i; });
+    api("/api/settings", { key: "classes", value: rest, was: pairs }).then(function (res) {
+      if (res.ok || res.status === 409) {
         state.values.classes = res.data.value;
         fileBlock();
-        say("Убрал «" + short(String(gone.title)) + "»", undo);
-      } else say(res.data.error || "Не сохранил");
+      }
+      if (res.ok) say("Убрал «" + short(String(gone.title)) + "»", undo);
+      else say(res.data.error || "Не сохранил");
     }, function (e) { if (!e || e.message !== "stop") say("Нет связи, не сохранил"); });
   }
 
@@ -1654,13 +1656,21 @@
     });
   }
 
+  function broke(e) {
+    console.error(e);
+    var text = String(e && e.stack || e).slice(0, 300);
+    api("/api/error", { error: text }).catch(function () {});  // nothing more to do if this is lost too
+  }
+
   function start() {
     return boot().catch(function (e) {
       if (!e || e.message === "stop") return;
-      if (e.message !== "net") console.error(e);  // the server answered: the page broke, its line must not blame it
+      var net = e.message === "net";
+      if (!net) broke(e);  // the server answered: the page broke, its line must not blame it
       var retry = el("button", null, "Повторить");
       retry.addEventListener("click", function () { retry.disabled = true; start(); });  // a double tap opens once
-      var line = e.message === "net" ? "сервер не ответил" : "Не загрузилось";
+      var line = net ? "сервер не ответил" : state.me && state.me.owner ? "Не загрузилось. Причина — в журнале бота" :
+        "Не загрузилось. Повторится — напиши боту /bug, причину приложу сам";
       app.replaceChildren(el("p", "note", line), add(el("div", "section"), add(el("div", "row"), retry)));
     }).then(unveil);
   }

@@ -89,6 +89,7 @@ class Settings(BaseSettings):
     # T-Invest: a READ-ONLY token typed by the owner; a token that can trade is
     # refused. Empty: no broker, /portfolio is the hand-typed positions only.
     tinvest_token: str = ""
+    github_ci_token: str = ""
 
     # Mail (IMAP read-only). Comma-separated, passwords in the same order.
     mail_accounts: str = ""

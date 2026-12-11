@@ -589,8 +589,11 @@
   }
 
   function drawPeople() {
-    var p = state.people, page = [el("h1", null, "Админка"), waitsCard(p.waits || [])];
+    var hub = githubOf(state.people), waits = (state.people.waits || []).slice();
+    if (hub && hub.ready) waits.push({ kind: "prs", n: hub.ready });
+    var p = state.people, page = [el("h1", null, "Админка"), waitsCard(waits)];
     if (!p.loaded) page.push(el("p", "note", "таблица доступа не загрузилась: перезапусти бота"));
+    if (p.tasks) page.push.apply(page, tasksParts(p.tasks));
     if (p.usage) page.push.apply(page, usageParts(p.usage));
     page.push(el("div", "head", "Места"), add(el("div", "section"),
       row("Мест занято", null, el("div", "value", p.places_used + " из " + p.places)),
@@ -623,8 +626,40 @@
   var WAITS = {
     pending: function (w) { return w.name + " просится в планер"; },
     refused: function (w) { return w.name + ": " + w.n + " " + many(w.n, ["отказ", "отказа", "отказов"]) + " модели за день"; },
-    limit: function (w) { return w.name + " упёрся в лимит сегодня"; }
+    limit: function (w) { return w.name + " упёрся в лимит сегодня"; },
+    prs: function (w) { return "PR ждут слияния: " + w.n; }
   };
+
+  function githubOf(p) { return p.tasks && p.tasks.github && !p.tasks.github.error ? p.tasks.github : null; }
+
+  var BOARD = [["merged_week", "влито за неделю", "b-done"], ["drafts", "в работе", "b-work"],
+    ["ready", "ждут слияния", "b-wait"], ["issues", "бэклог", "b-back"]];
+
+  function tasksParts(t) {
+    var gh = t.github, parts = [el("div", "head", "Задачи")], box = el("div", "section");
+    if (gh && !gh.error) {
+      var bar = el("div", "board"), legend = el("div", "legend");
+      BOARD.forEach(function (b) {
+        if (!gh[b[0]]) return;
+        var part = el("i", b[2]);
+        part.style.flexGrow = gh[b[0]];
+        add(bar, part);
+        add(legend, add(el("span"), el("b", b[2]), document.createTextNode(b[1] + " " + gh[b[0]])));
+      });
+      bar.setAttribute("aria-hidden", "true");
+      add(box, add(el("div", "boardbox"), bar, legend));
+      gh.prs.forEach(function (pr) {
+        add(box, row("PR " + pr.number + " · " + pr.title, pr.draft ? "в работе" : "ждёт слияния", null, "name"));
+      });
+    } else {
+      add(box, row(gh ? gh.error : "GitHub …", null, null));
+    }
+    var night = t.waiting ? "в очереди на ночь есть" : "очередь на ночь пуста";
+    add(box, row("Выкат", [t.version, night, "выкатов за неделю " + t.deploys_week].filter(Boolean).join(" · "), null));
+    if (t.p1 !== null && t.p1 !== undefined) add(box, row("Долг", "P1 " + t.p1 + " · P2 " + t.p2, null));
+    parts.push(box);
+    return parts;
+  }
 
   function waitsCard(waits) {
     var first = waits[0], card = add(el("div", "waits"), el("div", "day", "Ждёт тебя"),

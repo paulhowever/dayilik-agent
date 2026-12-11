@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
@@ -15,6 +16,8 @@ from planner.tenants import DAILY_TOKENS, MONTHLY_TOKENS, group_daily_tokens
 
 if TYPE_CHECKING:
     from planner.context import AppContext
+
+log = logging.getLogger(__name__)
 
 
 async def keys_of(ctx: AppContext) -> list[str]:
@@ -108,7 +111,7 @@ async def people_view(ctx: AppContext) -> dict[str, Any]:
     view: dict[str, Any] = {"loaded": False, "places_used": 1, "places": places, "room": places > 1,
                             "guests_tokens_today": await ctx.tenants.tokens_today() if ctx.tenants else 0,
                             "guests_tokens_limit": await group_daily_tokens(ctx), "people": [], "revoked": 0,
-                            "blocked": 0, "waits": [], "usage": None}
+                            "blocked": 0, "waits": [], "usage": None, "tasks": None}
     acc = ctx.access
     if acc is None:
         return view
@@ -123,8 +126,22 @@ async def people_view(ctx: AppContext) -> dict[str, Any]:
         view["people"].append({"uid": user.user_id, "name": user.name[:NAME] or "без имени", "status": status,
                                "since": views.since_day(user), "tokens_month": tokens})
     left = await acc.places_left()
-    view.update(loaded=acc.loaded, places_used=places - left, room=left > 0, **await admin_view(ctx))
+    view.update(loaded=acc.loaded, places_used=places - left, room=left > 0, **await admin_view(ctx),
+                tasks=await tasks_view(ctx))
     return view
+
+
+async def tasks_view(ctx: AppContext) -> dict[str, Any] | None:
+    """«Задачи» (devpulse's, through ctx.extras: the core never imports a feature); None without the feature, and a
+    failure there is a log line, never the screen's."""
+    view = ctx.extras.get("dev_tasks")
+    if view is None:
+        return None
+    try:
+        return await view(ctx)
+    except Exception:
+        log.warning("webapp: tasks not read", exc_info=True)
+        return None
 
 
 REFUSALS = 3  # model refusals a day that make a line for the owner

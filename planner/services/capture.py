@@ -360,8 +360,6 @@ async def send_receipt(ctx: AppContext, src: IncomingMessage, rec: Recorded, *, 
                        to: tuple[int | None, int | None] | None = None) -> int | None:
     if not rec.created and not rec.kept:
         return None
-    if to is None and await ctx.kv.get("confirm_cards") and rec.created:
-        return None
     text = receipt_text(ctx, rec.created, rec.kept, head, topic=topic if extra else None,
                         shorts=await subjects.shorts(ctx))
     where: dict[str, Any] = ({"chat_id": to[0], "thread_id": to[1]} if to is not None
@@ -604,8 +602,7 @@ async def press(ctx: AppContext, capture_id: int, action: str, *, chat_id: int, 
                 await edit_receipt(ctx, msg_id, f"{html}\n\n{NOTHING}", chat_id=chat_id)
                 return "Записать нечего"
             text = receipt_text(ctx, rec.created, rec.kept, shorts=await subjects.shorts(ctx))
-            cards = await ctx.kv.get("confirm_cards")
-            kb = await recorded_kb(ctx, capture_id, rec.created) if rec.created and not cards else None
+            kb = await recorded_kb(ctx, capture_id, rec.created) if rec.created else None
             await edit_receipt(ctx, msg_id, f"{html}\n\n{text}", kb=kb, chat_id=chat_id)
             if rec.created or rec.kept:  # his message in summary or itmo quoted in «бот» (plan_input) goes now
                 await plan_input.on_recorded(ctx, row["chat_id"], row["src_msg_id"])

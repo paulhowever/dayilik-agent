@@ -126,11 +126,6 @@ async def start(ctx: AppContext, msg: IncomingMessage, file: FileRef, transcribe
     task.add_done_callback(jobs.discard)
 
 
-async def wait_jobs(ctx: AppContext) -> None:
-    while jobs := list(_jobs(ctx)):
-        await asyncio.gather(*jobs, return_exceptions=True)
-
-
 async def cancel_jobs(ctx: AppContext) -> None:
     """Shutdown: stop the jobs (the whisper thread stops at the next segment) and tell the owner."""
     jobs = list(_jobs(ctx))

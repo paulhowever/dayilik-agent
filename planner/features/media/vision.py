@@ -12,7 +12,7 @@ from datetime import date
 from html import escape, unescape
 from typing import TYPE_CHECKING, Any
 
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import InlineKeyboardButton
 
 from planner.features.media.files import (
     IMAGE_LIMIT,
@@ -203,12 +203,6 @@ def _segments_for(raw_items: list[Any], msg: IncomingMessage) -> tuple[list[dict
     return raws, segments
 
 
-def valid_close_id(value: Any, open_items: list[Item]) -> Item | None:
-    if isinstance(value, bool) or not isinstance(value, int):
-        return None
-    return next((i for i in open_items if i.id == value), None)
-
-
 async def _fetch(ctx: AppContext, file: FileRef) -> tuple[dict[str, Any], str] | str:
     """(the model's block, media type) of one file, or the notice that says why it cannot be read. The raw bytes live
     only here: while the model thinks there is its base64 alone."""
@@ -363,6 +357,7 @@ async def study_file(ctx: AppContext, data: bytes, media_type: str) -> dict[str,
 
 
 async def handle_file(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> None:
+    """Photo, screenshot or PDF outside docs: download, ask Claude, show the recorded lines."""
     await handle_files(ctx, msg, [file])
 
 
@@ -390,7 +385,7 @@ async def handle_files(ctx: AppContext, msg: IncomingMessage, files: list[FileRe
     if isinstance(got, str):
         await failed(got)
         return
-    result, used, open_items = got.result, got.used, got.open_items
+    result, used = got.result, got.used
     skipped = len(files) - len(used)
 
     raws, segments = _segments_for(list(result.get("items") or []), msg)
@@ -400,8 +395,8 @@ async def handle_files(ctx: AppContext, msg: IncomingMessage, files: list[FileRe
         d.item.meta["via"] = "pdf" if got.pdf else "image"
         d.item.meta["doc_type"] = doc_type
     await study_format(ctx, msg.text, drafts, raws)
+    # Taken at once, with a reaction; an open twin stays as it is.
     rec = await ctx.intake.track_external(msg, drafts)
-    cards = bool(await ctx.kv.get("confirm_cards"))
 
     summary = clip(str(result.get("summary") or "").strip(), 300)
     head = f"📄 {escape(doc_type)}" + (f": {escape(summary)}" if summary else "")
@@ -409,16 +404,13 @@ async def handle_files(ctx: AppContext, msg: IncomingMessage, files: list[FileRe
         head += f" (не взял файлов: {skipped})"
     if any(f.is_wide_photo for f in used):
         head += f"\n{WIDE}"
-    target = valid_close_id(result.get("closes_item_id"), open_items)
     try:  # the items are recorded already: a failure here must not cost the file its answer
         study = await study_files.offer(ctx, result.get("study"))
     except Exception:
         log.exception("study offer from a file failed")
         study = None
     answers: list[int | None] = []
-    if target is not None and cards:
-        answers.append(await suggest_close(ctx, msg, target, head))
-    elif chat_role is not None and (rec.created or rec.kept):
+    if chat_role is not None and (rec.created or rec.kept):
         answers.append(await capture.send_receipt(ctx, replace(msg, topic=chat_role), rec,
                                                   topic=msg.topic or "summary", head=head))
     elif not rec.created and study is not None:  # the file was for the «Учёба» screen: the offer is the answer
@@ -486,14 +478,6 @@ async def study_format(ctx: AppContext, caption: str, drafts: list[Draft], raws:
         d.item.title = deadlines.his_format(name, kind)[:200]
         if url := url or link or caption_url:
             d.item.meta.setdefault("url", url)
-
-
-async def suggest_close(ctx: AppContext, msg: IncomingMessage, item: Item, head: str) -> int:
-    kb = InlineKeyboardMarkup(inline_keyboard=[[
-        _btn(f"Закрыть «{clip(item.title, 28)}»", f"m:close:{item.id}:{item.stage or ''}"),
-        _btn("Нет", f"m:keep:{item.id}"),
-    ]])
-    return await reply(ctx, msg, f"{head}…{escape(item.title)}…", kb=kb)
 
 
 async def close_answer(ctx: AppContext, item_id: int, *, close: bool, chat_id: int, msg_id: int,

@@ -116,6 +116,8 @@ def kept_receipt(ctx: AppContext, chat_id: int, src_msg_id: int) -> None:
 
 
 async def _recorded(ctx: AppContext, chat_id: int, quote_id: int) -> bool:
+    """What the quote says is in the plan: its items (a receipt is out for it),
+    or a receipt of lines already there («☑️ уже в плане»)."""
     items = [i for i in await ctx.items.by_source(chat_id, quote_id) if i.is_open]
     if items and all(i.meta.get("fallback") for i in items):
         return False

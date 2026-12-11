@@ -43,8 +43,8 @@ PRICES: dict[str, tuple[float, float, float]] = {
 # The commands and button prefixes the code registers (tests/test_people_stats.py checks them against the
 # handlers): anything else a person typed or a client sent is OTHER, never shown by its name.
 COMMANDS = frozenset({
-    "allow", "board", "bug", "calendar", "classes", "coach", "day", "dd", "disallow", "dividends", "export", "forget",
-    "funnel", "glossary", "gym",
+    "allow", "board", "bug", "calendar", "calls", "classes", "coach", "day", "dd", "disallow", "dividends", "export",
+    "forget", "funnel", "glossary", "gym",
     "gym_archive", "gym_plan", "help", "hide", "homework", "import", "itmo", "mail", "markets", "memory", "month",
     "mute", "myitmo", "pairs", "portfolio", "q", "review", "rhythm", "routines", "settings", "slots", "sounds",
     "sport", "start", "status", "study", "subj", "subjects", "tickets", "today", "topic", "topics", "undo", "unhide",

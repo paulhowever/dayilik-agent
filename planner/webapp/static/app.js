@@ -21,7 +21,16 @@
     bot_pins: ["Закреплять план", "бот закрепит сообщение плана сам; выкл — открепит, в личке уберёт"],
     plan_pin_days: ["Дней в окне", "сегодня и дальше, в сообщении плана в личке"],
     phrase_on: ["Фраза дня", "последним блоком утра, под дела дня"],
-    phrase_themes: ["Темы", "через запятую; пусто — все"]
+    phrase_themes: ["Темы", "через запятую; пусто — все"],
+    tone_swear: ["Можно мат", "только при «свой» и «дерзкий»"]
+  };
+  // the bot's tone: its three levels and one sample answer to «что завтра?» in each — drawn
+  // here, no model call, so the preview is instant and free; the facts are the same in all three
+  var TONES = ["спокойный", "свой", "дерзкий"];
+  var TONE_SAMPLE = {
+    "спокойный": "Завтра два дела: лаба по стате до 23:59 и созвон в 15:00.",
+    "свой": "Завтра два дела: лаба по стате до 23:59 и созвон в 15:00. Норм, успеешь.",
+    "дерзкий": "Завтра два дела: лаба по стате до 23:59 и созвон в 15:00. Лабу ты уже раз переносил, не тяни."
   };
   var PLAN = ["bot_pins", "plan_pin_days"];
   var PHRASE = ["phrase_on", "phrase_themes"];
@@ -190,7 +199,7 @@
       rows = rows.filter(Boolean);
       if (rows.length) page.push(el("div", "head", head), add.apply(null, [el("div", "section")].concat(rows)));
     };
-    part("Когда пишу", [timeRow()]);
+    part("Когда пишу", [timeRow(), toneRow()]);
     part("Что знаю", [memoryRow(), routinesRow()]);
     part("Откуда беру", [studyRow(), calendarRow(), gymRow(), marketsRow(), sportRow()]);
     if (me.owner) {
@@ -284,6 +293,32 @@
     var v = state.values, end = /-(\d{1,2}):(\d{2})$/.exec(String(v.quiet_hours || ""));
     var words = [v.morning_time ? "утро " + v.morning_time : "", end ? "тихо до " + end[1] + (end[2] === "00" ? "" : ":" + end[2]) : ""];
     return goRow("⏰ Время", words.filter(Boolean).join(" · "), timeScreen);
+  }
+
+  function toneRow() {  // «🗣 Тон · спокойный»: only where his schema has the key (an old server has not)
+    var has = state.fields.some(function (f) { return f.key === "tone"; });
+    return has ? goRow("🗣 Тон", String(state.values.tone || TONES[0]), toneScreen) : null;
+  }
+
+  function toneScreen() {  // three chips, the swearing switch, and the sample answer in the chosen tone
+    state.screen = "tone";
+    if (tg) tg.BackButton.show();
+    var now = TONES.indexOf(state.values.tone) >= 0 ? state.values.tone : TONES[0];
+    var err = el("div", "err");
+    var chips = el("div", "chips");
+    TONES.forEach(function (t) {
+      var chip = el("button", "chip" + (t === now ? " on" : ""), t);
+      chip.addEventListener("click", function () { if (t !== now) save("tone", t, null, err); });
+      add(chips, chip);
+    });
+    var page = [el("h1", null, "Тон"), add(el("div", "section"), add(el("div", "row"), chips), err),
+      el("p", "under", "как я пишу ответы; факты, даты и список дел те же"),
+      el("div", "head", "Так я отвечу на «что завтра?»"),
+      el("p", "under sample", TONE_SAMPLE[now])];
+    var swear = state.fields.filter(function (f) { return f.key === "tone_swear"; })[0];
+    if (swear) page.push(add(el("div", "section"), field(swear)));
+    app.replaceChildren.apply(app, page);
+    window.scrollTo(0, 0);
   }
 
 
@@ -1130,6 +1165,8 @@
     if (tg) tg.BackButton.show();
     var mine = {};
     state.fields.forEach(function (f) { if (f.screen === "time") mine[f.key] = f; });
+    delete mine.tone;
+    delete mine.tone_swear;
     if (state.me.owner) {  // a guest's rows; the owner's keys are in «Все настройки» (he pins in his group himself)
       delete mine.call_name;
       PLAN.forEach(function (k) { delete mine[k]; });
@@ -1431,6 +1468,7 @@
     else if (state.screen === "sport") sportScreen();
     else if (state.screen === "markets") marketsScreen();
     else if (state.screen === "people") peopleScreen();
+    else if (state.screen === "tone") toneScreen();
   }
 
   // --- saving, the toast and «Отменить» ---------------------------------------------------------------------------
@@ -1447,7 +1485,7 @@
       state.notes[key] = (res.data.notes || []).join(" · ");
       rerender();
       var f = state.fields.filter(function (x) { return x.key === key; })[0];
-      var words = (state.screen === "time" && TIME[key]) || (state.screen === "study" && STUDY[key]) ||
+      var words = ((state.screen === "time" || state.screen === "tone") && TIME[key]) || (state.screen === "study" && STUDY[key]) ||
         ((state.screen === "sport" || state.screen === "markets") && SPORT[key]) || [f ? f.title : key];
       say(((state.screen !== "time" && words[2]) || words[0]) + " → " + shown(key, res.data.value) + ", сохранено", undo);
     }).catch(function () {

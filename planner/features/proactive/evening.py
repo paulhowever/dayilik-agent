@@ -33,7 +33,7 @@ from planner.services.agenda import is_own, own_team_ids
 from planner.models import Item, ItemStatus, ItemType
 from planner.services.actions import ItemNotFound
 from planner.services.dedupe import unique
-from planner.text import importance
+from planner.text import importance, tone
 from planner.text.similar import close_title
 from planner.text.dates import fmt_day
 from planner.topics import NON_PLAN_TOPICS
@@ -148,7 +148,7 @@ async def build_check(ctx: AppContext, day: date) -> Prompt | None:
     if was:
         header += "\nБыло: " + " · ".join(was)
     if todo:
-        header += "…"
+        header += "\n\n" + await tone.said(ctx.kv, "evening_todo")
     footer = ""
     if missing:
         footer = "\n<b>Не забыли?</b> Завтра, а в твоём плане нет:\n" + "\n".join(

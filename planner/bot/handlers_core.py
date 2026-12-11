@@ -22,7 +22,7 @@ from planner.services import access_log, groupchat, hints, rights, tickets
 from planner.services.access import START
 from planner.services.setting_save import save_setting
 from planner.settings import REGISTRY, default_of, title_of, validate_setting
-from planner.text import guest_settings
+from planner.text import guest_settings, tone
 from planner.text.glossary import parse_glossary
 from planner.models import ItemStatus
 from planner.text.dates import fmt_day, fmt_when, parse_date_input
@@ -317,7 +317,7 @@ async def undo(message: Message, ctx: AppContext) -> None:
     if restored and capture_row is not None:
         await parse_misses.keep(ctx, capture_row, "undo")
     if not restored and not settings and not stale and not kept:
-        await message.reply("Нечего откатывать.")
+        await message.reply(await tone.said(ctx.kv, "undo_none"))
         return
     what = [f"«{escape(i.title)}»" for i in restored[:5]] + [f"настройка «{escape(title_of(k))}»" for k in settings]
     lines = [f"↩️ Откатил: {', '.join(what)}"] if what else []

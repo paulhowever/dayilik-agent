@@ -49,5 +49,23 @@ async def part_of(kv: Any) -> str:
     return prompt_part(await kv.get(KEY), await kv.get(SWEAR))
 
 
+LINES = {
+    "undo_none": {CALM: "Нечего откатывать.", OWN: "Откатывать нечего, всё на месте.",
+                  BOLD: "Откатывать нечего — ты ещё ничего не натворил."},
+    "evening_todo": {CALM: "Задачи на сегодня — отметь, что сделано:", OWN: "Что из сегодняшнего успел? Отметь:",
+                     BOLD: "Ну что, что из этого реально сделал? Отметь честно:"},
+}
+
+
+def line(key: str, level: Any) -> str:
+    """The code's line in his tone; a broken level is «спокойный»."""
+    variants = LINES[key]
+    return variants.get(str(level or ""), variants[CALM])
+
+
+async def said(kv: Any, key: str) -> str:
+    return line(key, await kv.get(KEY))
+
+
 def with_tone(system: str, part: str) -> str:
     return f"{system}\n\n{part}" if part else system

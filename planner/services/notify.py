@@ -200,10 +200,11 @@ class Notifier:
                 if self.away is None:
                     raise
                 reason = str(exc).lower()
-                if thread_id is not None and isinstance(exc, TelegramBadRequest) and any(
-                        w in reason for w in TOPIC_GONE):
-                    role = await self.topics.role_for(thread_id)
-                    await self.topics.forget([thread_id])
+                # the thread the request really went to: QuietTopics moves a plan topic's send to the feed in place
+                gone = getattr(getattr(exc, "method", None), "message_thread_id", None) or thread_id
+                if gone is not None and isinstance(exc, TelegramBadRequest) and any(w in reason for w in TOPIC_GONE):
+                    role = await self.topics.role_for(gone)
+                    await self.topics.forget([gone])
                     log.warning("a topic of his group is gone (%s): forgotten", role)
                     await self._tell("topic", role)
                     continue

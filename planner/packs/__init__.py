@@ -44,7 +44,7 @@ PACKS: tuple[Pack, ...] = (
          guest_jobs=("proactive.morning", "proactive.deadlines", "mycal.sync", "board.daily", "proactive.monthly"),
          guest_settings=("morning_time", "deadlines_time", "monthly_time", "quiet_hours", "hints", "morning_sticker",
                          "praise_sticker", "important_offsets", "important_kinds", "call_name", "phrase_on",
-                         "phrase_themes", "bot_pins", "plan_pin_days"), screen="time"),
+                         "phrase_themes", "bot_pins", "plan_pin_days", "tone", "tone_swear"), screen="time"),
     Pack("itmo", "Учёба ИТМО", ("myitmo", "signup", "homework", "group", "study", "schedule"),
          guest_ready=("study", "schedule"), guest_settings=("study_hide", "classes"), screen="study"),
     # A guest: his own matches after his «включи футбол» (sport, off by default); his teams and the UCL on his keys

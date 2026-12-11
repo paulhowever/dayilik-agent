@@ -72,7 +72,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "important_kinds": ["экзамен", "зачёт", "защита", "кр", "собес"],
     "important_undated_weekly": False,
     "lab_day": None,  # the day labs are done (else the ITMO day); Rhythm may change it
-    "confirm_cards": False,
+    # Items are tracked silently, the bot only reacts 👌 to the message; /what (reply) shows what it understood.
     "classes_question_time": "sun 17:30",
     # Fixed classes. every: "week" = weekly recurring event; "irregular" = every 2-3 weeks, asked on Sunday.
     "classes": [],
@@ -146,7 +146,7 @@ _NOT_EDITABLE = {
     # A guest's answer in the wizard (features/proactive/about): what he does
     "occupation": None,
 }
-_FLAGS = {"ask_mood", "markets_on", "market_morning", "confirm_cards",
+_FLAGS = {"ask_mood", "markets_on", "market_morning",
           "evening_check", "sport", "sport_ucl", "rhythm", "busy_calendar", "asks_capture",
           "vault_out", "mail_watch", "hints", "morning_sticker", "important_undated_weekly", "access_open"}
 _RU_WEEKDAYS: dict[str, str] = dict(zip(WEEKDAY_SHORT, WEEKDAY_KEYS, strict=True))
@@ -549,7 +549,6 @@ _CORE_TEXTS = {
     "bot_topic": ("Топик «бот»", "в каком топике бот ведёт диалог"),
     "busy_calendar": ("Занятость в календаре", "блоки «Занят» для пар, фокуса, тренировок и собесов, без названий"),
     "class_links": ("Ссылки на пары", "предмет (вид) → ссылка на онлайн-пару, JSON-объект"),
-    "confirm_cards": ("…", "…"),
     "history_daily_tokens": ("Токены на историю в день", "второй вызов модели в ответах по истории и /q"),
     "history_topics": ("Топики для вопросов по истории", "где бот ищет сообщения и пункты, docs — никогда"),
     "hints": ("Подсказки о возможностях", "строка под квитанцией или ответом, не чаще раза в день и трёх в неделю"),

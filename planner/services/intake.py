@@ -92,12 +92,13 @@ class Intake:
                                     twins_in=twins_in)
 
     async def track_external(self, msg: IncomingMessage, drafts: list[Draft], fallback: str | None = None) -> Recorded:
-        silent = await self._silent()
+        """Items read from a file (photo, PDF) of msg: one group, tracked at once, a draft with an open
+        twin is not saved and never pulls the twin onto the file. The reaction as for a typed line."""
         created: list[Item] = []
         kept: list[Item] = []
         async with self.ctx.actions.group("create", actor="bot") as g:
             for d in drafts:
-                item, made = await self._create_or_adopt(g, d.item, silent, "create", keep_twins=True)
+                item, made = await self._create_or_adopt(g, d.item, "create", keep_twins=True)
                 (created if made else kept).append(item)
         await self.show_cards(msg, created, fallback=fallback, tracked=created + kept)
         return Recorded(created, kept, g.id if g.changes else None, fallback)
@@ -172,7 +173,6 @@ class Intake:
 
         new_items: list[Item] = []
         adopted: list[Item] = []
-        silent = quiet or await self._silent()
         closed: list[tuple[Item, bool]] = []  # (item, struck through) moved to done by this edit
         struck = {o.hash for o, _ in diff.closed}
         rewrite = len(diff.removed) > REWRITE  # a new week's plan, not a burst of done work
@@ -198,12 +198,12 @@ class Intake:
             for old_seg, new_seg in diff.changed + retry:
                 # Without the LLM a changed line keeps its items as they are (only the link moves).
                 drafts = [] if fallback else drafts_by_seg.get(new_seg.idx, [])
-                new_items += await self._apply_change(g, msg, old_seg, new_seg, drafts, silent,
+                new_items += await self._apply_change(g, msg, old_seg, new_seg, drafts,
                                                       fallback_day=today if fallback else None, retract=retract,
                                                       keep_twins=keep_twins, adopted=adopted)
             for seg in diff.added:
                 for d in drafts_by_seg.get(seg.idx, []):
-                    item, created = await self._create_or_adopt(g, d.item, silent, "create", keep_twins=keep_twins,
+                    item, created = await self._create_or_adopt(g, d.item, "create", keep_twins=keep_twins,
                                                                 twins_in=twins_in)
                     (new_items if created else adopted).append(item)
             await self.ctx.messages.replace_segments(msg.chat_id, msg.msg_id, new)
@@ -299,26 +299,15 @@ class Intake:
             await self.ctx.tg.send(ANTHROPIC_NOTICE if anthropic else POOLS_NOTICE,
                                    thread_id=await self.ctx.bot_thread())
 
-    async def _silent(self) -> bool:
-        return not await self.ctx.kv.get("confirm_cards")
-
-    @staticmethod
-    def _initial(item: Item, silent: bool) -> Item:
-        return item.copy(status=ItemStatus.ACTIVE) if silent else item
-
     async def show_cards(
         self, msg: IncomingMessage, items: list[Item], fallback: str | None = None, tracked: list[Item] | None = None
     ) -> None:
-        if await self._silent():
-            if items or tracked:
-                await self.ctx.tg.react(msg.msg_id, "🤔" if fallback else "👌", chat_id=msg.chat_id)
-            return
-        for item in items:
-            assert item.id is not None
-            await self.ctx.cards.show(item, chat_id=msg.chat_id, thread_id=msg.thread_id, reply_to=msg.msg_id)
+        """One quiet reaction on the source message. `tracked` adds lines matched to items the bot already had."""
+        if items or tracked:
+            await self.ctx.tg.react(msg.msg_id, "🤔" if fallback else "👌", chat_id=msg.chat_id)
 
     async def _create_or_adopt(
-        self, g: Group, item: Item, silent: bool, action: str | None = None, *, keep_twins: bool = False,
+        self, g: Group, item: Item, action: str | None = None, *, keep_twins: bool = False,
         twins_in: Callable[[Item], bool] | None = None,
     ) -> tuple[Item, bool]:
         """A line the owner already wrote in another message (a copy, a re-pinned plan) is the same item:
@@ -326,7 +315,7 @@ class Intake:
         keep_twins (a file, a line from the chat): the twin is the item and stays in its own message."""
         twin = await find_twin(self.ctx, item, among=twins_in)
         if twin is None:
-            return await g.save(None, self._initial(item, silent), action), True
+            return await g.save(None, item.copy(status=ItemStatus.ACTIVE), action), True
         if keep_twins:
             return twin, False
         moved = twin.copy(
@@ -339,7 +328,7 @@ class Intake:
                                type=twin.type if twin.type == ItemType.DEADLINE else item.type)
         if twin.all_day and not item.all_day and item.start_at is not None:  # the copy names the time
             moved = moved.copy(start_at=item.start_at, end_at=item.end_at, all_day=False, type=item.type)
-        if silent and twin.status == ItemStatus.PROPOSED:  # his own line takes a waiting draft: it is his now
+        if twin.status == ItemStatus.PROPOSED:  # his own line takes a waiting draft: it is his now
             moved = moved.copy(status=ItemStatus.ACTIVE)
         return await g.save(twin, moved, "edit"), False
 
@@ -375,7 +364,7 @@ class Intake:
             await g.save(item, item.copy(source_line_hash=new.hash), "edit")
 
     async def _apply_change(
-        self, g: Group, msg: IncomingMessage, old: Segment, new: Segment, drafts: list[Draft], silent: bool = False,
+        self, g: Group, msg: IncomingMessage, old: Segment, new: Segment, drafts: list[Draft],
         fallback_day: str | None = None, retract: bool = False, keep_twins: bool = False,
         adopted: list[Item] | None = None,
     ) -> list[Item]:
@@ -428,7 +417,7 @@ class Intake:
                     updated.meta.pop("routine", None)
                 await g.save(item, updated, "edit")
             else:
-                item, made = await self._create_or_adopt(g, draft.item, silent, "create", keep_twins=keep_twins)
+                item, made = await self._create_or_adopt(g, draft.item, "create", keep_twins=keep_twins)
                 if made:
                     created.append(item)
                 elif adopted is not None:

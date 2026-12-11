@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
 from planner.services import layer_ask, people_stats, rights
@@ -126,8 +126,11 @@ async def people_view(ctx: AppContext) -> dict[str, Any]:
         view["people"].append({"uid": user.user_id, "name": user.name[:NAME] or "без имени", "status": status,
                                "since": views.since_day(user), "tokens_month": tokens})
     left = await acc.places_left()
-    view.update(loaded=acc.loaded, places_used=places - left, room=left > 0, **await admin_view(ctx),
-                tasks=await tasks_view(ctx))
+    admin = await admin_view(ctx)
+    for one in view["people"]:
+        one.update(admin["cards"].get(one["uid"], {}))
+    view.update(loaded=acc.loaded, places_used=places - left, room=left > 0, waits=admin["waits"],
+                usage=admin["usage"], tasks=await tasks_view(ctx))
     return view
 
 
@@ -150,24 +153,30 @@ REFUSALS = 3  # model refusals a day that make a line for the owner
 async def admin_view(ctx: AppContext) -> dict[str, Any]:
     acc, today = ctx.access, ctx.clock.today()
     waits: list[dict[str, Any]] = []
-    usage = {"people": 0, "active_week": 0, "tokens_month": 0, "cost_month_usd": 0.0, "errors_week": 0,
-             "features": {}}
+    usage: dict[str, Any] = {"people": 0, "active_week": 0, "tokens_month": 0, "cost_month_usd": 0.0,
+                             "errors_week": 0, "features": {}, "funnel": None}
+    cards: dict[int, dict[str, Any]] = {}
     if acc is None or ctx.tenants is None:
-        return {"waits": waits, "usage": usage}
+        return {"waits": waits, "usage": usage, "cards": cards}
     live: list[AppContext] = []
-    cost = 0
+    cost, funnel = 0, [0, 0, 0, 0]  # agreed, recorded since, agreed 7+ days ago, active from his 7th day
     for user in list(acc.users.values()):
         name = user.name[:NAME] or "без имени"
         if user.status == "pending":
             waits.append({"kind": "pending", "uid": user.user_id, "name": name, "n": 1})
             continue
         guest = ctx.tenants.get(user.user_id) if user.status == "approved" and user.consent_at else None
-        if guest is None or guest is ctx:
+        if guest is None or guest is ctx or not user.consent_at:
             continue
+        joined = date.fromisoformat(user.consent_at[:10])
         try:
             day = await people_stats.person(guest, today, today)
             week = await people_stats.person(guest, today - timedelta(days=6), today)
+            fortnight = await people_stats.person(guest, today - timedelta(days=13), today)
             month = await people_stats.person(guest, today.replace(day=1), today)
+            since = await people_stats.person(guest, joined, today)
+            later = await people_stats.person(guest, joined + timedelta(days=7), today) if (
+                today - joined).days >= 7 else None
         except Exception:  # his base closed meanwhile (/forget, «Отозвать»): the screen goes on without him
             log.warning("webapp: one base not read for «Админка»", exc_info=True)
             continue
@@ -180,6 +189,14 @@ async def admin_view(ctx: AppContext) -> dict[str, Any]:
         usage["errors_week"] += week.errors
         cost += month.cost_microusd
         usage["tokens_month"] += month.tokens
+        cards[user.user_id] = {"days_14": fortnight.days, "cost_month_usd": round(month.cost_microusd / 1e6, 2)}
+        funnel[0] += 1
+        funnel[1] += 1 if since.records else 0
+        if later is not None:
+            funnel[2] += 1
+            funnel[3] += 1 if later.days else 0
     usage.update(people=len(live), cost_month_usd=round(cost / 1e6, 2),
-                 features=await people_stats.features(live, today - timedelta(days=29), today))
-    return {"waits": waits, "usage": usage}
+                 features=await people_stats.features(live, today - timedelta(days=29), today),
+                 funnel=dict(zip(("agreed", "recorded", "week_old", "alive_d7"), funnel, strict=True))
+                 if funnel[0] >= people_stats.FLOOR else None)
+    return {"waits": waits, "usage": usage, "cards": cards}

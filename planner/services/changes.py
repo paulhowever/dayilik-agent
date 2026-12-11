@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 
-from planner.services import tickets
+from planner.services import announce, tickets
 from planner.text.ru import plural
 
 if TYPE_CHECKING:
@@ -54,8 +54,12 @@ def render(text: str) -> str | None:
 
 
 async def announce_changes(ctx: AppContext) -> bool:
+    """The owner's line (_announce), then the fixed tickets' authors: each hears his own line, in his own quiet hours
+    not before the morning (the ticket's file says what is told: services/tickets); then the guests' news
+    (services/announce)."""
     sent = await _announce(ctx)
     await tickets.tell_authors(ctx)
+    await announce.tell_people(ctx)  # the guests' short news, only when a deploy brought a file for them
     return sent
 
 

@@ -199,11 +199,16 @@ def _classes_value(value: Any) -> list[dict[str, Any]]:
     return value
 
 
+TEAM_NAME_MAX = 40
+
+
 def _team_of(text: str) -> dict[str, Any]:
-    name, _, team_id = text.rpartition(":")
-    if not name.strip() or not team_id.strip().isdigit():
-        raise ValueError("…")
-    return {"name": name.strip(), "id": int(team_id)}
+    name, colon, team_id = text.rpartition(":")
+    if not colon:
+        name = text
+    if not name.strip() or len(name.strip()) > TEAM_NAME_MAX or (colon and not team_id.strip().isdigit()):
+        raise ValueError("формат: Севилья, Арсенал или с id: Арсенал:101 (id команды на espn.com)")
+    return {"name": name.strip(), "id": int(team_id)} if colon else {"name": name.strip()}
 
 
 def _sport_teams_value(value: Any) -> list[dict[str, Any]]:
@@ -214,9 +219,10 @@ def _sport_teams_value(value: Any) -> list[dict[str, Any]]:
                 teams.append(_team_of(entry))
                 continue
             if not (isinstance(entry, dict) and str(entry.get("name") or "").strip()
-                    and str(entry.get("id")).isdigit()):
+                    and ("id" not in entry or str(entry.get("id")).isdigit())):
                 raise ValueError("каждая команда — {\"name\": \"Севилья\", \"id\": 102}")
-            teams.append({"name": str(entry["name"]).strip(), "id": int(entry["id"])})
+            name = str(entry["name"]).strip()[:TEAM_NAME_MAX]
+            teams.append({"name": name, "id": int(entry["id"])} if "id" in entry else {"name": name})
         return teams
     return [_team_of(part) for part in str(value).split(",")]
 

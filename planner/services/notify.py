@@ -32,6 +32,11 @@ ESSENTIAL = frozenset({"morning", "evening"})
 # Why nothing went out now, but the outbox holds it (the callers count it as said, the deadlines leave out what a held
 # morning lists): the quiet hours, or Telegram's 429 on both attempts (planner/tg.paced). One word for both.
 QUEUED = "quiet_hours"
+# A person's own group refusing a send: a topic he deleted (Bot API: «message thread not found»;
+# TOPIC_DELETED, TOPIC_ID_INVALID kept for other servers' words), and the bot's rights there taken away.
+TOPIC_GONE = ("thread not found", "topic_deleted", "topic_id_invalid")
+NO_RIGHTS = ("not enough rights", "chat_write_forbidden", "have no rights", "need administrator rights")
+Trouble = Callable[[str, str | None], Awaitable[object]]  # («topic», the role of the topic gone) or («rights», None)
 
 
 def in_quiet_hours(now: datetime, spec: str) -> bool:
@@ -54,6 +59,10 @@ class Notifier:
         self.topics = topics
         self.db = db
         self.clock = clock
+        # A person whose planner lives in his own group: his private chat, where a summary the group refuses goes;
+        # trouble tells him why, once. None for the owner and for a person in his private chat.
+        self.away: int | None = None
+        self.trouble: Trouble | None = None
 
     async def sent_today(self) -> int:
         day = self.clock.today().isoformat()
@@ -168,9 +177,8 @@ class Notifier:
         reason = await self._blocked(kind, mute_topic, to_outbox if defer else None)
         if reason:
             return None, reason
-        thread_id = await self._thread(topic)
         try:
-            msg_id = await self.tg.send(text, thread_id=thread_id, kb=kb)
+            msg_id = await self._send(text, topic, kb)
         except TelegramRetryAfter as exc:  # refused for certain, so the queued copy is the only one
             if not defer:
                 raise
@@ -180,6 +188,40 @@ class Notifier:
             return None, QUEUED
         await self._log(kind, True)
         return msg_id, None
+
+    async def _send(self, text: str, topic: str, kb: InlineKeyboardMarkup | None) -> int:
+        """To the topic's thread; in a person's own group a deleted topic is forgotten and the next place tried (the
+        feed falls back to «Бот», «Бот» to General), and a group that refuses the bot goes to his private chat."""
+        for _ in range(4):  # every round forgets one topic: a few at most
+            thread_id = await self._thread(topic)
+            try:
+                return await self.tg.send(text, thread_id=thread_id, kb=kb)
+            except (TelegramBadRequest, TelegramForbiddenError) as exc:
+                if self.away is None:
+                    raise
+                reason = str(exc).lower()
+                # the thread the request really went to: QuietTopics moves a plan topic's send to the feed in place
+                gone = getattr(getattr(exc, "method", None), "message_thread_id", None) or thread_id
+                if gone is not None and isinstance(exc, TelegramBadRequest) and any(w in reason for w in TOPIC_GONE):
+                    role = await self.topics.role_for(gone)
+                    await self.topics.forget([gone])
+                    log.warning("a topic of his group is gone (%s): forgotten", role)
+                    await self._tell("topic", role)
+                    continue
+                if isinstance(exc, TelegramBadRequest) and not any(w in reason for w in NO_RIGHTS):
+                    raise
+                log.warning("his group refused the bot (%s): to his private chat", type(exc).__name__)
+                await self._tell("rights", None)
+                return await self.tg.send(text, chat_id=self.away, kb=kb)
+        return await self.tg.send(text, chat_id=self.away, kb=kb)
+
+    async def _tell(self, kind: str, role: str | None) -> None:
+        if self.trouble is None:
+            return
+        try:
+            await self.trouble(kind, role)
+        except Exception:  # the line about it is a bonus: the summary itself must still go
+            log.warning("the trouble line was not sent", exc_info=True)
 
     async def flush_outbox(self) -> int:
         """Send messages that waited out the quiet hours or a 429, oldest first.

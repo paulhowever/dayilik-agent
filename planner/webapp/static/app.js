@@ -66,7 +66,7 @@
     gym_goal_date: ["К дате", "цель, дата"],
     sport: ["Матчи в сводке", "футбол в утре и сводках"],
     sport_ucl: ["Лига чемпионов", "её матчи тоже"],
-    sport_teams: ["Команды", "…"],
+    sport_teams: ["Команды", "Арсенал или Имя: id"],
     sport_days: ["Горизонт, дней", "на сколько дней вперёд"],
     sport_time: ["Время сводки матчей", "когда бот пишет про матчи"],
     markets_on: ["Рынки", "котировки, утро и алерт"],  // a guest's switch: his lists and thresholds show once it is on
@@ -1209,7 +1209,7 @@
     var items = link ? Object.keys(value || {}) : (Array.isArray(value) ? value : []);
     var text = function (x) {
       if (link) return x + " → " + value[x];
-      if (f.row === "team" && x && typeof x === "object") return x.name + ": " + x.id;
+      if (f.row === "team" && x && typeof x === "object") return x.id == null ? x.name : x.name + ": " + x.id;
       return String(x);
     };
     var box = el("div", "full rows");
@@ -1227,7 +1227,7 @@
       add(box, add(el("div", "entry"), el("span", null, text(x)), cross));
     });
     var first = input("text", "", put), second = link ? input("text", "", put) : null;
-    first.placeholder = link ? "пара (вид)" : f.row === "team" ? "…" : "добавить";
+    first.placeholder = link ? "пара (вид)" : f.row === "team" ? "Арсенал или Имя: id" : "добавить";
     first.dataset.keep = "1";  // refused: what he typed stays (restore)
     if (second) { second.placeholder = "ссылка"; second.dataset.keep = "1"; }
     function put(_, from) {

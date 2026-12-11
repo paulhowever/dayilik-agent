@@ -15,6 +15,7 @@ from planner.text.schedule import parse_classes
 # key → what it is, as his /settings lists it
 DOCS = {"morning_time": "утренний план",
         "deadlines_time": "напоминания о сроках, в своё время: утро его не сдвигает",
+        "monthly_time": "итог месяца 1-го числа: картинка закрытого за месяц",
         "quiet_hours": "тихие часы: в них бот молчит, сообщения придут после",
         "hints": "подсказки о возможностях: строка под квитанцией или ответом, не чаще раза в день",
         "morning_sticker": "стикер после утреннего плана (on или off)",
@@ -38,8 +39,9 @@ DOCS = {"morning_time": "утренний план",
         # the sport pack: his switch, then the whole Champions League and his own teams (ESPN ids)
         "sport": "футбол в плане: матчи твоих команд, без пингов",
         "sport_ucl": "вся Лига чемпионов, а не только твои команды",
-        "sport_teams": "…"}
-EXAMPLES = {"morning_time": "09:00", "deadlines_time": "09:05", "quiet_hours": "00:00-08:00", "hints": "off",
+        "sport_teams": "твои команды: Арсенал, Севилья — найду их сам; off — убрать все"}
+EXAMPLES = {"morning_time": "09:00", "deadlines_time": "09:05", "monthly_time": "10:00",
+            "quiet_hours": "00:00-08:00", "hints": "off",
             "morning_sticker": "on", "praise_sticker": "on",
             "important_offsets": "14,7,3,1,0", "important_kinds": "экзамен,собес",
             "call_name": "Аня", "phrase_on": "on", "phrase_themes": "фокус,старт", "bot_pins": "off",
@@ -48,8 +50,9 @@ EXAMPLES = {"morning_time": "09:00", "deadlines_time": "09:05", "quiet_hours": "
             "market_morning": "off",
             "market_crypto": "bitcoin,ethereum", "market_currencies": "USD,CNY", "market_shares": "TEST1,TEST2",
             "market_alert_pct": "5", "market_alert_crypto_pct": "8", "sport": "on", "sport_ucl": "off",
-            "sport_teams": "…"}
+            "sport_teams": "Севилья,Арсенал"}
 FORMATS = {"morning_time": "время в формате 08:30", "deadlines_time": "время в формате 08:30",
+           "monthly_time": "время в формате 08:30",
            "quiet_hours": "тихие часы в формате 23:30-08:00", "hints": "on или off", "morning_sticker": "on или off",
            "praise_sticker": "on или off",
            "important_offsets": "дни через запятую, например 14,7,3,1,0",
@@ -64,9 +67,10 @@ FORMATS = {"morning_time": "время в формате 08:30", "deadlines_time
            "market_currencies": "коды валют через запятую, например USD,CNY",
            "market_shares": "тикеры через запятую", "market_alert_pct": "число процентов, например 5",
            "market_alert_crypto_pct": "число процентов, например 8", "sport": "on или off", "sport_ucl": "on или off",
-           "sport_teams": "…"}
+           "sport_teams": "команды через запятую: Севилья, Арсенал (или с id на espn.com: Арсенал:101)"}
 # key → (its name at the start of a sentence, the word before its value)
 _NAMES = {"morning_time": ("Утро", "в "), "deadlines_time": ("Напоминания о сроках", "в "),
+          "monthly_time": ("Итог месяца", "в "),
           "quiet_hours": ("Тихие часы", ""), "hints": ("Подсказки", ""), "morning_sticker": ("Стикер к утру", ""),
           "praise_sticker": ("Стикер за сделанное", ""),
           "important_offsets": ("Дни напоминаний о важном", ""), "important_kinds": ("Важные сами", ""),
@@ -86,7 +90,7 @@ NEEDS = {"study_hide": "study_group", "classes": "classes",  # his classes: once
                           "market_alert_crypto_pct"), "markets_on"),
          **dict.fromkeys(("sport_ucl", "sport_teams"), "sport")}  # his football's keys once he turned it on
 _HHMM_RE = re.compile(r"(\d{1,2}):(\d{2})", re.ASCII)  # «٠٩:٠٠» is no time: int() would half-convert it
-TIMES = ("morning_time", "deadlines_time")
+TIMES = ("morning_time", "deadlines_time", "monthly_time")
 NO_NAME = "без имени"  # call_name is the one key of his that may be blank
 
 
@@ -112,8 +116,9 @@ def shown(value: object) -> str:
         return NO_NAME
     if isinstance(value, float):  # a threshold: «3», «2,5»
         return f"{value:g}".replace(".", ",")
-    if isinstance(value, list) and value and all(isinstance(v, dict) and "id" in v for v in value):
-        return ", ".join(f"{v.get('name')}:{v['id']}" for v in value)
+    if isinstance(value, list) and value and all(isinstance(v, dict) and ("id" in v or set(v) == {"name"})
+                                                 for v in value):  # sport_teams; a name not looked up yet has no id
+        return ", ".join(f"{v.get('name')}:{v['id']}" if "id" in v else str(v["name"]) for v in value)
     if isinstance(value, list) and value and all(isinstance(v, dict) for v in value):  # classes, as /classes
         return "; ".join(slot.label() for slot in parse_classes(value)) or "нет"
     if isinstance(value, list):

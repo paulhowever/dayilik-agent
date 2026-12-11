@@ -155,6 +155,10 @@ class AppContext:
     # setting_hooks[key]: async (ctx) -> Any, run after save_setting stored that key (classes: the plan follows now);
     # a str it returns is added to the answer (a warning); an exception reaches the command as before
     setting_hooks: dict[str, list[Callable[[AppContext], Awaitable[object]]]]
+    # group_trouble: async (ctx, kind, role) -> Any, run when a person's own group refused a summary: «topic» (the
+    # topic of that role was deleted: forgotten, the summary went to the next place) or «rights» (it went to his
+    # private chat). The forum feature tells him once and offers the fix.
+    group_trouble: list[Callable[[AppContext, str, str | None], Awaitable[object]]]
     # capture_roles: async (ctx) -> list[str], the plan topics a feature adds to another person's summary (study:
     # itmo once he joined the group's layer); see plan_roles. The owner's forum has its own (topics.PLAN_ROLES).
     capture_roles: list[Callable[[AppContext], Awaitable[list[str]]]]
@@ -313,6 +317,14 @@ async def build_context(
 
     ctx.bus = EventBus()
     ctx.notifier = Notifier(tg=tg, kv=ctx.kv, mutes=ctx.mutes, topics=ctx.topics, db=db, clock=ctx.clock)
+    if not ctx.runs_instance and ctx.person.chat_id is not None:  # a person in his own group, not the owner
+        ctx.notifier.away = ctx.person.dm_chat
+
+        async def trouble(kind: str, role: str | None) -> None:
+            for hook in ctx.group_trouble:
+                await hook(ctx, kind, role)
+
+        ctx.notifier.trouble = trouble
     ctx.cards = CardService(ctx)
     ctx.actions = Actions(ctx)
     ctx.parser = Parser(llm=llm, glossary=ctx.glossary, clock=ctx.clock, kv=ctx.kv,
@@ -337,6 +349,7 @@ async def build_context(
     ctx.layer_asks = {}
     ctx.gym_views = []
     ctx.setting_hooks = {}
+    ctx.group_trouble = []
     ctx.capture_roles = []
     ctx.subject_sources = []
     ctx.discover = [*hints.FIRST_DAY, *hints.CORE]

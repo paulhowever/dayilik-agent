@@ -42,7 +42,7 @@ PACKS: tuple[Pack, ...] = (
          guest_ready=("praise", "media", "proactive", "mycal", "forum", "board", "phrase"),
          # no evening or week for a guest; his month on the 1st (a picture of his own closed lines)
          guest_jobs=("proactive.morning", "proactive.deadlines", "mycal.sync", "board.daily", "proactive.monthly"),
-         guest_settings=("morning_time", "deadlines_time", "quiet_hours", "hints", "morning_sticker",
+         guest_settings=("morning_time", "deadlines_time", "monthly_time", "quiet_hours", "hints", "morning_sticker",
                          "praise_sticker", "important_offsets", "important_kinds", "call_name", "phrase_on",
                          "phrase_themes", "bot_pins", "plan_pin_days"), screen="time"),
     Pack("itmo", "Учёба ИТМО", ("myitmo", "signup", "homework", "group", "study", "schedule"),

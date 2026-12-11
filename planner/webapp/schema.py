@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import re
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
-from planner.services import layer_ask, rights
+from planner.services import layer_ask, people_stats, rights
 from planner.services.access import views
 from planner.services.chat_actions import memory
 from planner.settings import REGISTRY, kind_of
@@ -107,7 +108,7 @@ async def people_view(ctx: AppContext) -> dict[str, Any]:
     view: dict[str, Any] = {"loaded": False, "places_used": 1, "places": places, "room": places > 1,
                             "guests_tokens_today": await ctx.tenants.tokens_today() if ctx.tenants else 0,
                             "guests_tokens_limit": await group_daily_tokens(ctx), "people": [], "revoked": 0,
-                            "blocked": 0}
+                            "blocked": 0, "waits": [], "usage": None}
     acc = ctx.access
     if acc is None:
         return view
@@ -122,5 +123,42 @@ async def people_view(ctx: AppContext) -> dict[str, Any]:
         view["people"].append({"uid": user.user_id, "name": user.name[:NAME] or "без имени", "status": status,
                                "since": views.since_day(user), "tokens_month": tokens})
     left = await acc.places_left()
-    view.update(loaded=acc.loaded, places_used=places - left, room=left > 0)
+    view.update(loaded=acc.loaded, places_used=places - left, room=left > 0, **await admin_view(ctx))
     return view
+
+
+REFUSALS = 3  # model refusals a day that make a line for the owner
+
+
+async def admin_view(ctx: AppContext) -> dict[str, Any]:
+    acc, today = ctx.access, ctx.clock.today()
+    waits: list[dict[str, Any]] = []
+    usage = {"people": 0, "active_week": 0, "tokens_month": 0, "cost_month_usd": 0.0, "errors_week": 0,
+             "features": {}}
+    if acc is None or ctx.tenants is None:
+        return {"waits": waits, "usage": usage}
+    live: list[AppContext] = []
+    cost = 0
+    for user in list(acc.users.values()):
+        name = user.name[:NAME] or "без имени"
+        if user.status == "pending":
+            waits.append({"kind": "pending", "uid": user.user_id, "name": name, "n": 1})
+            continue
+        guest = ctx.tenants.get(user.user_id) if user.status == "approved" and user.consent_at else None
+        if guest is None or guest is ctx:
+            continue
+        live.append(guest)
+        day = await people_stats.person(guest, today, today)
+        week = await people_stats.person(guest, today - timedelta(days=6), today)
+        month = await people_stats.person(guest, today.replace(day=1), today)
+        if day.refused >= REFUSALS:
+            waits.append({"kind": "refused", "uid": user.user_id, "name": name, "n": day.refused})
+        if day.limit_hits:
+            waits.append({"kind": "limit", "uid": user.user_id, "name": name, "n": day.limit_hits})
+        usage["active_week"] += 1 if week.days else 0
+        usage["errors_week"] += week.errors
+        cost += month.cost_microusd
+        usage["tokens_month"] += month.tokens
+    usage.update(people=len(live), cost_month_usd=round(cost / 1e6, 2),
+                 features=await people_stats.features(live, today - timedelta(days=29), today))
+    return {"waits": waits, "usage": usage}

@@ -99,4 +99,13 @@ async def _tell(ctx: AppContext, fresh: list[Announcement]) -> int:
         seen.append(a.id)
         await ctx.kv.set(SENT, seen)
         told += bool(msg_id)
+        if msg_id:
+            await _sticker(ctx)
     return told
+
+
+async def _sticker(ctx: AppContext) -> None:
+    from planner.services import stickers
+
+    if await ctx.kv.get("praise_sticker") or await ctx.kv.get("morning_sticker"):
+        await stickers.send_random(ctx, thread_id=await ctx.bot_thread(), pack=stickers.GUEST_PACK)

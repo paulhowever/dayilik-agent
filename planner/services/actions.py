@@ -152,9 +152,6 @@ class Actions:
                 await self.ctx.cards_repo.set_state(card.id, "rejected")
         return item
 
-    async def reopen(self, item_id: int, actor: str = "user") -> Item:
-        return await self._set_status(item_id, ItemStatus.ACTIVE, "reopen", actor)
-
     async def done(self, item_id: int, actor: str = "user", expected_stage: str | None = None, *,
                    close: bool = False, group_id: str | None = None) -> Item:
         """Done; study items with a stage advance сделать -> задефать -> залить first (close: straight to done).

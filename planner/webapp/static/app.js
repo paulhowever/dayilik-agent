@@ -194,7 +194,7 @@
     part("Что знаю", [memoryRow(), routinesRow()]);
     part("Откуда беру", [studyRow(), calendarRow(), gymRow(), marketsRow(), sportRow()]);
     if (me.owner) {
-      part("Кто здесь", [peopleRow(), accessRow()]);
+      part("Кто здесь", [peopleRow()]);
       part("Служебное", [allRow()]);
     } else {
       page.push.apply(page, limit());
@@ -595,6 +595,8 @@
     if (!p.loaded) page.push(el("p", "note", "таблица доступа не загрузилась: перезапусти бота"));
     if (p.tasks) page.push.apply(page, tasksParts(p.tasks));
     if (p.usage) page.push.apply(page, usageParts(p.usage));
+    page.push.apply(page, modelParts(state.access));
+    if (p.tasks) page.push.apply(page, prodParts(p.tasks));
     page.push(el("div", "head", "Места"), add(el("div", "section"),
       row("Мест занято", null, el("div", "value", p.places_used + " из " + p.places)),
       meter("Токены сегодня", guestTokens(p), 100 * p.guests_tokens_today / p.guests_tokens_limit)));
@@ -603,12 +605,15 @@
       var sub = [PEOPLE[one.status] || one.status];
       if (one.since) sub.push("с " + one.since);
       if (one.tokens_month !== null && one.tokens_month !== undefined) sub.push(amount(one.tokens_month) + " токенов за месяц");
+      if (one.days_14 !== undefined) sub.push("дней с делом " + one.days_14 + " из 14", money(one.cost_month_usd));
       var acts = null;
       if (one.status === "pending") {
         var yes = el("button", null, "Пустить"), no = el("button", "danger", "Отклонить");
         yes.addEventListener("click", function () { decide(one, "ok"); });
         no.addEventListener("click", function () { decide(one, "no"); });
         acts = add(el("div", "acts"), yes, no);
+      } else if (one.status === "in" || one.status === "agreeing") {
+        acts = personActs(one);
       }
       add(list, row(one.name, sub.join(" · "), acts, acts ? "wrap name" : "name"));
     });
@@ -617,7 +622,7 @@
     });
     if (list.childNodes.length) page.push(el("div", "head", "Люди"), list);
     else page.push(el("p", "note", "Кроме тебя в планере никого. Заявка придёт карточкой в личку."));
-    page.push(el("p", "under", "…"));
+    page.push(el("p", "under", "заблокировать и вернуть — /users"));
     app.replaceChildren.apply(app, page);
     window.scrollTo(0, 0);
   }
@@ -654,9 +659,6 @@
     } else {
       add(box, row(gh ? gh.error : "GitHub не подключён: GITHUB_CI_TOKEN и GITHUB_REPO в .env сервера", null, null));
     }
-    var night = t.waiting ? "в очереди на ночь есть" : "очередь на ночь пуста";
-    add(box, row("Выкат", [t.version, night, "выкатов за неделю " + t.deploys_week].filter(Boolean).join(" · "), null));
-    if (t.p1 !== null && t.p1 !== undefined) add(box, row("Долг", "P1 " + t.p1 + " · P2 " + t.p2, null));
     parts.push(box);
     return parts;
   }
@@ -683,6 +685,11 @@
     var parts = [el("div", "head", "Как пользуются"), add(el("div", "tiles"),
       tile(u.active_week + " из " + u.people, "активны за неделю"), tile(money, "модель за месяц"),
       tile(amount(u.tokens_month), "токенов за месяц"), tile(String(u.errors_week), "ошибок за неделю"))];
+    if (u.funnel) {  // a total of three people or more only (the server sends none below)
+      var f = u.funnel;
+      parts.push(add(el("div", "section funnel"), row("Согласились → первая запись → живы на 7-й день", null,
+        el("div", "value", f.agreed + " → " + f.recorded + " → " + f.alive_d7 + " из " + f.week_old))));
+    }
     var names = Object.keys(u.features);
     if (names.length) {
       var list = el("div", "section");
@@ -695,10 +702,45 @@
     return parts;
   }
 
+  function personActs(one) {
+    var off = el("button", null, "Отозвать"), wipe = el("button", "danger", "Стереть");
+    off.addEventListener("click", function () { decide(one, "revoke"); });
+    wipe.addEventListener("click", function () {
+      if (wipe.dataset.sure) return decide(one, "wipe");
+      wipe.dataset.sure = "1";
+      wipe.textContent = "Точно стереть сразу?";
+    });
+    return add(el("div", "acts"), off, one.status === "in" ? wipe : null);  // not agreed yet: he has no data
+  }
+
+  function money(usd) { return usd.toFixed(2).replace(".", ",") + " $"; }
+
+  function modelParts(a) {
+    if (!a || a.kind !== "owner") return [];
+    return [el("div", "head", "Модель"), add(el("div", "section"),
+      row("Основная", a.fallbacks.length ? "запасные: " + a.fallbacks.join(", ") : null, el("div", "value", a.model || "нет")),
+      meter("Вызовы сегодня", a.calls_today + " из " + a.calls_limit, 100 * a.calls_today / a.calls_limit),
+      row("Токены сегодня", amount(a.tokens_month) + " за месяц", el("div", "value", amount(a.tokens_today)))),
+      el("p", "under", "Ключи моделей — в .env сервера")];
+  }
+
+  function prodParts(t) {
+    var night = t.waiting ? "в очереди на ночь есть" : "очередь на ночь пуста";
+    var box = add(el("div", "section"),
+      row("Выкат", [t.version, night, "выкатов за неделю " + t.deploys_week].filter(Boolean).join(" · "), null),
+      row("Бот молчал за неделю", null, el("div", "value", t.down_minutes ? t.down_minutes + " мин" : "ни разу")),
+      row("Ошибок за неделю", null, el("div", "value", String(t.errors_week))));
+    if (t.failed_week) add(box, row("Выкат не прошёл", null, el("div", "value", String(t.failed_week))));
+    if (t.p1 !== null && t.p1 !== undefined) add(box, row("Долг", "P1 " + t.p1 + " · P2 " + t.p2, null));
+    return [el("div", "head", "Прод"), box];
+  }
+
   function decide(p, action) {  // the card's own decide on the server: a second tap anywhere is «заявки уже нет»
     api("/api/people", { uid: p.uid, action: action }).then(function (res) {
       return reload().then(peopleScreen).then(function () {
-        say(res.ok ? (action === "ok" ? "Пустил: " : "Отклонил: ") + p.name : res.data.error || "Не вышло");
+        var said = { ok: "Пустил: ", no: "Отклонил: ", revoke: "Отозвал: ", wipe: "Стёр: " }[action];
+        say(res.ok ? (action === "ok" || action === "no" ? said + p.name : said + p.name + " — " + res.data.done) :
+          res.data.error || "Не вышло");
       });
     }).catch(function () { say("Нет связи"); });
   }
@@ -1062,24 +1104,6 @@
     fill.style.width = Math.max(0, Math.min(100, pct)) + "%";
     var r = row(title, null, el("div", "value", value), "meter");
     return add(r, add(el("div", "bar"), fill));
-  }
-
-  function accessRow() {
-    return goRow("🔑 …", state.access.calls_today + " из " + state.access.calls_limit, accessScreen);
-  }
-
-  function accessScreen() {
-    state.screen = "access";
-    if (tg) tg.BackButton.show();
-    var a = state.access, page = [el("h1", null, "…"), el("p", "note", "Ключи моделей — в .env сервера")];
-    var sec = function (head, rows) { page.push(el("div", "head", head), add.apply(null, [el("div", "section")].concat(rows))); };
-    sec("Модель", [row("Основная", null, el("div", "value", a.model || "нет")),
-      row("…", null, el("div", "value", a.fallbacks.length ? a.fallbacks.join(", ") : "нет"))]);
-    sec("Сегодня", [meter("…", a.calls_today + " из " + a.calls_limit, 100 * a.calls_today / a.calls_limit),
-      row("Токены", null, el("div", "value", amount(a.tokens_today)))]);
-    sec("…", [row("Токены", null, el("div", "value", amount(a.tokens_month)))]);
-    app.replaceChildren.apply(app, page);
-    window.scrollTo(0, 0);
   }
 
   function limit() {  // a guest's «Твоё»: the day's limit with its bar; a tap says what happens when it is spent

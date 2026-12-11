@@ -582,10 +582,16 @@ async def _decide(request: web.Request) -> web.Response:
         return _error(400, "не JSON")
     uid = body.get("uid") if isinstance(body, dict) else None
     action = body.get("action") if isinstance(body, dict) else None
-    if isinstance(uid, bool) or not isinstance(uid, int) or action not in ("ok", "no"):
-        return _error(400, "…")
+    if isinstance(uid, bool) or not isinstance(uid, int) or action not in ("ok", "no", "revoke", "wipe"):
+        return _error(400, "нужны uid и action: ok, no, revoke или wipe")
     if ctx.access is None:
         return _error(503, NOT_LOADED)
+    if action in ("revoke", "wipe"):
+        if uid == ctx.owner.id:
+            return _error(400, "себя не отозвать")
+        answer = await ctx.access.revoke(uid, wipe=action == "wipe")
+        log.info("webapp: %s %s on %s", log_tag(ctx.owner.id), action, log_tag(uid))
+        return web.json_response({"done": answer})
     line, answer = await ctx.access.decide(uid, action)
     if line is None:
         log.info("webapp: %s %s on %s refused", log_tag(ctx.owner.id), action, log_tag(uid))

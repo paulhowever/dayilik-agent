@@ -39,7 +39,7 @@ DOCS = {"morning_time": "утренний план",
         # the sport pack: his switch, then the whole Champions League and his own teams (ESPN ids)
         "sport": "футбол в плане: матчи твоих команд, без пингов",
         "sport_ucl": "вся Лига чемпионов, а не только твои команды",
-        "sport_teams": "…"}
+        "sport_teams": "твои команды: Арсенал, Севилья — найду их сам; off — убрать все"}
 EXAMPLES = {"morning_time": "09:00", "deadlines_time": "09:05", "monthly_time": "10:00",
             "quiet_hours": "00:00-08:00", "hints": "off",
             "morning_sticker": "on", "praise_sticker": "on",
@@ -50,7 +50,7 @@ EXAMPLES = {"morning_time": "09:00", "deadlines_time": "09:05", "monthly_time": 
             "market_morning": "off",
             "market_crypto": "bitcoin,ethereum", "market_currencies": "USD,CNY", "market_shares": "TEST1,TEST2",
             "market_alert_pct": "5", "market_alert_crypto_pct": "8", "sport": "on", "sport_ucl": "off",
-            "sport_teams": "…"}
+            "sport_teams": "Севилья,Арсенал"}
 FORMATS = {"morning_time": "время в формате 08:30", "deadlines_time": "время в формате 08:30",
            "monthly_time": "время в формате 08:30",
            "quiet_hours": "тихие часы в формате 23:30-08:00", "hints": "on или off", "morning_sticker": "on или off",
@@ -67,7 +67,7 @@ FORMATS = {"morning_time": "время в формате 08:30", "deadlines_time
            "market_currencies": "коды валют через запятую, например USD,CNY",
            "market_shares": "тикеры через запятую", "market_alert_pct": "число процентов, например 5",
            "market_alert_crypto_pct": "число процентов, например 8", "sport": "on или off", "sport_ucl": "on или off",
-           "sport_teams": "…"}
+           "sport_teams": "команды через запятую: Севилья, Арсенал (или с id на espn.com: Арсенал:101)"}
 # key → (its name at the start of a sentence, the word before its value)
 _NAMES = {"morning_time": ("Утро", "в "), "deadlines_time": ("Напоминания о сроках", "в "),
           "monthly_time": ("Итог месяца", "в "),
@@ -116,8 +116,9 @@ def shown(value: object) -> str:
         return NO_NAME
     if isinstance(value, float):  # a threshold: «3», «2,5»
         return f"{value:g}".replace(".", ",")
-    if isinstance(value, list) and value and all(isinstance(v, dict) and "id" in v for v in value):
-        return ", ".join(f"{v.get('name')}:{v['id']}" for v in value)
+    if isinstance(value, list) and value and all(isinstance(v, dict) and ("id" in v or set(v) == {"name"})
+                                                 for v in value):  # sport_teams; a name not looked up yet has no id
+        return ", ".join(f"{v.get('name')}:{v['id']}" if "id" in v else str(v["name"]) for v in value)
     if isinstance(value, list) and value and all(isinstance(v, dict) for v in value):  # classes, as /classes
         return "; ".join(slot.label() for slot in parse_classes(value)) or "нет"
     if isinstance(value, list):

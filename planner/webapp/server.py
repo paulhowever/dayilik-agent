@@ -338,6 +338,7 @@ async def _change(request: web.Request) -> web.Response:
         return _error(400, str(exc))
     notes = await save_setting(ctx, key, value)
     log.info("webapp: %s changed %s", log_tag(ctx.owner.id), key)
+    value = await ctx.kv.get(key)  # as its hooks left it: sport_teams gets the ids of his names
     return web.json_response({"key": key, "value": value, "notes": notes})
 
 

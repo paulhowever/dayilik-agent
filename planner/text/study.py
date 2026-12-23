@@ -44,6 +44,8 @@ def is_myitmo(item: Item) -> bool:
 
 
 def hidden_by(item: Item, rules: list[str], tz: Any) -> str | None:
+    """The owner's rule that hides this lesson: every word must be in the title, a weekday word (сб) must match
+    the day. «чт python лаба» hides the Thursday Python labs and keeps the lecture."""
     title = item.title.lower()
     day = item.start_at.astimezone(tz).weekday() if item.start_at else None
     for rule in rules:

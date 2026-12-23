@@ -161,6 +161,7 @@ async def check_icloud(s: Settings) -> list[Result]:
 
 
 def personal_checks() -> list[Check]:
+    """The checks of features not every copy has (the module check_personal): none when it is absent."""
     try:
         module = importlib.import_module("scripts.check_personal")
     except ModuleNotFoundError as exc:

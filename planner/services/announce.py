@@ -1,3 +1,12 @@
+"""Short news for the people (guests) after a deploy: only when there is something worth their attention.
+
+An announcement is a file <YYYY-MM-DD>[-slug].txt in planner/announcements (the first one makes the folder): a title
+line and at most three «• » lines (tests/test_announce.py holds the shape). No new file in a deploy means silence:
+fixes and technical changes are never announced to them (the owner has his own line, services/changes.py). Each
+person hears each file once, in his «бот» chat, silently and outside his quiet hours; a file older than FRESH is
+never sent (a guest who joins later does not get last month's news). The ids sent are kept in his own base (SENT).
+With his stickers on, one sticker follows the news.
+"""
 
 from __future__ import annotations
 

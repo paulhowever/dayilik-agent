@@ -22,6 +22,8 @@ class GlossaryRepo:
         return {r[0]: r[1] for r in rows}
 
     async def moving(self) -> dict[str, str]:
+        """The rows an abbreviation in a summary line may move an item into itmo by: not a source's other names
+        («сайт» of a course site names the subject inside itmo, «обновить сайт» stays where it is)."""
         rows = await self.db.fetchall("SELECT short, full FROM glossary WHERE source != 'source' ORDER BY short")
         return {r[0]: r[1] for r in rows}
 

@@ -53,6 +53,10 @@ def _near(word: str, glued: str) -> bool:
 
 
 def _score(words: list[str], title: str, subject: str = "", *, said: str = "") -> float:
+    """The share of the significant words (not «дз», «лаба», «по»: a subject like «тв» or «ос» is one) in the title
+    or its subject; a matched filler word only breaks a tie. One word must be in the title itself (the subject alone
+    names nothing). Of two or more words more than half must be named, or the words must name half of the title's own
+    («отчёт по практике» → «практика»); «написать по практике» names a third of «КР по матану на практике»."""
     have, subj = _words(title), _words(subject)
     glued = [a + b for a, b in pairwise(have)]  # «вычгем» is «вч гему» spelled apart
 

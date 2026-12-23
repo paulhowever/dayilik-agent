@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+# The model writes days and course names its own way («чет питон лаба»); titles say «Python» and days are «чт».
 WEEKDAY_SYNONYMS = {
     "пон": "пн", "понедельник": "пн", "вто": "вт", "вторник": "вт", "сре": "ср", "среда": "ср", "среду": "ср",
     "чет": "чт", "четверг": "чт", "пят": "пт", "пятница": "пт", "пятницу": "пт", "суб": "сб", "субб": "сб",

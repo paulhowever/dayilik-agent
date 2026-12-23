@@ -244,6 +244,8 @@ CREATE TABLE IF NOT EXISTS captures (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS captures_bot_msg ON captures (chat_id, bot_msg_id);
+-- The removed weekly «висят без даты»: no longer written. Kept so that a deployed base and a fresh one
+-- have the same shape; dropping it is a migration of its own.
 CREATE TABLE IF NOT EXISTS undated_reviews (
     item_id INTEGER PRIMARY KEY,
     reviewed_at TEXT NOT NULL,

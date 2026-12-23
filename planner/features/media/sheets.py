@@ -34,6 +34,9 @@ DOWNLOAD_SECONDS = 90  # the whole download, getFile too: one that hangs does no
 # (60 rows × 40 cells can be ~200 thousand characters, over a guest's day of tokens in one call)
 CHAT_CHARS = 4000
 
+# No longer written (the gym training-plan flow is gone: gym is a topic the bot does not read). The table stays so
+# that a deployed database and a fresh one have the same shape; dropping it is a
+# migration of its own.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS media_xlsx_batches (
     id INTEGER PRIMARY KEY,

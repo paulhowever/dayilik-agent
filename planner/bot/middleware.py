@@ -1,3 +1,14 @@
+"""Access: the owner in his chats, an approved person in his private chat or his own group (in his own context), nobody
+else.
+
+An approved person's update gets his context (data["ctx"], planner/tenants.py) before any handler runs; in his own
+group (the registry, Tenants.host) only his own updates count, anyone else's there is dropped, the owner's too;
+everything else not from OWNER_ID in the planner chat is dropped silently. Anyone else's private chat goes to the access
+service (planner/services/access): /start is a request, «Согласен» starts his planner, the rest a short hint;
+without the service (no OWNER_ID: setup) nothing.
+
+A person's button under a message sent before his consent (his earlier life, before /forget or a wipe: the same
+chat, a new base whose ids start at 1 again) is answered and dropped."""
 
 from __future__ import annotations
 

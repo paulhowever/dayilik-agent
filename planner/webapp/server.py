@@ -659,6 +659,9 @@ async def _today(request: web.Request) -> web.Response:
 
 
 async def _plan_post(ctx: AppContext) -> str | None:
+    """The link to the summary's plan message, for the card's «Весь план — в summary»; None: no board, no
+    message yet, the plan lives in a private chat (t.me/c opens nothing there), or the board's key is not as expected:
+    it is another feature's, and a broken one must not take the card with it."""
     board, chat = await ctx.kv.get(PLAN_POST), ctx.tg.chat_id
     post = board.get("summary") if isinstance(board, dict) else None
     if not chat or not isinstance(post, dict) or not post.get("id"):

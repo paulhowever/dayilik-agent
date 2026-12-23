@@ -66,6 +66,8 @@ class StudyLayer:
         return dict(self._slang)
 
     def still(self) -> frozenset[str]:
+        """The slang a source's other names gave («сайт» of a course site): it names a subject inside itmo, it moves no
+        line of summary there (GlossaryRepo.moving)."""
         return self._still
 
     def words(self) -> dict[str, list[str]]:

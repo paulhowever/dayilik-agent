@@ -74,6 +74,8 @@ class Settings(BaseSettings):
     bot_token: str = ""
     owner_id: int | None = None
     planner_chat_id: int | None = None
+    # Old guests, comma-separated user ids: turned into requests for the owner once at start
+    # (planner/services/access); everyone else asks with /start.
     allowed_users: str = ""
     # A chat with groupmates: anyone there gets the study layer only, never the owner's data.
     group_chat_id: int | None = None

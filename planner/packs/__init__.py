@@ -1,3 +1,9 @@
+"""Packs: the features an instance has, by the life of its person.
+
+The core never reads a pack: it reads ctx.features, as before. A pack only says which features come together, which
+of them a guest of this instance may have and which jobs of theirs he gets. PACKS in .env names the instance's packs
+(empty: all of them); the core pack always comes. The owner's personal pack never goes to a guest.
+"""
 
 from __future__ import annotations
 

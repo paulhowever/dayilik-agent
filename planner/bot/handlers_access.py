@@ -1,3 +1,5 @@
+"""Access commands and buttons (planner/services/access): the owner's /users, /allow and request cards, a person's
+/export and /forget. A stranger's /start and «Согласен» never get here: the access middleware hands them over."""
 
 from __future__ import annotations
 

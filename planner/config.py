@@ -2,13 +2,40 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
+import re
 from dataclasses import dataclass
 
+import httpx
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 log = logging.getLogger(__name__)
+
+
+# names that no public DNS resolves; a name of one label (a docker compose service) starts with a letter, for
+# a bare number is an IP address to a resolver
+_PRIVATE_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa")
+_ONE_LABEL = re.compile(r"[a-z_][a-z0-9_-]*")
+
+
+def safe_base_url(url: str) -> bool:
+    """https anywhere; plain http only where the text stays on this machine or in a private network."""
+    try:
+        parts = httpx.URL(url)  # the parser that will send the request
+    except httpx.InvalidURL:
+        return False
+    host = parts.host.rstrip(".")
+    if not host or parts.scheme not in ("http", "https"):
+        return False
+    if parts.scheme == "https":
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return host == "localhost" or host.endswith(_PRIVATE_SUFFIXES) or _ONE_LABEL.fullmatch(host) is not None
+    return (getattr(ip, "ipv4_mapped", None) or ip).is_private
 
 
 @dataclass(frozen=True)
@@ -61,6 +88,9 @@ class Settings(BaseSettings):
     db_path: str = "data/planner.db"
     data_dir: str = "data"
 
+    # LLM: the chain of providers for text and aggregates alike (names, comma-separated, the first is primary).
+    # A name without a key is skipped; none left: every provider that has a key. A daily ceiling of calls.
+    # Names: anthropic, gigachat, openai.
     llm_order: str = "gigachat"
     paid_daily_limit: int = 300
 
@@ -81,6 +111,14 @@ class Settings(BaseSettings):
     gigachat_fallback_models: str = "GigaChat-2-Max,GigaChat-2-Pro"  # used when a model's token pool runs dry
     gigachat_base_url: str = "https://api.giga.chat/v1"
     gigachat_ca_bundle: str | None = None  # default: bundled Russian Trusted Root CA
+
+    # A server with OpenAI's chat completions (Ollama, vLLM, LM Studio, OpenAI): skipped without an address and a
+    # model name. The address has /v1; plain http only to a local or private host.
+    openai_base_url: str | None = None
+    openai_api_key: str | None = None  # a local server needs none
+    openai_model: str | None = None
+    openai_timeout: float = 60.0  # seconds; a whole call ends at llm/base.CALL_DEADLINE whatever this says
+    openai_images: bool = False  # on only for a model that sees pictures
 
     # iCloud CalDAV
     caldav_url: str = "https://caldav.icloud.com"
@@ -127,6 +165,14 @@ class Settings(BaseSettings):
             log.warning("GROUP_CHAT_ID %s is the planner group or a private chat, not a chat with groupmates: ignored",
                         self.group_chat_id)
             self.group_chat_id = None
+        return self
+
+    @model_validator(mode="after")
+    def _only_a_safe_model_address(self) -> Settings:
+        """His text goes to OPENAI_BASE_URL: an address that would carry it in the open is as none at all."""
+        if self.openai_base_url and not safe_base_url(self.openai_base_url):
+            log.warning("OPENAI_BASE_URL is ignored: https, or http to a local or private host only")
+            self.openai_base_url = None
         return self
 
     @property

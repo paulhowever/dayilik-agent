@@ -57,6 +57,11 @@ class PoolExhausted(ProviderUnavailable):
     """402 from every GigaChat model: no tokens left in any pool until they are topped up."""
 
 
+class Unsupported(ProviderUnavailable):
+    """The server lacks what the request needs (pictures, files): the next provider is tried. When none of them takes
+    it, the caller gets a plain LLMError: waiting would not help."""
+
+
 class LLMRefused(LLMError):
     pass
 
@@ -301,6 +306,8 @@ class LLM:
                 await self._count_tokens(name, req)
         if all(isinstance(exc, PoolExhausted) for _, exc in failed):
             raise PoolExhausted(f"paid providers have no tokens left: {[n for n, _ in failed]}")
+        if all(isinstance(exc, Unsupported) for _, exc in failed):
+            raise LLMError(f"{req.task}: no provider takes this request: {[n for n, _ in failed]}")
         raise ProviderUnavailable(f"paid providers failed: {[n for n, _ in failed]}")
 
     async def _event(self, kind: str, key: str) -> None:

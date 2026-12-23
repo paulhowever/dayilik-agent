@@ -1,3 +1,10 @@
+"""The callers' JSON Schemas as each API takes them.
+
+Claude and OpenAI-compatible servers: every object closed (closed). GigaChat documents only the basic keywords (type,
+properties, required, description, enum, items): nullable fields (anyOf [X, null]) become plain X with an "empty"
+sentinel, restored to null afterwards (adapt_schema, restore_nulls).
+
+An answer from a server that may not hold to the schema is checked against it here (mismatch)."""
 
 from __future__ import annotations
 
@@ -34,6 +41,46 @@ def _allow_empty(node: dict[str, Any]) -> None:
     for sub in (node.get("properties") or {}).values():
         if isinstance(sub, dict):
             _allow_empty(sub)
+
+
+_TYPES: dict[str, Any] = {"object": dict, "array": list, "string": str, "integer": int, "number": (int, float),
+                          "boolean": bool, "null": type(None)}
+
+
+def _is(value: Any, kind: str) -> bool:
+    if isinstance(value, bool):  # an int to Python, not to JSON
+        return kind == "boolean"
+    return isinstance(value, _TYPES.get(kind, object))
+
+
+def mismatch(value: Any, node: dict[str, Any], root: dict[str, Any] | None = None, path: str = "$") -> str | None:
+    """Where the value breaks the schema (the path, never the value itself), None: nowhere.
+
+    The keywords the callers use: type, properties, required, items, enum, anyOf, $ref into $defs. A key the schema
+    does not name is let through: nothing reads it."""
+    root = node if root is None else root
+    if "$ref" in node:
+        return mismatch(value, root["$defs"][node["$ref"].rsplit("/", 1)[-1]], root, path)
+    if "anyOf" in node:
+        found = [mismatch(value, option, root, path) for option in node["anyOf"]]
+        return None if None in found else found[0]
+    kinds = node.get("type")
+    if kinds and not any(_is(value, k) for k in ([kinds] if isinstance(kinds, str) else kinds)):
+        return path
+    if "enum" in node and value not in node["enum"]:
+        return path
+    if isinstance(value, dict):
+        for name in node.get("required", []):
+            if name not in value:
+                return f"{path}.{name}"
+        for name, sub in (node.get("properties") or {}).items():
+            if name in value and (wrong := mismatch(value[name], sub, root, f"{path}.{name}")):
+                return wrong
+    if isinstance(value, list) and "items" in node:
+        for i, item in enumerate(value):
+            if wrong := mismatch(item, node["items"], root, f"{path}[{i}]"):
+                return wrong
+    return None
 
 
 def adapt_schema(schema: dict[str, Any]) -> tuple[dict[str, Any], list[Path_]]:

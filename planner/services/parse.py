@@ -487,6 +487,7 @@ class Parser:
                 continue
             if msg.topic not in NOTE_ROLES:
                 item.type = guards.type_he_said(item.type, seg.text, item.title, dated=item.start_at is not None,
+                                                timed=start_t is not None,
                                                 notes=self.roles is not None)
             if item.topic == "itmo" or item.subject:
                 item.title = guards.raw_deadline(item.title, seg.text)

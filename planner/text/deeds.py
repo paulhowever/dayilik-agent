@@ -76,6 +76,10 @@ _NOT_INFINITIVE = {"быть", "есть", "опять", "чуть", "путь",
 _LEAD_WHEN = {"седня", "щас", "конца", "дня", "утром", "днем", "вечером", "ночью"}
 
 
+def has_infinitive(text: str) -> bool:
+    return any(w not in _NOT_INFINITIVE and _INFINITIVE_RE.fullmatch(w) for w in text.lower().replace("ё", "е").split())
+
+
 def deed_for_a_day(text: str) -> bool:
     """«щас полить цветы», «завтра в 9 купить молоко»: a day named and, past the words of when, an infinitive
     first — a plain deed, never a question. The model's «maybe» on these is a hedge."""

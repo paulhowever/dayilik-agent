@@ -13,7 +13,8 @@ from planner.models import ItemType
 from planner.text import deadlines
 from planner.text.dates import has_explicit_date, roll_forward_if_past
 from planner.text.deeds import (
-    _ASK_TASK_RE, _DD_RE, _PART_OF_DAY_RE, _WEEK_RE, _names_time, _not_a_deed, names_day, user_words_title,
+    _ASK_TASK_RE, _DD_RE, _PART_OF_DAY_RE, _WEEK_RE, _names_time, _not_a_deed, has_infinitive, names_day,
+    user_words_title,
 )
 
 
@@ -69,10 +70,13 @@ def week_is_no_day(day: date | None, start: time | None, line: str) -> date | No
 
 
 @corrects
-def type_he_said(kind: ItemType, line: str, title: str, *, dated: bool, notes: bool = False) -> ItemType:
+def type_he_said(kind: ItemType, line: str, title: str, *, dated: bool, timed: bool = False,
+                 notes: bool = False) -> ItemType:
     kept = notes and kind == ItemType.NOTE and not dated
-    if _ASK_TASK_RE.search(line) or (kind == ItemType.NOTE and not kept):  # a plan topic holds deeds
+    if _ASK_TASK_RE.search(line):
         return ItemType.TASK
+    if kind == ItemType.NOTE and not kept:  # a plan topic holds deeds
+        kind = ItemType.EVENT if timed and not has_infinitive(title) else ItemType.TASK
     if _DD_RE.search(line) and dated and kind in (ItemType.TASK, ItemType.EVENT):
         return ItemType.DEADLINE
     if kind == ItemType.DEADLINE and deadlines.is_a_test_day(title, line) and not _DD_RE.search(line):

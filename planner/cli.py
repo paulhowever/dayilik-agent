@@ -127,17 +127,26 @@ def demo_settings(folder: str | Path) -> Settings:
 
 
 def live_settings() -> Settings:
+    """The model's settings from the environment or .env; not the bot's token, chat or base."""
     return Settings().model_copy(update={"owner_id": YOU, "planner_chat_id": None, "bot_token": "", "packs": PACKS,
                                          "data_dir": "data/chat"})
 
 
+def has_model(settings: Settings) -> bool:
+    return bool(settings.anthropic_api_key or settings.gigachat_auth_key
+                or (settings.openai_base_url and settings.openai_model))
+
+
 def wants_recorded(settings: Settings, *, offline: bool) -> bool:
-    return offline or not (settings.anthropic_api_key or settings.gigachat_auth_key)
+    return offline or not has_model(settings)
 
 
-def greeting(settings: Settings, clock: Clock, *, recorded: bool) -> str:
+def greeting(settings: Settings, clock: Clock, *, recorded: bool, own: bool = False) -> str:
+    """own: every call goes to the person's own server, so none costs money."""
     if not recorded:
-        return (f"…{settings.data_dir}.\n"
+        who = (f"Отвечает модель {settings.openai_model} на вашем сервере." if own
+               else "Отвечает настоящая модель, вызовы платные.")
+        return (f"{who} План — в папке {settings.data_dir}.\n"
                 "Кнопка — её номер, отмена — /undo, выход — /quit.")
     said = "\n".join(f"  {s['said']}" for s in load())
     return (f"…{clock.now():%d.%m.%Y %H:%M}…"
@@ -158,7 +167,9 @@ async def chat(settings: Settings, read: Read, write: Write, *, recorded: bool) 
     install_session_middlewares(bot, ctx)
     dp = build_dispatcher(ctx)
     you = User(id=YOU, is_bot=False, first_name="you")
-    write(greeting(settings, clock, recorded=recorded))
+    # plain http is a local or private address (config.safe_base_url); https may be anyone's paid API
+    own = ctx.llm.paid_order == ["openai"] and str(settings.openai_base_url).startswith("http:")
+    write(greeting(settings, clock, recorded=recorded, own=own))
     n = 0
     try:
         while (line := await read()) is not None and line.strip() not in QUIT:
@@ -193,10 +204,14 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="dayilik", description="A planner bot; `chat` talks to it in the terminal.")
     commands = parser.add_subparsers(dest="command", required=True)
     talk = commands.add_parser("chat", help="talk to the bot here, without Telegram")
-    talk.add_argument("--offline", action="store_true", help="recorded answers even when a model key is set")
+    mode = talk.add_mutually_exclusive_group()
+    mode.add_argument("--offline", action="store_true", help="recorded answers even when a model is set")
+    mode.add_argument("--live", action="store_true", help="a real model, never the recorded answers")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.ERROR)
     live = live_settings()
+    if args.live and not has_model(live):
+        talk.error("no model: set OPENAI_BASE_URL and OPENAI_MODEL, or a model key (.env.example)")
     try:
         if wants_recorded(live, offline=args.offline):
             with tempfile.TemporaryDirectory(prefix="dayilik-") as folder:

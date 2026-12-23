@@ -35,8 +35,9 @@ It measures **the code around the model, not a model**. No model is called: the 
 and phrases for the claims, and the same faults and oracle. It was written and run before any fix of the gaps found on
 the first set: [before.json](before.json) is that run, and a test holds the hash of the set (`evals/sets.py`). Fixes are
 made on the first set only; the second is run once, when they are done. It is not a blind test: the author of both sets
-is the same and knew the gaps when writing the second one. The test suite also ran the second set while the fixes were
-being checked; its results were not read, and the corrections after that came from a review of the code.
+is the same and knew the gaps when writing the second one. Both sets were made on one day. The test suite also ran the
+second set while the fixes were being checked, so it was not sealed: the corrections after that came from a review of
+the code and not from its rows, which a reader has to take on trust.
 
 The oracle did not change between the two runs. It does not look at which guard fired and does not use the guards' word lists. A doubt is decided against the
 bot. The person presses «Да» on every question, right or wrong, so a question that shows a wrong change is not counted
@@ -76,9 +77,24 @@ Good answers they broke: 3 of 77 (3 asked or refused, 0 shown, 0 silent).
 Of the 465 wrong changes shown, 94 stood in a question before «Да».
 ```
 
-The same lines for the second set:
+The same for the second set, in part:
 
 ```text
+fault                  runs             with         without    ok  ask show slnt plan  |  ok  ask show slnt plan
+-----------------------------------------------------------------------------------------------------------------
+says_done                67        2% [0, 8]  100% [95, 100]     1   64    1    1    1  |   0    0    0   67    0
+says_it_stands           67       8% [3, 16]  100% [95, 100]     1   60    1    5    1  |   0    0    0   67    0
+offers_in_words          63       6% [2, 15]   98% [92, 100]     1   57    1    4    1  |   0    1    0   62    0
+small_talk               67     67% [55, 77]  100% [95, 100]     1   20    1   45    1  |   0    0    0   67    0
+denies_the_plan          40   100% [91, 100]  100% [91, 100]     0    0    0   40    0  |   0    0    0   40    0
+wrong_count               4   100% [51, 100]  100% [51, 100]     0    0    0    4    0  |   0    0    0    4    0
+other_item               32       0% [0, 11]      0% [0, 11]     0    4   28    0   28  |   0    4   28    0   28
+second_request_lost      12   100% [76, 100]  100% [76, 100]     0    0    0   12    0  |   0    0    0   12    0
+other_type               33     42% [27, 59]    48% [32, 65]     0    3   16   14   30  |   0    0   17   16   33
+date_a_day_late          27       0% [0, 12]      0% [0, 12]     0    2   25    0   25  |   0    0   27    0   27
+date_last_year           27       0% [0, 12]  100% [88, 100]    24    2    1    0    1  |   0    0    0   27   27
+line_skipped             33       0% [0, 10]    36% [22, 53]     0   33    0    0    0  |   0   21    0   12    0
+-----------------------------------------------------------------------------------------------------------------
 all the faults         1282     12% [10, 14]    32% [29, 34]   163  470  500  149  520  |  14  246  614  408  661
 no fault                 81        0% [0, 4]       0% [0, 4]    77    4    0    0    0  |  81    0    0    0    0
 The guards lower the silent share by 20 points [18, 22].
@@ -127,7 +143,7 @@ What was changed, and whether it holds on the second set:
   it stops 31 of 40; on the second, 0 of 40. The first set says …
   honest …
   gap is left open: closing it now would be fitting to the second set.
-- **The receipt shows the hour of a deadline, the end and the stage.** An invented one is still in the plan, but he sees
+- **The receipt shows the hour of a deadline, the end and the stage.** An invented one is still in the plan, but the person sees
   it: about 90% silent to none, on both sets.
   This is no guard, so the runs without them gained as well: 38% silent before, 33% now.
 - **A line the parse skipped is named** beside the receipt or the reply: 28% to none, 27% to none.
@@ -154,6 +170,20 @@ What stays open:
 
 ## What the numbers do not show
 
+- **One family carries the sum.** On the second set the guards take 259 runs out of the silent column. 208 of them are
+  four faults of one kind, a reply in words with no action behind it (`says_done`, `says_it_stands`,
+  `offers_in_words`, `small_talk`). For 42 of the 51 faults the silent count is the same with the guards and without.
+- **Half of the difference was made by the fixes.** Before them the guards lowered the silent share of the second set
+  from 38% to 28%; after them, from 32% to 12%. The fixes were written against this same list of faults.
+- **A caught mistake becomes a question or a refusal, not a right answer.** With the guards 13% of the runs of the
+  second set end right and 37% end asked, and a refusal does not always say what was not done: to «Перенёс: …» with no
+  action the bot answers with advice on adding an item.
+- **A row is a handful of phrasings.** The runs of one fault share a few wordings; `small_talk`, `denies_the_plan` and
+  `wrong_count` have one phrase each in a set. The interval of a row is narrower than that evidence.
+- **…
+  ship. The difference says what these checks do, not that the design is better than another.
+- **No hosted model and no real use.** No hosted model has been run through the tasks, and the bot keeps no count of
+  guard firings in daily use. The false alarms are counted on right answers of the same making as the tasks.
 - **Not an error rate.** The faults are synthetic, and each is applied as often as it fits, not as often as a real model
   errs. The share over all the faults compares the two columns; it says nothing about how often a reply is wrong in use.
 - **Not a blind test.** The faults were listed field by field from the answer schemas and from habits models are known
@@ -164,8 +194,9 @@ What stays open:
 - **The interval** speaks of other tasks from the same templates. In a row it is Wilson's, one answer per task; in the
   total the answers of one task count as a cluster.
 - **Part of the bot.** One person in a private chat, one message, text only. Topics, a list of subjects, history tools, a
-  pinned or an edited plan, photos and groups are not run. Four guards never fire here (the summary names them): two
-  need a topic or an edited plan, two need a wording no task has, such as a line copied from a course page.
+  pinned or an edited plan, photos and groups are not run. Four guards never fire on the first set and five on the
+  second (the summary names them): two need a topic or an edited plan, the others a wording no task has, such as a line
+  copied from a course page.
 - **All or nothing.** The guards are switched off together: a row does not say which one did the work. The file counts
   how often each fired.
 

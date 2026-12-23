@@ -1,20 +1,22 @@
+"""Check .env before the first launch: Telegram, LLM, iCloud. Prints no secrets.
+
+    uv run python -m scripts.check_setup
+
+Read-only: nothing is written to the bot database, no calendar is created.
+Exit code 1 when something blocks the launch.
+"""
 
 from __future__ import annotations
 
 import asyncio
-import imaplib
+import importlib
 import sys
-import tempfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import datetime
-from pathlib import Path
-from zoneinfo import ZoneInfo
 
 import httpx
 
 from planner.config import Settings
-from planner.features.myitmo.client import ItmoAuthError, ItmoUnavailable, MyItmoClient
 
 OK, WARN, FAIL, SKIP = "✅", "⚠️", "❌", "➖"
 
@@ -52,7 +54,8 @@ async def check_telegram(s: Settings) -> list[Result]:
             out.append(Result(FAIL, "Telegram", "privacy mode включён: @BotFather → /setprivacy → бот → Disable"))
         if s.owner_id is None:
             out.append(Result(WARN, "Telegram", "OWNER_ID пуст: запусти бота, напиши ему /whoami в личку и впиши "
-                                                "…"))
+                                                "user_id в .env; для группы — /whoami в ней и chat_id в "
+                                                "PLANNER_CHAT_ID"))
             return out
         chat = await bot.get_chat(s.planner_chat_id)
         if chat.is_forum:
@@ -67,7 +70,8 @@ async def check_telegram(s: Settings) -> list[Result]:
     except TelegramUnauthorizedError:
         out.append(Result(FAIL, "Telegram", "Telegram не принял BOT_TOKEN"))
     except TelegramAPIError as exc:
-        out.append(Result(FAIL, "Telegram", f"ошибка API ({type(exc).__name__}…"))
+        out.append(Result(FAIL, "Telegram", f"ошибка API ({type(exc).__name__}): проверь PLANNER_CHAT_ID и "
+                                            "что бот в группе"))
     except httpx.HTTPError as exc:  # pragma: no cover - network
         out.append(Result(FAIL, "Telegram", f"нет связи с api.telegram.org ({type(exc).__name__})"))
     finally:
@@ -148,7 +152,7 @@ async def check_icloud(s: Settings) -> list[Result]:
         return [Result(WARN, "iCloud", "ICLOUD_USERNAME / ICLOUD_APP_PASSWORD пусты: календарь выключен")]
     try:
         names = await asyncio.to_thread(_list_calendars, s)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - caldav raises many types (auth, network, XML)
         hint = "логин или пароль приложения не приняты" if "Authoriz" in type(exc).__name__ else type(exc).__name__
         return [Result(FAIL, "iCloud", f"вход в CalDAV не удался: {hint}")]
     if s.calendar_name in names:
@@ -156,79 +160,22 @@ async def check_icloud(s: Settings) -> list[Result]:
     return [Result(OK, "iCloud", f"вход ок, календаря «{s.calendar_name}» нет — бот создаст его при первом «Принять»")]
 
 
-
-
-async def check_itmo(s: Settings) -> list[Result]:
-    if not (s.itmo_username and s.itmo_password):
-        return [Result(SKIP, "my.itmo", "…")]
-    with tempfile.TemporaryDirectory() as tmp:
-        client = MyItmoClient(s.itmo_username, s.itmo_password, Path(tmp) / "itmo_tokens.json")
-        try:
-            today = datetime.now(ZoneInfo(s.tz)).date()
-            days = await client.personal_schedule(today, today)
-        except ItmoAuthError as exc:
-            return [Result(FAIL, "my.itmo", str(exc))]
-        except ItmoUnavailable as exc:
-            return [Result(WARN, "my.itmo", f"…{exc})")]
-    return [Result(OK, "my.itmo", f"…{len(days)}…")]
-
-
-
-
-def _imap_login(host: str, user: str, password: str) -> None:
-    conn = imaplib.IMAP4_SSL(host, timeout=20)
+def personal_checks() -> list[Check]:
     try:
-        conn.login(user, password)
-        conn.select("INBOX", readonly=True)
-    finally:
-        try:
-            conn.logout()
-        except Exception:
-            pass
+        module = importlib.import_module("scripts.check_personal")
+    except ModuleNotFoundError as exc:
+        if exc.name != "scripts.check_personal":
+            raise
+        return []
+    return module.CHECKS
 
 
-async def check_mail(s: Settings) -> list[Result]:
-    accounts = [a.strip() for a in s.mail_accounts.split(",") if a.strip()]
-    passwords = [p.replace(" ", "") for p in s.mail_app_passwords.split(",")]
-    if not accounts:
-        return [Result(SKIP, "Почта", "…")]
-    out = []
-    for i, account in enumerate(accounts):
-        password = passwords[i] if i < len(passwords) else ""
-        if not password:
-            out.append(Result(WARN, "Почта", f"{account}…"))
-            continue
-        try:
-            await asyncio.to_thread(_imap_login, s.imap_host, account, password)
-            out.append(Result(OK, "Почта", f"{account}…"))
-        except Exception as exc:
-            out.append(Result(FAIL, "Почта", f"{account}…{type(exc).__name__})"))
-    return out
+CHECKS: list[Check] = [check_telegram, check_llm, check_icloud]
 
 
-
-
-async def check_markets(s: Settings) -> list[Result]:
-    from planner.features.markets import sources
-
-    out = []
-    async with httpx.AsyncClient(timeout=15, headers={"User-Agent": "planner-bot/0.1 (personal)"}) as http:
-        for name, call in (("…", sources.moex_index(http)), ("…", sources.cbr_rates(http, ["USD"])),
-                           ("…", sources.crypto(http, ["bitcoin"]))):
-            try:
-                quotes = await call
-                out.append(Result(OK if quotes else WARN, "Рынки", f"{name}: {'…' if quotes else '…'}"))
-            except Exception as exc:
-                out.append(Result(WARN, "Рынки", f"{name}…{type(exc).__name__})"))
-    return out
-
-
-CHECKS: list[Check] = [check_telegram, check_llm, check_icloud, check_itmo, check_mail, check_markets]
-
-
-async def run_checks(settings: Settings, checks: list[Check] = CHECKS) -> list[Result]:
+async def run_checks(settings: Settings, checks: list[Check] | None = None) -> list[Result]:
     results: list[Result] = []
-    for check in checks:
+    for check in [*CHECKS, *personal_checks()] if checks is None else checks:
         results += await check(settings)
     return results
 

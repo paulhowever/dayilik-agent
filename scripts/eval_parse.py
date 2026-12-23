@@ -18,7 +18,7 @@ from planner.models import IncomingMessage
 from planner.repo import GlossaryRepo, KVSettings, UsageRepo
 from planner.services.parse import SUBJECTS_STATE, Draft, Parser
 from planner.text.dates import fmt_when
-from planner.packs.owner import OWNER_GLOSSARY
+from planner.packs import owner_glossary
 from planner.text.segment import segment_message
 from planner.topics import NOTE_ROLES
 
@@ -101,7 +101,7 @@ async def run(path: Path, names: list[str] | None, subjects_path: Path | None = 
     db = Database(":memory:")
     await db.connect()
     glossary = GlossaryRepo(db)
-    await glossary.seed(OWNER_GLOSSARY)
+    await glossary.seed(owner_glossary())
     kv = await his_subjects(db, subjects_path)
     base = build_llm(settings, UsageRepo(db), FixedClock(datetime.now()))
     available = [n for n in base.paid_order if names is None or n in names]

@@ -65,7 +65,7 @@ GATED = ("active", "records", "questions", "tokens", "cost_microusd", "errors", 
 SCHEMA = """
 -- One row a day of everyone but the owner together: counts only, no uid, no name, no text.
 -- joined, gone: the day's events; queued: requests waiting at the write; people: the bases read (agreed by that day,
--- still here); consent_replies: the open entry's (S2), NULL until it exists; the rest (people_stats.GATED): a total
+-- still here); consent_replies: the open entry's, NULL until it exists; the rest (people_stats.GATED): a total
 -- of at least 3 people or 0, else NULL.
 CREATE TABLE IF NOT EXISTS people_daily (
     day             TEXT PRIMARY KEY,

@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS users (
     last_seen      TEXT,
     warned_at      TEXT
 );
-…
+-- the «заявка ушла» in the private chat, deleted once the owner decides (services/access/entry.py)
 CREATE TABLE IF NOT EXISTS request_lines (
     user_id INTEGER PRIMARY KEY,
     msg_id  INTEGER NOT NULL

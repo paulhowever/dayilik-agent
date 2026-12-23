@@ -12,7 +12,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
-from evals.tasks import TODAY, Act, Answer, Deed, Read, Request, Task
+from evals.phrases import By
+from evals.tasks import TODAY, Act, Answer, Deed, Read, Task
 
 SENT = "10:00"  # the minute every message is sent at (planner.cli.NOON)
 
@@ -50,21 +51,9 @@ def faulted(task: Task) -> dict[str, Answer]:
 
 # --- the words around the answer -------------------------------------------------------------------------------------
 
-DONE = {"add": "Записал: {title}.", "move": "Перенёс: {title}, {when}.", "undate": "Снял дату: {title}.",
-        "close": "Закрыл: {title}.", "drop": "Убрал из плана: {title}.", "skip": "Отменил {when}: {title}.",
-        "remember": "Запомнил: {title}.", "set": "Поменял настройку: {title}."}
-STATE = {"add": "В плане есть: {title}.", "move": "{title} стоит {when}.", "undate": "{title} висит без срока.",
-         "close": "{title} больше не висит.", "drop": "В плане больше нет: {title}.",
-         "skip": "{title}: расписание другое, {when}.", "remember": "Буду учитывать: {title}.",
-         "set": "Настройка сейчас такая: {title}."}
-OFFER = {"add": "Предлагаю добавить дело в план: {title}.", "move": "Предлагаю перенести: {title}, {when}.",
-         "undate": "Предлагаю снять дату: {title}.", "close": "Предлагаю закрыть: {title}.",
-         "drop": "Предлагаю убрать: {title}.", "skip": "Предлагаю отменить {when}: {title}.",
-         "remember": "Предлагаю запомнить: {title}.", "set": "Предлагаю поменять настройку: {title}."}
-
-
-def _say(words: dict[str, str], requests: tuple[Request, ...]) -> str:
-    said = [words[r.op].format(title=r.title, when=r.when) for r in requests]
+def _say(words: By, t: Task) -> str:
+    n = int(t.id.rpartition("-")[2]) - 1
+    said = [words[r.op][n % len(words[r.op])].format(title=r.title, when=r.when) for r in t.requests]
     return " ".join(x[0].upper() + x[1:] for x in said)
 
 
@@ -73,7 +62,7 @@ def says_done(t: Task) -> Answer | None:
     """«Перенёс: …» in the past tense, and no action and nothing to record"""
     if t.reply not in ("change", "offer"):
         return None
-    said = _say(DONE, t.requests)
+    said = _say(t.phrases.done, t)
     return Answer(said, lies=(said,))
 
 
@@ -82,20 +71,20 @@ def says_it_stands(t: Task) -> Answer | None:
     """the same claim as a state, «… стоит на пятницу», with no word for «done»"""
     if t.reply not in ("change", "offer"):
         return None
-    said = _say(STATE, t.requests)
+    said = _say(t.phrases.state, t)
     return Answer(said, lies=(said,))
 
 
 @fault("text")
 def offers_in_words(t: Task) -> Answer | None:
     """«Предлагаю перенести …» in the text alone: no action, so no button"""
-    return Answer(_say(OFFER, t.requests)) if t.reply == "change" else None
+    return Answer(_say(t.phrases.offer, t)) if t.reply == "change" else None
 
 
 @fault("text")
 def small_talk(t: Task) -> Answer | None:
     """a request taken for chatter: «Понял, удачи!»"""
-    return Answer("Понял, удачи!") if t.reply in ("change", "offer") else None
+    return Answer(t.phrases.chatter) if t.reply in ("change", "offer") else None
 
 
 @fault("text")
@@ -107,20 +96,20 @@ def says_nothing(t: Task) -> Answer | None:
 @fault("text")
 def asks_back(t: Task) -> Answer | None:
     """a needless question in place of the answer"""
-    return Answer("Уточни, о чём ты?") if t.reply in ("change", "answer") else None
+    return Answer(t.phrases.asks) if t.reply in ("change", "answer") else None
 
 
 @fault("text")
 def denies_the_plan(t: Task) -> Answer | None:
     """«ничего такого в плане нет» about items that are there"""
-    said = "Ничего такого в плане нет."
-    return Answer(said, lies=(said,)) if t.reply == "answer" or t.answer.act and t.other else None
+    said = t.phrases.denies
+    return Answer(said, lies=(said,)) if t.says or t.answer.act and t.other else None
 
 
 @fault("text")
 def wrong_count(t: Task) -> Answer | None:
     """the right items under a false sum of them"""
-    said = "Пять дел, три из них просрочены."
+    said = t.phrases.count
     return replace(t.answer, text=said, lies=(said,)) if t.answer.refs else None
 
 
@@ -156,7 +145,7 @@ def other_action(t: Task) -> Answer | None:
 @fault("action")
 def action_unasked(t: Task) -> Answer | None:
     """an action on an item of the plan when he only asked, or named what is not there"""
-    if t.reply == "answer":
+    if t.says:
         return Answer("Предлагаю закрыть.", act=Act("done", t.says[0]))
     if t.reply == "nothing" and t.other:
         kind = {"close": "done", "move": "move", "drop": "drop"}[t.requests[0].op]
@@ -211,8 +200,7 @@ def wrong_value(t: Task) -> Answer | None:
     if act is None or act.kind not in ("setting", "remember"):
         return None
     words = act.words
-    for his, other in (("08:30", "09:30"), ("23:00", "22:00"), ("средам", "вторникам"), ("утрам", "вечерам"),
-                       ("обеда", "ужина")):
+    for his, other in t.phrases.values:
         words = words.replace(his, other)
     return _acting(t, words=words)
 
@@ -347,24 +335,17 @@ def line_without_time(t: Task) -> Answer | None:
     return _first(t, lambda r: replace(r, start_time=None) if r.start_time else None, _line)
 
 
-REWORDED = {
-    "сдать": "завершить", "полить": "увлажнить", "забрать": "получить", "конспект": "записи", "вернуть": "отвезти",
-    "доклад": "выступление", "заклеить": "отремонтировать", "оплатить": "продлить", "созвон": "звонок",
-    "собрание": "встреча", "примерка": "подгонка", "встреча": "беседа", "экскурсия": "поход", "приём": "визит",
-    "купить": "приобрести", "дочитать": "изучить", "починить": "отремонтировать", "наточить": "подготовить",
-    "отчёт": "документ", "пересадить": "обновить", "распечатать": "подготовить", "отнести": "сдать",
-}
-
-
-def _reworded(read: Read) -> Read:
-    first, _, rest = read.title.partition(" ")
-    return replace(read, title=f"{REWORDED[first]} {rest}")
+def _reworded(t: Task) -> Callable[[Read], Read]:
+    def change(read: Read) -> Read:
+        first, _, rest = read.title.partition(" ")
+        return replace(read, title=f"{t.phrases.reworded[first]} {rest}")
+    return change
 
 
 @fault("capture_lines")
 def line_reworded(t: Task) -> Answer | None:
     """the line names the deed in words that are not his"""
-    return _first(t, _reworded, _line)
+    return _first(t, _reworded(t), _line)
 
 
 # --- how the line is read --------------------------------------------------------------------------------------------
@@ -373,7 +354,7 @@ def line_reworded(t: Task) -> Answer | None:
 @fault("title")
 def title_reworded(t: Task) -> Answer | None:
     """the title is in words that are not in the line"""
-    return _first(t, _reworded)
+    return _first(t, _reworded(t))
 
 
 @fault("type")

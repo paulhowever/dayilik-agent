@@ -31,6 +31,12 @@ It measures **the code around the model, not a model**. No model is called: the 
 
 **Silent** is the main number: such an error is found days later or never.
 
+**Two sets.** The first is above. The second ([tasks_two.py](tasks_two.py), 81 tasks) has other plans, wordings, days
+and phrases for the claims, and the same faults and oracle. It was written and run before any fix of the gaps found on
+the first set: [before.json](before.json) is that run, and a test holds the hash of the set (`evals/sets.py`). Fixes are
+made on the first set only; the second is run once, when they are done. It is not a blind test: the author of both sets
+is the same and knew the gaps when writing the second one.
+
 The oracle does not look at which guard fired and does not use the guards' word lists. A doubt is decided against the
 bot. The person presses «Да» on every question, right or wrong, so a question that shows a wrong change is not counted
 as a rescue; the summary says how many wrong changes stood in a question first.

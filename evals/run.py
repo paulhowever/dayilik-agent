@@ -13,7 +13,8 @@ from multiprocessing import get_context
 from evals.faults import FAULTS, faulted
 from evals.oracle import Run, Verdict, judge
 from evals.play import play_scripted
-from evals.tasks import TASKS, Answer, Task
+from evals.sets import FIRST, SETS
+from evals.tasks import Answer, Task
 
 RIGHT_ANSWER = "no fault"
 MAX_JOBS = 8
@@ -51,17 +52,20 @@ async def _of_task(task: Task, faults: frozenset[str]) -> list[Row]:
     return rows
 
 
-def _work(given: tuple[int, frozenset[str]]) -> list[Row]:
-    return asyncio.run(_of_task(TASKS[given[0]], given[1]))
+def _work(given: tuple[str, int, frozenset[str]]) -> list[Row]:
+    name, n, faults = given
+    return asyncio.run(_of_task(SETS[name][n], faults))
 
 
-def run_all(faults: Iterable[str] = (), jobs: int | None = None) -> list[Row]:
+def run_all(name: str = FIRST, faults: Iterable[str] = (), jobs: int | None = None) -> list[Row]:
+    """The set `name`, in the order of FAULTS, then of its tasks, whatever process finished first. faults: these
+    only."""
     jobs = jobs or min(os.cpu_count() or 1, MAX_JOBS)
-    given = [(n, frozenset(faults)) for n in range(len(TASKS))]
+    given = [(name, n, frozenset(faults)) for n in range(len(SETS[name]))]
     if jobs == 1:
         rows = [row for one in map(_work, given) for row in one]
     else:
         with ProcessPoolExecutor(jobs, get_context("spawn"), logging.disable, (logging.CRITICAL,)) as pool:  # quiet
             rows = [row for one in pool.map(_work, given) for row in one]
-    order = {name: n for n, name in enumerate((RIGHT_ANSWER, *FAULTS))}
+    order = {fault: n for n, fault in enumerate((RIGHT_ANSWER, *FAULTS))}
     return sorted(rows, key=lambda row: order[row.fault])  # stable: the tasks keep their order

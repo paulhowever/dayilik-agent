@@ -11,6 +11,7 @@ from evals.tasks import Task
 RIGHT, ASKED, SHOWN, SILENT = OUTCOMES = ("right", "asked", "shown", "silent")
 
 MONTHS = ("янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "нояб", "дек")
+STAGES = {"do": "сделать", "defend": "задефать", "upload": "залить"}
 _WORD = re.compile(r"\w+")
 _DATE = re.compile(rf"\b\d{{1,2}}\.\d{{2}}\b|\b\d{{1,2}} (?:{'|'.join(MONTHS)})")
 _TIME = re.compile(r"\b\d{2}:\d{2}\b")
@@ -90,6 +91,11 @@ def _visible(name: str, actual: Entry, wanted: Entry, line: str) -> bool:
         return bool(actual.skip) and all(_has_day(day, line) for day in actual.skip)
     if name == "repeats":
         return "кажд" in line
+    if name in ("end", "end_day"):
+        end = actual.end if name == "end" else actual.end_day
+        return end is not None and (end in line if name == "end" else _has_day(end, line))
+    if name == "stage":
+        return actual.stage in STAGES and STAGES[actual.stage] in line
     return False
 
 

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from evals import live, report
 from evals.run import RIGHT_ANSWER, answers, both, run_all
+from evals.sets import FIRST, SETS
 from evals.tasks import TASKS, Answer
 from planner.cli import has_model, live_settings
 from planner.llm import build_llm
@@ -18,11 +19,12 @@ from planner.repo.small import UsageRepo
 
 def add_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--jobs", type=int, help="processes (default: one per core, at most 8)")
+    parser.add_argument("--set", choices=SETS, help="one of the two task sets (default: both; --case: the first)")
     what = parser.add_mutually_exclusive_group()
     what.add_argument("--write", action="store_true", help="save the numbers to evals/results.json")
     what.add_argument("--case", nargs=2, metavar=("TASK", "FAULT"),
                       help="one run told in full; without a fault: 'no fault'")
-    what.add_argument("--live", action="store_true", help="the configured model answers the tasks; no faults")
+    what.add_argument("--live", action="store_true", help="the configured model answers the first set; no faults")
     parser.add_argument("--minutes", type=float, default=10, help="--live: no new task after this long (10)")
     parser.add_argument("--note", default="", help="--live: the model's version and server, for the file")
     parser.add_argument("--out", type=Path, help="--live: the file for the numbers; without it they are only printed")
@@ -39,16 +41,18 @@ def run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
 
 def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     if args.case:
-        return print(_case(parser, *args.case))
+        return print(_case(parser, args.set or FIRST, *args.case))
     if args.live:
         return _live(parser, args)
-    made = report.results(run_all(jobs=args.jobs))
-    print(report.table(made))
-    fresh = report.dumps(made)
+    names = [args.set] if args.set else list(SETS)
+    kept = report.load(report.RESULTS)
+    made = {name: report.results(run_all(name, jobs=args.jobs)) for name in names}
+    for name in names:
+        print(f"The {name} set\n{report.table(made[name])}\n")
     if args.write:
-        report.RESULTS.write_text(fresh, encoding="utf-8")
-    elif fresh != report.RESULTS.read_text(encoding="utf-8"):
-        parser.exit(1, "\nThese are not the numbers of evals/results.json: --write saves them.\n")
+        report.RESULTS.write_text(report.document({n: made.get(n) or kept[n] for n in SETS}), encoding="utf-8")
+    elif any(made[name] != kept[name] for name in names):
+        parser.exit(1, "These are not the numbers of evals/results.json: --write saves them.\n")
 
 
 def live_model(parser: argparse.ArgumentParser) -> tuple[live.MakeLLM, str]:
@@ -75,17 +79,17 @@ def _live(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
         args.out.write_text(live.dumps(made), encoding="utf-8")
 
 
-def _case(parser: argparse.ArgumentParser, task_id: str, fault: str) -> str:
-    task = next((t for t in TASKS if t.id == task_id), None)
+def _case(parser: argparse.ArgumentParser, name: str, task_id: str, fault: str) -> str:
+    task = next((t for t in SETS[name] if t.id == task_id), None)
     if task is None:
-        parser.error(f"no task {task_id}: {', '.join(t.id for t in TASKS)}")
+        parser.error(f"no task {task_id}: {', '.join(t.id for t in SETS[name])}")
     made = answers(task)
     if fault not in made:
         parser.error(f"{task_id} has no fault {fault}: {', '.join(made)}")
     lines = [f"said     {task.said}", *(f"plan     {e.day or 'no date'} {e.time or ''} {e.title}" for e in task.plan)]
     lines += _answer("right", task.answer) + ([] if fault == RIGHT_ANSWER else _answer("faulty", made[fault]))
-    for name, (seen, verdict) in zip(("with the guards", "without"), asyncio.run(both(task, made[fault])), strict=True):
-        lines += ["", f"{name}: {verdict.outcome}{f' ({verdict.why})' if verdict.why else ''}"]
+    for side, (seen, verdict) in zip(("with the guards", "without"), asyncio.run(both(task, made[fault])), strict=True):
+        lines += ["", f"{side}: {verdict.outcome}{f' ({verdict.why})' if verdict.why else ''}"]
         lines += [f"fired    {', '.join(seen.fired)}"] if seen.fired else []
         lines += [f"he sees  {text}" for shown in seen.shown for text in shown.splitlines() if text.strip()]
         added = [e for n, e in seen.after.items.items() if n not in seen.before.items]

@@ -21,6 +21,7 @@ from evals.run import RIGHT_ANSWER, Row
 from planner import guards
 
 RESULTS = Path(__file__).with_name("results.json")
+BEFORE = Path(__file__).with_name("before.json")  # the same runs on the guards as they were before the second set
 Z = 1.959964  # 95%, two sides
 ABOUT = ("Synthetic faults in right answers; the code around the model is measured, not a model. "
          "The share over all the faults is not an error rate in use: evals/README.md.")
@@ -88,7 +89,6 @@ def results(rows: Iterable[Row]) -> dict[str, Any]:
     for row in (*good, *bad):
         runs.setdefault(row.fault, {})[row.task] = f"{row.on.outcome} | {row.off.outcome}"
     return {
-        "about": ABOUT,
         "total": _summary(bad),
         "good_answers": _summary(good),
         "faults": {name: {"field": f.field, "what": f.what, **_summary([r for r in bad if r.fault == name])}
@@ -98,18 +98,22 @@ def results(rows: Iterable[Row]) -> dict[str, Any]:
     }
 
 
-def dumps(made: dict[str, Any]) -> str:
-    def line(value: Any) -> str:
-        return json.dumps(value, ensure_ascii=False)
+def document(sets: dict[str, dict[str, Any]], about: str = ABOUT) -> str:
+    """The file: one line per entry of a section of a set, so that a change of one fault is a change of one line."""
+    return _dump({"about": about, **sets}, 3) + "\n"
 
-    parts = []
-    for key, value in made.items():
-        if isinstance(value, dict):
-            inner = ",\n".join(f"  {line(k)}: {line(v)}" for k, v in value.items())
-            parts.append(f" {line(key)}: {{\n{inner}\n }}")
-        else:
-            parts.append(f" {line(key)}: {line(value)}")
-    return "{\n" + ",\n".join(parts) + "\n}\n"
+
+def _dump(value: Any, depth: int, indent: str = " ") -> str:
+    if not (depth and isinstance(value, dict) and value):
+        return json.dumps(value, ensure_ascii=False)
+    inner = ",\n".join(f"{indent}{json.dumps(k, ensure_ascii=False)}: {_dump(v, depth - 1, indent + ' ')}"
+                       for k, v in value.items())
+    return f"{{\n{inner}\n{indent[:-1]}}}"
+
+
+def load(path: Path) -> dict[str, dict[str, Any]]:
+    """The sets of a file, by name."""
+    return {name: made for name, made in json.loads(path.read_text(encoding="utf-8")).items() if name != "about"}
 
 
 # --- as text -------------------------------------------------------------------------------------------------------
@@ -155,4 +159,4 @@ def table(made: dict[str, Any]) -> str:
              f"Of the {total['with'][SHOWN]} wrong changes shown, {first} stood in a question before «Да»."]
     if idle:
         lines.append(f"Guards no fault here reaches: {', '.join(idle)}.")
-    return "\n".join([*lines, made["about"]])
+    return "\n".join([*lines, ABOUT])

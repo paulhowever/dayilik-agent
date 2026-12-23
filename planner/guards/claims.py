@@ -52,9 +52,9 @@ _LEAD = rf"{_WORD}(?:\s+в\s+план)?"
 DONE_LEAD_RE = re.compile(rf"^\W*(?:(?:ок|окей|да|хорошо|ладно)\W+)?(?:вс[её]\s+)?"
                           rf"(?:{_LEAD}\s*(?:[,;!.…]|[—–-]\s|$)|{_WORD}\s*:)"
                           rf"|[—–:,-]\s*(?:вс[её]\s+)?{_LEAD}(?:\W*$|\s*[,;]\s*(?:но|если|однако)\b)", re.I)
-_NO_DEED = ("…"
-            "…").split()
-DID_RE = re.compile(rf"…{_any(_NO_DEED)}\b)"
+DID_RE = re.compile(r"^\W*(?:(?:ок|окей|да|хорошо|ладно|понял|готово)\W+)?"
+                    r"…"
+                    r"…"
                     r"…")
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+|\n")  # not on the dot of «24.11»
 

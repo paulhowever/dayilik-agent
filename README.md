@@ -8,8 +8,9 @@
 **A planner bot for Telegram that keeps a person's plan from plain messages. The model proposes; the code decides.**
 
 A language model reads a message and answers in JSON: what to record, or which action on which item. It cannot write
-to the plan. Code checks the answer with 21 guards, asks …
-receipt from what was really written, so `/undo` takes a change back.
+to the plan. Code checks the answer with 21 guards, asks «Да» (yes) before any change the model proposes to an item
+already in the plan, and writes the receipt from what was really recorded, not from the model's words. The failure it
+is built against: the model says …
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/chat-dark.svg">
@@ -26,14 +27,14 @@ uv run dayilik eval                           # the evaluation, in about a minut
 No key, no network, no Telegram; only [uv](https://docs.astral.sh/uv/). The picture is the output of the first command.
 
 <!-- evals: headline -->
-| silent mistakes, second task set | share of 1282 runs |
+| silent mistakes in 1282 test runs | share, 95% interval |
 |---|---|
 | without the guards | 32% [29, 34] |
 | with the guards | 12% [10, 14] |
 
-A *silent* mistake is a false reply, a lost request or a wrong change the person is not shown. The faults are synthetic,
-put into right answers on purpose: this measures the code around a model, not a model's error rate
-([the evaluation](#the-evaluation)).
+Each run gives the bot a model answer broken on purpose in one of 51 known ways; a mistake is *silent* when the person
+is not shown it. So this measures the code around a model, not how often a model errs. The tasks, the rest of the
+numbers and the limits are in [the evaluation](#the-evaluation).
 
 In daily use by its author, a student at ITMO University, since October 2026. The bot speaks Russian.
 
@@ -68,11 +69,11 @@ answer: it corrects a value or refuses the answer. Seven of the 21:
 |---|---|
 | `claims_deed` | «Готово, перенёс» (done, moved) with nothing changed and nothing proposed |
 | `unlike_the_plan` | …
-| `last_year` | …
-| `sending_time` | …
-| `title_in_his_words` | …
+| `last_year` | «кр 5 янв» (a test on 5 Jan) written in October and put on last January |
+| `sending_time` | «завтра купить хлеб» (buy bread tomorrow), sent at 11:00, put on tomorrow 11:00 |
+| `title_in_his_words` | «отчёт сдать» (hand in the report) turned into «защита отчёта» (the report's defence), a title the person never wrote |
 | `lost_line` | the third deed of a list, gone without a word |
-| `second_request` | …
+| `second_request` | «перенеси … и купить хлеб» (move … and buy bread): a move and a new item at once, of which only the move had its «Да» |
 
 They are rules over Russian text and over the values of the answer, not a second model. They cost no calls and are
 always on in the bot. Some are one line, and behind `unlike_the_plan` is a file of rules.
@@ -117,16 +118,18 @@ What it does not show:
 
 - **Not an error rate.** The faults are synthetic. No hosted model has been run through the tasks, and there are no
   numbers from daily use.
-- **Not a blind test.** Both task sets have one author, who knew the gaps of the first when making the second, and half
-  of the difference comes from fixes written against this list of faults.
+- **Not a blind test.** Both task sets have one author, who knew the gaps of the first when making the second. The
+  second set was frozen before the fixes, but the fixes were written against the list of faults both sets share, and
+  they make half of the result: the guards lowered its silent share by 9 points before the fixes and by 20 after.
 - **Thin evidence per row.** The tasks come from templates and a language model, unchecked by a person, and the runs of
   one fault share a few wordings.
 
 Every row, the numbers before the fixes and the other limits are in [evals/README.md](evals/README.md).
 
-**The same question about other agents:** [FalseDone](https://github.com/paulhowever/falsedone) replays 17 code checks
-over 8,450 published runs of τ²-bench. There, looking for the claimed change in a run's own tool log caught 3.9% of
-the false …
+**The same question about other agents.** [FalseDone](https://github.com/paulhowever/falsedone), a separate study,
+asks it of 8,450 published runs of τ²-bench, a public benchmark of tool-using agents, with 17 code checks. Looking for
+the claimed change in the tool log of the run, the nearest thing there to `claims_deed`, caught 3.9% of the false
+…
 
 ## What the bot does
 
@@ -167,7 +170,8 @@ The numbers, the tables, the trace and the pictures of this page are checked aga
   actions; a forward can still add an item ([docs/threat-model.md](docs/threat-model.md)).
 - **With a hosted model, the message and two weeks of the plan leave the server** on every call. Card numbers and
   codes are masked; names and addresses are not.
-- **Built around one person's use.** Some settings name integrations that are not in this repository.
+- **Built around one person's use:** some settings name integrations with the author's own accounts, which are not
+  in this repository.
 
 ## Where the history comes from
 

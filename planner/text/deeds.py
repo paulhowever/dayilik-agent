@@ -178,6 +178,25 @@ _SPOKEN_RE = re.compile(r"(?<![\d.:])(\d{1,2})(?:[:.](\d{2}))?\s*(?:ч\w*\s+)?(�
 _NOON = {"полдень": time(12), "полдня": time(12), "полночь": time(0)}
 
 
+_HOUR_WORDS = {"час": 1, "часу": 1, "два": 2, "двум": 2, "двух": 2, "три": 3, "трем": 3, "трех": 3, "четыре": 4,
+               "четырем": 4, "четырех": 4, "пять": 5, "пяти": 5, "шесть": 6, "шести": 6, "семь": 7, "семи": 7,
+               "восемь": 8, "восьми": 8, "девять": 9, "девяти": 9, "десять": 10, "десяти": 10, "одиннадцать": 11,
+               "одиннадцати": 11, "двенадцать": 12, "двенадцати": 12}
+# «в десять утра», «к семи», «в три часа дня»
+_HOUR_WORD_RE = re.compile(rf"…{'|'.join(_HOUR_WORDS)}…"
+                           r"…")
+
+
+def _in_words(low: str) -> set[time]:
+    said: set[time] = set()
+    for word, part in _HOUR_WORD_RE.findall(low.replace("ё", "е")):
+        hour = _HOUR_WORDS[word]
+        if part:
+            hour += 12 if part in ("дня", "вечера") and hour < 12 else -12 if hour == 12 and part != "дня" else 0
+        said |= {time(hour)} if part else {time(hour), time((hour + 12) % 24)}
+    return said
+
+
 def _spoken(m: re.Match[str]) -> time | None:
     """«7 вечера» → 19:00, «3 дня» → 15:00, «12 ночи» → 0:00."""
     hour, minute, part = int(m[1]), int(m[2] or 0), m[3].lower()
@@ -194,6 +213,8 @@ def _names_time(text: str, t: time) -> bool:
     if re.search(r"\bсейчас\b", low) or any(word in low and t == at for word, at in _NOON.items()):
         return True
     if any(_spoken(m) == t for m in _SPOKEN_RE.finditer(low)):
+        return True
+    if t in _in_words(low):
         return True
     text = normalize_times(text)
     hours = {str(t.hour), f"{t.hour:02d}"}

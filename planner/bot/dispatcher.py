@@ -29,6 +29,8 @@ def install_session_middlewares(bot: Bot, ctx: AppContext) -> None:
 
 
 def only_where_on(router: Router, feature: Feature) -> Router:
+    """The feature's handlers answer only in a context that has it (a person's list is explicit):
+    the routers are the process's, the update's context is chosen per person by the access middleware."""
 
     async def on(_event: object, ctx: AppContext) -> bool:  # async: a sync filter would run in a thread
         return feature in ctx.features
@@ -56,7 +58,7 @@ def build_dispatcher(ctx: AppContext, tenants: Tenants | None = None) -> Dispatc
         dp.include_router(gate)
     dp.include_router(handlers_core.build_router())  # commands first, so features never swallow them
     dp.include_router(handlers_access.build_router())  # /users and the request cards; a person's /export, /forget
-    dp.include_router(handlers_asks.build_router())
+    dp.include_router(handlers_asks.build_router())  # a guest asks for a layer, the owner's card answers
     for feature in ctx.features:
         router = feature.router()
         if router is not None:

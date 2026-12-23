@@ -37,6 +37,9 @@ MONTHLY_TOKENS = 1_000_000  # likewise: the owner's setting guest_monthly_tokens
 # Everyone but the owner together: his daily tokens × max_users, a net under the personal ceilings, not a shared pot
 LIMITS_LOCK = "llm:tenant_limits"  # main.extras: one lock over all the people's ceilings (check + reservation)
 LIMITS_RESERVED = "llm:tenant_reserved"  # main.extras: the tokens of the calls in flight, all the people's
+# The owner's base: today's tokens of the people who left (revoke, /forget, the cleanup). The group's day only
+# grows: leaving and coming back does not reset it. {"day", "kept": {id: his
+# day while his folder stays — his base is summed again if he is back today}, "tokens": the wiped ones', no ids}
 LEFT_TODAY = f"{STATE}tenants:left_today"
 # Removing one person (revoke, /forget, the 90-day cleanup) waits this long for his handlers and jobs, not the
 # process shutdown's GRACE: a GigaChat call alone may take 90 s. What still runs after it is cancelled, so his base
@@ -82,6 +85,8 @@ class Tenants:
         self.main = main
         self._people: dict[int, AppContext] = {}
         self._removing: dict[int, tuple[AppContext, asyncio.Event]] = {}  # a second remove waits for the first
+        # The group's tokens today: summed over the bases once a day (and after someone joins), then kept by the calls
+        # themselves (note_tokens). The sum ran on every guest call under the shared lock, one query per guest.
         self._today_for: date | None = None
         self._today_total = 0
         self._joined = 0  # bumped by add() and remove(): a count that started before it is not kept

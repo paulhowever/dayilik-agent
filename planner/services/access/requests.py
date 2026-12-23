@@ -82,7 +82,7 @@ async def outsider(acc: Access, user: Any, text: str | None) -> None:
         acc._told[uid] = acc.monotonic()
         from planner.webapp import menu
 
-        await menu.place(acc.main, uid)
+        await menu.place(acc.main, uid)  # the door's «Планер», as after a request
         return
     if not acc._room_for_request():
         await acc._dropped(now)
@@ -97,7 +97,7 @@ async def outsider(acc: Access, user: Any, text: str | None) -> None:
     await acc._card(acc.users[uid])
     from planner.webapp import menu
 
-    await menu.place(acc.main, uid)
+    await menu.place(acc.main, uid)  # the door's «Планер» at once; after the card: a silent tunnel waits
 
 
 async def _receipt(acc: Access, uid: int, text: str) -> None:

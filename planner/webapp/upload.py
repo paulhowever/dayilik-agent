@@ -1,3 +1,12 @@
+"""A schedule file from the «Учёба» screen: the raw body of a PNG, JPEG or PDF.
+POST /api/study/file — the body is read here, in memory only, after _guard checked the signature, the consent and the
+type: over its cap 413, first bytes not its type 415, a file of his still being read 409; then 202 and the reading is
+a task of his inflight (the model with its queue takes longer than a request may). GET says reading | ready (the
+lines) | failed (the word) | none. POST /api/study/file/apply {"add": bool} resolves the stored offer as «Да / Нет» in
+the chat does; {"keep": [row numbers]} adds only the rows left after ✕, [] adds nothing. One reading per person
+in his ctx.extras, 15 minutes; a restart forgets it. The file goes to the model through ctx.study_file (the media
+feature's: the core never imports it) and nowhere else: no disk, no base, no log of its name or lines — a tag, the
+type, the size and the outcome."""
 
 from __future__ import annotations
 
@@ -27,7 +36,7 @@ PDF = "application/pdf"
 MAGIC = {"image/jpeg": b"\xff\xd8\xff", "image/png": b"\x89PNG\r\n\x1a\n", PDF: b"%PDF"}
 TYPES = frozenset(MAGIC)
 MB = 1024 * 1024
-CAPS = {PDF: 10 * MB}
+CAPS = {PDF: 10 * MB}  # a picture 5 MB, as in the chat
 IMAGE_CAP = 5 * MB
 KEEP_SECONDS = 15 * 60
 CHUNK = 64 * 1024
@@ -152,7 +161,7 @@ async def apply(request: web.Request) -> web.Response:
     if reading is None or reading.found is None or action is None:
         return server._error(409, "нечего добавлять")
     instead = None
-    if isinstance(keep, list):
+    if isinstance(keep, list):  # the rows left after ✕, by their numbers only
         count = len(reading.found["lines"])
         if (len(set(map(repr, keep))) != len(keep)
                 or not all(type(n) is int and 0 <= n < count for n in keep)):
@@ -166,7 +175,7 @@ async def apply(request: web.Request) -> web.Response:
     if "уже решено" in answer:
         return server._error(409, "уже решено")
     log.info("webapp: %s study file %s", log_tag(ctx.owner.id), "added" if add else "declined")
-    if add:
+    if add:  # the chat holds the history, /undo there must be clear; not in quiet hours
         rows = reading.found["lines"]
         try:  # best effort: the rows are saved already, a failed line must not say «не получилось» on the screen
             await ctx.notifier.send_silent("ping:study_file", receipt([rows[n] for n in keep] if keep else rows))
@@ -188,6 +197,8 @@ _WORDS = {"class": ("пара", "пары", "пар"), "link": ("ссылка", 
 
 
 def add_routes(app: web.Application) -> None:
+    """The three routes, and their own limit: a file in 10 s and 20 an hour per person (the day's tokens are
+    the real cap)."""
     app[LIMITS] = server.Limits(gap=10.0, hourly=20)
     app.router.add_post(PATH, start)
     app.router.add_get(PATH, state)

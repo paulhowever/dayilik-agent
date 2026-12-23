@@ -103,6 +103,10 @@ async def training_marks(ctx: AppContext, start: date, end: date) -> set[date]:
 
 
 async def trainings_done(ctx: AppContext, start: date, end: date) -> int:
+    """Trainings that took place in [start, end), at most one a day.
+
+    Marked ones always count. In check mode (evening_check, the owner's default) trainings need no mark: a planned
+    training on a day that has come counts as held too, so /gym, the week, the month and the rhythm agree."""
     days = await training_marks(ctx, start, end)
     if await ctx.kv.get("evening_check"):
         until = min(end, ctx.clock.today() + timedelta(days=1))

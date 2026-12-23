@@ -5,11 +5,16 @@ from __future__ import annotations
 from planner.guards.registry import corrects, refuses
 from planner.text.deeds import deed_for_a_day, is_plain_note
 
+# The model gave an action and news in one message: the action is proposed, the news is not recorded — said by code
+# «закрой X и добавь Y»: after done, drop and skip the news is recorded too
 WITH_NEWS = frozenset({"done", "drop", "skip"})
 
 
 @refuses
 def kept_fact(action: object | None, asked: object | None) -> bool:
+    """«запомни …» with no action from the model is kept by code. asked: chat_actions.remember_asked.
+
+    Saves: «запомни, что меня зовут …» answered with prose, the fact lost."""
     return action is None and asked is not None
 
 
@@ -20,16 +25,25 @@ def second_request(kind: str) -> bool:
 
 @refuses
 def news_of_a_move(moved: object | None) -> bool:
+    """News that an item of the plan moved is that item's move, not a new one. moved: chat_actions.moved_news.
+
+    Saves: «клк перенесли» recorded as an undated twin of the test in the plan."""
     return moved is not None
 
 
 @refuses
 def news_twin(twins: str) -> bool:
+    """News that only repeats the deed the action names is not recorded. twins: its lines, matched by the caller.
+
+    Saves: «закрой дз по матану», closed and at once written into the plan anew."""
     return bool(twins)
 
 
 @corrects
 def hedged_deed(mode: str, said: str) -> str:
+    """The model's «maybe» on a plain deed for a named day is a yes.
+
+    Saves: «сегодня полить цветы», asked about instead of recorded."""
     return "yes" if mode == "maybe" and deed_for_a_day(said) else mode
 
 

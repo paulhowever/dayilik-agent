@@ -1,3 +1,9 @@
+"""Speech to text on the server: faster-whisper (optional extra `voice`). Audio never leaves the host.
+
+The host may have a single CPU shared with other work, so the model decodes on one thread, one record at a time
+(queue(ctx)), in its own worker thread with the lowest CPU priority: the event loop and the other jobs keep running.
+The model (≈0.5 GB for small) is cached on the data volume, not in the container.
+"""
 
 from __future__ import annotations
 
@@ -17,7 +23,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 EXTRAS_KEY = "media"
-CPU_THREADS = 1
+CPU_THREADS = 1  # leave the CPU to everything else
 
 
 class Transcriber(Protocol):

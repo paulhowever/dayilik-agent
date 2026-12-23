@@ -23,6 +23,9 @@ def from_site(item: Item) -> bool:
 
 
 def relayable(item: Item, *, button: bool = False) -> bool:
+    """A study item the owner wrote himself, or homework the bot read from a course site (the groupmates have the
+    same): not a class from my.itmo, not a routine, not a note. button (share_default): his own
+    only when he shared it."""
     own = item.source_msg_id is not None and (not button or share.marked(item))
     return share.can(item) and (own or from_site(item))
 

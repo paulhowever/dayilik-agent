@@ -1,3 +1,6 @@
+"""Importance: «отчёт теперь важный», «пометь отчёт неважным» — a deed already in the
+plan gets its level with «Да» (several deeds of the name: a button each); «что важного на неделе / что горит сегодня»
+is answered by code, without the model. Read by code before the model, the owner's and a guest's own base alike."""
 
 from __future__ import annotations
 
@@ -59,6 +62,8 @@ def asked(text: str) -> tuple[str, str] | None:
 
 
 async def card(ctx: AppContext, words: str, lvl: str) -> tuple[str, InlineKeyboardMarkup | None] | None:
+    """«Пометить важным? отчёт · до ср 21.10» with «Да / Нет»; several deeds of the name: a button each, one press
+    closes the others. None: no deed of the plan has these words — talk («это уже не горит»), the model answers."""
     from planner.services.chat_actions import propose  # the package imports this module
 
     found = [i for i in await items_matched(ctx, words) if covers(words, i.title)]
@@ -110,6 +115,9 @@ def asks_important(text: str) -> str | None:
 
 
 async def important_text(ctx: AppContext, when: str) -> str:
+    """His high deeds of the days asked, by day and time, overdue ones first (a deed that started before
+    today and has not ended is today's); the week's answer also lists his undated high deeds the way /dd lists them —
+    an answer to his direct question, never a reminder."""
     today = ctx.clock.today()
     first = today + timedelta(days=1) if when == "tomorrow" else today
     last = today + timedelta(days=WEEK - 1) if when == "week" else first

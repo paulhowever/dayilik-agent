@@ -103,6 +103,9 @@ class CalDAVCalendar:
         self._lock = asyncio.Lock()
 
     def _dav_client(self):  # caldav is dynamic
+        """caldav 3 talks through niquests, which tries HTTP/3 (QUIC over UDP) with iCloud. From the server its
+        datagrams fail with OSError 90 «Message too long», and any call may die with ConnectionError (items
+        stay in calendar_pending). Plain HTTPS over TCP works: the session is one without HTTP/3."""
         import caldav
         import niquests
 

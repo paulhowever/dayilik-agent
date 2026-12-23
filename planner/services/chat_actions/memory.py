@@ -37,6 +37,7 @@ NOTHING_KEPT = "Пока ничего не запоминал. Напиши в �
 # another person's private chat: no «бот» topic and no gym of the owner's
 NOTHING_KEPT_PERSON = "Пока ничего не запоминал. Напиши мне, например: «запомни: по средам я занят до 19»."
 URL_RE = re.compile(r"https?://[^\s<>«»\"']+")
+# «матан это математический анализ», «запомни: матстат = математическая статистика»
 ABBREV_RE = re.compile(r"^\s*(?:запомни\W*)?(?P<short>[\wё]{2,15}(?: [\wё]{2,15})?)\s+(?:это|=|—|-)\s+"
                        r"(?P<rest>.+?)[\s.!]*$", re.IGNORECASE)
 
@@ -138,7 +139,7 @@ async def own_marks(ctx: AppContext) -> set[tuple[int, str]]:
 async def forget(ctx: AppContext, n: int, text: str | None = None) -> str:
     """Fact n (from 1) out of the list, one journal group /undo takes back. `text` (what he saw at n) must still be
     there, else ListChanged and nothing is touched. Returns the forgotten text; the log never holds it."""
-    async with ctx.db.transaction():
+    async with ctx.db.transaction():  # read and written as one step: another writer's fact is not lost
         facts = kept(await ctx.kv.get("memory_facts"))
         if not 1 <= n <= len(facts) or (text is not None and str(facts[n - 1].get("text", "")) != text):
             raise ListChanged
@@ -192,6 +193,8 @@ async def prune_refused(ctx: AppContext) -> None:
 
 
 async def _note_refused(ctx: AppContext, texts: list[str]) -> bool:
+    """Not in the journal: an /undo that meets a list changed since would take back the refusal alone.
+    An undone «Не то» puts the fact back; it stays refused as a proposal, which a kept fact never is anyway."""
     have = await refused(ctx)
     new = [t for t in texts if t not in {str(f["text"]) for f in have}]
     if new:
@@ -287,6 +290,9 @@ async def prepare_hide(ctx: AppContext, p: Proposed, question: str) -> Prepared:
 
 
 async def abbrev_rule(ctx: AppContext, message: str) -> Proposed | None:
+    """«матан это математический анализ» in his own message: his abbreviation for one subject of his (its name or
+    another abbreviation after «это»), a row of his glossary — the code tells the subject by it.
+    None: no such message, a kind of work («дз это …»), or no subject or more than one."""
     m = ABBREV_RE.match(message)
     if not m:
         return None
@@ -315,7 +321,7 @@ async def hide_lessons(ctx: AppContext, p: Proposed) -> str:
     rules = [str(r) for r in await ctx.kv.get("myitmo_hide") or []]
     if p.arg in rules:
         return f"<i>пары «{escape(p.arg)}» и так не показываю (список: /myitmo hide)</i>"
-    await save_setting(ctx, "myitmo_hide", [*rules, p.arg])
+    await save_setting(ctx, "myitmo_hide", [*rules, p.arg])  # journaled: /undo takes it back
     await _resync(ctx)
     return f"✅ <i>скрываю пары «{escape(p.arg)}» (список: /myitmo hide)</i>"
 
@@ -339,7 +345,7 @@ async def class_links(ctx: AppContext, ps: list[Proposed]) -> list[str]:
         lines.append(f"✅ <i>ссылка для «{escape(key)}»: {link_label(url)} — в /day, утре и перед парой "
                      "(список: /memory)</i>")
     if changed:
-        await save_setting(ctx, "class_links", validate_setting("class_links", links))
+        await save_setting(ctx, "class_links", validate_setting("class_links", links))  # journaled, /undo
         await _resync(ctx)
     return lines
 

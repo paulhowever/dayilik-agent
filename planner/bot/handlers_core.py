@@ -50,6 +50,10 @@ CORE_HELP = [
     "/users — кто ещё в планере: заявки, отозвать, разблокировать",
     "/allow @ник — пустить его сразу после /start, без заявки; /allow — список, /disallow — убрать",
 ]
+# Another person's /help is a map of five sections: the lines below, then the features'
+# guest_help lines by their prefix («само:», «кинь:», «спроси:», «включи:»; a line with a command and no prefix goes to
+# the section of its command in GUEST_HOME, else «Твоё»; one without a command — a kind of input — to «Что мне
+# кидать»). {morning}, {deadlines}, {quiet} are his own.
 SELF_DOING = "Что я делаю сам"
 THROW = "Что мне кидать"
 ASK = "Что спросить"
@@ -211,6 +215,7 @@ async def help_(message: Message, command: CommandObject, ctx: AppContext, bot: 
     await short_help(message, ctx, bot)
 
 
+# «/dd важное»: one line under the short map, for whoever has /dd in his map
 DD_IMPORTANT = "/dd важное — только важные дела, с «!»"
 
 
@@ -225,6 +230,8 @@ async def dd_important(ctx: AppContext) -> str:
 
 
 async def short_help(message: Message, ctx: AppContext, bot: Bot) -> None:
+    """The map of /help and «что ты умеешь?» (one door): the short map, then «Ещё не
+    пробовал» — up to three of his own features he has not used yet (services/hints, code, no model)."""
     if ctx.runs_instance:
         text = "\n".join(f"/{name} — {about}" for name, about in OWNER_COMMANDS)
     else:
@@ -239,6 +246,7 @@ async def short_help(message: Message, ctx: AppContext, bot: Bot) -> None:
 
 
 async def full_help(ctx: AppContext) -> str:
+    """The full map, the long list: the host's list (MAIN_ONLY too: _not_main), a guest's five sections."""
     if ctx.runs_instance:
         lines = list(CORE_HELP)
         for feature in ctx.features:
@@ -412,6 +420,9 @@ APP_UNAVAILABLE = "приложение сейчас недоступно"
 
 async def app_entry(message: Message, ctx: AppContext, bot: Bot,
                     label: str = OPEN_SETTINGS) -> InlineKeyboardMarkup | None:
+    """The way into the Mini App: a web_app button in the private chat, in a group (it has no
+    web_app buttons) a link to the bot's private chat that /start settings answers. None: the app is off or has no
+    address now. The address lives inside the button only, never in a text."""
     url = await current_url(ctx.settings)
     if url is None:
         return None
@@ -600,7 +611,7 @@ async def memory_cmd(message: Message, command: CommandObject, ctx: AppContext) 
     from planner.services.chat_actions import memory_command
 
     text = await memory_command(ctx, command.args or "")
-    if rights.is_person(ctx) and not (command.args or "").strip():
+    if rights.is_person(ctx) and not (command.args or "").strip():  # another person's: who looked
         text += "\n\n" + await access_log.summary(ctx)
     await message.reply(text)
 
@@ -616,7 +627,7 @@ def build_router() -> Router:
     """Commands first in the dispatcher, so features never swallow them.
     A fresh router per call: an aiogram router can be attached to one dispatcher only."""
     router = Router(name="core-commands")
-    router.message.register(his_day, Command("day", "день"))
+    router.message.register(his_day, Command("day", "день"))  # the owner's too: his plan, today and tomorrow
     router.message.register(his_week, Command("week", "неделя"))  # everyone's plan, seven days from today
     router.message.register(handlers_tickets.on_bug, Command("bug"))  # everyone's (services/tickets)
     router.message.register(handlers_tickets.on_tickets, Command("tickets"))  # his own; the owner's: all open

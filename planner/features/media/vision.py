@@ -1,3 +1,8 @@
+"""Photos, screenshots and PDFs: Claude reads the file directly; the caption outranks the content.
+
+The answer gives the document type, a summary, actionable items (cards) and, optionally, the open item
+the file closes (Report.pdf -> «сдать отчёт»), which the user confirms with a button.
+"""
 
 from __future__ import annotations
 
@@ -49,7 +54,7 @@ log = logging.getLogger(__name__)
 
 TASK = "media_file"
 MAX_OPEN_ITEMS = 80
-MAX_ITEMS = 30
+MAX_ITEMS = 30  # a week of classes on one timetable is over 15
 MAX_ALBUM_FILES = 3  # files of one album that go to the model together
 DOWNLOAD_SECONDS = 90  # of one file, getFile too: one that hangs does not keep its place in the gate
 GATE = gate.Gate()  # the process's, as its memory is
@@ -328,6 +333,9 @@ async def _ask(ctx: AppContext, msg: IncomingMessage, weight: int,
 
 
 async def read_bytes(ctx: AppContext, data: bytes, media_type: str) -> FileAnswer | str:
+    """A file of the Mini App's «Учёба» screen (webapp/upload): its bytes came with the request, not from Telegram,
+    and its first bytes must be the type it was sent as. The chat's gate, budget, prompt and failures; its message
+    lives here only and is never stored: no name, no caption, no messages row."""
     file = FileRef("", "document" if media_type == PDF else "photo", len(data), media_type)
     msg = IncomingMessage(chat_id=ctx.chat_id, msg_id=0, thread_id=None, date=ctx.clock.now(), text="",
                           kind="miniapp")
@@ -342,6 +350,9 @@ async def read_bytes(ctx: AppContext, data: bytes, media_type: str) -> FileAnswe
 
 
 async def study_file(ctx: AppContext, data: bytes, media_type: str) -> dict[str, Any] | str:
+    """ctx.study_file: what the file gives the «Учёба» screen — the chat's own proposals as screen lines, stored as
+    one chat_actions row that «Добавить» resolves — or the failure's word. Its dated items are only counted: they go
+    to the plan from the chat."""
     got = await read_bytes(ctx, data, media_type)
     if isinstance(got, str):
         return WORDS.get(got, "failed")
@@ -435,6 +446,7 @@ async def _remember(ctx: AppContext, msg: IncomingMessage, files: list[FileRef],
 
 
 async def read_again(ctx: AppContext, pending: PendingInput, msg: IncomingMessage) -> None:
+    """The files of an answer once more, with their caption and his reply under the answer as the caption."""
     was = pending.payload
     caption = "\n".join(t for t in (str(was["caption"]).strip(), msg.text.strip()) if t)
     await handle_files(ctx, replace(msg, text=caption, kind=was["kind"], topic=was["topic"], reply_to_msg_id=None),
@@ -442,6 +454,9 @@ async def read_again(ctx: AppContext, pending: PendingInput, msg: IncomingMessag
 
 
 async def study_format(ctx: AppContext, caption: str, drafts: list[Draft], raws: list[dict[str, Any]]) -> None:
+    """A study task from a file in his format: the subject (his, by the glossary) in its field, the title the
+    task — the caption's name for it, else the card's, else a sibling's — with «, мягкий дд» / «, хард дд» when the
+    deadline says which, and the task's link (the model's or the caption's) on every item of that task."""
     study = [d for d in drafts if d.item.topic == subjects.STUDY_ROLE or d.item.subject]
     if not study:
         return
@@ -456,7 +471,7 @@ async def study_format(ctx: AppContext, caption: str, drafts: list[Draft], raws:
         subject = canonical(item.subject, names, known) if item.subject else None
         item.subject = subject or named_in(f"{caption}\n{d.segment.text}", names, glossary, known)
         own = [deadlines.task_title(item.title)]
-        if item.type == ItemType.DEADLINE:
+        if item.type == ItemType.DEADLINE:  # a card's task name, when his words name none («новый дд по матану»)
             own.append(deadlines.task_title(str(raw.get("title") or "")))
         name = next((n for n in own if deadlines.names_task(n, said)), "")
         url = str(raw.get("url") or "").strip()

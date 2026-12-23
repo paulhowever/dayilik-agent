@@ -29,9 +29,14 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 FLOOR = 3  # fewer people than this: a total is them, so it is not shown or kept
-OTHER = "другое"
+OTHER = "другое"  # a command or button prefix the code does not register: free text of a stranger
 EVENTS = ("joined", "gone")  # counted into the day's row as they happen (common.db: nothing in the owner's base)
 
+# USD per million tokens: (input, cache hit, output), from https://platform.claude.com/docs/en/about-claude/pricing
+# (the Haiku 5.5 row is $0.10 / $0.01 / $0.50, a tenth of Haiku 4.5's, so on the page).
+# Haiku 5.5 is the price of prompts up to 100k tokens (ours are far shorter). A cache write
+# is not told apart in llm_tokens and goes at the input price (1.25x on the page). GigaChat has no USD price: it is
+# off and billed in roubles from a prepaid pool, so its tokens count and cost 0.
 PRICES: dict[str, tuple[float, float, float]] = {
     "claude-haiku-5-5": (0.10, 0.01, 0.50),
     "claude-haiku-4-5": (1.0, 0.10, 5.0),

@@ -1,3 +1,4 @@
+"""The settings form of the Mini App: what a person may see and its meta, from the registry."""
 
 from __future__ import annotations
 
@@ -28,11 +29,15 @@ async def keys_of(ctx: AppContext) -> list[str]:
 
 
 HH_MM = re.compile(r"\d{1,2}:\d{2}")
-DAY_KEYS = {"itmo_day", "lab_day"}
+DAY_KEYS = {"itmo_day", "lab_day"}  # one day of the week or none: a list of days to pick from, not `tue`
 DAYS_AT = re.compile(rf"({'|'.join(WEEKDAY_KEYS)})(,({'|'.join(WEEKDAY_KEYS)}))* \d{{1,2}}:\d{{2}}")
 
 
 def fields_of(values: dict[str, Any], screen: str = "") -> list[dict[str, str]]:
+    """His form from his values (values_of: his keys only). A `time` key he keeps in another form (`sun 21:00`
+    through /settings) is a text field, so the time control never drops what he wrote; a text key that holds
+    «days time» is a schedule, a day key is a day of the week. A screen: only its keys of his,
+    so a guest's screen is `screen` ∩ his keys and a key of a feature the instance lacks is not there."""
     out = []
     for key in values:
         spec = REGISTRY[key]
@@ -70,7 +75,7 @@ def _tokens(usage: dict[str, tuple[int, int]]) -> int:
     return sum(p + c for p, c in usage.values())
 
 
-NAME = 32
+NAME = 32  # the page's CSS cuts a name with «…», the server sends it whole up to here
 
 
 async def study_of(ctx: AppContext) -> str | None:
@@ -84,6 +89,9 @@ async def study_of(ctx: AppContext) -> str | None:
 
 
 async def access_view(ctx: AppContext) -> dict[str, Any]:
+    """The main screen's numbers and «Модель и лимиты»: the owner sees his model, calls, tokens and the people's; a
+    person only his own percent of his own limits (no other number leaves his own base, no owner's field). Both get
+    the count of their own facts («Память · 3 факта»), a person his study row and his requests to the owner."""
     facts = len(memory.kept(await ctx.kv.get("memory_facts")))
     order = ctx.llm.paid_order
     model = model_name(ctx, order[0]) if order else None
@@ -107,6 +115,10 @@ async def access_view(ctx: AppContext) -> dict[str, Any]:
 
 
 async def people_view(ctx: AppContext) -> dict[str, Any]:
+    """The owner's «Люди», by /users' own counting (services/access/views): the places, the
+    guests' tokens today, a row for each person in or waiting — the name up to 32 signs, the state, since when, the
+    tokens this month. Revoked and blocked people are counts only: their buttons stay in /users. The uid rides along
+    for «Пустить» / «Отклонить» and is never shown."""
     places = int(await ctx.kv.get("max_users") or 0)
     view: dict[str, Any] = {"loaded": False, "places_used": 1, "places": places, "room": places > 1,
                             "guests_tokens_today": await ctx.tenants.tokens_today() if ctx.tenants else 0,
@@ -151,6 +163,13 @@ REFUSALS = 3  # model refusals a day that make a line for the owner
 
 
 async def admin_view(ctx: AppContext) -> dict[str, Any]:
+    """«Ждёт тебя» and «Как пользуются» over «Люди», the owner's «Админка»: numbers from
+    the people's usage_events and llm_tokens (services/people_stats), never a text. What waits: a request, three
+    model refusals today, a limit hit today, each by name, as /users and the bot's lines already name them. The
+    totals: the people in, active within 7 days, tokens and money this month, errors within 7 days; which commands
+    — only those FLOOR people used (people_stats.features); the funnel «согласились → первая запись → живы на 7-й
+    день» only as a total of FLOOR people or more. `cards`: each person's own row,
+    his days with an action of the last 14 and his money this month, by uid."""
     acc, today = ctx.access, ctx.clock.today()
     waits: list[dict[str, Any]] = []
     usage: dict[str, Any] = {"people": 0, "active_week": 0, "tokens_month": 0, "cost_month_usd": 0.0,

@@ -26,6 +26,8 @@ if TYPE_CHECKING:
     from planner.context import AppContext
 
 DONE_SCORE = 0.5  # of two or more significant words, more than this share must be in the title; one word, all of it
+# «закрой», «сдал», «залил», «полностью»: the message closes the item whatever stage it is at;
+# «сделал», «задефал» walk the stage instead
 CLOSE_RE = re.compile(r"(?<![\wё])(?:закр\w*|сдал\w*|залил\w*|полностью)", re.IGNORECASE)
 _NOT_CLOSE_RE = re.compile(rf"(?<![\wё])не\s+(?:[\wё]+\s+)?{CLOSE_RE.pattern}", re.IGNORECASE)  # «не надо закрывать»
 CLOSE_MARK = ":close"
@@ -67,6 +69,7 @@ def _score(words: list[str], title: str, subject: str = "", *, said: str = "") -
         unsaid = [t for t in named if not any(_same_word(w, t) or _near(w, t) for w, *_ in real)]
         if len(unsaid) * 2 > len(named):
             return 0.0  # «сдать реферат» names half of «реферат по истории»; «написать по практике», a third of a КР
+        # what is unsaid of the title may only be what it is about, and the words' own extra word not that
         about, own_about = _about(title), _about(said) if said else _about_words(words)  # said: «в», «к» kept
         if any(t not in about for t in unsaid) or unsaid and any(w in own_about for w, _, hit in real if not hit):
             return 0.0  # «купить молоко» is no «купить хлеб», «отчёт по истории» no «отчёт по практике»
@@ -103,6 +106,8 @@ def numbers_missed(words: str, title: str) -> int:
 
 
 def _nearness(ctx: AppContext, item: Item, now: datetime) -> tuple[int, int, float]:
+    """The sort key of equally good items, by local days (in the evening an all-day item of today is not «farther»
+    than tomorrow's): overdue deeds first, then the rest, a past event among them, then undated; nearest first."""
     if item.start_at is None:
         return 2, 0, 0.0
     today, day = ctx.clock.today(), local_day(ctx, item.start_at)
@@ -156,6 +161,8 @@ async def _close(ctx: AppContext, item_id: int, *, close: bool = False,
     return (f"✅ <i>стадия: {STAGE_LABELS[Stage(saved.stage)]}</i>" if saved.stage else "✅"), saved
 
 
+# «• дз по матану, мягкий дд · до вс, 15 нояб»: a plan line he pasted, with or without words of his
+# before it on the same line («закрой • … · ср, 25 нояб»)
 QUOTED_RE = re.compile(r"^(?P<before>[^•·\n]*)•\s*(?P<left>.+?)\s+·\s+(?P<right>.*)")
 # «⚠️ вт, 20 окт», «пт, 18 дек, 18:30»: an overdue or later line of the summary says its day first
 _DAY_FIRST_RE = re.compile(rf"\W*(?:{'|'.join(WEEKDAY_SHORT)}), \d{{1,2}} [а-яё]+\.?(?: 20\d\d)?(?:, \d{{1,2}}:\d\d)?")
@@ -252,6 +259,9 @@ def _plain(text: str) -> frozenset[str]:
 
 
 async def _line_items(ctx: AppContext, title: str) -> list[Item]:
+    """The open items a pasted line's title names: those it is the very title of («матан: ЛР4» is «ЛР4» of that
+    subject), else the ones whose every word it holds, the most words first («…, мягкий дд» over «…»). Another
+    subject's item («статистика» for «матан: ЛР4») is not the line's."""
     from planner.services.chat_actions.drop import _tokens, covers
 
     prefix, colon, rest = title.partition(": ")
@@ -278,6 +288,9 @@ async def _line_items(ctx: AppContext, title: str) -> list[Item]:
 
 
 async def quoted_items(ctx: AppContext, text: str) -> Quoted:
+    """The open items whose plan lines («• title · day») he pasted, by code (_line_items). Among items of one name
+    the line's day and time pick, one item a line. None open then: another one is offered and a line for him
+    says so — never one that another line names on its own day."""
     quoted = Quoted()
     today = ctx.clock.today()
     lines = []
@@ -312,6 +325,9 @@ async def quoted_items(ctx: AppContext, text: str) -> Quoted:
 
 
 async def _named_by_model(ctx: AppContext, arg: str, quoted: Quoted) -> list[Item]:
+    """The best item for each deed of the model's words («;» between deeds). A deed called exactly as a pasted line
+    («лаба 2», «матан: ЛР4» or its «ЛР4», or that with the line's own day and time) is that line's, one deed a line;
+    so is one found as another day of the line's item (its title and subject), unless the words say another day."""
     lines, found, named = list(quoted.lines), [], {i.id for i in quoted.items}
     for words in arg.split(";"):
         said, hits = _said(words, ctx.clock.today()), await items_matched(ctx, words)

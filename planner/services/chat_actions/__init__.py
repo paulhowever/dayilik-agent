@@ -1,3 +1,15 @@
+"""Requests in the «бот» chat that change something: hide classes from my.itmo, remember a fact, change a setting,
+close a plan item he says is done («сдал лабу по стате»: the code finds the item, the model only names it), skip or
+move one occurrence of a routine («в пт тренировки не будет», «тренировка в чт вместо пт»), move an
+item to another plan topic or take its date off («перенеси реферат в itmo, без дедлайна»), give a class
+its own link («запомни: на лекцию по матану всегда эта ссылка»: a «remember» with a link and a class
+the code finds becomes the class_links rule, which the my.itmo sync puts on every lesson of that class).
+
+The chat model answers as usual and, when the message asks for one of these, also names the action — the same
+single call, no extra tokens. The bot never acts on the model's word alone: the answer carries «Да / Нет» and
+only «Да» applies it. A setting goes through the same validation as /settings and only from a short list of
+owner-facing keys (quiet topics, the bot topic and the like can't be touched from the chat at all).
+"""
 
 from __future__ import annotations
 
@@ -309,6 +321,8 @@ async def _setting(ctx: AppContext, p: Proposed) -> str:
 
 
 async def _bundle(ctx: AppContext, p: Proposed) -> str:
+    """Each part as its own «Да» would apply it; the class links together, with one my.itmo sync; all of it one
+    journal group, so one /undo takes the whole «Да» back."""
     parts = bundle_parts(p)
     with one_group():
         lines = await memory.class_links(ctx, [q for q in parts if q.kind == "class_link"])

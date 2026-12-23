@@ -1,10 +1,11 @@
+"""Is this the same plan item written twice? «сдать отчёт» = «отчёт - сдать», «англ» ⊂ «английский»."""
 
 from __future__ import annotations
 
 import re
 
 _WORD_RE = re.compile(r"[0-9a-zа-я]+")
-_STEM = 4
+_STEM = 4  # word prefix: survives case endings (задача/задачу) and short forms (англ/английский)
 
 
 def title_key(title: str) -> frozenset[str]:
@@ -18,10 +19,13 @@ _ENDING_RE = re.compile(r"(ами|ями|ого|его|ому|ему|ыми|им
 
 
 def is_ending(rest: str) -> bool:
+    """`rest` is a short case ending («у» of «матану»)."""
     return _ENDING_RE.fullmatch(rest) is not None
 
 
 def _word_key(title: str) -> frozenset[str]:
+    """Words without a short case ending (a stem of 3+ letters stays): «задачу» = «задача», but «молоко» and
+    «молоток» stay two words. Digits stay whole."""
     found = set()
     for w in _WORD_RE.findall(title.lower().replace("ё", "е")):
         if w.isdigit():

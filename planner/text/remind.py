@@ -1,3 +1,11 @@
+"""«напомни в 18 полить цветы», «напомни завтра в 9:30 …», «напомни через 2 часа …»: the time of a reminder read
+by code, for when the model cannot (a guest's limit or the provider down, services/reminders).
+
+Only what is said outright counts: a clock time («в 18», «в 9:30», «в 7 вечера») or a span («через 2 часа»), alone
+or with a day (сегодня, завтра, послезавтра, a weekday, a date). A day without a clock time, a question and anything
+else is not read: None, and the caller keeps the message as is. The hour is read as the model's prompt reads it
+(«в 18» is 18:00); «в 7 вечера» and the like move it to the afternoon.
+"""
 
 from __future__ import annotations
 

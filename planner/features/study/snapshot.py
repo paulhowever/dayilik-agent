@@ -1,3 +1,14 @@
+"""The study layer as another person sees it: exactly what the groupmates' chat shows, and nothing
+else of the owner's.
+
+StudyLayer is plain data, a snapshot: the classes of the next SUBJECT_DAYS days (my.itmo without group_hide,
+pairs.lessons_of), the open study work (what the groupmates may see, shared_items) and what tells those
+classes' subjects: the abbreviations of the owner's glossary that read out to one of them and their words (the group's
+slang: nothing else of his glossary), the teachers in the classes. It holds no context,
+base or repository, so a person's context, which gets the same object (planner/context.py SHARED_EXTRAS), can
+reach nothing of the owner's through it. The owner's group feature fills it: after start, and within REFRESH
+seconds of an item change or a new day, and every STALE seconds (refresh_job).
+"""
 
 from __future__ import annotations
 

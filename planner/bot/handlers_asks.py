@@ -1,3 +1,5 @@
+"""Buttons of a layer request (services/layer_ask): a guest's «Попросить» under his /study and /coach, the owner's
+«Дать» and «Не сейчас» on the request card."""
 
 from __future__ import annotations
 

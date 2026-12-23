@@ -37,6 +37,7 @@ log = logging.getLogger(__name__)
 T = TypeVar("T")
 Markup = InlineKeyboardMarkup | ForceReply | None
 
+# --- the pace of the sends: one per process, whatever context sends -------------
 
 RATE = 25.0  # sends a second on average; Telegram lets a bot about 30
 BURST = 3.0  # this many may go without waiting after a quiet spell; RATE + BURST stays under 30

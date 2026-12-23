@@ -22,10 +22,14 @@ from planner.topics import CHAT_ROLES
 
 log = logging.getLogger(__name__)
 
+# What the media feature does not read for another person (voice, records, other files)
+# is said, not dropped
 NO_MEDIA = "Такое пока не разбираю: напиши текстом, запишу. Фото, PDF и xlsx — разбираю."
 ALBUM_WAIT = 1.5  # seconds a bare part of an album waits for a captioned one (Telegram brings the rest within a second)
 ALBUM_TTL = 60.0  # seconds an album is remembered: a late part of it is still not answered again
 ALBUMS = "guest:albums"  # ctx.extras: (chat id, media_group_id) -> _Album
+# The last resort for a command nobody answered: another person's private chat, and the owner's
+# chats with the bot. His topics it/work/me never reach a handler (bot/usage), so nothing is said there.
 UNKNOWN_COMMAND = "Нет такой команды. Что умею — /help."
 COMMAND_LIKE = r"^/\w+(@\w+)?(\s|$)"  # «/foo», «/foo@bot bar»; not «/usr/bin», not a lone «/»
 
@@ -44,7 +48,7 @@ async def topic_service(message: Message, ctx: AppContext) -> None:
 async def on_text(message: Message, ctx: AppContext, bot: Bot) -> None:
     topic = await resolve_topic(ctx, message)
     if topic in CHAT_ROLES and message.reply_to_message is None and hints.asks_what_i_can(message.text or ""):
-        await short_help(message, ctx, bot)
+        await short_help(message, ctx, bot)  # «что ты умеешь?»: the map of /help, by code
         return
     if topic in CHAT_ROLES:  # the «бот» topic and his private chat: a chat with the model, never plan lines
         quoted = message.reply_to_message.text if message.reply_to_message and message.reply_to_message.text \
@@ -75,6 +79,9 @@ def _album_of(ctx: AppContext, message: Message) -> _Album | None:
 
 
 async def on_guest_media(message: Message, ctx: AppContext) -> None:
+    """A voice message, photo or file in another person's private chat: its caption is a message like typed text
+    (as in «бот»), none — one honest line. An album gets one reply: the receipt of its (first) caption,
+    whichever part carries it, or one NO_MEDIA after a bare part waited ALBUM_WAIT for a caption."""
     if ctx.runs_instance or message.chat.type != "private":
         return
     album = _album_of(ctx, message)
@@ -133,6 +140,8 @@ async def on_reminder_button(query: CallbackQuery, ctx: AppContext) -> None:
 
 
 async def on_offer_button(query: CallbackQuery, ctx: AppContext) -> None:
+    """A next-step button under a receipt (services/hints): «⏰ Напомнить за день» / «⏰ За 30 мин» sets the
+    reminder he asked for by the press, says when with «Отменить», and leaves the receipt's other buttons."""
     parts = (query.data or "").split(":")
     message = query.message if isinstance(query.message, Message) else None
     if message is None or len(parts) != 3 or not parts[1].isdigit() or parts[2] not in hints.OFFER_KEYS:
@@ -168,6 +177,8 @@ async def on_offer_button(query: CallbackQuery, ctx: AppContext) -> None:
 
 
 async def on_history_offer(query: CallbackQuery, ctx: AppContext) -> None:
+    """«🔎 Искать в истории» under an answer (services/hints): the question it answered, asked again as
+    /q asks it (the history tool); a press by someone else or with the tools or hints off is «Устарело»."""
     message = query.message if isinstance(query.message, Message) else None
     asked = message.reply_to_message if message is not None else None
     question = (asked.text or "").strip() if asked is not None else ""
@@ -202,7 +213,7 @@ async def on_chat_action(query: CallbackQuery, ctx: AppContext) -> None:
             await ctx.tg.edit(message.message_id, f"{message.html_text}\n{question}", chat_id=message.chat.id,
                               kb=InlineKeyboardMarkup(inline_keyboard=[*rest, chat_actions.yes_no(int(parts[1]))]))
         return
-    await query.answer()
+    await query.answer()  # first: resolve syncs the calendar, and Telegram drops a callback answered late
     result = await chat_actions.resolve(ctx, int(parts[1]), parts[2] == "y")
     await ctx.tg.edit(message.message_id, f"{message.html_text}\n{result}", chat_id=message.chat.id,
                       kb=InlineKeyboardMarkup(inline_keyboard=rest) if rest else None)
@@ -236,6 +247,8 @@ async def on_capture_button(query: CallbackQuery, ctx: AppContext) -> None:
 
 
 async def on_gone_button(query: CallbackQuery) -> None:
+    """«Снять / Оставить» of the removed weekly «висят без даты»: an old list may
+    still be in the feed, and an unanswered button would spin."""
     await query.answer("Кнопка устарела")
 
 

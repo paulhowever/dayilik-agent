@@ -20,15 +20,21 @@ DOCS = {"morning_time": "утренний план",
         "hints": "подсказки о возможностях: строка под квитанцией или ответом, не чаще раза в день",
         "morning_sticker": "стикер после утреннего плана (on или off)",
         "praise_sticker": "стикер, когда закрываешь дело, до трёх в день (on или off)",
+        # the level of a deed: a high deadline's days and the kinds high without a word
         "important_offsets": "за сколько дней до срока напоминать о важном деле",
         "important_kinds": "дела, важные без слова: экзамен, зачёт, защита, кр, собес",
         "call_name": "как тебя звать в первой строке утра; off — без имени",
+        # the daily phrase: his own switch and themes, the built-in set
         "phrase_on": "фраза дня последним блоком утра, под дела дня (on или off)",
         "phrase_themes": "темы фразы дня: уверенность, ошибки, старт, фокус, спокойствие, отдых; off — все",
+        # his plan message: the bot pins it once, and its window in his private chat
         "bot_pins": "сообщение плана: бот закрепляет его сам; off — открепит, а в личке уберёт",
         "plan_pin_days": "сколько дней в сообщении плана в личке, от 1 до 7",
+        # the study feature's key, the same list as /hide and /unhide
         "study_hide": "пары с этими словами не показывать, как /hide; off — показывать все",
+        # the schedule feature's key: his own weekly classes, added from a photo
         "classes": "постоянные пары, из фото расписания; off — убрать все",
+        # the money pack: his switch, then his own lists and thresholds over the shared poll
         "markets_on": "рынки: котировки в утре, алерт о сильных движениях и /markets",
         "market_morning": "рынки в утреннем плане",
         "market_crypto": "монеты CoinGecko через запятую",

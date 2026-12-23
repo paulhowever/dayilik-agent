@@ -334,6 +334,13 @@ class Intake:
 
     async def _close(self, g: Group, item: Item, *, struck: bool = False, was_struck: bool = False,
                      rewrite: bool = False, retract: bool = False) -> str | None:
+        """What a deleted or struck-out line means for its item:
+        - a routine struck out: today's occurrence is done, the series stays («occurrence»);
+        - a routine deleted: the series is dropped; deleted after being struck: just tidying, nothing changes;
+        - a one-off struck out, or deleted when due within a few days / undated: done («done»);
+        - a far deadline deleted: dropped, it was cancelled rather than done;
+        - many lines gone at once: a rewrite of the plan — done without counting it as work;
+        - retract (a deed edited out of a chat message): taken back, dropped — never done."""
         if item.status == ItemStatus.PROPOSED or (retract and not struck and item.status == ItemStatus.ACTIVE):
             await g.save(item, item.copy(status=ItemStatus.DROPPED), "edit_remove")
             return None

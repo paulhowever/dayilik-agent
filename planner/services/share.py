@@ -31,6 +31,8 @@ def marked(item: Item, circle: str = GROUPMATES) -> bool:
 
 
 def can(item: Item) -> bool:
+    """An open study line: what the groupmates' chat may get at all (the study layer only) — never a
+    note, a routine, a class or a deed of another topic, marked or not."""
     return (item.topic == "itmo" and item.status == ItemStatus.ACTIVE and item.type in KINDS
             and not item.meta.get("schedule_key") and not item.meta.get("rrule"))
 

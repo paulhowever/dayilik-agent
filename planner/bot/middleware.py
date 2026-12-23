@@ -173,6 +173,9 @@ class AccessMiddleware(BaseMiddleware):
 
 
 class SeenUpdates(BaseMiddleware):
+    """Telegram delivers an update again when its offset was never confirmed (a restart in the deploy window, a 502
+    on getUpdates): the copy is dropped before any handler. The mark goes in before the handling, so a
+    crash mid-way loses that update rather than recording it twice. An edit is an update of its own: not a copy."""
 
     async def __call__(
         self,

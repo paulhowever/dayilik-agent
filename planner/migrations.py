@@ -1,3 +1,14 @@
+"""Schema migrations: each one runs once per database, in a transaction, recorded in schema_migrations.
+
+The schema itself is still CREATE ... IF NOT EXISTS (schema.sql, the features' SCHEMA strings): a new TABLE may
+go there. Anything that changes an EXISTING table (a column, an index on a new column, a data fix) goes into a
+migration, because CREATE IF NOT EXISTS never touches a table that is already there: the column would exist in
+tests and silently not in a deployed base, and an index on it would fail the start.
+
+Owners: "core" (CORE_MIGRATIONS, run by Database.connect) and each feature (Feature.migrations(), run before its
+on_startup). The first core entry is the schema that predates the migrations, so an existing database is adopted as is.
+Helpers are idempotent: a fresh database already has the new column from the schema, an existing one gets it here.
+"""
 
 from __future__ import annotations
 
@@ -124,10 +135,14 @@ SELECT id, COALESCE(text, ''), COALESCE(transcript, ''), topic, date, chat_id, m
 WHERE topic IS NOT 'docs' AND (text IS NOT NULL OR transcript IS NOT NULL)
 AND id NOT IN (SELECT rowid FROM messages_fts);"""
 
+# Data of removed features, dropped: the docs file index, the weekly draft replies, the
+# «Неделя» board and the auto-add cards offer settings.
 DROP_REMOVED = """DROP TABLE IF EXISTS docs_index;
 DROP TABLE IF EXISTS proactive_drafts;
 DELETE FROM settings WHERE key IN ('auto_categories', 'auto_offered', 'week_board', 'week_pin_msg_id');"""
 
+# Lines of the owner's plan the parser had filed under a hidden topic (they vanish from
+# the board and the assistant) go back to the topic of the message they were written in.
 PLAN_TOPICS = """UPDATE items SET topic = (SELECT m.topic FROM messages m
                          WHERE m.chat_id = items.source_chat_id AND m.msg_id = items.source_msg_id)
 WHERE topic IN ('docs', 'reminds', 'yt', 'eng', 'lve', 'check_list', 'bot', 'private', 'feed')
@@ -146,6 +161,7 @@ async def _llm_tokens_precached(db: Database) -> None:
 
 
 async def _reminders_item_id(db: Database) -> None:
+    """A reminder set by a press on an item's receipt knows that item: its title is no key."""
     await add_column(db, "reminders", "item_id", "INTEGER")
 
 

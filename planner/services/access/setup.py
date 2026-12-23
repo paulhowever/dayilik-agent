@@ -1,3 +1,8 @@
+"""«Твоё утро»: the Mini App's one screen after «Согласен» in the
+app, in place of the questions. `view` is what it shows and writes nothing; `finish` is its «Готово» — the time, the
+deadlines five minutes later, the name and the markets switch as one journal group (one /undo takes them back), and
+the setup is over: the chat gets the welcome again, with `summary` (decisions.go_on). «Согласен» in the chat has no
+setup at all (`in_chat`): the defaults and his name from Telegram. The chat asks nothing."""
 
 from __future__ import annotations
 
@@ -57,6 +62,8 @@ def telegram_name(ctx: AppContext) -> str:
 
 
 async def line(ctx: AppContext) -> int | None:
+    """The id of his welcome while it carries «Настроить утро» (a live message of the way in: the menu job moves its
+    button to a new address); None once the setup is over or before the welcome went out."""
     if await ctx.kv.get(wizard.WIZARD) != wizard.BEGIN or await ctx.kv.get(wizard.ASKED) != TUNED:
         return None
     return (await ctx.kv.get(entry.ENTRY) or {}).get("welcome")

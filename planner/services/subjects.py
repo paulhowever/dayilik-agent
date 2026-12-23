@@ -1,3 +1,7 @@
+"""His subjects this semester: the classes the my.itmo sync put in his plan, without their kind («Общее языкознание
+(лекция)» → «Общее языкознание»), and the words that tell each one — asked of the model once, when the sync first
+sees the subject (`refresh`), kept in the setting `state:subjects` ({name: [words]}). The code sets an item's
+subject from them (text/subjects), the parse gets them as a closed list."""
 
 from __future__ import annotations
 
@@ -34,7 +38,7 @@ SCHEMA: dict[str, Any] = {
         "required": ["name", "words"]}}},
     "required": ["subjects"],
 }
-VERSION = 2
+VERSION = 2  # of SYSTEM: words asked by an older prompt are asked again, once
 VERSION_KEY = "state:subjects_v"
 SYSTEM = """Ты помогаешь боту-планеру студента ИТМО понять, к какому предмету относится сообщение о дз или лабе \
 («лаба 3: разбор умлаута и аблаута» — это общее языкознание). Для каждого предмета из \
@@ -108,6 +112,8 @@ async def names(ctx: AppContext) -> list[str]:
 
 
 async def shorts(ctx: AppContext) -> dict[str, str]:
+    """How he writes each subject: the longest one-word abbreviation his glossary reads out to its name («яз»,
+    «матстат» rather than «стата»), else the name."""
     said = await glossary(ctx)
     out: dict[str, str] = {}
     for name in await names(ctx):
@@ -146,6 +152,8 @@ class Fixes:
 
 
 async def fixes(ctx: AppContext) -> Fixes:
+    """The subject of each open itmo item as one of his: its old subject is his name in any case, or it and the
+    title name one subject («стата», «клк по матану»); «null» from the model goes; the rest is left, listed."""
     his = await names(ctx)
     said, kept = await glossary(ctx), await words(ctx)
     out = Fixes()

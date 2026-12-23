@@ -128,6 +128,9 @@ class Wanted:
 
 
 def from_answer(data: dict[str, Any], roles: tuple[str, ...] = ROLES, *, said: str = "") -> Wanted | None:
+    """The capture the answer asks for, or None (no, or nothing to write). roles: where his news may go
+    (ctx.plan_roles); the model's topic outside them is summary — a guest's «gym» or «work» is no topic of his.
+    said: his message — a «maybe» on a plain deed for a named day («позвонить завтра») is a yes."""
     mode = str(data.get("capture") or "").strip().lower()
     if mode not in MODES:
         return None
@@ -200,6 +203,7 @@ async def record(ctx: AppContext, src: IncomingMessage, topic: str, lines: str, 
                                        quiet=quiet, twins_in=twins_in)
     if rec.created:
         await ctx.metrics.note("capture", "recorded")
+        # «со сроком N» in a guest's /users line, no content; never the owner's (his /status top stays his)
         if not ctx.runs_instance and any(i.start_at is not None for i in rec.created):
             await ctx.metrics.note("capture", "dated")
         await _subjects_from_text(ctx, rec, src.text, src.forward_from)
@@ -207,6 +211,10 @@ async def record(ctx: AppContext, src: IncomingMessage, topic: str, lines: str, 
 
 
 async def _subjects_from_text(ctx: AppContext, rec: Recorded, text: str, origin: str | None = None) -> None:
+    """A study item without a subject of his gets the one his whole message names: the model's line keeps the
+    deed, not the subject's words around it. A summary item whose own line names his subject by
+    its name or abbreviation («дз 2 по матану») is that subject's, in itmo; a subject's words alone («docker»)
+    never move an item out of its topic. A forward from his teacher is that teacher's subject."""
     his = await subjects.names(ctx)
     if not his:
         return
@@ -246,6 +254,10 @@ def _when(ctx: AppContext, item: Item) -> str | None:
 
 def line(ctx: AppContext, item: Item, *, topic: bool = True, topic_name: bool = True,
          shorts: Mapping[str, str] | None = None) -> str:
+    """📌 дз матан · до пн 24.11 · itmo; 📝 в it: «…»; 📌 как есть: «…» · summary (saved without the model).
+    topic=False: the bare «дз матан · до пн 24.11» (an item named in a question). Without a planner group (a
+    guest, the solo mode) there are no topics to name: «📌 дз матан · до пн 24.11», «📝 заметка: «…»».
+    topic_name=False: no topic named (the groupmates' chat, the group feature)."""
     title = escape(clip(item.title, TITLE_CHARS, squash=True))
     named = ctx.owner.chat_id is not None and topic_name
     role = escape(item.topic or DEFAULT_ROLE) if named else ""
@@ -395,10 +407,15 @@ def unclear(items: list[Item]) -> list[Item]:
 
 
 async def asks(ctx: AppContext, created: list[Item]) -> bool:
+    """«Какой предмет?» under the receipt: a study item the code could not tell the subject of, his or a
+    groupmate's, one code; the item is recorded already, the question holds nothing."""
     return bool(unclear(created)) and bool(await subjects.names(ctx))
 
 
 async def question_rows(ctx: AppContext, *, data: Callable[[str], str]) -> list[list[InlineKeyboardButton]]:
+    """«Какой предмет?»: all the subjects as he writes them and «без предмета» (no guesses, no
+    «другое»); data makes a button's callback data of its action (s<key>, s-): a key, not a place in his list, which
+    a refresh of the layer or a /hide may shift before the press."""
     shorts = await subjects.shorts(ctx)
     rows = [[InlineKeyboardButton(text=shorts.get(n, n), callback_data=data(f"s{subjects.key(n)}"))]
             for n in await subjects.names(ctx)]
@@ -428,6 +445,8 @@ async def answer_subject(ctx: AppContext, row: Any, action: str) -> str | None:
 
 
 async def _asked_press(ctx: AppContext, row: Any, action: str, *, chat_id: int, msg_id: int) -> str:
+    """A button of «какой предмет?» under his receipt: a subject or «без предмета» answers it and the receipt says
+    the subject; «другое» of an older receipt lists them all."""
     capture_id = row["id"]
     owned = await owned_items(ctx, row)
     if not owned:

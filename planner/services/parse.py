@@ -152,6 +152,7 @@ def model_down(reason: str) -> Iterator[None]:
 
 
 def _worth_parsing(text: str) -> bool:
+    """In a notes topic only a line that says when is a deed; a short «полить цветы раз в 2 недели» says it too."""
     return mentions_when(text) or is_interval_deed(text)
 
 
@@ -200,6 +201,8 @@ class Parser:
         # Another person's plan topics (ctx.plan_roles): the model's guess and a training's gym only among them, and
         # an undated note is kept as one (his chat has no note topics). None: the owner's forum (PLAN_ROLES).
         self.roles = roles
+        # Another person's trainings get only an hour he set himself (a row of his, read in parse()): the default
+        # 19:00 is the owner's default, not his. The owner's: always the setting, its default too.
         self._own_training = roles is None
 
     @property
@@ -246,6 +249,7 @@ class Parser:
         if not targets or msg.topic in NO_LLM_ROLES:  # docs content never reaches an LLM, whoever calls
             return ParseResult([])
         if msg.topic in NOTE_ROLES and not any(_worth_parsing(s.text) for s in targets):
+            # Ideas (it, work, me) are kept as written, without a model call; «созвон в ср 15:00» still parses.
             return ParseResult(self.note_drafts(msg, targets))
         glossary, known = await self._terms()
         links: dict[int, str] = {}  # segment idx -> the link line right under it
@@ -306,6 +310,8 @@ class Parser:
 
     @staticmethod
     def _his_subjects(drafts: list[Draft], known: dict[str, list[str]], glossary: dict[str, str]) -> None:
+        """A subject only from his list (a name of the model's own → the subject its words name, or none); a study item
+        without one gets the subject its line names, by code."""
         names = list(known)
         for d in drafts:
             subject = canonical(d.item.subject, names, known) if d.item.subject else None
@@ -515,6 +521,7 @@ class Parser:
 
     @staticmethod
     def _drop_pieces(drafts: list[Draft]) -> list[Draft]:
+        """«закинь таску, почитать теорию + тесты» is one deed: «+ тесты», «закинь таску» are not cards of their own."""
         per_seg: dict[int, int] = {}
         for d in drafts:
             per_seg[d.segment.idx] = per_seg.get(d.segment.idx, 0) + 1
@@ -528,6 +535,7 @@ class Parser:
             if main is not None and term and d.item.start_at is not None and main.item.start_at is None:
                 Parser._takes_term(main, d)
             elif main is not None and not term and not _ASK_TASK_RE.search(d.item.title) and _words(d.item.title):
+                # «+ тесты» is part of the deed: it stays in its title, not in a card of its own
                 add = d.item.title.strip().lstrip("+ ")
                 if add.lower() not in main.item.title.lower():
                     main.item.title = f"{main.item.title} + {add}"[:200]
@@ -537,6 +545,8 @@ class Parser:
 
     @staticmethod
     def _takes_term(main: Draft, piece: Draft) -> None:
+        """«отменить бронь, дд завтра вечером» cut as an undated deed (or the whole line as a note) and «дд» on a day:
+        the day is the deed's term, else «дд» hangs in «Просрочено» on its own."""
         item, text = main.item, main.segment.text
         if item.type == ItemType.NOTE:  # the line itself: its deed is the clauses that are not only its term
             clauses = [c.strip() for c in re.split(r"[,;]", text)]

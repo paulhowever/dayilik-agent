@@ -26,6 +26,9 @@ log = logging.getLogger(__name__)
 
 START_DELAY = 60  # seconds after the start for JobSpec.after_start: the bot is polling by then
 CATCH_UP = timedelta(minutes=30)  # a cron run missed by a restart this recently still runs, once
+# The general catch-up of a missed cron run waits until the after_start jobs had their turn: the morning's own
+# catch-up (proactive) writes proactive_log, which the deadlines' catch-up reads to leave out what the morning listed
+# (both at START_DELAY would send the deadlines twice). The morning may wait on the LLM, hence two minutes, not seconds.
 CATCH_UP_DELAY = START_DELAY + 120
 REPORT_DELAY = 60  # seconds the guests' failing jobs are gathered into one message to the owner
 REPORT_JOB = "core.job_reports"
@@ -95,6 +98,7 @@ async def _access_job(ctx: AppContext) -> None:
 
 
 async def _looks_job(ctx: AppContext) -> None:
+    """A look of deploy/peek.sh into his base: told within the hour after his quiet hours."""
     from planner.services import access_log, rights
 
     if rights.is_person(ctx):

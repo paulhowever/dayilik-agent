@@ -48,6 +48,7 @@ class FileRef:
 
     @property
     def is_wide_photo(self) -> bool:
+        """A photo wider than 2:1: Telegram's compression leaves its small text unreadable."""
         return self.kind == "photo" and (self.width or 0) > 2 * (self.height or 0)
 
     @property
@@ -131,5 +132,6 @@ async def caption_fallback(ctx: AppContext, msg: IncomingMessage) -> None:
 
 
 async def chat_caption(ctx: AppContext, msg: IncomingMessage) -> None:
+    """The same in the chat with the bot: the caption of an unread file is news like typed text there."""
     if msg.text.strip():
         await chat_text(ctx, replace(msg, reply_to_msg_id=None))

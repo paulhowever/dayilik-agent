@@ -1,3 +1,11 @@
+"""What the bot says in the groupmates' chat (GROUP_CHAT_ID, the group feature) on its own (moved classes, links,
+slots, the morning): the owner's quiet hours hold here too (night news waits in a small outbox), and at most
+group_daily posts a day. Answers are not counted: to commands, to «@бот …» (the group feature, record — a
+groupmate asked for it; their own cap is group_daily_tokens) and the relay of the owner's itmo
+lines (he wrote those himself).
+Homework the bot read from a course site is its own news: relay posts it through here. A service, not part of
+the group feature, so signup (sheets flagged «в беседу») posts here without importing the group feature.
+"""
 
 from __future__ import annotations
 
@@ -46,6 +54,7 @@ async def _sent(ctx: AppContext) -> dict[str, Any]:
 
 
 async def quiet(ctx: AppContext) -> bool:
+    """The owner's quiet hours, in this chat too unless group_quiet is off."""
     return bool(await ctx.kv.get("group_quiet")) and in_quiet_hours(ctx.clock.now(), await ctx.kv.get("quiet_hours"))
 
 

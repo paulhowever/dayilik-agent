@@ -33,7 +33,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-SUBJECT_WORDS = 20
+SUBJECT_WORDS = 20  # «допиши, что это по предмету «матан»»; a longer reply is a question
+# A reply to «какой предмет?» the code could not read: the same question again, no model
 ASK_AGAIN = f"🤔 Не понял предмет. {WHICH} Нажми под квитанцией или напиши по-другому: «это по …»."
 # Only a reply in a subject's form is asked again when the code cannot read it; «готово», «спасибо» are the chat's
 SUBJECT_FORM = re.compile(r"^(?:это\s+)?(?:по|про)\b|^предмет")
@@ -42,6 +43,9 @@ NO_SUBJECT_WORDS = frozenset({"без предмета", "нет предмет�
 SHARE_RE = re.compile(r"(?:(?:и|ещ[её]|а также|давай|го|да|отправь|отправим|скинь|скинем|кинь|покажи|для)\s+)*"
                       r"групп(?:е|ы)(?:\s+(?:тоже|отправь|скинь|кинь|покажи))?[\s.!]*")
 NOT_STUDY = "Группе уходит только учёба — дела из itmo. Ответь на квитанцию «в itmo», и будет кнопка."
+# A file's answer keeps its files in pending_inputs under this kind (features/media/vision; it has no handler in
+# ctx.pending_handlers, so any other reply under it goes its usual way); FILE_AGAIN: ctx.extras, the media feature's
+# async (ctx, pending, msg) that reads those files once more
 FILE_PENDING = "file"
 FILE_AGAIN = "media:file_again"
 FILE_AGAIN_RE = re.compile(r"\bне\s+увидел|\bещ[её]\s+раз\b", re.I)
@@ -142,6 +146,8 @@ async def _reparse(ctx: AppContext, msg: IncomingMessage, capture_id: int) -> bo
 
 
 async def _file_again(ctx: AppContext, msg: IncomingMessage) -> bool:
+    """«проверь ещё раз», «не увидел пятницу» under the answer to a file: the same files are read again with his
+    words as the caption. False: no such answer or other words."""
     again = ctx.extras.get(FILE_AGAIN)
     if again is None or msg.reply_to_msg_id is None or not FILE_AGAIN_RE.search(msg.text) \
             or reminders.wants_reminder(msg.text):
@@ -303,7 +309,7 @@ async def on_reply(ctx: AppContext, msg: IncomingMessage) -> bool:
             return True
         item = owned[0]
         assert item.id is not None
-        if moved is not None and not chat_actions.moves(item, *moved):
+        if moved is not None and not chat_actions.moves(item, *moved):  # nothing would change: say so
             await ctx.tg.send(f"Уже {chat_actions.where(*moved)}: ничего не менял.", **where)
             return True
         if level is not None and item.type == ItemType.NOTE:  # a note is no deed: it has no level

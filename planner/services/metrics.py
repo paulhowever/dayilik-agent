@@ -75,6 +75,8 @@ class Metrics:
         return int(row["n"]) if row else 0
 
     async def first_record(self, consent: datetime) -> str:
+        """«первая запись: …»: the day of his first record since his «Согласен», counted from
+        it (the day itself is «в день входа»). "" once the consent is older than the events are kept: unknown."""
         entry = self.clock.local(consent).date()
         if (self.clock.today() - entry).days >= KEEP.days:
             return ""
@@ -87,6 +89,9 @@ class Metrics:
         return "первая запись: " + ("в день входа" if n == 0 else f"на {n + 1}-й день")
 
     async def guest_lines(self, days: int = PILOT, consent: datetime | None = None) -> list[str]:
+        """A guest's lines under his name in /users: his first record since «Согласен» (with a consent), then days
+        with his own action, records and the dated ones, corrections, questions, mornings sent, days the app was
+        opened; the second only with something in the window. Counters only, never content."""
         lines = [first] if consent is not None and (first := await self.first_record(consent)) else []
         since = (self.clock.now() - timedelta(days=days)).isoformat()
         active, app = await self._days(since, *ACTIONS), await self._days(since, "app", key="open")

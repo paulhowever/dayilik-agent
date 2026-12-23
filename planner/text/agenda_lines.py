@@ -1,3 +1,5 @@
+"""The lines of /dd, /day and /pairs: a class with its time in a column, a work with its date mark and countdown.
+Neutral ground, so the groupmates' chat, another person's study layer and the model's answers draw them the same."""
 
 from __future__ import annotations
 
@@ -71,6 +73,8 @@ def mark(d: date, today: date) -> str:
 
 def dated_lines(clock: Clock, rows: list[tuple[date, Item]], countdown: bool = True, marked: bool = False
                 ) -> list[str]:
+    """«<code>вт 20</code> кр по матану <i>· 15:00 · через 4 дня</i>»: the dates of a block padded to one width;
+    the month only when it is not this one. marked: «!» of a high deed, his own lists only (never the chat's)."""
     today = clock.today()
     marks = [mark(d, today) for d, _ in rows]
     width = max(map(len, marks), default=0)

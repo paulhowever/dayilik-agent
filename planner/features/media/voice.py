@@ -1,3 +1,9 @@
+"""Voice messages and video notes: local transcription, then the same path as typed text.
+
+In a plan topic the transcript goes to the intake like a typed message; in the chat with the bot («бот», private)
+it is a question for the chat, never plan lines. Records longer than VOICE_LIMIT are refused before the download:
+on a single shared CPU ten minutes of speech already take a few minutes to decode.
+"""
 
 from __future__ import annotations
 

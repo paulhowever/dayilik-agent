@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 # The p:<action>:... callbacks an item button may carry; buttons.press() accepts exactly these.
 ITEM_ACTIONS = ("done", "tmr", "drop", "snz", "rdone", "rskip")
 
+# Lines of a kind that tell an answer in their own words (an AI-radar article: «прочитал», not «сделано»)
 ANSWER_NOTES = {"article": {"done": "✔️ прочитал", "drop": "✖️ мимо"}}
 SPACED = ("ai_radar",)  # prompts whose lines are blocks of several lines: a blank line between them
 
@@ -42,7 +43,7 @@ def offer_buttons(offer: Offer, prefix: str = "", day: date | None = None) -> li
     on = f":{day:%Y%m%d}" if day else ""
     if offer.kind == "routine":  # one day of a series: done or skipped, the series stays
         spec = [("Сделано", _data("rdone", f"{iid}{on}")), ("Пропустить", _data("rskip", f"{iid}{on}"))]
-    elif offer.kind == "article":
+    elif offer.kind == "article":  # an AI-radar article in his plan
         spec = [("Прочитал", _data("done", iid)), ("Мимо", _data("drop", iid))]
     elif offer.kind == "check":  # the owner's plan is the truth: only mark done, never move or drop
         spec = [("Сделано", _data("done", iid))]

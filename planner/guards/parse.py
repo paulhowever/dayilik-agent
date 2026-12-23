@@ -19,6 +19,9 @@ from planner.text.deeds import (
 
 @corrects
 def title_in_his_words(title: str, line: str, *, first: bool = True) -> str:
+    """The title uses only his words, else it is his line.
+
+    Saves: «отчёт сдать» turned into «защита отчёта»."""
     return user_words_title(title, line, first=first)
 
 
@@ -50,6 +53,9 @@ def sending_time(start: time | None, sent: time, line: str) -> time | None:
 
 @corrects
 def unnamed_today(day: date | None, sent: date, start: time | None, line: str) -> date | None:
+    """Today is the deed's day only when the line names it, by a day, a part of the day or a time.
+
+    Saves: «почитать теорию» put on the day it was written."""
     named = day != sent or start is not None or names_day(line) or _PART_OF_DAY_RE.search(line)
     return day if named else None
 
@@ -70,7 +76,7 @@ def type_he_said(kind: ItemType, line: str, title: str, *, dated: bool, notes: b
     if _DD_RE.search(line) and dated and kind in (ItemType.TASK, ItemType.EVENT):
         return ItemType.DEADLINE
     if kind == ItemType.DEADLINE and deadlines.is_a_test_day(title, line) and not _DD_RE.search(line):
-        return ItemType.EVENT
+        return ItemType.EVENT  # a test is written on its day
     return kind
 
 
@@ -90,6 +96,9 @@ def item_twice(key: tuple[object, ...], seen: Collection[tuple[object, ...]]) ->
 
 @refuses
 def piece_of_a_deed(title: str, line: str, others: bool) -> bool:
+    """A piece cut from a line whose deed is another item is no item. others: the line has more than one.
+
+    Saves: «закинь таску, почитать теорию + матан» as three cards."""
     return _not_a_deed(title, line, others)
 
 

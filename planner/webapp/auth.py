@@ -1,3 +1,8 @@
+"""Telegram's initData check (core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app).
+
+secret = HMAC_SHA256(key="WebAppData", msg=bot_token); hash = hex(HMAC_SHA256(key=secret, msg=data_check_string)),
+where data_check_string is every `k=v` but hash, sorted by key, joined by "\\n". Older than max_age or more than
+FUTURE seconds ahead: refused, the page asks to reopen it from the bot's menu."""
 
 from __future__ import annotations
 

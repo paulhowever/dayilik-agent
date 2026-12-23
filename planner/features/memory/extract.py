@@ -1,3 +1,13 @@
+"""What the bot notices about the person itself.
+
+Once a day one model call reads his own words since the last read: the newest MAX_MESSAGES of his turns in the dialog
+with the bot («бот», his private chat, what he types in itmo) that carry the mark of a text he typed himself (mark_own,
+services/chat). Nothing without the mark: a forward, a voice, a file or its caption, /q, another chat; the table of
+messages is never read (the capture writes the model's own lines there), nor is the message he answers. It proposes up
+to MAX_FACTS lasting facts, each naming the message it rests on; the code drops a date, a link, an essay and what is
+already kept or refused. One receipt with «Не то» under each; nothing while it may not be said (quiet hours, the daily
+limit): those days are read later, up to KEEP. The receipt goes first (delivery policies), then the facts are
+stored. Logs hold counts. The owner only."""
 
 from __future__ import annotations
 

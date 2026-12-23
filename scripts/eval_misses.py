@@ -1,3 +1,13 @@
+"""Replay the owner's parse misses (planner/services/parse_misses.py) through today's parser: «верно N из M».
+
+Usage (on the server, where the file is; it is his data, keep it out of git):
+    uv run python -m scripts.eval_misses data/users/<OWNER_ID>/parse_misses.jsonl
+
+Each line is the message he took back with «Не то» or /undo and what the bot had recorded (got). A line with
+`expect` (added by hand, as in scripts/eval_parse) is scored by eval_parse.score, strict; without it the line is right
+when the parser no longer gives what was taken back (the same cards again are the same mistake). The parser gets
+the message text as the planner topic would (eval_parse's way); real GigaChat calls, his tokens.
+"""
 
 from __future__ import annotations
 

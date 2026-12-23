@@ -47,6 +47,9 @@ class Database:
         await migrate(self, "core", CORE_MIGRATIONS)
 
     async def secure_delete(self) -> None:
+        """What is deleted or overwritten is zeroed in the file at once, not left in free pages and backups (another
+        person's base). Per connection; it costs a write of each freed page, small at a
+        person's size."""
         async with self._guard():
             await self.conn.execute("PRAGMA secure_delete = ON")
 

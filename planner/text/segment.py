@@ -25,6 +25,7 @@ _SHORT_HEADER_RE = re.compile(
 _BULLET_RE = re.compile(r"^\s*(?:[-–—•*·▪●○◦►▶➤]+\s+|\d{1,2}[.)]\s+|\[[ xXхХ]?\]\s*|[☐☑✅✔]️?\s*)")
 _CONTENT_RE = re.compile(r"[0-9a-zа-яё]", re.IGNORECASE)
 _SEPARATORS = ":-–—"
+# Section labels of a study plan: «сделать:», «задефать/залить», «эта неделя», «когда-то».
 _LABEL_WORDS = {
     "сделать", "задефать", "защитить", "залить", "загрузить", "сдать", "дополнительно", "доп", "когда", "то",
     "эта", "этой", "след", "следующая", "неделя", "неделе", "разовые", "дела", "потом", "срочно",
@@ -203,6 +204,8 @@ def segment_message(
             body = body.strip()
             base = line_start + cut + lead
             if not line.strip():
+                # A blank line ends a day block: in a weekly plan the lines after the last day
+                # (separated by an empty line) are undated tasks, not that day's.
                 day = None
                 context = None
                 continue

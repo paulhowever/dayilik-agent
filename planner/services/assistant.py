@@ -1,3 +1,11 @@
+"""Chat with the paid model: every text in the «бот» topic gets an answer.
+
+The system prompt is the bot's role, the owner's profile (about.md in his folder, written once by hand) and facts from
+the settings; each question carries the current plan, so «успею ли я сдать отчёт до четверга?» is answered from the
+real data. Recent turns of the same chat give follow-ups context. Another person's context (planner/tenants.py)
+gets his own role and no owner profile or history tools. The answer itself never changes the plan: news the same call
+marks for capture is recorded by the code (services/capture), actions wait for «Да» (services/chat_actions).
+"""
 
 from __future__ import annotations
 
@@ -68,7 +76,7 @@ HISTORY_WINDOW = timedelta(hours=3)
 PLAN_DAYS = 14
 LIST_LIMIT = 40
 HIDDEN = frozenset(NO_LLM_ROLES | IGNORED_ROLES)  # items the model never sees: docs, reminds and the like
-NOTE_ROLES_SHOWN = ("it", "work")
+NOTE_ROLES_SHOWN = ("it", "work")  # ideas (it) and vacancies (work); me is not looked at
 NOTES_LIMIT = 5  # every turn pays for them: a short tail unless the talk is about his ideas
 NOTE_CHARS = 200
 NOTES_LIMIT_FULL = 20
@@ -84,7 +92,7 @@ NOT_DONE_PERSON = ("Не записал: напиши дело одной стр
 NOTHING_RECORDED = "Не понял, что записать в план. Напиши дело одной строкой, например «дз вычгем до 24.11»."
 NOTHING_RECORDED_PERSON = "Не понял, что записать в план. Напиши дело одной строкой, например «сдать отчёт до 24.11»."
 MAX_ANSWER = 3800  # Telegram allows 4096
-LIMIT = 15
+LIMIT = 15  # plan lines an answer draws; the rest is «… и ещё N»
 MAX_LEAD = 1500  # the text above such lines: room for LIMIT of them under MAX_ANSWER
 MAX_TOKENS = 2000  # room for a MAX_ANSWER reply in Russian
 RETRY_PAUSE = 3.0  # seconds before the second try when the provider is down
@@ -282,7 +290,7 @@ def _line(ctx: AppContext, item: Item, roles: tuple[str, ...] | None = None) -> 
     where = item.topic
     if roles is not None:
         where = (where if where in roles else "summary") if len(roles) > 1 else None
-    topic = f" · {where}" if where else ""
+    topic = f" · {where}" if where else ""  # where it lies: without it the model guesses the topic
     said = {importance.HIGH: " · важное", importance.LOW: " · не горит"}.get(str(item.meta.get(importance.KEY)), "")
     return f"{_when(ctx, item)}: {' '.join(item.title.split())}{kind}{topic}{said}"
 
@@ -317,6 +325,7 @@ async def plan_text(ctx: AppContext, *, sport: bool = True, exclude: frozenset[i
              if i.topic not in HIDDEN and (d >= today or i.type == ItemType.DEADLINE)
              and (sport or i.topic != "sport") and i.id not in exclude]
     items = unique(ctx, [i for _, i in dated])
+    # Past the window: open deadlines and dated tasks (no classes, no events) — the board shows them in «Позже»
     later = [i for i in await ctx.items.query(
         statuses=[ItemStatus.ACTIVE], types=(ItemType.DEADLINE, ItemType.TASK), recurring=False,
         start_from=day_start(ctx, today + timedelta(days=PLAN_DAYS)))
@@ -329,7 +338,7 @@ async def plan_text(ctx: AppContext, *, sport: bool = True, exclude: frozenset[i
         if i in items:
             by_day.setdefault(d, []).append(" ".join(i.title.split()))
     lines = []
-    for label, d in (("Сегодня", today), ("Завтра", today + timedelta(days=1))):
+    for label, d in (("Сегодня", today), ("Завтра", today + timedelta(days=1))):  # the model tends to swap days
         lines.append(f"{label} ({fmt_day(d)}): " + ("; ".join(dict.fromkeys(by_day.get(d, []))) or "пусто"))
     first: dict[int | None, date] = {}
     for d, i in dated:
@@ -355,6 +364,9 @@ async def plan_text(ctx: AppContext, *, sport: bool = True, exclude: frozenset[i
 
 
 async def note_rows(ctx: AppContext, *, full: bool = False) -> list[Any]:
+    """(topic, date, text) of his recent notes, newest first: the owner's messages of the note topics (it: ideas and
+    IT improvements, work: vacancies; never me), another person's note items («идея: …»), in his own group too: his
+    messages keep no text."""
     limit = NOTES_LIMIT_FULL if full else NOTES_LIMIT
     since = (ctx.clock.now() - timedelta(days=NOTES_DAYS)).isoformat()
     marks = ", ".join("?" for _ in NOTE_ROLES_SHOWN)
@@ -462,6 +474,7 @@ async def build_content(ctx: AppContext, question: str, turns: list[tuple[str, s
     return "\n".join(lines)
 
 
+# the reply, the action, the news to record, and the news the action pushed out (one intent per message: said)
 Asked = tuple[str, chat_actions.Proposed | None, capture.Wanted | None, str | None]
 SECOND_NOT_RECORDED = "Второе не записал: «{lines}» — пришли его отдельным сообщением."
 
@@ -490,6 +503,7 @@ async def _complete(ctx: AppContext, question: str, turns: list[tuple[str, str]]
         except LLMError as exc:
             log.warning("assistant failed (attempt %d): %s: %s", attempt, type(exc).__name__, exc)
             down = isinstance(exc, ProviderUnavailable)
+            # past the deadline a second try would outlive the deploy's GRACE (llm.base.CALL_DEADLINE)
             if attempt == 2 or isinstance(exc, CallDeadline) or not (down or _BROKEN_OUTPUT_RE.search(str(exc))):
                 return _down(ctx, "error", provider_down=down)
             if down:
@@ -516,6 +530,9 @@ async def capture_again(ctx: AppContext, msg: IncomingMessage, exclude: frozense
 async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int | None,
                quoted: str | None, ask_history: bool = False, capture_on: bool = False,
                said: str | None = None) -> Asked:
+    """The reply (HTML-escaped) and, in the owner's chat, the action the message asks for and the news to record
+    (capture_on), if any. An action outranks a history tool, a tool outranks a capture; an action and news both
+    come back only for done, drop and skip, else the news is the dropped one."""
     turns = await _history(ctx, chat_id, thread_id)
     asked = f"{question} {HISTORY_HINT}" if ask_history else question
     picks: dict[int, Pick] = {}
@@ -540,7 +557,7 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
     wanted = capture.from_answer(data, await ctx.plan_roles(), said=said or question) if capture_on else None
     dropped = None
     if proposed is not None and wanted is not None and guards.second_request(proposed.kind):  # the news is not lost
-        dropped, wanted = wanted.lines or None, None
+        dropped, wanted = wanted.lines or None, None  # without a word: move, setting, remember
     moved = await chat_actions.moved_news(ctx, question, wanted.lines) if proposed is None and wanted else None
     if guards.news_of_a_move(moved):
         proposed, wanted = moved, None
@@ -555,6 +572,7 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
     if refs:  # a list from the plan: its lines drawn by code, as /day and /dd draw them
         html = render(html, refs, lines, ctx.clock, limit=LIMIT, html=True) or html
     await _remember(ctx, chat_id, thread_id, "user", said or question)
+    # a bare news: the receipt is remembered once it is built; a proposal: what reply() sends after prepare
     if (html or wanted is None) and proposed is None:
         await _remember(ctx, chat_id, thread_id, "assistant", _plain(html) if refs else text)
     return html, proposed, wanted, dropped
@@ -584,7 +602,7 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
     text, proposed, wanted, dropped = await _ask(ctx, question, chat_id=chat_id, thread_id=thread_id,
                                         quoted=quoted, ask_history=ask_history, capture_on=capture_on,
                                         said=said)
-    if isinstance(text, Down) and msg is not None and capture_on:
+    if isinstance(text, Down) and msg is not None and capture_on:  # his deed too is kept, not lost
         if msg.reply_to_msg_id is not None and await capture.receipt_row(ctx, msg.chat_id, msg.reply_to_msg_id):
             # an answer to the receipt is no new deed: kept as is it would be a stray item, so he is told instead
             said = REPLY_DOWN.format(why=why_down(text.reason), later=later_of(text.reason))
@@ -617,21 +635,21 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
             text += f"\n\n{line}"
         if button is not None and prep.text is None:  # P2, under the model's own answer, never «не умею»
             kb = InlineKeyboardMarkup(inline_keyboard=[[button]])
-        elif button is not None:
+        elif button is not None:  # dropped, never shown: no miss, no day slot spent
             await hints.give_back(ctx, button)
     news = ""
-    if wanted is not None and msg is not None:
+    if wanted is not None and msg is not None:  # «закрой X и добавь Y»: Y gets its own receipt, X no twin
         item_id = re.match(r"\d+", proposed.arg) if proposed is not None and proposed.kind in guards.WITH_NEWS else None
         item = await ctx.items.get(int(item_id[0])) if item_id else None  # «85:close», «85 2026-11-10 -»
         drawn = tuple(_words(f"{i.title} {study_when(ctx.clock, i)}") for i in await ctx.items.query(statuses=OPEN)
-                      if i.start_at is not None)
+                      if i.start_at is not None)  # a plan line as the board draws it: «пр матан · вт, 20 окт»
         news, twins = _not_twins(wanted.lines, named, item.title if item is not None else "", drawn)
         if twins and not guards.news_twin(twins):
             news, twins = wanted.lines, ""
         dropped = twins or dropped  # never lost without a word: a line taken for the deed itself is said
     if dropped:
         text = "\n".join(t for t in (text, SECOND_NOT_RECORDED.format(lines=escape(dropped))) if t)
-    if asked_action:
+    if asked_action:  # what he saw («Перенести? …», «Не нашёл …»), never the model's own words
         await _remember(ctx, chat_id, thread_id, "assistant", _plain(text))
     sent = await ctx.tg.send(text, thread_id=thread_id, reply_to=reply_to, chat_id=chat_id, kb=kb)
     if wanted is not None and msg is not None and news:
@@ -643,10 +661,17 @@ _DATE_RE = re.compile(r"\b\d{1,2}[.:/]\d{1,2}(?:[./]\d{2,4})?\b")
 
 
 def _words(text: str) -> str:
+    """«• пр матан(+ сдать дз) · вт, 20 окт» → «пр матан сдать дз вт 20 окт»: words only, one space apart."""
     return " ".join(re.findall(r"[0-9a-zа-я]+", text.lower().replace("ё", "е")))
 
 
 def _not_twins(lines: str, named: str, title: str, drawn: tuple[str, ...] = ()) -> tuple[str, str]:
+    """(kept, twins): a twin is no other words for the deed the action names — all its words are among the model's
+    words for it, or it and the title have the same words. «пр матан до 24.11» under «закрой пр матан» is one;
+    «сдать дз матан» (its words sit in «пр матан(+ сдать дз матан)») and «отчёт по лабе по физике» under «лаба
+    физ» are not. drawn: the open dated items as the plan draws them (words only); a line that ends with one of
+    them, «• пр матан · вт, 20 окт» or «физика: ЛР4 · до ср, 4 нояб», is that item quoted — a past day would be
+    rolled a year on by the parse and dedupe would not find it."""
     covers = chat_actions.drop.covers
 
     def twin(line: str) -> bool:
@@ -693,12 +718,16 @@ async def keep_as_is(ctx: AppContext, msg: IncomingMessage, down: Down, *, head:
     return await ctx.tg.send(down, thread_id=msg.thread_id, reply_to=msg.msg_id, chat_id=msg.chat_id)
 
 
+# «я сделал • пр матан … ⏎ и добавь сдать дз матан»: a deed he calls done is never «🔁 moved» to the new day
 DONE_WORD_RE = re.compile(r"\b(?:сделал|сделала|сдал|сдала|закрыл|закрыла|закрой|закрыть|готово|выполнил|выполнила)\b")
 # the parts of a message: lines, «, »/«. »/«; », and «и добавь …»; «24.11» stays whole
 _PART_RE = re.compile(r"\n+|[,.;](?:\s+|$)|\s+(?:и|а|ещё|еще)\s+(?=добав|запиш|внес|постав)")
 
 
 def said_done(text: str, item: Item) -> bool:
+    """A part of the message has «сделал / сдал / закрой / готово» and names the item: its title quoted as is, or
+    all its words (the receipt would offer to move a deed he has just reported done). «сдал дз по матану, коллок
+    через 2 недели» names no «клк по матану» done: its button stays."""
     title = item.title.lower().replace("ё", "е")
     for part in _PART_RE.split(text.lower().replace("ё", "е")):
         if DONE_WORD_RE.search(part) and (title in part or chat_actions.drop.covers(title, part)):
@@ -713,11 +742,11 @@ async def _record(ctx: AppContext, msg: IncomingMessage, wanted: capture.Wanted,
     rec = await capture.record(ctx, msg, wanted.topic, wanted.lines)
     answer_id = await ctx.tg.send(html, **where) if html else None
     moves = [await chat_actions.move_button(ctx, i, wanted.topic) for i in capture.strays(rec.kept, wanted.topic)]
-    same = [await chat_actions.drop.same_button(ctx, new, old)
+    same = [await chat_actions.drop.same_button(ctx, new, old)  # «коллок» news of «клк по матану»
             for new, old in await chat_actions.drop.same_items(ctx, rec.created) if not said_done(msg.text, old)]
     receipt_id = await capture.send_receipt(ctx, msg, rec, topic=wanted.topic, lines=wanted.lines,
                                             extra=[*moves, *same])
-    if receipt_id is not None:
+    if receipt_id is not None:  # with an answer too: the next turn must know where it went
         receipt = capture.receipt_text(ctx, rec.created, rec.kept, topic=wanted.topic if moves else None,
                                        shorts=await subjects.shorts(ctx))
         await _remember(ctx, msg.chat_id, msg.thread_id, "assistant", re.sub(r"<[^>]+>", "", receipt))

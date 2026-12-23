@@ -1,3 +1,10 @@
+"""The owner's command typed in itmo (his message there is input, as in «бот»); in summary only with
+the pinned plan (plan_source pin): with the board summary is not read at all (bot/usage.IgnoredTopics).
+
+Its answer goes to «бот», not to the feed (QuietTopics reads ANSWER_IN_BOT), and once a handler took it, the
+message itself is deleted: the plan topics keep the bot's plan post only. A command nobody answers stays where he
+typed it, with 🤔, and «Нет такой команды» goes to «бот».
+"""
 
 from __future__ import annotations
 

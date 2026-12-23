@@ -1,3 +1,9 @@
+"""Weekly summary (sun 18:00): the week in numbers plus a short comment by the review model, and a
+separate plain message with the next week's draft in the owner's format («ПОНЕДЕЛЬНИК (тренировка)»).
+
+The draft is only a view: the owner's pinned plan is the truth and is edited there. With plan_source = board the
+plan is the bot's own week in summary: no draft, only the numbers.
+"""
 
 from __future__ import annotations
 
@@ -28,7 +34,7 @@ log = logging.getLogger(__name__)
 
 GYM = "gym"
 MANY_IMPORTANT = 5  # «Важных N» once more than this many are active
-UNDATED_NAMED = 3
+UNDATED_NAMED = 3  # «Важное без даты»: names this many, the rest is «и ещё N»
 LIST_LIMIT = 25
 MAX_COMMENT = 800
 
@@ -165,6 +171,7 @@ async def week_comment(ctx: AppContext, stats: WeekStats) -> str | None:
     return text
 
 
+# --- the level's lines ---------------------------------------------------------------------
 
 async def _high_deeds(ctx: AppContext) -> list[Item]:
     """His active high deeds, dated or not, as «/dd важное» counts them: no notes, nothing outside his plan."""
@@ -174,11 +181,16 @@ async def _high_deeds(ctx: AppContext) -> list[Item]:
 
 
 def many_line(high: list[Item]) -> list[str]:
+    """«Важных 9 — может, что-то уже не горит?» once more than MANY_IMPORTANT dated ones are active: a line under a
+    summary that goes out anyway, never a reason to send one. Undated deeds are not counted."""
     dated = [i for i in high if i.start_at is not None]
     return [f"Важных {len(dated)} — может, что-то уже не горит? /dd важное"] if len(dated) > MANY_IMPORTANT else []
 
 
 async def undated_line(ctx: AppContext, high: list[Item]) -> list[str]:
+    """With important_undated_weekly on, «Важное без даты: …» — the one place the bot names an undated deed by itself
+    (an opt-in); only high ones, never ordinary
+    or low. Switched on, it is his: it sends the Sunday summary even in a quiet week."""
     undated = sorted((i for i in high if i.start_at is None), key=lambda i: i.id or 0)
     if not undated or not await ctx.kv.get("important_undated_weekly"):
         return []
@@ -207,6 +219,7 @@ def _with_time(ctx: AppContext, item: Item) -> str:
 
 
 def item_label(ctx: AppContext, item: Item) -> str:
+    """'лаба 3 матан (дедлайн)', 'собес 15:00', 'дз стата (задефать)'."""
     if item.type == ItemType.DEADLINE:
         t = hhmm(ctx, item)
         return f"{one_line(item.title)} (дедлайн{f' до {t}' if t else ''})"
@@ -222,6 +235,8 @@ def training_label(ctx: AppContext, items: list[Item]) -> str:
 
 
 async def build_draft(ctx: AppContext, monday: date) -> WeekDraft:
+    """Mon–Sun of the given week from active dated items (gym trainings go into the day header); an item without a
+    date is never put into it (no reminders for undated)."""
     trainings: list[list[Item]] = [[] for _ in range(7)]
     lines: list[list[Item]] = [[] for _ in range(7)]
     for day, item in await active_between(ctx, monday, monday + timedelta(days=7)):

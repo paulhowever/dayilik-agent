@@ -1,3 +1,16 @@
+"""A guest's message while the model is out (his limit, the provider down): a question or plain chatter, which is
+answered with the limit line, or a deed, which is kept as is (services/assistant.reply).
+
+By code and narrow on purpose: a deed lost as «a question» is worse than a question kept as a stray deed (that one has
+«Не то» under its receipt). A question ends with «?» or starts with a question word that is a whole word («что-то
+купить», «как-нибудь потом» are deeds), is no fixed phrase («как минимум», «как обычно», «чем раньше»), opens no
+clause before the deed («когда приду домой, купить молоко», «когда буду в центре забрать посылку»), has no comma,
+colon or dash after it («что купить: хлеб, молоко»), no second sentence or line («Когда экзамен. Ещё сдать отчёт до
+пт», a list under «что купить») and no infinitive of a second clause («как сдать лабу узнать у старосты»: two words or
+more after the question word, not right after «надо», «мне»). An infinitive of its own is still a question («где взять
+методичку», «что надо сдать на неделе»): what it asks is said, and the limit line says to ask later. Chatter is a short
+message of greetings, thanks and «ок» only, or of no words at all (👍).
+"""
 
 from __future__ import annotations
 
@@ -15,6 +28,7 @@ QUESTION_WORDS = frozenset({
 AS_PHRASES = frozenset({"минимум", "максимум", "обычно", "всегда", "только", "договорились", "договаривались", "и",
                         "будто", "раньше"})
 _COMPARATIVE_RE = re.compile(r"\w{2,}(?:ее|ей|ше|же)")  # «как можно скорее», «чем раньше»: no question
+# «когда приду домой купить молоко»: his own «when», a deed after it
 WHEN_I = frozenset({"буду", "приду", "приеду", "доеду", "выйду", "зайду", "заеду", "поеду", "пойду", "закончу",
                     "получу", "сдам", "сделаю", "увижу", "освобожусь", "вернусь", "проснусь", "доберусь"})
 _REFLEXIVE_I_RE = re.compile(r"\w{3,}[ую]сь")  # «освобожусь», «соберусь»
@@ -72,6 +86,8 @@ def is_question(text: str) -> bool:
 
 
 def _second_clause(word: str, before: str) -> bool:
+    """«… лабу узнать …», «… билет оплатить …»: an infinitive two words or more after the question word, the
+    word before it no «надо», «мне» of the question itself."""
     return (bool(_INFINITIVE_RE.fullmatch(word)) and not _NOT_INFINITIVE_RE.fullmatch(word)
             and before not in MODALS)
 

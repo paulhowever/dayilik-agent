@@ -69,9 +69,14 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "gym_goal_date": None,
     "training_time": "19:00",  # trainings without a time
     "deadline_offsets": [7, 3, 1, 0],
+    # A high deed's deadline days and the kinds high by themselves
     "important_offsets": [14, 7, 3, 2, 1, 0],
     "important_kinds": ["экзамен", "зачёт", "защита", "кр", "собес"],
+    # The one exception to «no reminders for undated»: his high deeds without a date as
+    # one line of the Sunday summary. Off by default: ordinary and low undated deeds are never in it either way
     "important_undated_weekly": False,
+    # The bot's tone in the model's texts: calm is the prompt as it was;
+    # swearing only with «свой» or «дерзкий», off by default
     "tone": "спокойный",
     "tone_swear": False,
     "lab_day": None,  # the day labs are done (else the ITMO day); Rhythm may change it
@@ -107,6 +112,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "history_daily_tokens": 40000,
     # The vault tool (the owner's Obsidian pages from his Mac): daily tokens of its second, answering model call
     "vault_daily_tokens": 60000,
+    # News written to «бот» (and his private chat) goes into the plan with a receipt and «Не то»; off: the chat
+    # only answers
     "asks_capture": True,
     # Closed days, weeks and months as markdown in data/vault_out, pulled by the owner's Mac into his vault
     "vault_out": False,
@@ -116,13 +123,19 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "guest_daily_tokens": 40000,
     # ...and per month (a big day would run the default million out in days)
     "guest_monthly_tokens": 1_000_000,
+    # The open entry: the switch, off — entry by
+    # application; the consents a day it takes; a guest's messages and files a day, in both modes
     "access_open": False,
     "open_daily_joins": 3,
     "guest_daily_messages": 150,
     "guest_daily_files": 10,
+    # Where the plan is: board — the bot's posts in summary and itmo, his messages
+    # in itmo are input as in «бот», summary he only reads; pin — his pinned messages, read line by line
     "plan_source": "board",
     # The instance owner's name in the texts other people get («Аня посмотрит заявку»); blank: «владелец»
     "owner_name": "",
+    # One line about a feature under a receipt, an answer or a morning, each once, ≤ 1 a day and 3 a week
+    # (services/hints); off: none, the owner's too
     "hints": True,
     # A sticker from the public pack hotcherry after the scheduled morning (services/stickers): the guest's own switch,
     # the owner keeps ping_stickers
@@ -145,6 +158,9 @@ _NOT_EDITABLE = {
     "memory_refused": [],  # the bot's guesses he took back with «Не то», 30 days (chat_actions/memory)
     # The history and vault tools in his chat (paid second calls): on in the owner's seed, off for a guest
     "history_tools": False,
+    # Another person's raw text (messages.text, transcript, the search index): off,
+    # only the parsed items stay; on — the day his history is opened to him, with a line to him.
+    # The owner's is always kept (services/rights.keeps_raw_text)
     "store_raw_text": False,
     # A guest's answer in the wizard (features/proactive/about): what he does
     "occupation": None,
@@ -243,7 +259,7 @@ def _quiet_hours_value(value: Any) -> str:
     m = re.fullmatch(r"(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})", str(value).strip())
     if not m or int(m[1]) > 23 or int(m[3]) > 23 or int(m[2]) > 59 or int(m[4]) > 59:
         raise ValueError("формат: 23:30-08:00")
-    if (int(m[1]), int(m[2])) == (int(m[3]), int(m[4])):
+    if (int(m[1]), int(m[2])) == (int(m[3]), int(m[4])):  # a slip must not switch the night off
         raise ValueError("начало и конец совпадают — тихих часов не было бы вовсе")
     return str(value).strip()
 
@@ -261,7 +277,7 @@ def int_in(low: int, high: int, reason: str) -> Callable[[Any], int]:
     return rule
 
 
-MARKET_LIST = 50
+MARKET_LIST = 50  # symbols in one of his lists: everyone's go to the source in one URL
 TICKER = re.compile(r"[A-Za-z0-9_-]{1,12}")  # a share or a currency; ASCII: a Cyrillic letter takes 6 bytes of the URL
 COIN = re.compile(r"[a-z0-9._-]{1,64}")
 
@@ -279,6 +295,9 @@ def _market_list(normalize: Callable[[str], str], symbol: re.Pattern[str] = TICK
 
 
 def _coin_list(value: Any, current: Any = None) -> list[str]:
+    """CoinGecko ids: a known coin, its ticker (btc), or an id with a hyphen (what /markets add probes and lists).
+    A coin already in the stored list passes even if unknown, so junk can be removed one by one.
+    """
     listed = set(current) if isinstance(current, list) else set()
     out = []
     for v in _market_list(str.lower, COIN)(value):
@@ -608,6 +627,8 @@ _TITLES = {
     "memory_extract": "Бот сам замечает факты",
     "phrase_on": "Фраза дня в утре", "phrase_themes": "Темы фразы дня", "phrases": "Свои фразы дня",
 }
+# The Mini App's screens: key → screen. A feature's
+# own key (study_hide, dividends) says its screen itself.
 _SCREENS = {
     **dict.fromkeys((*_TIME_SCREEN, "hints", "morning_sticker", "tone", "tone_swear"), "time"),
     **dict.fromkeys(("class_links", "myitmo_hide", "lab_day"), "study"),
@@ -616,6 +637,7 @@ _SCREENS = {
     **dict.fromkeys(("markets_on", "market_morning", "market_crypto", "market_currencies", "market_shares",
                      "market_alert_pct", "market_alert_crypto_pct"), "money"),
 }
+# Lists of records as a row each: key → the record's form; gym_days are weekday chips
 _ROWS = {"class_links": "link", "sport_teams": "team",
          **dict.fromkeys(("myitmo_hide", "market_crypto", "market_currencies", "market_shares", "history_topics",
                           "quiet_topics"), "text")}
@@ -629,8 +651,8 @@ register(*(SettingSpec(k, v, None, editable=False, group=CORE_GROUP) for k, v in
 FALLBACK.update(REGISTRY)
 
 KINDS = ("flag", "time", "schedule", "hours", "int", "days", "list", "text", "json", "rows", "weekdays")
-_JSON_KEYS = {"classes"}
-_TEXT_KEYS = {"market_alert_pct", "market_alert_crypto_pct"}
+_JSON_KEYS = {"classes"}  # records edited as JSON like /settings (no form of its own)
+_TEXT_KEYS = {"market_alert_pct", "market_alert_crypto_pct"}  # a default of 5, but the rule takes 2,5
 
 
 def kind_of(spec: SettingSpec) -> str:

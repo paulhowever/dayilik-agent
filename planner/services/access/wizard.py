@@ -90,6 +90,8 @@ async def start(ctx: AppContext) -> bool:
 
 
 async def step(ctx: AppContext) -> str | None:
+    """The step he is on. One no question has any more (a deploy removed it) moves on to
+    the first one left, or to DONE: never stuck on a question that cannot be shown or answered."""
     found = await ctx.kv.get(WIZARD)
     if found in (None, BEGIN, DONE):
         return found

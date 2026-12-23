@@ -1,3 +1,11 @@
+"""The bot's two live plan messages, one in summary and one in itmo, edited in place.
+
+The only posts of the bot in those topics (topics.plan_post lets exactly these through QuietTopics). In the owner's
+group it never pins them: he pins them himself. A guest's own group gets the same two, pinned by the bot once; a
+private chat (a guest, a solo owner) gets one message of three days instead, pinned once (bot_pins).
+Refreshed seconds after item changes (service.DEBOUNCE), at 00:05 (today and
+tomorrow move on) and after a deploy; an unchanged text is not edited.
+"""
 
 from __future__ import annotations
 
@@ -38,6 +46,7 @@ class BoardFeature(Feature):
                 SettingSpec("bot_pins", True, parse_flag,
                             doc="бот сам закрепляет своё сообщение плана в личке и в группе гостя; "
                                 "в твоей группе — никогда", screen="time"),
+                # the private chat's window: today and the next days, a guest's own stepper
                 SettingSpec("plan_pin_days", service.WINDOW, PIN_DAYS,
                             doc="сколько дней в сообщении плана в личке, от 1 до 7", screen="time")]
 

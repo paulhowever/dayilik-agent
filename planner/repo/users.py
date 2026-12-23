@@ -1,3 +1,12 @@
+"""Who may use the planner besides the owner (data/common.db).
+
+The owner is never a row: he is OWNER_ID. A row is pending (asked with /start), approved (let in; he uses the bot
+once consent_at is set) or blocked (blocked_until: he may ask again after it; NULL: never). revoked_at: the owner
+closed his access, his folder goes 30 days later. last_seen and warned_at: the 90-day inactivity cleanup.
+
+chats: a person's own group, one group per person and one person per group; the middleware
+finds his context by it (planner/tenants.py keeps the map), his row there overrides PLANNER_CHAT_ID for the owner.
+"""
 
 from __future__ import annotations
 

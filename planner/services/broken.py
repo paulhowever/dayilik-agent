@@ -1,3 +1,11 @@
+"""«Скажи раз в N дней, пока сломано»: a sync that fails (my.itmo not answering, a sign-up
+sheet closed, the homework site down) says one line in «бот» at its first failure, then not more often than every
+DAYS days while it stays broken; its first success forgets it. Never in the morning: the line is its own.
+
+The state is one kv row, STATE: {key: when the last line went, ISO}. The line goes through the notifier (quiet
+hours defer it, the daily limit counts it); a line the limit or a mute dropped is not remembered, so the next
+failure tries again.
+"""
 
 from __future__ import annotations
 

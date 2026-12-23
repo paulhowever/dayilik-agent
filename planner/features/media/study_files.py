@@ -1,3 +1,7 @@
+"""Study from a file: what a photo or PDF says for the «Учёба» screen —
+class links — becomes the actions «Да / Нет» of the chat already applies, offered as one message with one «Да».
+The model only reads the file; the code checks every line (his class, an http(s) link, his right to the key). A
+guest who joined the owner's group gets the subjects he does not take (study_hide)."""
 
 from __future__ import annotations
 
@@ -23,7 +27,7 @@ if TYPE_CHECKING:
     from planner.context import AppContext
 
 MAX_LINES = 12  # one message, a screen of lines at most
-MAX_CLASSES = 30
+MAX_CLASSES = 30  # his classes listed for the model, and a timetable's offered at once (a week of them)
 
 _LINK = {"type": "object", "properties": {"class": {"type": "string"}, "url": {"type": "string"}},
          "required": ["class", "url"], "additionalProperties": False}
@@ -195,6 +199,8 @@ async def _study_hides(ctx: AppContext, raws: list[Any]) -> Proposed | None:
 
 
 async def _new_classes(ctx: AppContext, raws: list[Any]) -> list[dict[str, Any]]:
+    """The weekly classes of the file that are neither in his setting nor at the same weekday and start in
+    my.itmo (those are skipped silently); a broken one is not offered."""
     items = await ctx.items.query(statuses=[ItemStatus.ACTIVE], start_from=ctx.clock.now())
     taken = {(WEEKDAY_KEYS[ctx.clock.local(i.start_at).weekday()], f"{ctx.clock.local(i.start_at):%H:%M}")
              for i in items if is_myitmo(i) and i.start_at is not None}

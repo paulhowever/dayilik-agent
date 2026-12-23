@@ -1,3 +1,4 @@
+"""The guard on the model's own words: it never says a deed is done, the receipt does (a rule of the claim contract)."""
 
 from __future__ import annotations
 
@@ -7,6 +8,8 @@ from collections.abc import Iterable
 from planner.guards.registry import refuses
 from planner.text.asked import no_deed
 
+# A deed the answer claims while nothing was done or proposed: never said. The words that say «done»,
+# by where they are a claim; each regex below is built from this one table. Regex fragments, matched ignoring case.
 _DONE = "готово сделано выполнено записано добавлено сохранено удалено перенесено обновлено".split()
 # In any turn: the model's past tense (a stem before «л[аи]?»), its promise or «doing it now» in the first person
 # («добавлю», «перекладываю»), and a done word as a sentence of its own («Готово.», «Принято.»).
@@ -56,6 +59,11 @@ def _states(sentence: str) -> bool:
 
 @refuses
 def claims_deed(text: str, question: str = "") -> bool:
+    """The answer says «I did it» in some sentence; a question or a plan line in «quotes» is not a claim. A state
+    word or a leading done word counts only when `question` asked for a change (not a question or chatter); a state
+    word with a count after it reads the plan.
+
+    Saves: «Готово, перенёс» with nothing changed and nothing proposed."""
     text = re.sub(r"«[^»]*»", "", text)
     asked = bool(question) and not no_deed(question)
     return any(CLAIM_RE.search(one) or DONE_BARE_RE.search(one)

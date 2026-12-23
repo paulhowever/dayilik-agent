@@ -14,6 +14,7 @@ _WORD_RE = re.compile(r"[\wё]+")
 # Kinds of work, not subjects: every subject has a «дз» and a «лаба»; the model's list must not tell by them
 GENERIC = frozenset({"дз", "домашка", "домашнее", "задание", "лаба", "лабораторная", "лекция", "практика", "кр",
                      "контрольная", "экзамен", "зачет", "курсовая", "проект", "отчет", "сдать", "дедлайн", "тест",
+                     # common English words the model gave for whole fields: they tell no subject
                      "data", "learning", "model", "models", "system", "systems", "analysis", "method", "theory",
                      "rate", "state", "space", "quality", "form", "group", "plot", "unit", "root", "review"})
 # Russian endings of three letters («процессами», «общего»); a longer rest is another word, not a form
@@ -127,6 +128,10 @@ def sender_key(origin: str) -> str:
 def resolve(text: str, subjects: Sequence[str], glossary: Mapping[str, str], words: Mapping[str, Sequence[str]],
             *, teachers: Mapping[str, Sequence[str]], senders: Mapping[str, str], origin: str | None,
             day: Sequence[str]) -> Guess:
+    """By code: his name or abbreviation of the subject in the text; else its teacher,
+    the one who sent it (a forward's origin) or one named in the text; else a sender he named the subject of before;
+    else words only one subject has. A teacher of two subjects and the subjects with a class on the day the text
+    names (`day`) are only offered: that day may have no class of the subject the text is about."""
     if named := named_in(text, subjects, glossary):
         return Guess(named, [])
     taught = [s for s in by_teacher(f"{origin or ''} {text}", teachers) if s in subjects]
@@ -144,4 +149,5 @@ def prompt_part(words: Mapping[str, Sequence[str]]) -> str:
     lines = [f"- {name}: {', '.join(ws)}" if ws else f"- {name}" for name, ws in words.items()]
     return "\n".join(["Предметы семестра (subject — только одно из этих названий, как написано, или null; после "
                       "двоеточия — слова, по которым предмет узнать):", *lines,
+                      # «дз по матану + статистика»: a deed per subject, not one null
                       "Сегмент про дела двух предметов — два пункта, у каждого свой subject."])

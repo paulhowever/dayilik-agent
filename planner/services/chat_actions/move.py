@@ -1,3 +1,6 @@
+"""«перенеси X в itmo», «без дедлайна», «клк перенесли на 27.10»: an item to another plan topic, another day or
+without its date. «перенесли» without a day asks «на какое число?», and the next message that is only a day
+answers it, so news of a move never becomes an undated twin."""
 
 from __future__ import annotations
 
@@ -157,6 +160,8 @@ def where(topic: str | None, undated: bool, day: date | None = None) -> str:
 
 
 def _move_arg(arg: str) -> tuple[str | None, bool, str, str]:
+    """(topic, undated, the day's word or «-» / «?», the words or the id). An older row without the day has
+    three parts: «itmo 0 <id>»."""
     parts = arg.split(" ", 3)
     topic, undated = parts[0], parts[1]
     day, rest = (NO_DAY, parts[2]) if len(parts) == 3 else (parts[2], parts[3])
@@ -268,6 +273,8 @@ def _at(raw: object) -> datetime:
 
 
 async def moved_news(ctx: AppContext, question: str, lines: str) -> Proposed | None:
+    """«клк по матану перенесли»: news that an item of the plan moved is that item's move, not a new item (the
+    model takes it for news); None — no such item, no move word, or more news than this one line."""
     low = question.lower().replace("ё", "е")
     if not MOVED_RE.search(low) or len(lines.splitlines()) > 1:
         return None
@@ -310,7 +317,7 @@ async def prepare(ctx: AppContext, p: Proposed, question: str) -> Prepared:
     from planner.services.chat_actions.drop import removes
 
     topic, undated, _, words = _move_arg(p.arg)
-    if undated and topic is None and removes(question):
+    if undated and topic is None and removes(question):  # «убери клк» is no «без даты»: drop's
         return Prepared(proposed=Proposed("drop", words))
     asked, proposed = await move_question(ctx, p, question)
     return Prepared(asked) if proposed is None else Prepared(proposed=proposed, closing=asked)

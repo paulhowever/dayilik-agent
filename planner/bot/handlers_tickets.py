@@ -1,3 +1,10 @@
+"""/bug and the bot's own message forwarded back: a ticket (services/tickets).
+
+Three ways in, all in a private chat (the owner's also in his planner group): «/bug текст», «/bug» as a reply to the
+bot's message, a forward of the bot's message («Это жалоба?» → «В тикет» / «Нет»). A bare /bug asks for one message
+(pending_inputs). A person other than the owner gets a preview first («Отправить» / «Только жалобу»,
+services/tickets.submit). The groupmates' chat and anywhere else: silence. Registered in handlers_core's router, so
+before the features and the plain-text path (a forward is not read as news)."""
 
 from __future__ import annotations
 

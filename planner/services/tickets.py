@@ -43,7 +43,7 @@ log = logging.getLogger(__name__)
 
 FOLDER = "tickets"
 DAILY = 5  # tickets a day for a person; the owner has no cap
-DAILY_OPEN = 2
+DAILY_OPEN = 2  # while the entry is open to anyone (access_open)
 CHARS = 2000  # the complaint kept; past it cut with a mark
 CARD_CHARS = 300  # the complaint as the card shows it: one line
 NEXT = f"{STATE}tickets:next"  # the process's counter, in the owner's base
@@ -322,7 +322,7 @@ async def write(ctx: AppContext, complaint: Complaint, *, only: bool = False) ->
         path = folder / f"{n}.md"
         path.write_text(await render(ctx, n, complaint, now, only=only), encoding="utf-8")
     log.info("%s: ticket %d filed", log_tag(ctx.owner.id), n)
-    if not ctx.runs_instance:
+    if not ctx.runs_instance:  # its file goes to the owner: a row of his «Кто заглядывал»
         from planner.services import access_log
 
         await access_log.ticket_sent(ctx, n)

@@ -49,6 +49,8 @@ async def part_of(kv: Any) -> str:
     return prompt_part(await kv.get(KEY), await kv.get(SWEAR))
 
 
+# A few lines the code draws itself, a variant per level; «спокойный» is the old text word for word. Only lines
+# with no facts in them: a receipt, a date or a list never changes with the tone
 LINES = {
     "undo_none": {CALM: "Нечего откатывать.", OWN: "Откатывать нечего, всё на месте.",
                   BOLD: "Откатывать нечего — ты ещё ничего не натворил."},

@@ -26,8 +26,12 @@ log = logging.getLogger(__name__)
 READ_SECONDS = 15  # of the process that reads a table: at a low priority, its start is a second of it
 # Tables are read one at a time on a thread of their own: the loop's default executor runs aiogram's sync filters, DNS
 _READER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="xlsx")
+# And one at a time from the download on: a file waiting its turn is not in the bot's memory (dozens of big files
+# held there at once would exhaust it)
 _QUEUE = asyncio.Lock()
 DOWNLOAD_SECONDS = 90  # the whole download, getFile too: one that hangs does not keep the queue
+# A table in a chat goes to the chat model whole and its dialog memory resends it: rows up to this many characters
+# (60 rows × 40 cells can be ~200 thousand characters, over a guest's day of tokens in one call)
 CHAT_CHARS = 4000
 
 SCHEMA = """
@@ -139,6 +143,9 @@ def _cut(sheet: SheetText, limit: int) -> SheetText:
 
 
 async def chat_xlsx(ctx: AppContext, msg: IncomingMessage, file: FileRef) -> None:
+    """A table in the chat of someone with no plan topics (a guest, the solo owner): its text is his message there,
+    as if typed (the chat's capture records what it holds). Only its first rows up
+    to CHAT_CHARS go, and the dialog keeps one line about the file, not the table."""
     sheet = await _read(ctx, msg, file)
     if sheet is None:
         return

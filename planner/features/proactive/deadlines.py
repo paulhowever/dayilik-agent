@@ -1,3 +1,7 @@
+"""Deadline reminders (10:05): due in 7/3/1/0 days, snoozed for today or picked by ctx.reminder_rules; a high
+deadline also at 14 and 2 days, a low one only the day before and on the day.
+All of one day go out as ONE message with Сделано / Завтра / +3 дн per item. Deadlines the morning plan
+already lists (today and the next DEADLINE_HORIZON days) are not sent a second time five minutes later."""
 
 from __future__ import annotations
 
@@ -25,7 +29,7 @@ DEADLINE_HORIZON = 3  # days ahead the morning plan lists deadlines, inclusive
 HORIZON_DAYS = 30  # reminder rules may pick any day before the deadline, so look this far ahead
 MAX_HORIZON = 366  # a raw offset stored past the /settings rule must not overflow a date
 REPEAT_OFFSETS = (7, 3)  # «пора повторять» for tests (кр) a week and three days before
-HIGH_OFFSETS = frozenset({14, 7, 3, 2, 1, 0})
+HIGH_OFFSETS = frozenset({14, 7, 3, 2, 1, 0})  # important_offsets' default
 LOW_OFFSETS = frozenset({1, 0})  # «не горит»: the day before and the day, nothing else
 
 
@@ -45,6 +49,7 @@ def level_rule(item: Item, left: int, high: Collection[int] = HIGH_OFFSETS) -> b
 
 
 async def high_offsets(ctx: AppContext) -> set[int]:
+    """His important_offsets as ints; junk is ignored like deadline_offsets'."""
     return _offsets(await ctx.kv.get("important_offsets"))
 
 

@@ -71,7 +71,7 @@ async def users_view(acc: Access) -> tuple[str, InlineKeyboardMarkup | None]:
             consent = _iso(user.consent_at)
             usage = await ctx.metrics.guest_lines(consent=consent) if ctx is not None else []
             lines += [f"   {line}" for line in usage]
-            lines += [f"   {line}" for line in await layer_ask.owner_lines(ctx)]
+            lines += [f"   {line}" for line in await layer_ask.owner_lines(ctx)]  # his open requests
             rows.append([(f"Отозвать {label}", f"acc:rv:{user.user_id}"),
                          ("…и стереть", f"acc:wp:{user.user_id}")])
             rows += [[(f"{text} {label}", data)] for text, data in await person_buttons(ctx)]

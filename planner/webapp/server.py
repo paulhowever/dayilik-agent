@@ -1,3 +1,8 @@
+"""The Mini App's HTTP server in the bot's own loop.
+
+Every /api/* request carries `Authorization: tma <initData>`; the context is tenants.person(uid) of the signed id and
+nothing else (no parameter names whose context), with the consent bot/middleware.py lets a person in by. Its work
+runs in his `inflight`, so the shutdown and his removal wait for it like for a handler."""
 
 from __future__ import annotations
 
@@ -36,7 +41,7 @@ log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
 STATE = "webapp"  # main.extras: (runner, the loop watch)
 PLAN_POST = "state:plan_board"  # features/board's own key (the core imports no feature): role -> {id, thread, hash}
-INTRO = "state:webapp_intro"
+INTRO = "state:webapp_intro"  # the «Как это работает» card was closed
 REOPEN = "Открой заново из меню бота"
 NO_QUESTION = "вопросов нет"
 NO_SETUP = "настройка уже закончена"
@@ -96,12 +101,15 @@ async def _guard(request: web.Request, handler: Handler) -> web.StreamResponse:
         log.info("webapp: %s is nobody here", log_tag(uid))
         return _error(403, "нет доступа")
     request[CTX] = ctx
+    # a guest's lines carry his tag, as his updates' do: his /bug then holds what the app did for him
     with logtag.tagged(None if ctx is main else log_tag(uid)):
         await _seen(ctx)
         return await ctx.inflight.run(handler(request))
 
 
 async def _seen(ctx: AppContext) -> None:
+    """His last_seen, as bot/middleware writes it for his messages: a guest who only opens the app is active too, not
+    warned at 83 days and wiped at 90. Once a day per person (lifetime.seen)."""
     if ctx.access is None or ctx.owner.id is None:
         return
     try:
@@ -121,6 +129,15 @@ async def _stranger(request: web.Request, handler: Handler, uid: int) -> web.Str
 
 
 class Limits:
+    """Per uid: one call in `gap` seconds and `hourly` an hour; on the whole path `per_minute` a minute.
+
+    Never per IP: the cloudflared tunnel reaches the port directly, so X-Forwarded-For and CF-Connecting-IP are
+    whatever the client writes. The only cap before a uid is known is therefore the
+    global one, and it counts signed calls only.
+
+    Bounded: a uid keeps at most `hourly` stamps, the path at most `per_minute`, and at most `max_people` uids are
+    held (the least recently seen goes first). A new uid needs a slot of the global cap, so no more than
+    per_minute * 60 = 3600 uids can be seen in an hour: with the default no uid is forgotten inside his hour."""
 
     def __init__(self, *, gap: float = 2.0, hourly: int = 30, per_minute: int = 60, max_people: int = 3600) -> None:
         self.gap, self.hourly, self.per_minute, self.max_people = gap, hourly, per_minute, max_people
@@ -219,13 +236,13 @@ async def _headers(request: web.Request, response: web.StreamResponse) -> None:
 async def _me(request: web.Request) -> web.Response:
     ctx = request[CTX]
     owner = ctx is request.app[MAIN]
-    host = ""
+    host = ""  # a guest's: the owner's name for «{owner} ответит»
     if owner:
         name = str(await ctx.kv.get("owner_name") or "").strip() or "владелец"
     else:
         name = ctx.access.users[ctx.owner.id].name
-        host = str(await request.app[MAIN].kv.get("owner_name") or "").strip() or "владелец"
-        await ctx.metrics.note("app", "open")
+        host = str(await request.app[MAIN].kv.get("owner_name") or "").strip() or "владелец"  # «{owner} ответит»
+        await ctx.metrics.note("app", "open")  # «приложение: N дн.» in his /users line (the terms say so)
     screens = ["time", "access", "all"] if owner else ["time", "access"]
     body = {"owner": owner, "name": name, "screens": screens, "intro": not await ctx.kv.get(INTRO),
             "wizard": await setup.is_open(ctx)}
@@ -233,6 +250,8 @@ async def _me(request: web.Request) -> web.Response:
 
 
 async def _question(ctx: AppContext) -> dict[str, Any] | None:
+    """The question after «Согласен» he is on, as the app shows it; None: no wizard (the owner, an old guest), done.
+    The questions are asked nowhere — the setup is «Твоё утро» (/api/setup)."""
     if await wizard.step(ctx) in (None, wizard.BEGIN, wizard.DONE):
         return None
     shown = await wizard.view(ctx) if ctx.access is not None else None
@@ -242,6 +261,7 @@ async def _question(ctx: AppContext) -> dict[str, Any] | None:
 
 
 async def _wizard(request: web.Request) -> web.Response:
+    """«1 из N» in the app, from the chat's own state (services/access/wizard). 409: nothing to ask."""
     shown = await _question(request[CTX])
     return web.json_response(shown) if shown is not None else _error(409, NO_QUESTION)
 
@@ -285,6 +305,8 @@ async def _wizard_press(request: web.Request) -> web.Response:
 
 
 async def _setup(request: web.Request) -> web.Response:
+    """«Твоё утро»: what the screen shows, from his own base; a look writes nothing. 409:
+    no setup — the owner, a guest who finished (in the app or in the chat) or agreed before there was one."""
     shown = await setup.view(request[CTX])
     return web.json_response(shown) if shown is not None else _error(409, NO_SETUP)
 
@@ -311,7 +333,7 @@ async def _setup_done(request: web.Request) -> web.Response:
 async def _schema(request: web.Request) -> web.Response:
     ctx = request[CTX]
     screen = request.query.get("screen", "")
-    if screen == "all" and rights.is_person(ctx):
+    if screen == "all" and rights.is_person(ctx):  # the owner's screen
         return _error(403, "нет доступа")
     fields = schema.fields_of(await schema.values_of(ctx), "" if screen == "all" else screen)
     return web.json_response({"fields": fields})
@@ -326,6 +348,8 @@ async def _access(request: web.Request) -> web.Response:
 
 
 async def _change(request: web.Request) -> web.Response:
+    """One setting, the /settings way: his right to the key, its validator, save_setting — one journal
+    group /undo takes back, the jobs re-armed, the key's hooks run. The log holds the key, never the value."""
     ctx = request[CTX]
     try:
         body = await request.json()
@@ -337,6 +361,8 @@ async def _change(request: web.Request) -> web.Response:
     if not rights.can_edit(ctx, key):
         log.info("webapp: %s may not change %s", log_tag(ctx.owner.id), key)
         return _error(403, "эту настройку здесь не поменять")
+    # «was»: the value the screen's edit was made on (a list it drops one entry of); changed since, in the chat or
+    # another tab, the edit would overwrite that change — 409 and the value as it is now
     if "was" in body and (now := await ctx.kv.get(key)) != body["was"]:
         log.info("webapp: %s %s changed since the screen", log_tag(ctx.owner.id), key)
         return web.json_response({"error": "Уже поменялось — показал как сейчас", "value": now}, status=409)
@@ -363,6 +389,8 @@ PAGE_ERROR_GAP = 60.0  # seconds: a page that breaks on every «Повторит
 
 
 async def _page_error(request: web.Request) -> web.Response:
+    """The page broke on its own (not the network): its error goes to the log, one line, under his tag, so his /bug
+    carries it and the owner sees it. The text is the client's: clipped and quoted, never a line of its own."""
     ctx = request[CTX]
     try:
         body = await request.json()
@@ -379,6 +407,7 @@ async def _page_error(request: web.Request) -> web.Response:
 
 
 async def _undo(request: web.Request) -> web.Response:
+    """«Отменить» = /undo: his last group, whichever surface made it; a key written since stays."""
     ctx = request[CTX]
     restored, settings, stale, kept = await ctx.actions.undo_last()
     log.info("webapp: %s undo (%d items, keys %s, stale %s, kept %d)", log_tag(ctx.owner.id), len(restored), settings,
@@ -392,6 +421,7 @@ SEEN_ALWAYS = ("постоянное расписание (пары, трени�
 
 
 def _day(at: object, today: date) -> str:
+    """A fact's date as «24.11», another year's as «24.11.2025»; what is not a date is no text (never the raw)."""
     try:
         day = date.fromisoformat(str(at)[:10])
     except ValueError:
@@ -400,6 +430,10 @@ def _day(at: object, today: date) -> str:
 
 
 async def _memory(request: web.Request) -> web.Response:
+    """Everything the bot keeps about him, from his own base: the
+    facts he asked to keep and the ones the bot noticed (two sections, one numbering: forget goes by it), his profile
+    (the owner's only, read-only), the notes of 90 days, and what the bot sees every time. Where a habit lives is the
+    map's to show, not a list's. `facts` (all of them) and `links` stay. The log holds counts only."""
     ctx = request[CTX]
     today = ctx.clock.today()
     facts = memory.kept(await ctx.kv.get("memory_facts"))  # his own words first, then what the bot noticed
@@ -416,7 +450,7 @@ async def _memory(request: web.Request) -> web.Response:
         profile = assistant.about_text(ctx)
         sections.append({"id": "profile", "title": "Профиль", "text": profile})
         log.info("webapp: %s memory, profile %d chars", log_tag(ctx.owner.id), len(profile))
-    if person:
+    if person:  # who of the owner's side looked into his data: his own base's rows only
         sections.append({"id": "looked", "title": access_log.TITLE, "lines": await access_log.lines(ctx)})
     sections += [{"id": "notes", "title": "Заметки за 90 дней", "lines": lines},
                  {"id": "sees", "title": "Что бот видит каждый раз",
@@ -425,6 +459,9 @@ async def _memory(request: web.Request) -> web.Response:
 
 
 async def _forget(request: web.Request) -> web.Response:
+    """One fact (its number and the text he saw there) or all of them, as /memory does: one journal group /undo takes
+    back. A list that changed since he looked (the chat, another tab) is 409 and nothing is forgotten.
+    The log holds counts, never the text."""
     ctx = request[CTX]
     try:
         body = await request.json()
@@ -505,6 +542,8 @@ async def _routine_change(request: web.Request) -> web.Response:
 
 
 async def _calendar(request: web.Request) -> web.Response:
+    """His own calendar's state: connected, events of two weeks, failing; never the link. 404 where
+    the instance has no mycal feature."""
     ctx = request[CTX]
     if ctx.calendar_api is None:
         return _error(404, "календаря здесь нет")
@@ -539,6 +578,8 @@ ASK_REFUSED = {"on": "уже включено", "asked": "запрос уже о
 
 
 async def _layer_ask(request: web.Request) -> web.Response:
+    """POST /api/{gym,study}/{ask,cancel}: a guest's request to the owner for that layer, his own only (the
+    signed uid's context; the body says nothing); the owner asks for nothing (403), a layer not here is 404."""
     ctx = request[CTX]
     key, verb = request.match_info["layer"], request.match_info["verb"]
     if not rights.is_person(ctx):
@@ -557,15 +598,17 @@ async def _layer_ask(request: web.Request) -> web.Response:
 
 
 async def _graph(request: web.Request) -> web.Response:
+    """The map of «Память»: his own themes and short points, by code; no note's or profile's text."""
     ctx = request[CTX]
     body = await memory_graph.build(ctx)
-    if rights.is_person(ctx):
+    if rights.is_person(ctx):  # who of the owner's side looked into his data: his own base's rows only
         body["looked"] = {"title": access_log.TITLE, "lines": await access_log.lines(ctx)}
     log.info("webapp: %s graph, %d themes", log_tag(request[CTX].owner.id), len(body["themes"]))
     return web.json_response(body)
 
 
 async def _people(request: web.Request) -> web.Response:
+    """«Люди»: the owner's only, a guest gets 403 like on «Все настройки»."""
     ctx = request[CTX]
     if rights.is_person(ctx):
         return _error(403, "нет доступа")
@@ -573,6 +616,11 @@ async def _people(request: web.Request) -> web.Response:
 
 
 async def _decide(request: web.Request) -> web.Response:
+    """«Пустить» / «Отклонить» under a request: Access.decide, the card's own path (the person's lock, the places'
+    lock, CONSENT or REJECTED to him). The card in the chat stays; its buttons then say «заявки уже нет».
+    «Отозвать» and «Стереть» under a person in (Админка) are /users' own revoke, kept 30 days or wiped
+    at once; the page asks once more before «Стереть», as /users does. ban and unblock stay in /users. The log holds
+    tags, never a name."""
     ctx = request[CTX]
     if rights.is_person(ctx):
         return _error(403, "нет доступа")
@@ -601,9 +649,11 @@ async def _decide(request: web.Request) -> web.Response:
 
 
 async def _today(request: web.Request) -> web.Response:
+    """The «Сегодня» card's data: the day of whoever asks, from his own context. The
+    summary's plan post is the owner's: a guest's answer has no link."""
     ctx = request[CTX]
     got = await days.today(ctx)
-    label = fmt_day(date.fromisoformat(got["day"]))
+    label = fmt_day(date.fromisoformat(got["day"]))  # the card's «пт, 4 дек»: one month list, text/dates'
     post = None if rights.is_person(ctx) else await _plan_post(ctx)
     return web.json_response({**got, "label": label, "post": post})
 
@@ -621,7 +671,7 @@ async def _plan_post(ctx: AppContext) -> str | None:
 
 
 async def _intro(request: web.Request) -> web.Response:
-    await request[CTX].kv.set(INTRO, True)
+    await request[CTX].kv.set(INTRO, True)  # the card is not shown again
     return web.json_response({"intro": False})
 
 
@@ -713,6 +763,9 @@ def build_app(main: AppContext, *, now: Callable[[], float] = time.time) -> web.
 
 
 async def watch_loop(interval: float = 1.0, threshold: float = 0.5) -> None:
+    """A WARNING when a step blocked the loop: the bot and the server share it, a slow page is a
+    slow bot. A sleep that wakes late measures it without asyncio's debug mode (its slow_callback_duration logs only
+    there, at a cost on every callback)."""
     loop = asyncio.get_running_loop()
     while True:
         start = loop.time()

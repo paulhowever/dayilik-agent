@@ -114,6 +114,7 @@ async def forgotten(ctx: AppContext, day: date) -> list[Item]:
     bot_made = [i for i in on_day if i.source_msg_id is None and not i.meta.get("rrule")
                 and i.type == ItemType.EVENT and i.topic not in NON_PLAN_TOPICS  # a match is not to forget
                 and i.meta.get("schedule_key") != "myitmo"]  # nor the regular timetable from my.itmo
+    # Lenient on purpose: «матан» anywhere that day in the plan covers «матан (очно)» 10:00.
     return [i for i in bot_made if not any(close_title(i.title, o.title) for o in owner)]
 
 

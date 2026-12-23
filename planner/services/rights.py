@@ -1,3 +1,10 @@
+"""Who may change which setting, in one place: /settings
+(bot/handlers_core: the owner any editable key, another person the keys of text/guest_settings), the chat model's list
+(chat_actions: SETTINGS_ALLOWED for the owner, PERSON_SETTINGS for another person) and the wording branch of «Да».
+
+Two surfaces: /settings (chat=False) and a chat request with «Да / Нет» (chat=True). Nobody but the owner changes an
+owner-only key (max_users, the markets, the gym): another person has his own three, see text/guest_settings.
+"""
 
 from __future__ import annotations
 
@@ -15,6 +22,7 @@ SETTINGS_ALLOWED = {
     "ping_stickers": "пак стикеров к пингам записи (имя пака или off)",
     "praise": "похвала за вычеркнутые пункты (true/false)",
     "praise_sound": "звук после похвалы (true/false)",
+    # «включи рынки», the door the markets hint names
     "markets_on": "рынки: курсы валют и крипты в утре, алерт и /markets (true/false)",
     "market_morning": "рынки в утреннем плане (true/false)",
     "market_alert_pct": "порог алерта по акциям в процентах",
@@ -31,6 +39,8 @@ SETTINGS_ALLOWED = {
     "tone": "тон ответов: спокойный, свой или дерзкий",
     "tone_swear": "можно ли мат при тоне «свой» или «дерзкий» (true/false)",
 }
+# Another person's own words the owner's chat has not (his list above is his prompt, word for word): «зови меня Аня»
+# is the name in his morning's first line
 PERSON_ONLY = {"call_name": "как звать его в первой строке утреннего плана (имя; off — без имени)"}
 CHAT_DOCS = {**SETTINGS_ALLOWED, **PERSON_ONLY}
 

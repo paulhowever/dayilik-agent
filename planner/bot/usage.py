@@ -37,6 +37,11 @@ def _topic_service(message: Message) -> bool:
 
 
 class IgnoredTopics(BaseMiddleware):
+    """An update from a topic of the planner group the bot ignores entirely (docs and the like, IGNORED_ROLES) or
+    does not read (it, work, me, gym, fam: UNREAD_ROLES; summary while the plan is the board's — he only reads it)
+    reaches no handler: no answer, no count, nothing stored, a command, a caption and a press under a card
+    there included. Only a topic's creation or rename passes (the topics table learns its name). Inside the access
+    check, which picks the ctx."""
 
     async def __call__(
         self,

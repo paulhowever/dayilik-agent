@@ -39,12 +39,13 @@ log = logging.getLogger(__name__)
 
 NO_LAYER = "Расписания группы сейчас нет: попробуй через пару минут."  # a reply, a paragraph, after «Подключил.»
 JOINED = "study_group"
+# The texts assume no one's gender: no «её/его» about people, {owner} only with a present tense.
 NOT_JOINED = "Пары и дедлайны группы тут включает {owner} — попроси, если вы учитесь вместе."
 ON_NOW = "Пары и дедлайны группы у тебя включены: /pairs, /dd."  # his /study once he is in
 OFF = "Пары и дедлайны группы выключил. Твои дела на месте."  # his own «Выключить»
 OWNER_ON = "Теперь тут пары и дедлайны вашей группы: /pairs, /dd. Скрыть предмет — /hide."  # the owner's st:on
 OWNER_OFF = "Пары и дедлайны группы выключены. Твои дела на месте."  # the owner's st:off
-ASK_SENT = "Запрос отправлен. {owner} ответит — если включит, пары группы придут сюда."
+ASK_SENT = "Запрос отправлен. {owner} ответит — если включит, пары группы придут сюда."  # his «Попросить»
 ASK_NOT_NOW = "На запрос пар группы ответ — «не сейчас». Попросить снова — /study."
 GONE = "этого человека уже нет"  # the owner's toast: revoked, forgotten, wiped
 STUDY_LINE = "/study — пары и дедлайны группы: их включает {owner}"  # his /help before the owner adds him
@@ -299,10 +300,13 @@ class StudyFeature(Feature):
 
         @owner.message(Command("pairs", "пары"))
         async def _his_pairs(message: Message, command: CommandObject, ctx: AppContext) -> None:
+            """The owner's /pairs: the classes of his own plan, as the groupmates' chat draws them."""
             await message.reply(await pairs.pairs_text(ctx, command.args or ""))
 
         @owner.message(Command("dd", "дд"))
         async def _his_dd(message: Message, command: CommandObject, ctx: AppContext) -> None:
+            """The owner's /dd: his deadlines, deeds without a date and notes, itmo among them (once);
+            «/dd стата», «/dd до пт» — his study work of that subject or those days."""
             asked = (command.args or "").strip()
             if asked and not deeds.asks_important(asked):
                 await message.reply(await pairs.dd_text(ctx, asked))
@@ -349,9 +353,10 @@ class StudyFeature(Feature):
 
         @router.message(Command("study"))
         async def _study(message: Message, ctx: AppContext) -> None:
+            """Once he is in: «Выключить». Before: who turns it on — never a «Да» of his own."""
             if await joined(ctx):
                 await message.reply(ON_NOW, reply_markup=off_button())
-            elif offered(ctx):
+            elif offered(ctx):  # he may ask; the owner decides on his card
                 await message.reply(await named_text(ctx, NOT_JOINED), reply_markup=layer_ask.ask_button("study"))
             else:
                 await message.reply("Учёбы группы в этом боте сейчас нет.")
@@ -400,7 +405,7 @@ class StudyFeature(Feature):
     async def on_startup(self, ctx: AppContext) -> None:
         ctx.discover.append(hints.command_offer(PAIRS_KEY, hints.PAIRS_WEEK, "pairs", asks_pairs))
         ctx.discover.append(hints.command_offer(DD_KEY, hints.ALL_DEADLINES, "dd", asks_deadlines))
-        if ctx.runs_instance or offered(ctx):
+        if ctx.runs_instance or offered(ctx):  # the guest asks where the group's layer is; the owner gives
             ctx.layer_asks[ASKED.key] = ASKED
         if not ctx.runs_instance:  # the host's own pairs come from his my.itmo, once
             ctx.morning_sections.append(morning_section)
@@ -433,6 +438,7 @@ async def _read(ctx: AppContext, event: hints.Occasion) -> Query:
 
 
 async def asks_pairs(ctx: AppContext, event: hints.Occasion) -> bool:
+    """A question about classes («что завтра по парам», «когда стата»), his classes to show (a guest: the layer)."""
     if not ctx.runs_instance and await his_layer(ctx) is None:
         return False
     query = await _read(ctx, event)
@@ -440,6 +446,7 @@ async def asks_pairs(ctx: AppContext, event: hints.Occasion) -> bool:
 
 
 async def asks_deadlines(ctx: AppContext, event: hints.Occasion) -> bool:
+    """A question about deadlines («какие дедлайны», «что сдавать»)."""
     return (await _read(ctx, event)).kind == "work"
 
 

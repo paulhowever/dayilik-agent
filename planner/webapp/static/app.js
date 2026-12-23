@@ -1,3 +1,6 @@
+// The Mini App: the main screen, «Время», «Память»,
+// «Рутины», «Учёба», «Рынки», «Спорт», «Админка».
+// Server data only through textContent; each field saves itself on change, the server decides.
 (function () {
   "use strict";
   var tg = window.Telegram && window.Telegram.WebApp;
@@ -7,9 +10,9 @@
   var state = { me: null, fields: [], values: {}, access: null, screen: "main", query: "", notes: {}, focus: null, point: null };
   var toastTimer = null;
 
-  var TIME = {
-    morning_time: ["Утро", "утренний план в «бот»", "утренний план"],
-    call_name: ["Как звать", "имя в первой строке утра; пусто — без имени"],
+  var TIME = {  // «Время»: the row and the line under it
+    morning_time: ["Утро", "утренний план в «бот»", "утренний план"],  // [2]: a guest has no «бот» topic
+    call_name: ["Как звать", "имя в первой строке утра; пусто — без имени"],  // a guest's
     deadlines_time: ["Сроки", "напоминания о сроках, сразу после утра"],
     evening_time: ["Вечер", "вечерняя проверка плана"],
     weekly_time: ["Неделя", "итог недели"],
@@ -32,7 +35,7 @@
     "свой": "Завтра два дела: лаба по стате до 23:59 и созвон в 15:00. Норм, успеешь.",
     "дерзкий": "Завтра два дела: лаба по стате до 23:59 и созвон в 15:00. Лабу ты уже раз переносил, не тяни."
   };
-  var PLAN = ["bot_pins", "plan_pin_days"];
+  var PLAN = ["bot_pins", "plan_pin_days"];  // the plan message: a guest's; the owner's in «Все»
   var PHRASE = ["phrase_on", "phrase_themes"];
   var LEVEL = ["important_offsets", "important_kinds"];
   var SUMMARIES = ["morning_time", "call_name", "deadlines_time", "evening_time", "weekly_time", "monthly_time"];
@@ -41,18 +44,19 @@
   var DAY_OF = {};
   DAYS.forEach(function (d) { DAY_OF[d[0]] = d[1]; });
   var OFFSETS = [14, 7, 3, 1, 0];
-  var STUDY = {
+  var STUDY = {  // «Учёба»: the row and the line under it; the sections are its keys in this order
     myitmo_hide: ["Скрыть пары my.itmo", "все слова в названии, день недели"],
     class_links: ["Ссылки на пары", "пара (вид) → ссылка"],
     study_hide: ["Скрыть по слову", "как /hide"]
   };
   var FROM_FILE = "Не хочешь вбивать руками — кинь боту фото или PDF расписания, ссылок на пары или страницы курса: " +
     "разложу сам и спрошу «Да»";
+  // a guest: the subjects he does not take, no links
   var NO_PAIRS = "Пар пока нет. Кинь боту фото или PDF расписания — поставлю сам и спрошу „Да“.";
   var STUDY_ROW = { group: "пары группы", own: "свои пары", empty: "пар пока нет" };  // a guest's row, by /api/access
   var FROM_FILE_GUEST = "Не хочешь вбивать руками — кинь боту фото или PDF расписания: разложу сам и спрошу «Да»";
   var FILE = "/api/study/file", MB = 1048576, PDF = "application/pdf", FILE_TYPES = ["image/jpeg", "image/png", PDF];
-  var FILE_SAYS = {
+  var FILE_SAYS = {  // «Учёба — файл»: the line of a failure and its action — 1 «Выбрать другой», 2 «Повторить»
     type: ["Формат не читаю: нужно фото, PNG, JPEG или PDF", 1],
     too_big: ["Картинка больше 5 МБ: сделай скрин или сохрани в PDF", 1],
     pdf_big: ["Файл больше 10 МБ: сохрани нужные страницы отдельно", 1],
@@ -67,9 +71,12 @@
     gone: ["Не дождался ответа, загрузи ещё раз", 1],
     lost: ["Не загрузилось", 2]
   };
+  // the server's answer about his file (null: this instance reads none, a 404), the file this tab holds to send
+  // again, the word of a refusal the server does not keep, the request on its way, the next question's timer
+  // the found rows taken out by ✕, by their numbers
   var file = { got: null, sent: null, error: "", sending: false, guest: false, timer: null, dropped: [] };
   var STUDY_SECTIONS = [["my.itmo", ["myitmo_hide"]], ["Ссылки", ["class_links"]], ["Своё", ["study_hide", "lab_day"]]];
-  var SPORT = {
+  var SPORT = {  // «Спорт» and «Рынки»: the row and the line under it; [2] is the toast's word when it differs
     gym_days: ["Дни", "по каким дням тренировки", "Зал"],
     training_time: ["Время тренировки", "для тренировок без времени"],
     gym_goal_date: ["К дате", "цель, дата"],
@@ -113,7 +120,7 @@
       opts.headers["Content-Type"] = type || "application/json";
       opts.body = type ? body : JSON.stringify(body);
     }
-    return fetch(path, opts).catch(function () { throw new Error("net"); }).then(function (r) {
+    return fetch(path, opts).catch(function () { throw new Error("net"); }).then(function (r) {  // no answer
       return r.json().catch(function () { return {}; }).then(function (data) {
         if (r.status === 401) fatal(data.error || "Открой заново из меню бота");
         return { ok: r.ok, status: r.status, data: data };
@@ -133,12 +140,14 @@
     return add(el("div", "row" + (cls ? " " + cls : "")), label, right);
   }
 
-  function hours(v) { return String(v || "").replace("-", "–"); }
+  function hours(v) { return String(v || "").replace("-", "–"); }  // …
 
-  function grouped(n) { return String(n).replace(/\B(?=(\d{3})+$)/g, "\u00a0"); }
+  function grouped(n) { return String(n).replace(/\B(?=(\d{3})+$)/g, "\u00a0"); }  // …
 
-  function pct(n) { return n + "\u00a0%"; }
+  function pct(n) { return n + "\u00a0%"; }  // …
 
+  // A row of the main screen: its emoji is a column of 28 px, the word starts on one line with the others;
+  // the value and …
   function goRow(words, value, open) {
     var cut = words.indexOf(" ");
     var r = row(words.slice(cut + 1), null, add(el("div", "value more"), el("span", null, value), el("span", "arrow", " ›")), "go");
@@ -193,7 +202,7 @@
     state.screen = "main";
     if (tg) tg.BackButton.hide();
     var me = state.me, page = me.intro ? [intro()] : [];
-    if (!me.owner) page.unshift(el("p", "note", GUEST_LINE));
+    if (!me.owner) page.unshift(el("p", "note", GUEST_LINE));  // where the plan lives
     if (state.today) page.unshift(todayCard());
     var part = function (head, rows) {
       rows = rows.filter(Boolean);
@@ -203,7 +212,7 @@
     part("Что знаю", [memoryRow(), routinesRow()]);
     part("Откуда беру", [studyRow(), calendarRow(), gymRow(), marketsRow(), sportRow()]);
     if (me.owner) {
-      part("Кто здесь", [peopleRow()]);
+      part("Кто здесь", [peopleRow()]);  // «Модель и лимиты» lives in «Админка»
       part("Служебное", [allRow()]);
     } else {
       page.push.apply(page, limit());
@@ -212,6 +221,11 @@
     app.replaceChildren.apply(app, page);
   }
 
+  // --- «Сегодня»: the owner's main screen starts with his day, in the screen's
+  // one brand block — the nearest deed large, the rest of today behind one button; no other day, nothing undated.
+  // GET /api/today counts it as /day does, when the app opens. A guest has the same card from his own day:
+  // none while his day is empty (his own start block stays), and no link to the owner's summary.
+  // «Главная — карточка „Сегодня“»
 
   function telegrams(url) {  // the plan's post is a t.me link; anything else is no line at all
     try { return new URL(url).host === "t.me"; } catch (e) { return false; }
@@ -278,7 +292,7 @@
 
   function has(screen) { return state.fields.some(function (f) { return f.screen === screen; }); }
 
-  function fit(words, sep) {
+  function fit(words, sep) {  // a main row's value is 22 signs at most — the words that fit, whole
     var out = "";
     words.some(function (w) {
       var next = out ? out + sep + w : String(w);
@@ -321,7 +335,13 @@
     window.scrollTo(0, 0);
   }
 
+  // --- «Учёба»: the keys of ?screen=study — the owner's four, a guest's study_hide; a guest without pairs
+  // has the screen too, with what to do -----------------------------------------------------------------------------
 
+  // --- a schedule file: the row opens the system's picker, the file goes raw
+  // to POST /api/study/file, the server reads it as a task and GET says where it is — so a closed and opened app
+  // shows the same. The block redraws in its place; ✕ takes a found row out, «Добавить N» sends the numbers left.
+  // At rest the block is «Свои пары»: his weekly pairs, each with ✕, and «Загрузить расписание» under them.
 
   function fileState() {
     return api(FILE).then(function (res) {
@@ -391,7 +411,7 @@
     box.replaceChildren.apply(box, [pick].concat(parts.filter(Boolean)));
   }
 
-  function cross(drop) {
+  function cross(drop) {  // …
     var b = el("button", "x", "✕");
     b.setAttribute("aria-label", "убрать");
     b.addEventListener("click", drop);
@@ -406,6 +426,7 @@
 
   function dropPair(pairs, i) {  // ✕ of a pair: classes saved without it, one change «Отменить» takes back
     var gone = pairs[i];
+    // …
     var rest = pairs.filter(function (_, j) { return j !== i; });
     api("/api/settings", { key: "classes", value: rest, was: pairs }).then(function (res) {
       if (res.ok || res.status === 409) {
@@ -459,6 +480,7 @@
       return reload().then(studyScreen).then(function () {
         var pairs = keep.some(function (i) { return lines[i].kind === "class"; });
         if (!res.ok) say("Это уже решено");
+        // one journal group for the batch: «Отменить» takes all of it back
         else if (keep.length) say("Добавил " + keep.length + (pairs ? " — пары в плане по неделям" : ""), undo);
       });
     }).catch(function (e) { if (!e || e.message !== "stop") { say("Нет связи"); fileBlock(); } });
@@ -492,13 +514,16 @@
         keys.forEach(function (k) { add(section, field(mine[k])); });
         page.push(el("div", "head", part[0]), section);
       });
-      page.push.apply(page, askBlock("study"));
+      page.push.apply(page, askBlock("study"));  // the group's pairs, his request to the owner
       app.replaceChildren.apply(app, page.filter(Boolean));
       fileBlock();
       window.scrollTo(0, 0);
     });
   }
 
+  // --- a guest asks the owner for a layer only the owner turns on — the
+  // gym plan (the «Тренировки» screen) and the group's pairs (on «Учёба»). The request as it is: its day and «Отменить
+  // запрос», no promise for the owner. Who has the layer sees nothing of it. «Запрос владельцу» ---------------------
 
   var ASKS = {
     gym: { button: "Попросить план", head: "Плана пока нет",
@@ -555,8 +580,10 @@
     window.scrollTo(0, 0);
   }
 
+  // --- «Рынки» and «Спорт»: the keys of ?screen=money — a guest's too — and the owner's
+  // gym and football of ?screen=sport --------------------------------------------------------------------------------
 
-  function marketsRow() {
+  function marketsRow() {  // «крипта, USD, SBER»: the codes as he typed them (a coin's id is not a word)
     if (!has("money")) return null;
     var v = state.values, list = function (x) { return Array.isArray(x) ? x : []; };
     if (v.markets_on === false) return goRow("📈 Рынки", "выкл", marketsScreen);
@@ -605,6 +632,7 @@
     });
   }
 
+  // --- «Люди»: the owner's people, «Пустить» / «Отклонить» under a request; the rest stays in /users ------
 
   function peopleRow() {  // «4 из 5 · ждёт 1»
     var a = state.access;
@@ -619,7 +647,7 @@
     });
   }
 
-  function guestTokens(a) {
+  function guestTokens(a) {  // «12 тыс. из 120 тыс.»: the guests' tokens today of their shared limit, the unit at both
     return amount(a.guests_tokens_today) + " из " + amount(a.guests_tokens_limit);
   }
 
@@ -650,7 +678,7 @@
       } else if (one.status === "in" || one.status === "agreeing") {
         acts = personActs(one);
       }
-      add(list, row(one.name, sub.join(" · "), acts, acts ? "wrap name" : "name"));
+      add(list, row(one.name, sub.join(" · "), acts, acts ? "wrap name" : "name"));  // CSS cuts a long name
     });
     [["Отозваны: ", p.revoked], ["Заблокированы: ", p.blocked]].forEach(function (c) {
       if (c[1]) add(list, row(c[0] + c[1] + " — /users", null, null));
@@ -662,6 +690,8 @@
     window.scrollTo(0, 0);
   }
 
+  // --- «Админка»: over the people, the screen's one brand block «Ждёт тебя» — the first
+  // thing that waits large, a request with its buttons, the rest counted under it — then «Как пользуются» in numbers
 
   var WAITS = {
     pending: function (w) { return w.name + " просится в планер"; },
@@ -681,7 +711,7 @@
       var bar = el("div", "board"), legend = el("div", "legend");
       BOARD.forEach(function (b) {
         if (!gh[b[0]]) return;
-        var part = el("i", b[2]);
+        var part = el("i", b[2]);  // no text on the colour: the legend says the numbers
         part.style.flexGrow = gh[b[0]];
         add(bar, part);
         add(legend, add(el("span"), el("b", b[2]), document.createTextNode(b[1] + " " + gh[b[0]])));
@@ -753,6 +783,7 @@
 
   function money(usd) { return usd.toFixed(2).replace(".", ",") + " $"; }
 
+  // «Модель»: «Модель и лимиты» moved here from the main screen, the same /api/access numbers
   function modelParts(a) {
     if (!a || a.kind !== "owner") return [];
     return [el("div", "head", "Модель"), add(el("div", "section"),
@@ -762,6 +793,7 @@
       el("p", "under", "Ключи моделей — в .env сервера")];
   }
 
+  // «Прод»: the server's week from devpulse — the build, the night's queue, silence and errors by count
   function prodParts(t) {
     var night = t.waiting ? "в очереди на ночь есть" : "очередь на ночь пуста";
     var box = add(el("div", "section"),
@@ -783,6 +815,8 @@
     }).catch(function () { say("Нет связи"); });
   }
 
+  // --- «Память»: a guide of one line, the map (graph.js), the points of
+  // the theme in focus under it («Забыть это» on a fact, «Отменить» is /undo), «Забыть всё» last ----------------------
 
   var MAP_EMPTY = "Здесь будет карта того, что я о тебе знаю. Пока знаю мало: напиши «запомни: …»";
 
@@ -792,6 +826,8 @@
       function () { focusOn(null); state.point = null; memoryScreen(); });  // anew: the whole map
   }
 
+  // A theme in focus, or null: the whole map. Telegram's «Назад» follows it:
+  // from a theme it is the whole map, from the whole map the main screen, which the start code gave it
   var toTheme = null;  // the drawn map's own move to a theme: drawMemory sets it
 
   function focusOn(id) {
@@ -830,13 +866,13 @@
     var leaves = themes.reduce(function (n, t) { return n + t.points.length; }, 0);
     if (state.focus && !themes.some(function (t) { return t.id === state.focus; })) focusOn(null);
     var map = el("div", "section map"), list = el("div", "points");
-    if (leaves < 3) {
+    if (leaves < 3) {  // too little for a map; what there is stays a list, a fact can be forgotten
       page.push(add(map, el("p", null, MAP_EMPTY)));
       themes.forEach(function (t) { page.push.apply(page, pointsOf(t)); });
     } else {
       page.push(add(map, el("p", "guide", m.guide)), list);
     }
-    if (m.looked) {
+    if (m.looked) {  // another person's only: who of the owner's side looked into his data, newest first
       var looked = el("div", "section");
       (m.looked.lines.length ? m.looked.lines : ["Никто"]).forEach(function (l) { add(looked, row(l)); });
       page.push(el("div", "head", m.looked.title), looked);
@@ -869,7 +905,7 @@
     var box = el("div", "section");
     t.points.forEach(function (p) {
       var r = row(p.text, null, null, "point");
-      if (p.forget) {
+      if (p.forget) {  // a fact: a tap opens «Забыть это» on its row (it takes the place of «✕»)
         r.setAttribute("role", "button");
         r.tabIndex = 0;
         var open = function () { state.point = state.point === p.id ? null : p.id; drawMemory(); };
@@ -922,6 +958,9 @@
     }).catch(function () { say("Нет связи, не забыл"); });
   }
 
+  // --- «Рутины»: his series from /api/routines, a row each with ✕; a phrase adds one,
+  // read by the same rules as a line of the plan. The chips under the field write «по сб» into the phrase: a hint, not
+  // a form, so there is one reading. «Сделано» is not here: it is the evening's ----------------------------------------
 
   var ROUTINES = "/api/routines", ROUTINE_HINT = "каждую сб купить воду";
   var DAY_TAIL = /\s+по\s+((?:пн|вт|ср|чт|пт|сб|вс)(?:(?:\s*,\s*|\s+и\s+)(?:пн|вт|ср|чт|пт|сб|вс))*)\s*$/;
@@ -931,7 +970,7 @@
     return n > 0 ? n + " дн. назад" : "сегодня";
   }
 
-  function routinesRow() {
+  function routinesRow() {  // «3 · стрижка 9 дн.»: the count and the one done last as far as 22 signs let, else «3 рутины»
     var list = state.routines;
     if (!list) return null;
     var n = list.length, last = list.filter(function (r) { return r.last_done; }).sort(function (a, b) {
@@ -942,6 +981,8 @@
     return goRow("🔁 Рутины", value, routinesScreen);
   }
 
+  // --- «Календарь»: a guest's own calendar by its secret iCal link — its state, a field that
+  // never shows the link, «Отключить»; the server never sends the link back ---------------------------------------
 
   var CALENDAR = "/api/calendar";
   var CALENDAR_HOW = "Закрытая ссылка iCal: в Google — настройки календаря, «Интеграция календаря», «Закрытый адрес " +
@@ -1078,7 +1119,7 @@
     api(ROUTINES, { add: text }).then(function (res) {
       if (!res.ok) return refusedPhrase(phrase, err, res.data.error);
       state.phrase = "";
-      return routinesScreen().then(function () {
+      return routinesScreen().then(function () {  // one already there: nothing written, so no «Отменить»
         var what = short(res.data.title) + " · " + res.data.rule_text;
         if (res.data.existing) say("Уже есть: " + what); else say("Записал: " + what, undo);
       });
@@ -1105,7 +1146,7 @@
     return words[2];
   }
 
-  function allRow() {
+  function allRow() {  // the count alone
     return goRow("⚙️ Все настройки", state.fields.length, allScreen);
   }
 
@@ -1165,7 +1206,7 @@
     if (tg) tg.BackButton.show();
     var mine = {};
     state.fields.forEach(function (f) { if (f.screen === "time") mine[f.key] = f; });
-    delete mine.tone;
+    delete mine.tone;  // the tone has its own screen from the main page
     delete mine.tone_swear;
     if (state.me.owner) {  // a guest's rows; the owner's keys are in «Все настройки» (he pins in his group himself)
       delete mine.call_name;
@@ -1184,7 +1225,7 @@
     });
     if (mine.deadline_offsets) page.push(el("div", "head", "СРОКИ: НАПОМИНАТЬ ЗА"), offsets());
     var level = LEVEL.filter(function (k) { return mine[k]; });
-    if (level.length) {
+    if (level.length) {  // the level of a deed: a guest has these without deadline_offsets
       var important = el("div", "section");
       level.forEach(function (k) { add(important, field(mine[k])); });
       page.push(el("div", "head", "ВАЖНЫЕ ДЕЛА"), important);
@@ -1208,8 +1249,8 @@
     var control = controlOf(f, value, function (v, input) { save(f.key, v, input, err); });
     var pair = control.querySelectorAll && control.querySelectorAll('input[type="time"]').length === 2;
     var under = f.kind === "json" || f.kind === "days" || f.kind === "rows" || f.kind === "weekdays" ||
-      !!(control.querySelector && control.querySelector(".days .week"));
-    var small = f.kind === "flag" || f.kind === "int" || f.kind === "time" || f.kind === "weekday";
+      !!(control.querySelector && control.querySelector(".days .week"));  // a schedule's seven chips + time
+    var small = f.kind === "flag" || f.kind === "int" || f.kind === "time" || f.kind === "weekday";  // stays beside
     var roomy = control.tagName === "TEXTAREA" || (control.type === "text" && control.value.length > 12);  // under its title
     var r = row(words[0], all ? null : words[1], control, under ? "wrap" : pair ? "pair" : small ? "ctl" : roomy ? "long" : "");
     var label = r.querySelector(".label");
@@ -1234,7 +1275,7 @@
     i.type = type;
     i.value = value === null || value === undefined ? "" : value;
     if (hint) i.placeholder = hint;
-    if (type === "text") {
+    if (type === "text") {  // as wide as what it holds, 3 to 12 signs; CSS cuts a longer one with …
       var fit = function () { i.style.setProperty("--signs", Math.max(3, Math.min(12, (i.value || hint || "").length))); };
       i.addEventListener("input", fit);
       fit();
@@ -1281,7 +1322,7 @@
       });
       return add(el("div", "days"), picks, at);
     }
-    if (f.kind === "weekday") {
+    if (f.kind === "weekday") {  // one day of the week or none (lab_day, itmo_day): never `tue` on the screen
       var pick = el("select"), none = el("option", null, "не задан");
       none.value = "";
       add(pick, none);
@@ -1290,7 +1331,7 @@
       pick.addEventListener("change", function () { save(pick.value, pick); });
       return pick;
     }
-    if (f.kind === "int" && Math.abs(value) > 999) {
+    if (f.kind === "int" && Math.abs(value) > 999) {  // a number over 999 is a field, …
       var big = input("text", grouped(value), function (text, from) {
         var digits = text.replace(/\s/g, "");
         save(/^\d+$/.test(digits) ? Number(digits) : text, from);  // not a number: the key's rule says why
@@ -1313,16 +1354,16 @@
     if (f.kind === "days" || f.kind === "weekdays") return el("span");  // its chips come under the row (field)
     if (f.kind === "rows") return el("span");  // its entries and «добавить» come under the row (rowsOf)
     if (f.kind === "list" || f.kind === "text") return plain(value, save);
-    return plain(value, save);
+    return plain(value, save);  // a time, hours or schedule he keeps in another form
   }
 
   function plain(value, save) {
-    if (!Array.isArray(value)) return input("text", value, save, "пусто");
+    if (!Array.isArray(value)) return input("text", value, save, "пусто");  // an empty field is seen
     // A list is shown joined and sent back as a list, never as text: a rule that splits a string on …
     // would keep …
     var semi = value.some(function (x) { return String(x).indexOf(",") >= 0; });
     var joined = value.join(semi ? "; " : ", "), box;
-    if (joined.length > 12) {
+    if (joined.length > 12) {  // a long list wraps under its title and is read whole, not cut with …
       box = el("textarea", "line full");  // .full: under the row, as the chips and the rows are
       box.value = joined;
       box.rows = 2;  // where the field does not size itself by its text
@@ -1347,6 +1388,9 @@
     return add(el("div", "full"), area, el("div", "sub", hint));
   }
 
+  // A list of records, a row each: ✕ takes one out, «добавить» puts one in; each is one change
+  // of the whole key through its rule. text — a string; team — «Имя: id», sent as typed for the rule to parse;
+  // link — «пара → ссылка» of an object.
   function rowsOf(f, value, err) {
     var link = f.row === "link";
     var items = link ? Object.keys(value || {}) : (Array.isArray(value) ? value : []);
@@ -1387,7 +1431,7 @@
     return add(box, add(el("div", "entry add"), first, second));
   }
 
-  function weekdaysOf(f, value, err) {
+  function weekdaysOf(f, value, err) {  // gym days: a chip a day, the week's order
     var on = Array.isArray(value) ? value : [];
     var box = el("div", "full chips week");
     DAYS.forEach(function (d) {
@@ -1495,6 +1539,7 @@
     });
   }
 
+  // the control goes back to what the server holds; a time pair or a …
   function restore(inputEl, key) {
     if (!inputEl) return;
     var old = state.values[key];
@@ -1536,7 +1581,7 @@
   function reload() {
     // no answer at all is no card, not a lost screen (t3b-2)
     var today = api("/api/today").catch(function (e) {
-      if (e && e.message === "stop") throw e;
+      if (e && e.message === "stop") throw e;  // a 401 is the whole page's
       console.warn("/api/today: no answer");
       return null;
     });
@@ -1556,20 +1601,25 @@
     });
   }
 
+  // The splash is the page's and CSS shows it after 300 ms; the first screen (or the line of a refusal)
+  // takes it away: at once if it has not shown yet, else with a 200 ms fade (none for reduced motion, by CSS)
   function unveil() {
     var splash = document.getElementById("splash");
     unveiled = true;
-    header("secondary_bg_color");
+    header("secondary_bg_color");  // an ordinary screen's header is the theme's
     if (!splash) return;
     if (getComputedStyle(splash).opacity === "0") return splash.remove();
     splash.classList.add("out");
     setTimeout(function () { splash.remove(); }, 200);
   }
 
+  // --- the door: a signed person who is not in yet. /api/me refused
+  // him; from here the page asks the status only, and the owner's name is that signed answer's, never the link's.
+  // «Вход»: a step's title, the line over its button, the button
   var WELCOME = ["Кидай дела — разложу по дням", "", "Дальше"];
   var DOOR = {
     pending: ["Заявка ушла", "Пустит {owner} — напишу в чат", "Обновить"],
-    let_in: ["Тебя пустили", "", "Согласен"],
+    let_in: ["Тебя пустили", "", "Согласен"],  // with the consent's text, consent()
     none: ["Вход по заявке", "Напиши боту /start, чтобы попросить доступ", "В чат"],  // no request, refused, banned
     closed: ["Вход по заявке", "Сейчас заявки не принимаются", "В чат"],
     lost: ["Не загрузилось", "", "Повторить"]
@@ -1586,6 +1636,9 @@
     });
   }
 
+  // The splash's scene with words: its sign in its place; the title, the line and the button at the bottom, on the
+  // page's colour. `turn`: a step his tap took comes in; the open and a look by the clock do not move
+  // `text`, `more`: the consent's words over the button and its «Подробнее» under it
   function hero(words, said, act, turn, text, more) {
     var sign = add(el("div", "sign"), el("i"), el("i"), el("i")), button = el("button", null, words[2]);
     var line = [said, words[1]].filter(Boolean).join(". ");
@@ -1605,6 +1658,8 @@
     return p;
   }
 
+  // The short terms as lines — the status's head and points (the chat's CONSENT is glued from the same parts);
+  // the chat's intro and tail are not shown: the title says it, the button is under it
   function terms(t) {
     var box = el("div", "consent terms");
     box.appendChild(el("p", "lead", t.head));
@@ -1612,6 +1667,8 @@
     return box;
   }
 
+  // The consent in the app — the terms from the signed status (no copy here); «Подробнее» turns the short
+  // lines into the chat's full text, «Согласен» stays under either
   function consent(full, said, turn) {
     var more = full ? null : el("button", "quiet", "Подробнее");
     if (more) more.addEventListener("click", function () { consent(true, "", true); });
@@ -1667,8 +1724,12 @@
     });
   }
 
+  // --- «Твоё утро»: one screen in place of the questions after
+  // «Согласен» — an example of his morning and the three things that change it, each seen in the example at once.
+  // Nothing is written until «Готово»: POST /api/setup writes all of it and ends the setup.
   var HOURS = ["08:00", "09:00", "10:00"];
   var EXAMPLE = [["Сегодня", "• 12:00 созвон с командой"], ["Дедлайны", "• сдать отчёт — завтра"]];
+  // under the example: with the markets on a morning comes every day, even with no deeds; off, it may not come
   var QUIET = "Дела здесь для примера — твои появятся, когда кинешь их в чат. В день без дел и сроков не пишу.";
   var DAILY = "Дела здесь для примера — твои появятся, когда кинешь их в чат. В день без дел пришлю только курсы.";
   var SILENT = "📈 Рынки: доллар, биткоин, эфир";  // the sources gave no block: the same in words
@@ -1698,6 +1759,7 @@
     box.replaceChildren.apply(box, parts);
   }
 
+  // `turn`: the screen comes in after his tap; the open does not move
   function morning(turn) {
     var got = tune.got, cap = el("div", "head"), box = el("div", "section sample"), chips = el("div", "chips");
     var name = el("input"), lost = el("p", "note"), done = el("button", null, "Готово"), under = el("p", "under");
@@ -1783,6 +1845,8 @@
     });
   }
 
+  // A link t.me/<bot>/<app>?startapp=admin opens the owner's «Админка» at once; anything else,
+  // or a guest, the main screen as before. Telegram hands the word over as start_param.
   var startWord = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) ||
     new URLSearchParams(location.hash.slice(1)).get("tgWebAppStartParam") || "";
 
@@ -1799,11 +1863,11 @@
       if (res.status === 403 && !door.got) return knock();
       if (!res.ok) fatal(res.data.error || "нет доступа");
       state.me = res.data;
-      return state.me.wizard ? look(!!door.got) : enter();
+      return state.me.wizard ? look(!!door.got) : enter();  // through the door: his «Согласен» brought it
     });
   }
 
-  function broke(e) {
+  function broke(e) {  // a page error: the console, and his log line on the server, where his /bug finds it
     console.error(e);
     var text = String(e && e.stack || e).slice(0, 300);
     api("/api/error", { error: text }).catch(function () {});  // nothing more to do if this is lost too
@@ -1814,7 +1878,7 @@
       if (!e || e.message === "stop") return;
       var net = e.message === "net";
       if (!net) broke(e);  // the server answered: the page broke, its line must not blame it
-      var retry = el("button", null, "Повторить");
+      var retry = el("button", null, "Повторить");  // «Любой экран, не загрузился»
       retry.addEventListener("click", function () { retry.disabled = true; start(); });  // a double tap opens once
       var line = net ? "сервер не ответил" : state.me && state.me.owner ? "Не загрузилось. Причина — в журнале бота" :
         "Не загрузилось. Повторится — напиши боту /bug, причину приложу сам";
@@ -1822,15 +1886,17 @@
     }).then(unveil);
   }
 
+  // The brand is a step deeper in Telegram's dark scheme (the system's only off Telegram);
+  // the header is --brand-a while the splash stands (from its 300 ms), the theme's when a screen or «Не открылось» comes
   function scheme() {
     var dark = tg && tg.colorScheme ? tg.colorScheme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
     document.documentElement.dataset.scheme = dark ? "dark" : "light";
   }
 
-  var branded = false;
-  var unveiled = false;
+  var branded = false;  // the splash stands and the header is --brand-a: a turned scheme recolours it
+  var unveiled = false;  // a screen took the splash away: its late events must not brand the ready header
 
-  function header(colour) {
+  function header(colour) {  // a colour of its own needs Bot API 6.9, the theme's key 6.1; "" is Telegram's error
     branded = colour[0] === "#";
     if (colour && tg && tg.isVersionAtLeast && tg.isVersionAtLeast(branded ? "6.9" : "6.1")) tg.setHeaderColor(colour);
   }

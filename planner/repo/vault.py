@@ -55,6 +55,8 @@ def parse(text: str, stem: str) -> tuple[str, list[str], str, str]:
 
 
 def prefixed(query: str) -> str:
+    """The query with every plain word turned into a prefix (the model writes «лабы матан», the page says
+    «в лабах по матану»): a word of 4+ letters loses its last two, at least 3 stay."""
     def one(m: re.Match[str]) -> str:
         w = m.group(0)
         if w.endswith("*") or w.upper() in ("AND", "OR", "NOT"):

@@ -50,6 +50,8 @@ async def _found(ctx: AppContext, want: list[str]) -> list[Item]:
 
 
 async def prepare(ctx: AppContext, p: Proposed, question: str) -> Prepared:
+    """«Отправить группе? …» for the one study item his words name (the last receipt's on a bare «это»), or what to
+    say instead. The word «группе» is in his own words, never the model's guess."""
     if not GROUPMATES_RE.search(question):
         return Prepared("Не понял, кому отправить. Напиши «отправь группе …».")
     if ctx.group_chat is None:

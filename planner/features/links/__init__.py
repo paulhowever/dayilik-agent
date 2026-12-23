@@ -1,3 +1,6 @@
+"""«Связки между топиками»: itmo stages and ITMO-day, gym countdown and plan, hh.ru vacancies and the
+funnel, fam birthdays and wishlist. me is not looked at.
+"""
 
 from __future__ import annotations
 

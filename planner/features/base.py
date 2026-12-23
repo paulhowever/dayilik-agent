@@ -31,6 +31,15 @@ def ctx_state(ctx: Any, key: str, make: Callable[[], T]) -> T:
 
 @dataclass
 class JobSpec:
+    """A scheduled job. Exactly one of schedule_setting / schedule / interval_seconds is set.
+
+    Schedules look like "08:30", "sun 18:00" or "mon,thu 10:30" (in the bot timezone, TZ).
+    schedule_setting names a runtime setting holding such a string (changeable with /settings).
+    after_start: run once START_DELAY seconds after the scheduler starts (a first sync after a deploy), as a job:
+    never a bare task from on_startup, which nobody awaits on shutdown and tests cannot see.
+    shared: one run per process, on the instance's context (a poll of sources everyone reads): never a
+    guest's job, whatever his packs list (packs.guest_jobs).
+    """
 
     id: str
     func: JobFunc

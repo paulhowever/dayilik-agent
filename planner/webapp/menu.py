@@ -1,3 +1,12 @@
+"""Where the Mini App lives and the «daylik» menu button.
+
+The address: WEBAPP_URL when set, else the quick tunnel's hostname from cloudflared's metrics (GET /quicktunnel).
+A core job every 5 minutes sets the button in each one's private chat when his address changed; a silent tunnel
+touches nothing. One whose request waits, or who is let in and has not agreed, gets the same «daylik»: the app shows
+him the door (/api/status only). The same job sets the «/» menu of those in once, address or not, and
+takes the button from one who is out. /start and «Согласен» place it at once, a rejection or a revoke takes it
+at once (place, take); the job is the safety net.
+The address never goes into a message or a log line: it dies with the tunnel."""
 
 from __future__ import annotations
 
@@ -21,8 +30,8 @@ log = logging.getLogger("planner.webapp.menu")
 MENU = "webapp:menu"  # the MenuButtons on the owner's extras (decisions.revoke finds it there)
 TEXT = "daylik"  # the app's name, the same at the door and after consent
 DOOR = TEXT  # the button of one who is not in yet: one app, one name
-OPEN_TEXT = "Открыть daylik"
-TUNE_TEXT = "Настроить утро"
+OPEN_TEXT = "Открыть daylik"  # the web_app button under the live entry message
+TUNE_TEXT = "Настроить утро"  # the same under the welcome while the setup is open
 TIMEOUT = 5.0
 # The «/» menu of each one's private chat: a few lines; the rest of the commands still work
 GUEST_COMMANDS = [("day", "сегодня и завтра"), ("week", "неделя вперёд"), ("undo", "отменить последнее"),
@@ -61,6 +70,7 @@ async def current_url(settings: Any, transport: httpx.AsyncBaseTransport | None 
 
 
 def open_markup(url: str, *, here: bool = False, text: str = OPEN_TEXT) -> InlineKeyboardMarkup:
+    """«Открыть daylik» (or the welcome's «Настроить утро»); here: «Здесь, в чате» under it (the let-in message)."""
     from planner.services.access import HERE, HERE_TEXT  # lazy: the services import this module
 
     rows = [[InlineKeyboardButton(text=text, web_app=WebAppInfo(url=url))]]
@@ -194,7 +204,7 @@ async def _menu_job(ctx: AppContext) -> None:
     url = await current_url(ctx.settings)
     await menu.sync(url, everyone, door)
     if ctx.access is not None:  # «заявка ушла» of one whose request waits; «пустили» until he picks the chat; the
-        waiting: dict[int, tuple[int, bool, str]] = {}
+        waiting: dict[int, tuple[int, bool, str]] = {}  # welcome with «Настроить утро» until «Готово»
         for uid, u in ctx.access.users.items():
             if u.status == "pending":
                 if (msg := await ctx.access.repo.request_line(uid)) is not None:

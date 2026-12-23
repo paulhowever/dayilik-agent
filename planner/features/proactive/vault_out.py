@@ -187,7 +187,7 @@ async def export(ctx: AppContext) -> list[str]:
         first = month_of(following, previous=True)
         periods.append((f"month/{first:%Y-%m}.md", "month", f"{first:%Y-%m}", await month_text(ctx, first)))
     written = [rel for rel, key, value, body in periods if body and _write(root / rel, key, value, body, stamp)]
-    from planner.features.proactive.vault_memory import memory_files
+    from planner.features.proactive.vault_memory import memory_files  # the facts, themed
 
     files = await memory_files(ctx)
     for old in sorted((root / "memory").glob("*.md")):  # a theme (or the index) no longer made: blank, never delete

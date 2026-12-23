@@ -177,6 +177,7 @@ def build_router() -> Router:
 
     @person.callback_query(F.data.startswith("wiz:"))
     async def wizard_button(cb: CallbackQuery) -> None:
+        """An old wizard's button («wiz:<step>:<choice>»): the setup is in the app now, nothing changes."""
         try:
             await cb.answer(setup.GONE)
         except TelegramAPIError as exc:  # «query is too old»: the spinner only

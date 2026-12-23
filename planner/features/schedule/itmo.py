@@ -121,6 +121,8 @@ async def overview(ctx: AppContext) -> str:
 
 
 async def subject_view(ctx: AppContext, arg: str) -> str:
+    """/subj яз: one subject of his — as he writes it, its name, its next class, its open work by date
+    No argument: /itmo; an unknown one: his subjects."""
     if not arg.strip():
         return await overview(ctx)
     names, glossary, shorts = await subjects.names(ctx), await ctx.glossary.all(), await subjects.shorts(ctx)

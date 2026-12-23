@@ -1,3 +1,4 @@
+/* Telegram's theme only; outside Telegram (the dev server) the CSS system colours stand in. */
 :root {
   color-scheme: light dark;
   --bg: var(--tg-theme-secondary-bg-color, color-mix(in srgb, CanvasText 6%, Canvas));
@@ -12,8 +13,10 @@
   --warn: var(--tg-theme-accent-text-color, Mark);  /* the theme has no yellow: its accent text stands in */
   --error: var(--tg-theme-destructive-text-color, red);  /* no red among the system colours */
   --line: var(--tg-theme-section-separator-color, color-mix(in srgb, GrayText 30%, transparent));
+  /* text that carries meaning is never the raw hint or link colour (2.8:1 and 3.8:1 on white in Telegram's light
+     theme) but a shade mixed from the theme's own colours; the browser tests measure each against 4.5:1 */
   --muted: color-mix(in srgb, var(--text) 62%, var(--section));       /* shown only: values, lines under a title */
-  --faint: color-mix(in srgb, var(--text) 45%, var(--section));       /* …
+  --faint: color-mix(in srgb, var(--text) 45%, var(--section));       /* «›» and placeholders, 3:1 */
   --accent-ink: color-mix(in srgb, var(--accent) 80%, var(--text));   /* can be changed: a time, a number, a day */
   --error-ink: color-mix(in srgb, var(--error) 80%, var(--text));
   --warn-ink: color-mix(in srgb, var(--warn) 80%, var(--text));
@@ -22,16 +25,22 @@
   --track: color-mix(in srgb, var(--text) 20%, var(--section));       /* a toggle that is off, the rest of a bar */
   --toast-ink: color-mix(in srgb, var(--accent) 45%, var(--bg));      /* «Отменить» on the toast's inverted ground */
 }
+/* An old WebView that does not know color-mix: nothing can be mixed, so what is only shown takes the text's colour
+   (never the bare hint: 2.8:1 on white) and a chosen chip is filled with the button's colours, as before the brand
+   colours. What can be changed and an error keep the theme's link and destructive colours as they are: the colour is their meaning */
 @supports not (color: color-mix(in srgb, red, blue)) {
   :root {
     --muted: var(--text); --faint: var(--text); --accent-ink: var(--accent); --error-ink: var(--error);
     --warn-ink: var(--warn); --tint: var(--button); --tint-ink: var(--button-text); --track: var(--line); --toast-ink: var(--bg);
   }
 }
+/* The cover's gradient is the brand's, in its moments only
+   (the splash); a step deeper in Telegram's dark scheme, which the script writes on the root. White on it is
+   5.9:1 or more; the browser tests measure every pair on the four palettes */
 :root {
   --brand-a: #0b30e0;
   --brand-b: #7a29fd;
-  --brand-ink: #2438e8;
+  --brand-ink: #2438e8;  /* the brand on the theme's ground: an empty state's sign */
   --on-brand: #ffffff;
   --on-brand-soft: rgba(255, 255, 255, .88);
   --brand-grad: linear-gradient(168deg, var(--brand-a) 0 35%, var(--brand-b) 100%);
@@ -40,6 +49,10 @@
 :root[data-scheme="dark"] { --brand-a: #0a29c4; --brand-b: #6a22e2; --brand-ink: #a3adff; }
 @supports not (color: color-mix(in srgb, red, blue)) { :root { --brand-tint: var(--section); } }
 
+/* The screen rules, measured by the browser tests. Steps of 4 px. Two left
+   edges: A, 16 from the screen (sections, cards, h1), and B, 32 (every text of a row, a section's title, a note).
+   One right edge: the last glyph of whatever stands on a row's right is 16 from the section's edge; a tap zone may
+   reach past it, a glyph may not. Four sizes: 13, 16, 17, 28. */
 *, *::before, *::after { box-sizing: border-box; }
 body {
   margin: 0;
@@ -57,6 +70,9 @@ h1 { font-size: 28px; line-height: 32px; margin: 8px 0 12px; }
 .under { margin: 8px 16px 0; }
 
 .section { background: var(--section); border-radius: 12px; overflow: hidden; }
+/* A row wraps. Its label is as wide as its title (the line under a title takes the label's width and gives it
+   none): a value that fits beside the title stands there, one that does not goes under it, to the same right edge.
+   A small control (a toggle, a stepper, a time: .ctl) always stays beside, the title keeps 40 % and wraps by words */
 .row { display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: 0 12px; min-height: 48px; padding: 12px 16px; }
 .row + .row { border-top: 0.5px solid var(--line); }
 .row.go { cursor: pointer; }
@@ -70,13 +86,15 @@ h1 { font-size: 28px; line-height: 32px; margin: 8px 0 12px; }
 .row .sub.key { font-family: ui-monospace, Menlo, monospace; }
 .row > .value, .row > :last-child:not(.label):not(.full):not(:first-child) { flex-shrink: 0; margin-left: auto; white-space: nowrap; }
 .row .value { color: var(--muted); text-align: right; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-/* a value with …'s width, the text gives way and is cut with …
+/* a value with «›»: whatever the font's width, the text gives way and is cut with «…», «›» stays on the edge */
 .row .value.more { display: flex; min-width: 0; }
 .row .value.more > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .row .arrow { flex: none; white-space: pre; color: var(--faint); }
-.row .icon { flex: none; width: 28px; margin-right: -12px; }
+.row .icon { flex: none; width: 28px; margin-right: -12px; }  /* the main screen's emoji, a column of its own */
 .row .icon ~ .label { max-width: calc(100% - 28px); }
 
+/* One right column. Whatever can be changed is the accent's ink, 16 px, with no ground and no frame of its own;
+   Its tap zone is 44 px, taken from the row's own padding */
 input, select, button, textarea {
   font: inherit; color: var(--accent-ink); background: transparent; border: 0; border-radius: 0; margin: 0; padding: 0;
 }
@@ -84,7 +102,9 @@ input::placeholder { color: var(--faint); opacity: 1; }
 .row input, .row select, .row button, .row summary { min-height: 44px; }
 .row > input, .row > select, .row > button, .row > div > input, .row > div > select, .row .stepper { margin-block: -12px; }
 input[type="time"], input[type="text"], select { text-align: right; min-width: 44px; }
+/* A field is as wide as its text, 3 to 12 signs (the script counts them), and cuts a longer one with «…» */
 input[type="text"] { width: calc(var(--signs, 9) * 1ch + 1ch); text-overflow: ellipsis; }
+/* A text longer than 12 signs takes the whole line under its title, so a list is read, not cut */
 .row.long > input[type="text"] { flex: 1 1 100%; width: 0; min-width: 0; margin-block: 0 -12px; }
 .row > textarea.line { min-width: 0; margin: 0 0 -12px; padding: 12px 0; field-sizing: content; resize: none; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--accent-ink); }
 input[type="time"]::-webkit-calendar-picker-indicator { display: none; }
@@ -104,9 +124,11 @@ button { cursor: pointer; }
 .search { width: 100%; min-height: 44px; padding: 0 16px; border-radius: 12px; background: var(--section); color: var(--text); }
 textarea.json { width: 100%; font: 13px/16px ui-monospace, Menlo, monospace; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-top: 8px; }
 textarea.json.bad { border-color: var(--error-ink); }
+/* A schedule of several days takes the row under its label: the week in one line, the time on the right edge */
 .days { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; row-gap: 8px; }
 .row > .days { flex: 1 1 100%; min-width: 0; white-space: normal; }
 .row > .days > input { margin-left: auto; margin-block: 0; }
+/* The knob keeps 2 px from both ends of its track, whatever the track's width; the whole zone is 44 px tall */
 input.toggle { appearance: none; flex: none; width: 50px; height: 30px; min-height: 30px; border-radius: 15px; background: var(--track); position: relative; cursor: pointer; }
 .row > input.toggle { margin-block: 0; }
 input.toggle::before { content: ""; position: absolute; inset: -7px 0; }
@@ -118,11 +140,13 @@ input.toggle:checked::after { left: calc(100% - 28px); }
 .bar { flex-basis: 100%; height: 4px; border-radius: 2px; background: var(--track); overflow: hidden; }
 .bar i { display: block; height: 100%; background: var(--button); }
 
+/* A chosen chip is the accent's ink on its tint, not white on the button's colour. 36 px to the eye, 44 to a finger */
 .chips { display: flex; flex-wrap: wrap; gap: 12px 8px; padding: 12px 16px; }
 .chip { position: relative; min-width: 44px; height: 36px; min-height: 0; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); color: var(--text); }
 .row .chip { min-height: 0; }
 .chip::after { content: ""; position: absolute; inset: -5px -1px; }  /* from the padding box: 4 px past the frame */
 .chip.on { background: var(--tint); color: var(--tint-ink); border-color: var(--accent); }
+/* The week is seven equal columns in one line, at 320 too */
 .week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; flex: 1 1 100%; }
 .week .chip { min-width: 0; padding: 0; }
 .row .chips { padding: 8px 0 0; }
@@ -132,6 +156,10 @@ input.toggle:checked::after { left: calc(100% - 28px); }
 .card p { margin: 8px 0; }
 .card button { display: block; width: 100%; min-height: 44px; font-weight: 600; }
 
+/* The «Сегодня» card, the main screen's one brand block:
+   the cover's gradient over its lighter end as a colour (white on it is 5.9:1, the browser tests measure the text against
+   it). Four sizes: the day and what is only said 13, the time 28, the deed 17, the day's rows and the button 16.
+   The button is a white slab, as the heroes'; nothing moves */
 .today { margin: 8px 0; padding: 16px; border-radius: 12px; color: var(--on-brand); background: var(--brand-b) var(--brand-grad); }
 .today .day, .today .kind, .today .late, .today .all { font-size: 13px; line-height: 16px; color: var(--on-brand-soft); }
 .today .day { text-transform: uppercase; }
@@ -161,6 +189,7 @@ input.toggle:checked::after { left: calc(100% - 28px); }
   transform: translateY(-2px) rotate(45deg); }
 .today .late.open[aria-expanded="true"]::after { transform: translateY(2px) rotate(225deg); }
 .today .gone .t { min-width: 88px; }
+/* The line's zone is 44 px, taken from the card's own padding */
 .today .all { display: block; margin-bottom: -14px; padding: 14px 0; text-decoration: none; }
 .today .all[hidden] { display: none; }
 
@@ -172,9 +201,14 @@ input.toggle:checked::after { left: calc(100% - 28px); }
 .toast span { flex: 1; }
 .toast button { min-height: 44px; margin: -4px -16px -4px 0; padding: 0 16px; color: var(--toast-ink); font-weight: 600; }
 
+/* The page the script never filled says so after 5 s (the CSP allows no inline script, so CSS keeps the time) */
 .boot .late { display: block; overflow: hidden; max-height: 0; opacity: 0; visibility: hidden; animation: boot-on 0s 5s forwards; }
 @keyframes boot-on { to { max-height: 6em; opacity: 1; visibility: visible; } }
 
+/* The splash of a slow open. CSS keeps its time too: nothing for 300 ms
+   (a fast open never sees it: the script takes the layer away), then the brand's gradient
+   and a plan of three lines in white, one after another; at 5 s it gives the page back to «Не открылось…». The one
+   motion on load: 480 ms in all, none for reduced motion. */
 .splash {
   position: fixed; inset: 0; z-index: 2; display: grid; grid-template-columns: 128px; gap: 16px;
   justify-content: center; align-content: center; padding: 0 0 0 28px;  /* the sign in the middle, as Telegram's */
@@ -200,6 +234,11 @@ input.toggle:checked::after { left: calc(100% - 28px); }
 @keyframes splash-out { to { opacity: 0; visibility: hidden; } }
 @keyframes splash-line { from { opacity: 0; transform: translateY(6px); } }
 
+/* The door of a person who is not in yet is the splash's scene
+   with words — the same colours, the sign by the same rules in the same place. No text lies on the gradient (a theme
+   promises its text on its page, not on its button): the title, the step's line and the button stand at the bottom
+   on the page's colour, which the gradient has reached by then; a short screen's seam is softened. The button is the
+   text's colour, as the toast. A step his tap took comes in 150 ms */
 .hero {
   position: fixed; inset: 0; display: flex; flex-direction: column; overflow-y: auto; text-align: center;
   background: linear-gradient(168deg, var(--button), var(--page) 76%);
@@ -216,6 +255,7 @@ input.toggle:checked::after { left: calc(100% - 28px); }
 .hero h1 { margin: 0 16px 8px; text-wrap: balance; }
 .hero .note { margin: 0 32px; }
 .hero button { display: block; width: calc(100% - 64px); min-height: 48px; margin: 24px 32px 0; border-radius: 12px; background: var(--text); color: var(--page); font-size: 17px; font-weight: 600; }
+/* The consent is the chat's text, its lines as they are, read from edge B; «Подробнее» is a word, not a slab */
 .hero .consent { margin: 0 32px; text-align: left; white-space: pre-line; overflow-wrap: break-word; }
 .hero:has(.consent) { padding-top: 32px; }  /* a long text fills the screen: its title keeps air over it */
 .hero .consent.terms p { margin: 0 0 8px; }
@@ -224,6 +264,9 @@ input.toggle:checked::after { left: calc(100% - 28px); }
 .hero button.quiet { min-height: 44px; margin-top: 4px; background: none; color: var(--accent-ink); font-size: 16px; }
 .hero.turn .sheet > * { animation: hero-in 0.15s ease-out; }
 @keyframes hero-in { from { opacity: 0; } }
+/* «Твоё утро»: a form, not a hero — the example of his morning as the chat shows it (a
+   bold word, the lines under it), then the time's chips, the name's field and the markets' switch; «Готово» is the
+   hero's button and stays at the bottom over the page's colour. The screen comes in 150 ms after his tap */
 .setup .note { margin-bottom: 0; }
 .setup .note:empty { display: none; }
 .sample { padding: 12px 16px 0; }
@@ -243,20 +286,27 @@ input.toggle:checked::after { left: calc(100% - 28px); }
   .hero.turn .sheet > * { animation: none; }
 }
 
+/* A list of records, a row each with ✕, and «добавить» under them */
 .row > .full.rows { min-width: 0; white-space: normal; flex-shrink: 1; margin-bottom: -12px; }
 .rows .entry { display: flex; align-items: center; gap: 12px; min-height: 44px; border-top: 0.5px solid var(--line); }
 .rows .entry:first-child { margin-top: 12px; }
 .rows .entry span { flex: 1; min-width: 0; padding: 12px 0; overflow-wrap: anywhere; }
+/* «✕» ends on the right edge; its zone of 44 runs into the row's padding */
 .x { flex: none; width: 44px; height: 44px; margin-right: -16px; padding-right: 16px; text-align: right; color: var(--muted); }
 .rows .add input[type="text"] { flex: 1; min-width: 0; width: 0; text-align: left; color: var(--text); }
 
+/* «Память»: the two-step «Забыть всё»; actions weigh the same, a dangerous one differs by colour */
 .row button.danger, .row .acts button, .row button.strong { font-weight: 600; }
 .row button.danger { color: var(--error-ink); }
 .row .acts { display: flex; gap: 24px; flex-basis: 100%; margin-bottom: -12px; }
 .section.gap { margin-top: 8px; }
 
+/* Football rows while «Матчи в сводке» is off */
 .row.off .title, .row.off .rows, .row.off > :last-child { opacity: 0.45; }
 
+/* The guide over the map; the map is SVG in the theme's colours (a
+   theme a circle tinted by the accent, the focus the accent; «просил запомнить» a filled dot, «заметил сам» a ring;
+   lines the separator); a label sits on the section's colour. A focus moves in 200 ms */
 .section.map { padding: 16px; color: var(--muted); overflow: hidden; }
 .section.map p { margin: 0; }
 .section.map p.guide { margin-bottom: 8px; color: var(--text); }
@@ -279,12 +329,17 @@ input.toggle:checked::after { left: calc(100% - 28px); }
 .row.point .title { overflow-wrap: anywhere; }
 .row.point[role="button"] { cursor: pointer; }
 
+/* A loading screen is its title over three still grey rows — no shimmer, nothing moves */
 .row.skel::before { content: ""; width: 45%; height: 16px; border-radius: 4px; background: var(--track); }
 .row.skel:nth-child(2)::before { width: 60%; }
 .row.skel:nth-child(3)::before { width: 35%; }
+/* A person's name is one line, cut with «…» by the page (the server sends it whole) */
 .row.name .label { min-width: 0; }
 .row.name .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* Upload: the file's block on «Учёба». Its row is a list's own action:
+   the accent's ink; a found row is its kind and time over the name, the name one line cut with «…»; a note
+   of the code under the rows is italic */
 .row.pick .title { color: var(--accent-ink); font-weight: 400; }
 .row.found .label, .row.own .label { flex: 1; min-width: 0; }
 .row.found .sub, .row.own .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -295,6 +350,7 @@ button:disabled { opacity: 0.45; }
   .graph .edges { transition: none; }
 }
 
+/* «Рутины»: the phrase and «Добавить» on one line, the error and the seven chips under them */
 .phrase > .full.rows { margin-bottom: 0; }
 .phrase .rows .entry, .phrase .rows .entry:first-child { margin-top: 0; border-top: 0; }
 .phrase .rows .add button { flex: none; }
@@ -304,6 +360,8 @@ button:disabled { opacity: 0.45; }
 .row.routine .label { flex: 1; min-width: 0; }
 .row.routine .title { overflow-wrap: anywhere; }
 
+/* «Админка»: «Ждёт тебя» is the screen's one brand block, as «Сегодня» on the main one; the totals are tiles
+   of the theme's colours, two in a row, the number at 28 px (four sizes) */
 .waits { margin: 8px 0; padding: 16px; border-radius: 12px; color: var(--on-brand); background: var(--brand-b) var(--brand-grad); }
 .waits .day, .waits .kind { font-size: 13px; line-height: 16px; color: var(--on-brand-soft); }
 .waits .day { text-transform: uppercase; }

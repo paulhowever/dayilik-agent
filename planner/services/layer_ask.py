@@ -1,3 +1,15 @@
+"""A guest asks the owner for a layer only the owner turns on: the group's pairs
+(features/study, st:on) and coaching (the coach feature, co:on).
+
+The guest starts it — a row of the Mini App or a button under his /study and /coach; the owner decides on one card:
+«Дать» runs the feature's own turn, the very function behind his /users button; «Не сейчас» closes the request and
+tells the guest once, softly. One open request per layer, kept in the guest's base until he cancels it or the owner
+answers; no reminder to either of them. A card at most once a WEEK per layer: asked again after a cancel or a «Не
+сейчас», the request is open with no second card, and the owner sees it on the guest's /users row. The card holds
+the guest's name only; in the owner's quiet hours it waits in his outbox like his other proactive lines.
+
+The features register a `Layer` in ctx.layer_asks in on_startup, in both contexts: the guest's (his state) and the
+owner's (the turn), so the core never imports them."""
 
 from __future__ import annotations
 

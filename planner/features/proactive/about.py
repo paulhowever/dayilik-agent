@@ -1,3 +1,6 @@
+"""The wizard's first two questions: how to call him — his Telegram name
+as the button, another one as a reply to the question in the chat — and what he does. The morning's head says the
+name. «Учусь» joins no study layer: the owner adds a guest himself, the summary says so."""
 
 from __future__ import annotations
 

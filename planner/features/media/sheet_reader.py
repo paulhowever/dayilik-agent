@@ -1,3 +1,9 @@
+"""Reading of an xlsx in a process of its own: `python -I sheet_reader.py <rows>` takes the file on stdin and prints
+the table as JSON. A file of a few KB can unroll to gigabytes or hours inside openpyxl, and no look at the archive
+tells which one will: the process has a limit of memory, the caller has one of time.
+
+Nothing of the planner is imported here, so the process is light and holds none of its secrets.
+"""
 
 from __future__ import annotations
 
@@ -20,7 +26,7 @@ CELL_READ = 1000  # characters of a cell looked at: its first CELL_LIMIT without
 SCAN_SHEETS = 50
 SCAN_ROWS = 2000  # in one sheet
 SCAN_COLS = 200
-MEMORY_LIMIT = 300 * 1024 * 1024
+MEMORY_LIMIT = 300 * 1024 * 1024  # the bot and whisper share the container's memory
 ADDRESS_LIMIT = 2 * MEMORY_LIMIT  # the kernel's own bound: a single long call holds the watching thread
 TOO_BIG_CODE = 3
 

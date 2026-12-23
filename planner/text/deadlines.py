@@ -11,6 +11,7 @@ _SAID_RE = re.compile(r"[;,\s]*(?<![\wё])(?:(?:мягк|ж[её]стк)\w*\s+(?
                       r"(?![\wё])", re.IGNORECASE)
 _SOFT_RE = re.compile(r"\bsoft\s+deadline\b|(?<![\wё])мягк\w*\s+(?:дд|дедлайн)", re.IGNORECASE)
 _HARD_RE = re.compile(r"\bhard\s+deadline\b|(?<![\wё])(?:ж[её]стк\w*\s+(?:дд|дедлайн)|хард(?![\wё]))", re.IGNORECASE)
+# Words that name no task: «новый дд по матану» is news of a deadline, not its name
 _FILLER = {"новый", "новое", "новая", "дд", "дедлайн", "срок", "по", "дз", "задание", "задача", "на", "к", "и"}
 
 
@@ -52,6 +53,7 @@ _HAND_IN_RE = re.compile(
 
 
 def names_test(text: str) -> bool:
+    """Контрольная, экзамен, зачёт, коллоквиум, летучка: a thing written on a day, nothing to hand in."""
     return bool(_TEST_RE.search(text))
 
 

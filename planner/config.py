@@ -65,6 +65,8 @@ class Settings(BaseSettings):
     # Anthropic Claude (api key from platform.claude.com; a card of a supported country, prepaid credits)
     anthropic_api_key: str | None = None
     anthropic_model: str = "claude-haiku-5-5"  # behind a gateway the id carries a prefix: see ANTHROPIC_BASE_URL
+    # Weekly calls on portfolio shares: the model that writes them and a cheaper shadow
+    # that answers the same input unseen, for a blind comparison (/calls сравни); empty shadow: none
     calls_model: str = "claude-sonnet-5-5"
     calls_shadow_model: str = "claude-haiku-5-5"
     anthropic_base_url: str | None = None  # e.g. https://ai-gateway.vercel.sh (no /v1); empty: api.anthropic.com
@@ -85,6 +87,7 @@ class Settings(BaseSettings):
     # my.itmo.ru (ITMO.ID): typed by the owner into .env on the server; tokens go to data/itmo_tokens.json
     itmo_username: str | None = None
     itmo_password: str | None = None
+    # a course site (homework): typed by the owner; the session goes to data/course_site_session.json
     course_site_email: str | None = None
     course_site_password: str | None = None
     calendar_name: str = "Planner"
@@ -102,6 +105,7 @@ class Settings(BaseSettings):
     mail_app_passwords: str = ""
     imap_host: str = "imap.gmail.com"
 
+    # Mini App (planner/webapp): off at port 0; the address Telegram opens, else a quick tunnel's
     webapp_host: str = "127.0.0.1"
     webapp_port: int = 0
     webapp_url: str = ""

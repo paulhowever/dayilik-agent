@@ -72,7 +72,7 @@ async def decide(acc: Access, uid: int, action: str) -> tuple[str | None, str]:
                 return None, NO_PLACE
             acc.users[uid] = await acc.repo.decide(uid, "approved", acc.owner_id, now)
         log.info("access granted to %s", log_tag(uid))
-        await entry.request_done(acc, uid)
+        await entry.request_done(acc, uid)  # «заявка ушла» goes first, then the short «пустили»
         await entry.invite(acc, uid)
         return f"✅ пустил {stamp}", "пустил"
     if action == "no":
@@ -90,6 +90,7 @@ async def decide(acc: Access, uid: int, action: str) -> tuple[str | None, str]:
 
 
 async def _take_button(acc: Access, uid: int) -> None:
+    """The door's button goes with the request: back to the default menu."""
     from planner.webapp import menu
 
     await menu.take(acc.main, uid)
@@ -165,7 +166,7 @@ async def wipe(acc: Access, uid: int) -> bool:
             log.error("could not remove the folder of %s (%s)", log_tag(uid), type(exc).__name__)
             await acc._owner_line(f"не смог стереть папку {log_tag(uid)}: {type(exc).__name__}, проверь на сервере")
             return False
-    if acc.main.tenants is not None:
+    if acc.main.tenants is not None:  # his tokens today stay in the group's day, without his id
         await acc.main.tenants.forgot(uid)
     return True
 
@@ -195,6 +196,9 @@ async def start_or_report(acc: Access, uid: int) -> AppContext | None:
 
 
 async def welcome(acc: Access, ctx: AppContext, *, app: bool) -> None:
+    """Right after «Согласен». In the app: the setup is open, the welcome has «Настроить утро» — nothing else
+    until «Готово», a deed he writes meanwhile gets its receipt. In the chat: no setup, the one welcome with the
+    summary of the defaults (go_on)."""
     uid = ctx.owner.id
     if uid is None:
         return
@@ -253,6 +257,11 @@ async def _as_text(acc: Access, ctx: AppContext, text: str, markup: InlineKeyboa
 
 
 async def go_on(acc: Access, ctx: AppContext, *, resumed: bool = False) -> None:
+    """What he waits for at his step, unless it is on his screen already (the chat asks nothing). While the setup
+    is open — the welcome with «Настроить утро»; one midway through the old chat wizard gets it once, in
+    place of the wizard's message. Once it is over — the welcome with the summary in place of
+    that one, and his first morning. One that did not go out (Telegram refused, the process died) goes at his next
+    /start or a restart (resumed). Nothing for a guest from before the wizard."""
     async with wizard.lock(ctx):
         step = await ctx.kv.get(wizard.WIZARD)
         if step is None:
@@ -283,6 +292,8 @@ async def go_on(acc: Access, ctx: AppContext, *, resumed: bool = False) -> None:
 
 
 async def _finish(acc: Access, ctx: AppContext, *, resumed: bool) -> bool:
+    """The setup is over: the welcome again, now with the summary and how to change things, in place of the one
+    with «Настроить утро» (entry.replace); then his first morning when he has a deed. False when it failed."""
     if not await _greet(acc, ctx, await done_text(ctx, app=await _app(acc)), None, resumed=resumed):
         return False
     return await _morning(ctx)

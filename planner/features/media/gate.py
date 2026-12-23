@@ -1,3 +1,9 @@
+"""How many bytes of photos and PDFs the process holds at once: the rest wait outside, not downloaded.
+
+A file in flight costs the bot about four times its size (base64, the request's JSON): a score of big PDFs can use up
+the process's memory. One gate for everybody, bytes rather than files, so that small photos still go together;
+a person has a share of it, and whoever waits is let in by turns: one person's queue takes neither the room nor the
+turn."""
 
 from __future__ import annotations
 

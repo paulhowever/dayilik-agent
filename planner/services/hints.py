@@ -1,3 +1,12 @@
+"""Hints by occasion: one line riding on a message the bot
+sends anyway (a receipt, an answer, a morning), never a message of its own, so the push limit and the quiet hours
+stay as they were. Each record shows once in a person's life (its «state:» key in his own base), at most one a day and
+three a week, and none at all with the setting `hints` off. Features add their records to ctx.discover in on_startup.
+
+The core's own records are a guest's first day: one line under his first
+receipt, one under his first answer, one on his first empty morning; never the host's, and outside the limit, since
+they teach the first steps rather than a feature. The core's occasion record is the reminder: a timed item
+today or tomorrow and no reminder yet; a feature's may carry one button that does the whole job («Следить»)."""
 
 from __future__ import annotations
 
@@ -22,6 +31,8 @@ FIRST_RECEIPT = ("<i>Понял не так — жми «Не то», запис
                  "сообщений.</i>")
 # about his deeds and deadlines, never classes: a guest may be no student
 FIRST_ANSWER = "<i>Спрашивать можно и про дела и дедлайны: «что завтра?», «какие дедлайны на неделе?»</i>"
+# a guest's first undated deed: the truth that it never comes back by itself (no reminder is promised or added for an
+# undated deed), and the reply that dates it; both examples are read by capture_edits
 UNDATED = ("<i>Без срока сам не напомню. Ответь на это сообщение «в пятницу» или «завтра» — верну "
            "вовремя.</i>")
 # a guest's first empty scheduled morning, one line; plain, no italics. Empty may still
@@ -41,10 +52,11 @@ WHAT_I_CAN = re.compile(r"^\s*(?:а\s+)?(?:что\s+(?:ты\s+)?(?:умеешь|
                         r"пользоваться)\s*[?!.)]*\s*$", re.I)
 NOT_TRIED = "Ещё не пробовал:"
 NOT_TRIED_MAX = 3
+# the next-step button: repeats while pressed, three unpressed in a row → silent 30 days
 OFFER_DAY = "state:offer_day"  # [day ISO, offers that day]: at most OFFERS_PER_DAY messages with one
 OFFERS_PER_DAY, OFFER_MISSES, OFFER_QUIET = 5, 3, timedelta(days=30)
 REMIND_DAY, REMIND_30 = "⏰ Напомнить за день", "⏰ За 30 мин"
-REMIND_AT = time(10)
+REMIND_AT = time(10)  # the day before the deadline, at the hour a reminder without a time gets
 PAIRS_WEEK, ALL_DEADLINES, SEARCH_HISTORY = "📅 Пары недели", "📌 Все сроки", "🔎 Искать в истории"
 COMMAND = "oc:"  # a command button's press: oc:pairs, oc:dd (features/study), oc:q (the core's /q)
 LAST_TIME = re.compile(r"\bкогда\s+(?:я\s+)?(?:в\s+)?последний\s+раз\b", re.I)
@@ -73,8 +85,10 @@ class Discover:
     guests: bool = False  # a guest's only (never the host's), within the limit
     # the one button that does the whole job («Следить»), made once the hint is chosen; None: the line alone
     button: Callable[[AppContext, Occasion], Awaitable[InlineKeyboardButton | None]] | None = None
+    # «Ещё не пробовал»: the entry's words (none: not listed) and the cheap check of his base that he has tried it
     label: str = ""
     tried: Callable[[AppContext], Awaitable[bool]] | None = None
+    # a next-step button: no once key, `key` holds its fading; `button` is the whole offer, `text` stays ""
     repeat: bool = False
 
 
@@ -105,6 +119,8 @@ async def _has_reminders(ctx: AppContext) -> bool:
 
 
 def offer_due(ctx: AppContext, kind: str, item: Item) -> datetime | None:
+    """When the button's reminder rings: «d» 10:00 the day before a deadline two or more days off, «h» 30 minutes
+    before a timed item today or tomorrow; None for any other item (an undated deed never)."""
     if item.start_at is None:
         return None
     now, today, start = ctx.clock.now(), ctx.clock.today(), ctx.clock.local(item.start_at)
@@ -122,6 +138,8 @@ def offer_due(ctx: AppContext, kind: str, item: Item) -> datetime | None:
 
 
 async def pending_for(ctx: AppContext, item_id: int) -> bool:
+    """The item already has an unsent reminder of its own: one set by its button, never one that only shares the
+    title."""
     return bool(await ctx.db.fetchval("SELECT 1 FROM reminders WHERE sent = 0 AND item_id = ? LIMIT 1", (item_id,)))
 
 
@@ -139,6 +157,8 @@ COMMAND_KEYS: dict[str, str] = {}  # «oc:<command>» -> its record's key, so an
 
 def command_offer(key: str, label: str, command: str,
                   asks: Callable[[AppContext, Occasion], Awaitable[bool]]) -> Discover:
+    """A next-step button under the model's answer whose press answers with a command's output:
+    «oc:<command>» when `asks` (code, never the model) reads the question as one that command answers."""
     async def make(ctx: AppContext, event: Occasion) -> InlineKeyboardButton | None:
         return InlineKeyboardButton(text=label, callback_data=f"{COMMAND}{command}") if await asks(ctx, event) else None
     COMMAND_KEYS[f"{COMMAND}{command}"] = key
@@ -146,6 +166,7 @@ def command_offer(key: str, label: str, command: str,
 
 
 async def _asks_history(ctx: AppContext, event: Occasion) -> bool:
+    """The owner's «когда я последний раз …», with his history tools on."""
     return ctx.runs_instance and LAST_TIME.search(event.text) is not None and bool(await ctx.kv.get("history_tools"))
 
 
@@ -164,6 +185,7 @@ def _week(days: object, today: date) -> list[str]:
 
 
 def _lock(ctx: AppContext) -> asyncio.Lock:
+    """One person's hints, one at a time: two messages handled at once never both find a hint unshown."""
     return ctx.extras.setdefault("hints.lock", asyncio.Lock())
 
 
@@ -196,7 +218,7 @@ async def _pick(ctx: AppContext, where: str, event: Occasion) -> Discover | None
         if (record.repeat or record.where != where or ((record.first_day or record.guests) and ctx.runs_instance)
                 or (limited and not record.first_day)):
             continue
-        if await ctx.kv.get(record.key):
+        if await ctx.kv.get(record.key):  # shown (a day, or True in an older base) or used
             continue
         try:
             if record.trigger is not None and not await record.trigger(ctx, event):
@@ -244,6 +266,8 @@ async def _offer(ctx: AppContext, where: str, event: Occasion) -> InlineKeyboard
 
 
 async def give_back(ctx: AppContext, button: InlineKeyboardButton | None, line: str = "") -> None:
+    """The receipt carrying a next-step button never went out: its day slot and its miss are his again (a hint's own
+    button, neither «of:» nor «oc:», spends nothing); a once-hint `line` it carried is his again too."""
     if line:
         key = next((d.key for d in ctx.discover if not d.repeat and d.text == line), None)
         if key is not None:
@@ -276,6 +300,8 @@ async def used(ctx: AppContext, key: str) -> None:
 
 
 async def take_back(ctx: AppContext, key: str) -> None:
+    """The message the hint rode on never went out: the hint is his again and not counted for the day (a first day's
+    hint never was, so the day's limited one stays counted)."""
     async with _lock(ctx):  # the same lock as hint(): neither overwrites the other's SHOWN
         await _take_back(ctx, key)
 

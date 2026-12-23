@@ -93,6 +93,8 @@ async def deadlines_ahead(ctx: AppContext, day: date) -> list[tuple[Item, int]]:
 
 
 async def important(ctx: AppContext, day: date) -> list[tuple[Item, int]]:
+    """His high deeds with days left: overdue work first (the morning shows no other overdue), then today's and the
+    deadlines up to the first day they are reminded, by date. Undated ones never: they are not reminded."""
     def high(item: Item) -> bool:
         return importance.rank(item.meta) == 0 and item.topic not in NON_PLAN_TOPICS
     found = [(i, (local_day(ctx, i.start_at) - day).days)
@@ -145,6 +147,7 @@ async def sport_lines(ctx: AppContext, day: date) -> list[str]:
 
 
 async def _tests_to_revise(ctx: AppContext, day: date) -> list[str]:
+    """A test (кр, экзамен…) is an event, so no deadline post has it; the morning says «пора повторять»."""
     lines = []
     for left in REPEAT_OFFSETS:
         for due, item in await active_between(ctx, day + timedelta(days=left), day + timedelta(days=left + 1),

@@ -1,3 +1,12 @@
+"""Where a person's data lives: data/users/<id>/ (planner.db, about.md, tokens), one folder per person.
+
+In the older layout the owner's files lived in data/ itself: prepare_owner() moves them once at start, after an online
+backup to data/backups/, and checks COUNT(*) of every table before and after; any failure puts everything back and
+the bot runs on the old layout (the owner is told). No row is rewritten: the base and the files only change folder.
+
+The owner's vault and vault_out stay in data/: the Mac's rsync keys are pinned to them (rrsync).
+An image from before the move would open a fresh empty data/planner.db: deploy/rollback.sh refuses it.
+"""
 
 from __future__ import annotations
 
@@ -61,6 +70,10 @@ def person_layout(settings: Settings, user_id: int) -> Layout:
 
 
 def ensure_backup_key(root: Path) -> Path:
+    """A person's own backup key: 32 random bytes as one hex line, 600, made once and never
+    changed. deploy/localbackup.sh seals his copies with it; /forget removes it with his folder, and his old copies
+    become unreadable once the 14-day keys set has rotated. The owner has none. An unwritable key is not fatal: the
+    backup script makes it that night."""
     path = root / BACKUP_KEY
     if path.exists():
         return path

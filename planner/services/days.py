@@ -1,3 +1,9 @@
+"""Another person's /day and /week: his own items day by day, drawn by code.
+by_day and line are the one renderer of items by day, the summary post's too (features/board).
+
+A feature adds its lines of a day through ctx.day_sections (study: the group's classes and work, once he joined
+it). Items without a date are not listed here: they are /dd's and the answers'.
+"""
 
 from __future__ import annotations
 
@@ -22,7 +28,7 @@ DAY = 2  # /day: today and tomorrow
 WEEK = 7  # /week: seven days from today
 MAX_CHARS = 3900  # one Telegram message is 4096 characters; a busy week is cut at whole lines below that
 MORE = "…и ещё дела — не влезли в одно сообщение"
-KINDS = {"itmo": "Учёба", "work": "Работа", "gym": "Зал"}
+KINDS = {"itmo": "Учёба", "work": "Работа", "gym": "Зал"}  # the card's kind of a deed, by its topic
 
 
 def line(ctx: AppContext, item: Item, title: str | None = None) -> str:
@@ -34,6 +40,10 @@ def line(ctx: AppContext, item: Item, title: str | None = None) -> str:
 
 
 async def by_day(ctx: AppContext, start: date, count: int) -> dict[date, list[Item]]:
+    """The items of each day of [start, start + count) in one query: routines expanded, twins one
+    (services/dedupe), all-day first, then by time, high before ordinary before low at one time.
+    Matches (sport) included: the caller decides on them; a match is never a twin of his own item, so his line is
+    not lost to it."""
     found: dict[date, list[Item]] = {start + timedelta(days=n): [] for n in range(count)}
     for day, item in await active_between(ctx, start, start + timedelta(days=count)):
         found[day].append(item)

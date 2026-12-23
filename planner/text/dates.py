@@ -227,6 +227,7 @@ _TRAILING_TIME_RE = re.compile(r"\s*(?:[-–—]\s*)?(?:(?:в|к|на|до)\s+)?
 
 
 def normalize_times(text: str) -> str:
+    """«созвон - 11 00», «с 11 30 до 15 00» -> «… 11:00», «с 11:30 до 15:00» (only after a dash or a preposition)."""
     def fix(m: re.Match) -> str:
         h, mi = next((g for g in zip(m.groups()[::2], m.groups()[1::2], strict=False) if g[0]), (None, None))
         return f"{int(h)}:{mi}" if h and int(h) < 24 and int(mi) < 60 else m.group(0)
@@ -235,6 +236,7 @@ def normalize_times(text: str) -> str:
 
 
 def strip_trailing_time(title: str) -> str:
+    """'созвон - 11:00' -> 'созвон' once the time lives in start_at."""
     cleaned = _TRAILING_TIME_RE.sub("", title).strip(" -–—")
     return cleaned or title
 

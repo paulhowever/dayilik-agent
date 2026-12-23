@@ -94,6 +94,7 @@ async def _habits(ctx: AppContext) -> dict[str, Any] | None:
 
 
 async def _topics(ctx: AppContext) -> dict[str, Any] | None:
+    """The owner's forum topics by their names; another person has no such theme."""
     if rights.is_person(ctx) or not ctx.forum:
         return None
     found = [t for t in await ctx.topics.all() if t.role and t.role not in NO_TOPICS]

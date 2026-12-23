@@ -28,6 +28,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 REMIND_RE = re.compile(r"^\s*(напомни|напомнить|поставь напоминание|напоминание)(?![а-яё])", re.IGNORECASE)
+# The request said after the time («завтра в 9 напомни полить цветы»): the imperative only — «напомнить Коле»
+# and «отправить напоминание» inside a line are his deeds, not a request to the bot
 REMIND_ANYWHERE_RE = re.compile(r"(?<![а-яё])(?:напомни|поставь\s+напоминание)(?![а-яё])", re.IGNORECASE)
 SNOOZES = (("+15 мин", 15), ("+1 ч", 60), ("Завтра", 24 * 60))
 MAX_AHEAD = timedelta(days=366)
@@ -99,7 +101,7 @@ async def handle(ctx: AppContext, text: str, *, chat_id: int, thread_id: int | N
     try:
         is_reminder, due, what = await _parse(ctx, text)
     except BudgetExceeded as exc:
-        if msg is not None:
+        if msg is not None:  # his too: a time said outright is read by code
             return await _without_model(ctx, text, msg, exc)
         await ctx.tg.send("на сегодня лимит запросов к модели всё, напоминание не поставил", thread_id=thread_id,
                           reply_to=reply_to, chat_id=chat_id)

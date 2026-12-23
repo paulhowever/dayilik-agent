@@ -275,10 +275,19 @@ class Actions:
         return (await self._undo(group_id=group_id, item_id=item_id))[0]
 
     async def undo_last(self) -> tuple[list[Item], list[str], list[str], list[Item]]:
+        """/undo: the owner's last action taken back; the items restored, the keys of the settings put back, those
+        left as they are because something wrote them after the change, and the items left as they are for
+        the same reason."""
         return await self._undo()
 
     async def _undo(self, *, group_id: str | None = None,
                     item_id: int | None = None) -> tuple[list[Item], list[str], list[str], list[Item]]:
+        """Revert the latest (or given) action group, restoring each item's state (and a setting's value) before it.
+
+        With item_id only that item's part of the group is reverted, so ↩️ on one card never touches
+        other items changed by the same edit. Only what the action changed goes back: a field written since by
+        someone else (a background sync) stays, and an item whose changed field was written again stays whole.
+        """
         restored: dict[int, Item] = {}
         settings: list[str] = []
         stale: list[str] = []
@@ -294,6 +303,8 @@ class Actions:
                 if not e.undone and (e.item_id is not None or e.action == "setting")
                 and (item_id is None or e.item_id == item_id)
             ]
+            # decided per item over the group's whole change before anything is written, so an item is either
+            # taken back or left as it is, never half
             for iid in dict.fromkeys(e.item_id for e in entries if e.item_id is not None):
                 own = [e for e in entries if e.item_id == iid]
                 first, last = own[0].before, own[-1].after
@@ -304,10 +315,10 @@ class Actions:
             for entry in reversed(entries):
                 if entry.item_id in kept:
                     continue
-                if entry.action == "setting":
+                if entry.action == "setting":  # the old value back; its hooks run after the transaction
                     assert entry.before is not None and entry.after is not None
                     if await self.ctx.kv.get(entry.after["key"]) != entry.after["value"]:
-                        stale.append(entry.after["key"])
+                        stale.append(entry.after["key"])  # written since — not his old value over the new one
                         continue
                     await self.ctx.kv.set(entry.before["key"], entry.before["value"])
                     await self.ctx.journal.add(g.id, "undo", None, None, entry.before, g.actor)
@@ -343,6 +354,8 @@ class Actions:
         return list(restored.values()), list(dict.fromkeys(settings)), list(dict.fromkeys(stale)), list(kept.values())
 
 
+# what /undo never weighs as the action's change: identity, timestamps, and the bookkeeping the undo keeps live
+# anyway (calendar link and digest, the source line; meta is weighed key by key below)
 _UNDO_LIVE = {"id", "uid", "created_at", "updated_at", "calendar_uid", "meta",
               "source_chat_id", "source_msg_id", "source_thread_id", "source_line_hash"}
 _UNDO_LIVE_META = set(SYNC_KEYS)  # keep_sync_meta copies them from the live item

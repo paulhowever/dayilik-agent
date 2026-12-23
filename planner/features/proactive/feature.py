@@ -1,3 +1,4 @@
+"""The proactive feature: four scheduled messages, their buttons."""
 
 from __future__ import annotations
 
@@ -51,6 +52,8 @@ async def morning_job(ctx: AppContext) -> None:
 
 
 async def _empty_morning_line(ctx: AppContext) -> None:
+    """A guest's first scheduled morning on an empty plan: one line, once in his life; after that, silence.
+    Not on the day of his «Согласен»: the welcome has told him already (access.decisions.welcome)."""
     today = ctx.clock.today().isoformat()
     if ctx.runs_instance or await ctx.kv.get(MORNING_EMPTY_DAY) != today or await ctx.kv.get(WELCOMED_DAY) == today:
         return

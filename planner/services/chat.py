@@ -44,7 +44,7 @@ async def chat_text(ctx: AppContext, msg: IncomingMessage, *, quoted: str | None
     if (await ctx.intake.route(msg))[1]:
         return  # a feature's own message by code (a trainee's workout mark, the coach feature): no model
     text = msg.text
-    said_level = chat_actions.level.asked(text)
+    said_level = chat_actions.level.asked(text)  # «отчёт теперь важный»: a card, no model; no such deed: talk
     if said_level is not None and (card := await chat_actions.level.card(ctx, *said_level)) is not None:
         await ctx.tg.send(card[0], reply_to=msg.msg_id, kb=card[1], **where)
         return

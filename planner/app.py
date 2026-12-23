@@ -125,6 +125,9 @@ async def owner_chat(settings: Settings) -> int | None:
 
 
 async def start_access(ctx: AppContext, bot: Bot) -> asyncio.Task | None:
+    """data/common.db and the requests now; every approved person's context in the task it returns, so the owner's
+    polling starts without waiting for them. None: the table did
+    not load, nobody else is let in until the next start."""
     settings = ctx.settings
     common = Database(str(Path(settings.data_dir) / COMMON_DB), core=False)
     await common.connect()

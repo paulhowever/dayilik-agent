@@ -1,7 +1,13 @@
+// The map of «Память». A calm radial map the
+// code lays out the same way at every opening: «ты» in the middle, up to six themes around it, their points as dots,
+// a thin arc where a fact names a subject. A theme tapped is the focus: it stands in the middle, its points fan out
+// around it, the other themes go to the edge as dots; the focused theme tapped again is the whole map (app.js adds
+// «Вся карта» and Telegram's «Назад»). SVG, no library; server text only through textContent; the move is CSS
+// (200 ms, none for reduced motion).
 (function () {
   "use strict";
   var NS = "http://www.w3.org/2000/svg";
-  var THEME = 22, YOU = 12, LEAF = 4, FAR = 32;
+  var THEME = 22, YOU = 12, LEAF = 4, FAR = 32;  // radii: a theme is a zone of 44; a point lies 32 from it
   var NAME = THEME + 10, LINE = 14;  // a theme's name: its first line this far from the middle, the second a line on
 
   function svg(tag, cls, attrs) {
@@ -39,7 +45,7 @@
   // box: the section the map fills (its width is the map's, one unit a pixel); graph: GET /api/memory/graph;
   // focus: a theme's id or null; onTheme(id): a theme was tapped. Returns {focus(id)}: the same nodes, moved.
   function draw(box, graph, focus, onTheme) {
-    var w = Math.max(240, Math.round(box.clientWidth)), h = window.innerWidth <= 320 ? 220 : 240;
+    var w = Math.max(240, Math.round(box.clientWidth)), h = window.innerWidth <= 320 ? 220 : 240;  // the map's height
     var cx = w / 2, cy = h / 2, rx = w / 2 - 56, ry = h / 2 - 42, themes = graph.themes || [];
     var map = svg("svg", "graph", { viewBox: "0 0 " + w + " " + h, width: w, height: h, role: "group",
       "aria-label": "Карта памяти" });
@@ -51,6 +57,10 @@
       var a = -Math.PI / 2 + 2 * Math.PI * i / themes.length;
       var x = cx + rx * Math.cos(a), y = cy + ry * Math.sin(a);
       var g = svg("g", "node theme", { role: "button", tabindex: "0" });
+      // The name stands where no other theme's does (the browser tests lay out every set of the six): toward the middle
+      // for the top theme and the low ones, away from it for a theme at a side, whose neighbours above and
+      // below leave the middle no room. Its points fan away from the name: up or down from the top and the bottom
+      // theme, sideways from the rest
       var s = Math.sin(a), side = Math.abs(Math.cos(a)) > 0.01, up = i > 0 && (s < 0 || s > 0.6);
       var out = side ? (Math.cos(a) > 0 ? 0 : Math.PI) : a, spread = side ? 1 : 1.6;
       g.appendChild(svg("circle", null, { r: THEME }));
@@ -84,7 +94,7 @@
       themes.forEach(function (t) {
         var n = nodes[t.id], on = t.id === id, away = !!id && !on;
         n.g.classList.toggle("focus", on);
-        n.g.classList.toggle("away", away);
+        n.g.classList.toggle("away", away);  // a dot at the edge: no target, no tab stop
         n.g.setAttribute("aria-label", t.title + ", " + t.count + (on ? ", назад ко всей карте" : ""));
         n.g.setAttribute("aria-pressed", on ? "true" : "false");
         n.g.setAttribute("tabindex", away ? "-1" : "0");

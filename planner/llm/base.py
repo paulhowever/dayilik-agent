@@ -48,6 +48,8 @@ class CallDeadline(ProviderUnavailable):
     """The call with its retries and fallbacks outlived CALL_DEADLINE: no second try, the caller says it is down."""
 
 
+# One call with every retry and fallback (the SDK alone: 60 s x 3 tries) must end before the shutdown stops waiting
+# for a handler (lifecycle.GRACE, 95 s): past it a deploy cuts the message, and Telegram never sends it again.
 CALL_DEADLINE = 75.0
 
 
@@ -135,6 +137,9 @@ class Reserved:
     total: int = 0
 
 
+# What one call is reserved for under the lock: a pessimistic size, well above a typical call, so parallel
+# messages overshoot a ceiling by at most one call, as when the lock held the whole call. A fixed number, not the
+# task's average: no DB read under the lock, and a new person has no history.
 CALL_ESTIMATE = 20_000
 
 

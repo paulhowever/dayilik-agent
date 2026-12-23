@@ -185,6 +185,8 @@ def _clip(blocks: list[str]) -> str:
 
 
 def current(clock: Clock, dated: list[tuple[date, Item]]) -> list[tuple[date, Item]]:
+    """The dated rows without past events: nobody closes a test that has passed, the board drops it too;
+    a multi-day event still on is today's, first."""
     today = clock.today()
     ongoing = [(today, i) for d, i in dated if i.type == ItemType.EVENT and d < today and i.end_at is not None
                and clock.local(i.end_at).date() >= today]
@@ -192,6 +194,9 @@ def current(clock: Clock, dated: list[tuple[date, Item]]) -> list[tuple[date, It
 
 
 def week_blocks(clock: Clock, dated: list[tuple[date, Item]], marked: bool = False) -> list[str]:
+    """Overdue work, then this week, the next two and later, each split into its events and its homework and
+    deadlines (the kind is the item's type, as in the board's «🎓 Учёба»); both /dd draw it, rows already
+    passed through current(). marked: «!» of a high deed, his own /dd only."""
     today = clock.today()
     monday = week_monday(today)
     blocks = []

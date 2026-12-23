@@ -1,3 +1,4 @@
+"""«переименуй X с «Прочитать» на «Законспектировать», без дд»: a new title (and the date off) with «Да»."""
 
 from __future__ import annotations
 
@@ -15,8 +16,8 @@ if TYPE_CHECKING:
     from planner.context import AppContext
 
 ARROW = re.compile(r"\s*(?:->|→)\s*")
-UNDATED_SAID_RE = re.compile(r"\bбез\s+(?:дд|дат\w*|дедлайн\w*|срок\w*)")
-TAIL_RE = re.compile(r",?\s*" + UNDATED_SAID_RE.pattern + r"\s*$")
+UNDATED_SAID_RE = re.compile(r"\bбез\s+(?:дд|дат\w*|дедлайн\w*|срок\w*)")  # the «без дд» form too
+TAIL_RE = re.compile(r",?\s*" + UNDATED_SAID_RE.pattern + r"\s*$")  # «Прочитать, без дд»: the date off, no title
 
 
 def normalize(arg: str) -> Proposed | None:

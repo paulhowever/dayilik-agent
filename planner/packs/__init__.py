@@ -38,6 +38,13 @@ class Pack:
 CORE = "core"
 OWNER = "owner"
 PACKS: tuple[Pack, ...] = (
+    # The core loop (intake, capture, journal, /undo, reminders) is the core's; these are its features.
+    # media: his photos, PDFs and xlsx, not voice or records (MediaFeature.takes)
+    # praise: a guest's closed deed brings a sticker on his praise_sticker, no words and no clips
+    # board: a guest's plan message, three days in his private chat, summary and itmo in his own group; pinned by
+    # the bot once (bot_pins), never in the owner's group
+    # mycal: his own calendar by its secret iCal link, read only; the owner has iCloud over CalDAV
+    # forum: a guest's own group with topics, on his «сделай беседу»; inert for the owner
     Pack(CORE, "Ядро", ("praise", "media", "proactive", "board", "phrase", "mycal", "forum"),
          guest_ready=("praise", "media", "proactive", "mycal", "forum", "board", "phrase"),
          # no evening or week for a guest; his month on the 1st (a picture of his own closed lines)
@@ -45,18 +52,21 @@ PACKS: tuple[Pack, ...] = (
          guest_settings=("morning_time", "deadlines_time", "monthly_time", "quiet_hours", "hints", "morning_sticker",
                          "praise_sticker", "important_offsets", "important_kinds", "call_name", "phrase_on",
                          "phrase_themes", "bot_pins", "plan_pin_days", "tone", "tone_swear"), screen="time"),
+    # schedule: a guest's own weekly classes from a file, synced at start and on the key; no Sunday job
     Pack("itmo", "Учёба ИТМО", ("myitmo", "signup", "homework", "group", "study", "schedule"),
          guest_ready=("study", "schedule"), guest_settings=("study_hide", "classes"), screen="study"),
     # A guest: his own matches after his «включи футбол» (sport, off by default); his teams and the UCL on his keys
     Pack("sport", "Спорт", ("sport",), guest_ready=("sport",), guest_jobs=("sport.sync",),
          guest_settings=("sport", "sport_ucl", "sport_teams"), screen="sport"),
+    # A guest: quotes, the morning section and the alert over the process's one poll, after his «включи» (markets_on);
+    # no dividends, AI radar or broker
     Pack("money", "Деньги", ("markets",), guest_ready=("markets",), guest_jobs=("markets.alert",),
          guest_settings=("markets_on", "market_morning", "market_crypto", "market_currencies", "market_shares",
                          "market_alert_pct", "market_alert_crypto_pct"), screen="money"),
     Pack("coach", "Тренировки", ("coach",), guest_ready=("coach",)),
     Pack(OWNER, "Личное владельца", ("rhythm", "mail", "links", "memory", "devpulse"), personal=True),
 )
-GUEST_PACKS = tuple(p.name for p in PACKS if not p.personal)
+GUEST_PACKS = tuple(p.name for p in PACKS if not p.personal)  # all but the personal ones
 _warned: set[str] = set()  # unknown PACKS names, told once per process
 
 

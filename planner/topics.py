@@ -40,6 +40,9 @@ ALIASES = {
 # The owner's plan topics: the bot never posts there, whatever the setting quiet_topics says, except its one live
 # plan message in each (features/board), sent inside plan_post(role) and edited in place since.
 HARD_QUIET = frozenset({"summary", "itmo"})
+# Topics the bot does not read (all but summary, itmo, the feed, «бот» and rhythm): a message there is not stored,
+# parsed, transcribed or routed. Items filed there stay where they are,
+# and news from «бот» may still be filed there (capture reads «бот», not the topic).
 UNREAD_ROLES = frozenset({"it", "work", "me", "gym", "fam"})
 # Never a target of the bot's sends, whatever quiet_topics says: the plan topics, docs (no access at all) and the
 # topics it does not read.
@@ -82,9 +85,13 @@ CHAT_ROLES = frozenset({"bot", "private", "feed"})
 # Topics whose messages are free-form notes: the whole message is one note the bot remembers (no tasks).
 # it / work: ideas and improvements, vacancies; me: own ideas and wishes. The «бот» chat can develop them.
 NOTE_ROLES = {"me", "it", "work"}
+# The rule is a white list: only these are read. A
+# topic named without an alias («Зал») or one the bot never learned (role None) is not read at all.
 READ_ROLES = frozenset({"summary", "itmo", "rhythm"}) | CHAT_ROLES
 # Topics whose content never reaches an LLM.
 NO_LLM_ROLES = {"docs"}
+# Topics the bot does not touch at all: not stored, not parsed, not indexed.
+# docs: the owner's documents — the bot has no access to them at all; reminds: his store of things to look at later.
 IGNORED_ROLES = {"yt", "eng", "lve", "check_list", "docs", "reminds"}
 
 

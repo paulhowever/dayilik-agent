@@ -1,3 +1,7 @@
+"""The level of a deed by his word: «важно», «срочно», «обязательно», `!` first or
+`!!` last make it high; «не горит», «не срочно», «неважно», «если успею» low; no word — ordinary (no key in meta).
+A single `!` at the end is a feeling, not a level («купить молоко!»). An exam, a test, a defence, a кр, an interview
+are high by their kind. Pure helpers: services and features import them."""
 
 from __future__ import annotations
 
@@ -12,6 +16,9 @@ KEY = "importance"  # Item.meta[KEY]; an ordinary deed has no key
 
 _NOT_RU = r"(?<![а-яё])"
 _END_RU = r"(?![а-яё-])"
+# The word counts only where he puts a mark on the line: at its start («важно: отчёт», «важно не забыть паспорт») or
+# at its end after a comma or a colon («отчёт до пт, срочно»). Inside a sentence («узнать, что важно для собеса»),
+# a quote or a link it is his speech: neither the level nor the title changes.
 _HIGH_WORDS = r"(?:важно|срочно|обязательно|критично|приоритет)"
 _LOW_WORDS = (r"(?:не\s+горит|не\s+срочно|не\s*важно(?:,?\s+когда)?|не\s+обязательно|если\s+успею|когда-нибудь|"
               r"по\s+возможности|низкий\s+приоритет)")
@@ -31,6 +38,9 @@ _HIGH_START, _HIGH_END = _start(_HIGH_WORDS), _end(_HIGH_WORDS)
 _LEAD_RE = re.compile(r"^\s*(?:!+|" + _MARKS + r")\s*")
 _TAIL_RE = re.compile(r"\s*(?:!{2,}|" + _MARKS + r")\s*$")
 _URL_END_RE = re.compile(r"\S*(?:https?://|www\.|t\.me/)\S*$", re.I)
+# His own exam, test, interview or defence, named first (after «завтра», «сдать», «написать»): not a subject
+# («лаба по защите информации»), not someone else's («подарок другу к защите», «помочь другу с кр»).
+# A kind's group name → its word in the setting important_kinds (all five by default)
 KINDS = {"exam": "экзамен", "credit": "зачёт", "defence": "защита", "test": "кр", "interview": "собес"}
 _KIND_RE = re.compile(
     r"^\s*(?:(?:сегодня|завтра|послезавтра|сдать|сдавать|написать|писать|пройти|в\s+(?:пн|вт|ср|чт|пт|сб|вс))\s+)*"

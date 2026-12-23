@@ -209,7 +209,7 @@ CREATE TABLE IF NOT EXISTS reminders (
     due_at TEXT NOT NULL,
     sent INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
-    item_id INTEGER
+    item_id INTEGER  -- the item a «⏰ Напомнить» press set it for; NULL for «напомни …» in words
 );
 CREATE INDEX IF NOT EXISTS reminders_due ON reminders (sent, due_at);
 

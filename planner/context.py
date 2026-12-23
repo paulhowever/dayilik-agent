@@ -81,6 +81,9 @@ class RoutinesApi:
 
 @dataclass(frozen=True)
 class CalendarApi:
+    """The Mini App's «Календарь» row over this person's own calendar link; the
+    webapp knows no feature and never sees the link. state(ctx) -> {connected, events, failing}; connect(ctx, link) ->
+    {text, connected}; disconnect(ctx) -> {text}."""
 
     state: Callable[[AppContext], Awaitable[dict[str, Any]]]
     connect: Callable[[AppContext, str], Awaitable[dict[str, Any]]]
@@ -154,6 +157,8 @@ class AppContext:
     # person_buttons: async (ctx) -> (text, callback_data) | None, run in another person's context: a button of a
     # feature on his row of the owner's /users, the person's name added (study: add him to the group's layer)
     person_buttons: list[Callable[[AppContext], Awaitable[tuple[str, str] | None]]]
+    # layer_asks[key]: a layer only the owner turns on that a guest may ask for (services/layer_ask: study,
+    # coach); registered in both contexts — the guest's state, the owner's turn
     layer_asks: dict[str, Layer]
     # setting_hooks[key]: async (ctx) -> Any, run after save_setting stored that key (classes: the plan follows now);
     # a str it returns is added to the answer (a warning); an exception reaches the command as before
@@ -369,7 +374,7 @@ async def build_context(
         features = load_features(instance_feature_names(settings))
     ctx.features = []
 
-    if not ctx.runs_instance:
+    if not ctx.runs_instance:  # seeded owner abbreviations are dropped from another base: its own and the common stay
         await ctx.glossary.drop_seed(keep=COMMON)
     await ctx.glossary.seed(COMMON)
     failed: list[str] = []

@@ -1,3 +1,9 @@
+"""One plan line = one item, however many times the owner posts, copies or re-pins the plan.
+
+Twins: the same day (or both undated) and the same words («сдать отчёт» = «отчёт - сдать»), or the same
+start time and one title inside the other («англ» 10:00 = «английский (обяз.)» 10:00), or a class from my.itmo and
+a hand-made class of the timetable at the same time, or two lines without a time on one day, one title inside the
+other, of one subject («матан» and «кр по матану»)."""
 
 from __future__ import annotations
 
@@ -35,7 +41,7 @@ def twins(ctx: AppContext, a: Item, b: Item, *, same_day: bool = False) -> bool:
     if same_title(a.title, b.title):
         return True
     if ta is not None and ta == tb and _class(a) and _class(b) and _class(a) != _class(b):
-        return True
+        return True  # «английский (обяз.)» from the settings and «English (практика)» from my.itmo at 10:00
     if ta is None and tb is None and a.start_at is not None and b.start_at is not None and one_deed(a, b):
         return True
     return ta is not None and ta == tb and close_title(a.title, b.title)

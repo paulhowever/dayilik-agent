@@ -1,3 +1,8 @@
+"""The «запомни» facts and the class links as markdown in data/vault_out/memory, so the
+vault's graph draws facts, subjects and months as nodes. One file per theme (a subject the code found in the text,
+else «прочее»), each line links its month ([[2026-11]], by `at`) and its subject; index.md links the themes and
+months. The code picks the links, never a model; people are not nodes. Written by vault_out.export
+only when the text changed."""
 
 from __future__ import annotations
 
@@ -44,7 +49,7 @@ async def memory_files(ctx: AppContext) -> dict[str, str]:
     for f in await ctx.kv.get("memory_facts") or []:
         if isinstance(f, dict) and f.get("text"):
             m = _MONTH_RE.match(str(f.get("at") or ""))
-            mark = " (вывел сам)" if is_inferred(f) else ""
+            mark = " (вывел сам)" if is_inferred(f) else ""  # a guess of the bot's, not his word
             put(_theme(str(f["text"]), subjects), str(f["text"]) + mark, f"{m[1]}-{m[2]}" if m else None)
     for k, v in dict(await ctx.kv.get("class_links") or {}).items():
         put(_theme(str(k), subjects), f"ссылка на «{k}» — его {link_label(str(v))}", None)

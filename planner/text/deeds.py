@@ -60,6 +60,7 @@ _DAY_WORD_RE = re.compile(
     r"четверг\w*|пятниц\w*|суббот\w*|воскресень\w*)(?![а-яё])", re.IGNORECASE)
 
 
+# Today as he writes it in a hurry: the model dates these right, the code must keep it
 _TODAY_SLANG_RE = re.compile(r"(?<![а-яё])(?:с[её]дня|щас|до\s+конца\s+дня)(?![а-яё])", re.IGNORECASE)
 
 
@@ -76,6 +77,8 @@ _LEAD_WHEN = {"седня", "щас", "конца", "дня", "утром", "д�
 
 
 def deed_for_a_day(text: str) -> bool:
+    """«щас полить цветы», «завтра в 9 купить молоко»: a day named and, past the words of when, an infinitive
+    first — a plain deed, never a question. The model's «maybe» on these is a hedge."""
     if "?" in text or not names_day(text):
         return False
     for word in _words(text):
@@ -91,6 +94,8 @@ def mentions_when(text: str) -> bool:
 
 
 def is_plain_note(src_text: str, lines: str) -> bool:
+    """Only a real note keeps his whole message: the model's lines carry no date and he asked for no task. A dated
+    deed written in a note topic takes the model's lines (a range, a deadline)."""
     return not (mentions_when(lines) or _ASK_TASK_RE.search(src_text))
 
 
@@ -158,6 +163,8 @@ _DD_RE = re.compile(r"(?<![а-яё])(?:дд|дедлайн\w*)(?![а-яё])", re
 
 
 def _not_a_deed(title: str, line: str, others: bool) -> bool:
+    """A piece the model cut from a line that has its deed elsewhere: «+ тесты», «(+взять зарядку)», «закинь
+    таску», «дд» of «отменить бронь, дд завтра вечером» (the term, not a deed)."""
     if not others:
         return False
     words = _words(title)

@@ -1,3 +1,11 @@
+"""What the night's deploy changed, told to the owner: one silent message in the «бот» topic.
+
+deploy/autoupdate.sh appends to data/.changes_pending after each deploy: «version V», then one «- phrase» per
+deployed commit with a «Владельцу:» line (the author's own words, as plain as for a beginner), then «tech N» for the
+commits he will not notice. The bot reads it at start and every 5 minutes (scheduler core.changes), outside the
+quiet hours only (the deploy runs at night: the line waits for the morning), sends it and removes the file. Two
+deploys before he heard of the first make one message. The text is the commits', not a model's retelling.
+"""
 
 from __future__ import annotations
 
@@ -77,6 +85,11 @@ def ticket_fixes(text: str) -> list[tuple[int, str]]:
 
 
 async def _announce(ctx: AppContext) -> bool:
+    """Send the pending line, if any, and remove the file. True when a message went out.
+
+    The file is renamed before the send: a crash (or a failed removal) after it leaves .changes_sending, which the
+    next run only removes, never sends again. Better a line lost in a crash than told twice.
+    """
     path = pending_path(ctx)
     sending = path.with_name(SENDING)
     if sending.exists():

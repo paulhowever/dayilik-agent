@@ -43,6 +43,9 @@ def _tokens(text: str) -> list[str]:
 
 
 def covers(words: str, title: str) -> bool:
+    """Every word of `words` is in the title, a number exactly, and the title has no other number: «коллок»
+    covers «клк по матану», «лаба 2 по стате» never covers «лаба 1 по стате», «дз по матану» not «лаба по матану».
+    """
     want, have = _tokens(words), _tokens(title)
     if not any(len(w) >= 3 for w in want):
         return False

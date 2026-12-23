@@ -1,3 +1,8 @@
+"""The two live plan messages: itmo (open study work by date) and summary (a calendar of fourteen days from today,
+everything dated on its day — classes, study, his own items, routines, a count of the matches — with its link, then
+later and undated). Rendered from the items, edited in place
+when the text changed, sent again once when the message is gone.
+"""
 
 from __future__ import annotations
 
@@ -32,11 +37,11 @@ log = logging.getLogger(__name__)
 
 STATE = "state:plan_board"  # role -> {id, thread, hash}: the message and the hash of the text it shows
 LIMIT = 4096  # Telegram's message, in UTF-16 units of the text after the markup
-DEBOUNCE = 5.0
+DEBOUNCE = 5.0  # seconds after the last item change: longer would show a closed item long after the answer
 MAX_WAIT = 20.0  # …but no later than this after the first one, however long the changes go on
-RETRY = 120.0
+RETRY = 120.0  # seconds before a refused refresh is tried again
 RETRIES = 5  # then the next change or the daily job
-DAYS = 14
+DAYS = 14  # the days of the summary message, today first; later ones go to «Позже»
 WINDOW = 3  # the private chat's plan message: today, tomorrow, the day after
 DM = "dm"  # its role in STATE
 
@@ -57,7 +62,7 @@ class Section:
     empty: str | None = None  # shown when there are no lines; None leaves the section out
     hidden: int = 0
     tight: bool = False  # the head follows the previous block without an empty line
-    low: list[str] = field(default_factory=list)
+    low: list[str] = field(default_factory=list)  # the lines of «не горит» deeds: fit cuts them first
 
 
 def _render(head: str, sections: list[Section], tail: str | None = None) -> str:
@@ -73,6 +78,7 @@ def _render(head: str, sections: list[Section], tail: str | None = None) -> str:
 
 
 def _section(head: str | None, rows: list[tuple[str, Item]], empty: str | None = None, **kw: Any) -> Section:
+    """A section of (line, item) rows; the lines of «не горит» deeds are the first to go."""
     return Section(head, [line for line, _ in rows], empty,
                    low=[line for line, i in rows if importance.is_low(i.meta)], **kw)
 
@@ -119,6 +125,8 @@ def affects(event: ItemEvent) -> bool:
 
 @dataclass(frozen=True)
 class Naming:
+    """How the board names a subject: his short of it (services/subjects.shorts), and what reads a subject
+    in a title — his glossary and the subject's words."""
 
     shorts: dict[str, str]
     glossary: dict[str, str]
@@ -136,6 +144,7 @@ async def naming(ctx: AppContext) -> Naming:
 
 
 def study_title(item: Item, names: Naming | None = None) -> str:
+    """«матан: ЛР4 …»: the subject (his short of it) unless the title already says it; plain text."""
     title = " ".join(item.title.split())
     if item.subject:
         said = names.prefix(item.subject, title) if names is not None else (
@@ -146,6 +155,7 @@ def study_title(item: Item, names: Naming | None = None) -> str:
 
 
 def study_line(ctx: AppContext, item: Item, *, link: bool = True, names: Naming | None = None) -> str:
+    """«матан: ЛР4 … · до ср, 4 нояб»: the study title, the work's page linked."""
     label = linked(study_title(item, names), work_url(item) if link else None)
     said = study_when(ctx.clock, item)
     return f"{label} · {said}" if said else label
@@ -163,6 +173,8 @@ def _overdue(ctx: AppContext, item: Item) -> bool:
 
 
 def itmo_text(ctx: AppContext, study: list[Item], names: Naming | None = None) -> str:
+    """Events (what is on a day: classes, tests, labs), then deadlines («до …»), by date, then undated:
+    the kind is the item's type, the one that gives a line its «до»."""
     def line(i: Item) -> tuple[str, Item]:
         return f"• {'⚠️ ' if _overdue(ctx, i) else ''}{importance.mark(i.meta)}{study_line(ctx, i, names=names)}", i
 
@@ -219,6 +231,14 @@ def _shows(item: Item) -> bool:
 
 
 async def summary_text(ctx: AppContext, names: Naming | None = None, *, window: int | None = None) -> str:
+    """Fourteen days from today, each with its head and «—» when empty: everything dated on its day (classes,
+    study, his own items, routines; services/days, the renderer of /week) with its link, the matches one count;
+    overdue work in today with ⚠️, an event of several days on each of its days. Then later and undated (the board may
+    list them). Over the limit go: later, undated, the days from the end, today last.
+
+    window: a personal chat's plan of that many days, 2 or more: the head counts
+    today and tomorrow, a day also has its ctx.day_sections lines, his own messages are not linked, later and undated
+    are counts."""
     own = window is None
     count = DAYS if window is None else window
     today = ctx.clock.today()
@@ -267,6 +287,8 @@ async def summary_text(ctx: AppContext, names: Naming | None = None, *, window: 
 # --- the messages --------------------------------------------------------------------------------------------
 
 async def pins(ctx: AppContext) -> bool:
+    """The bot pins its plan message itself: a guest's (his private chat, his own group) and a solo owner's, while
+    bot_pins is on; never in the owner's planner group (he pins there himself)."""
     if ctx.runs_instance and ctx.owner.chat_id is not None:
         return False
     return bool(await ctx.kv.get("bot_pins"))
@@ -403,6 +425,11 @@ async def nowhere_warning(ctx: AppContext) -> str | None:
 
 
 class Board:
+    """Item events mark the board dirty; one task refreshes it `delay` seconds after the last of them (MAX_WAIT after
+    the first at the latest), so a message of ten lines is one edit. delay=None: no task (tests flush by hand).
+    A refresh Telegram refused (429, a dropped connection, a refused edit) leaves the board dirty and is tried again
+    RETRY seconds later (the 429's own wait if longer), RETRIES times; past that the next change or the 00:05 job
+    tries again."""
 
     def __init__(self, delay: float | None = DEBOUNCE) -> None:
         self.delay = delay

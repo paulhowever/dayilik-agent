@@ -63,6 +63,7 @@ def tidy(text: str) -> str:
     return "\n".join(out)
 
 
+# --- the model picks, the code draws --------------------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class Pick:

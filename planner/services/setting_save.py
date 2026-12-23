@@ -1,3 +1,4 @@
+"""The one way to write a setting: store it, journal it for /undo, re-arm the jobs, run the hooks of its key."""
 
 from __future__ import annotations
 
@@ -15,6 +16,8 @@ _BATCH: ContextVar[str | None] = ContextVar("setting_batch", default=None)
 
 @contextmanager
 def one_group() -> Iterator[None]:
+    """Every save inside is one journal group, so one /undo takes the whole batch back (a file's «Добавить», in the
+    chat and in the Mini App). A background save keeps its own «job:» group."""
     token = _BATCH.set(_BATCH.get() or uuid4().hex)
     try:
         yield
@@ -23,6 +26,11 @@ def one_group() -> Iterator[None]:
 
 
 async def save_setting(ctx: AppContext, key: str, value: object, *, background: bool = False) -> list[str]:
+    """The value stored and the jobs moved to it; the warnings of the key's hooks about what it means.
+
+    The value is validated by the caller (planner.settings.validate_setting), each in its own words. A change is one
+    journal group, so /undo takes it back; a background job's write (background=True) is a «job:» group /undo
+    skips. The journal keeps the key and the two values only."""
     return await save_settings(ctx, {key: value}, background=background)
 
 

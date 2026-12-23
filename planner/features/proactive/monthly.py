@@ -48,6 +48,8 @@ class Month:
     portfolio: list[tuple[int, float]] = field(default_factory=list)  # (day of month, % to the first day)
     imoex: list[tuple[int, float]] = field(default_factory=list)
     prev_done: int | None = None  # closed in the month before, None when the bot did not run then
+    # The lines dated in the month: closed, dropped and still open once their day passed; those closed on or
+    # before their day; those dropped. Closures of lines dated elsewhere or undated count in `closed` only.
     dated: int = 0
     on_time: int = 0
     dropped: int = 0
@@ -184,6 +186,9 @@ async def _broker(ctx: AppContext, first: date, end: date) -> Series:
 
 
 async def _series(ctx: AppContext, first: date, end: date) -> tuple[Series, Series]:
+    """(portfolio, IMOEX): both in % to their first day, by day of the month. The portfolio is the broker's daily
+    snapshots when there are two in the month; else the manual holdings priced back through the month, only
+    shares (rubles): crypto is priced in dollars and would be added to rubles. Neither: IMOEX is drawn alone."""
     broker = await _broker(ctx, first, end)
     try:
         positions = await ctx.db.fetchall("SELECT key, qty FROM portfolio_positions WHERE key LIKE 'share:%'")

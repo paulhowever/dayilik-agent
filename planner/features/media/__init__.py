@@ -1,3 +1,16 @@
+"""Media inputs: voice and video notes, photos/screenshots/PDF, xlsx, forwards.
+
+Routing of one media message (MediaFeature.handle):
+- docs topic: not touched at all (no download, no LLM, no index);
+- voice / video note: local faster-whisper -> transcript -> dispatch_text, like typed text (in the chat with the
+  bot: the chat path, like a typed question);
+- a long record (voice over 3 min, audio, video) in the chat with the bot: a background transcript job (longform);
+- xlsx: the table goes through the text intake (its rows are lines);
+- photo / image / PDF: Claude reads the file, the caption outranks it -> cards + "close this item?"; in the chat
+  with the bot (asks_capture) the items are recorded like news, with a receipt and «Не то»;
+- an album (media_group_id): the parts are collected for ~1.5 s, 2-3 photos/PDFs go to one parse under the
+  album caption with one answer (handle_album); other albums are handled part by part.
+"""
 
 from __future__ import annotations
 
@@ -25,9 +38,13 @@ if TYPE_CHECKING:
 CHAT_HINT = ("Файлы в чате с ботом в план не попадают: кидай их в summary или itmo, а сюда — "
              "вопросы текстом или голосом.")
 FILES_HINT = "Отсюда в план беру фото и PDF. Таблицы и другие файлы кидай в summary или itmo."
+# Another person's /help: what he may send; voice and records are not read for him
 GUEST_HELP = "Фото, PDF и xlsx — кидай сюда, запишу в план"
+# A hint by occasion (a guest's): a timetable typed by hand, three lines «пн 10:00 матан»
+# or the word itself, from one who has no classes and never sent a file
 SCHEDULE_HINT = "<i>Расписание можно фото или PDF — разложу пары сам.</i>"
 SCHEDULE_KEY = "state:hint:media.schedule"
+# «Ещё не пробовал»; no study word («пары»): a guest who said no to study hears none (test_scenario_non_student)
 SCHEDULE_LABEL = "Фото или PDF расписания — разложу сам"
 TIMETABLE_LINE = re.compile(r"^\s*(?:пн|вт|ср|чт|пт|сб|вс|понедельник|вторник|сред[аы]|четверг|пятниц[аы]|суббот[аы]|"
                             r"воскресенье)\b[\s,.:–-]*\d{1,2}[:.]\d{2}\s*\S", re.I | re.M)
@@ -79,6 +96,8 @@ class MediaFeature(Feature):
 
     @staticmethod
     def takes_from_guest(file: FileRef) -> bool:
+        """Another person's file this feature reads: a photo, an image, a PDF or an xlsx under the size limit is
+        his; a voice message, a record or another file is not (no transcripts for him)."""
         return not file.is_recording and (file.is_image or file.is_pdf or file.is_xlsx)
 
     async def on_startup(self, ctx: AppContext) -> None:
@@ -160,7 +179,7 @@ class MediaFeature(Feature):
             await sheets.chat_xlsx(ctx, msg, files[0])  # no summary or itmo to send it to: the table is his message
             return
         if not all(f.is_image or f.is_pdf for f in files):
-            if msg.text.strip():
+            if msg.text.strip():  # the file is not read, its caption is news like any text here
                 await chat_caption(ctx, msg)
             else:
                 await reply(ctx, msg, FILES_HINT)

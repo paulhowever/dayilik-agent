@@ -1,3 +1,8 @@
+"""The owner's whitelist: /allow @nick or an id, and that person's /start is let in at once, as if the owner
+pressed «Пустить» (decisions.decide), with no card; he still agrees to the terms himself. An entry is used once and
+bound to the uid that used it: Telegram nicks change hands. Not taken (the usual card instead): no place left, a row
+already there (turned away, revoked), a used entry, a nick entry and no nick. Open entry stays closed: only the
+people the owner names."""
 
 from __future__ import annotations
 

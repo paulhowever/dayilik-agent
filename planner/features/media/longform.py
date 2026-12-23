@@ -1,3 +1,11 @@
+"""A long record (voice, audio, video, up to 20 MB and 60 min) in the chat with the bot -> a transcript.
+
+The handler only checks the limits, answers «расшифровываю…» and starts a background job, so the update handler
+returns at once. The job waits its turn in the whisper queue (one record at a time, nice 19, one thread), edits the
+progress line in place, sends a .txt with [mm:ss] marks back and turns the progress line into a short summary made
+by ONE model call: key points, decisions, tasks with dates. No speaker labels in v1. Tasks are only listed:
+the chat with the bot is never the plan.
+"""
 
 from __future__ import annotations
 
@@ -27,7 +35,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-LONG_LIMIT = 60 * 60
+LONG_LIMIT = 60 * 60  # seconds
 CHAT_VOICE_LIMIT = 3 * 60  # a voice message in the chat up to this long is a question, a longer one a record
 PROGRESS_EVERY = 60.0  # seconds between edits of the progress line
 SUMMARY_TASK = "transcript_summary"
@@ -204,6 +212,7 @@ async def _transcribe(ctx: AppContext, msg: IncomingMessage, file: FileRef, engi
 
 
 async def summary_text(ctx: AppContext, transcript: str, length: str, *, caption: str = "") -> str:
+    """The progress line's final text: the summary from one model call, or a note when it failed."""
     head = f"🎙 <b>Запись {length}</b> — полный текст в файле."
     clipped = transcript if len(transcript) <= SUMMARY_INPUT_LIMIT else transcript[:SUMMARY_INPUT_LIMIT] + "\n[…]"
     content = f"Подпись к записи: {caption}\n\n{clipped}" if caption else clipped

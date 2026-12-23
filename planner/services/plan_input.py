@@ -120,7 +120,7 @@ async def _recorded(ctx: AppContext, chat_id: int, quote_id: int) -> bool:
     or a receipt of lines already there («☑️ уже в плане»)."""
     items = [i for i in await ctx.items.by_source(chat_id, quote_id) if i.is_open]
     if items and all(i.meta.get("fallback") for i in items):
-        return False
+        return False  # kept as is while the model was out is no reading of it: his message stays, 🤔
     if items:
         return True
     if (chat_id, quote_id) in _kept_receipts(ctx):

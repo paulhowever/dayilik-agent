@@ -105,6 +105,8 @@ async def _tell(ctx: AppContext, fresh: list[Announcement]) -> int:
 
 
 async def _sticker(ctx: AppContext) -> None:
+    """One sticker under the news when he has the memes on (praise_sticker or morning_sticker, his own
+    switches). A bonus: stickers.send_random logs and swallows any failure."""
     from planner.services import stickers
 
     if await ctx.kv.get("praise_sticker") or await ctx.kv.get("morning_sticker"):

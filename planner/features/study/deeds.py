@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 EMPTY_DD = "⏳ Дедлайнов и дел без даты нет"
 EMPTY_IMPORTANT = "Важных дел нет. Пометить: «важно» в начале строки или ответом на квитанцию"
 IMPORTANT = frozenset({"важное", "важно", "важные", "!"})  # «/dd важное»: his high deeds only
-NOTES = 5
+NOTES = 5  # his latest notes only, of the last FRESH days: the list is for deeds
 NOTE_CHARS = 100
 ARTICLE_CHARS = 140  # an article's title and gist
 FRESH = timedelta(days=14)  # older notes stay in /q and the model's prompt, not here

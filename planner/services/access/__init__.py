@@ -1,3 +1,22 @@
+"""Access to the planner for anyone but the owner.
+
+A stranger's /start in the private chat is a request: a card in the owner's private chat with «Пустить»,
+«Отклонить», «🚫 Навсегда». Let in, he gets the consent with «Согласен»; after it his context starts
+(planner/tenants.py) and the welcome comes: after «Согласен» in the Mini App with «Настроить утро» until its «Твоё утро»
+is done (setup.py), after «Согласен» in the chat at once with the defaults; the chat asks nothing.
+Rejected: blocked for 30 days; forever: silence. /users is the owner's list (revoke, revoke and wipe, unblock);
+/forget and /export are the person's. A revoked person's folder goes 30 days later, an inactive one's after 90
+days and a warning.
+
+Statuses live in memory (loaded at start, changed with every decision): the middleware reads no base per update.
+Only the owner's id ever decides; the owner is never a row.
+
+The package: this module holds the texts and `Access`, the facade (its state, the locks, the shared helpers); the
+work is in requests (a stranger's request and consent), decisions (the owner's buttons, starting a context, the
+wipe), wizard (the questions after «Согласен»), views (/users and the blocked pages) and lifetime (/forget, /export,
+last_seen, the daily job). Their functions take the facade and call each other through it, so a test may replace any
+method on one instance.
+"""
 
 from __future__ import annotations
 
@@ -39,8 +58,10 @@ BLOCKED_HEAD = "Заблокированы"  # the first words of the blocked li
 BLOCKED_PAGE = 20  # rows of the blocked list per message: /users itself shows them as a count
 OLD_GUESTS = "state:allowed_users_moved"  # ALLOWED_USERS turned into requests once, not after every /forget
 
+# the bot's profile, set at start (app.py, tg.set_profile): seen before
+# /start, so one text for everyone and no name in it
 PROFILE = "Кидай сюда дела как в „Избранное“ — разложу по дням и напомню вовремя.\nВход по заявке."
-PROFILE_SHORT = ""
+PROFILE_SHORT = ""  # no «Описание» line on the profile page at all
 
 # {owner}: the owner_name setting, one form of it (blank: «владелец»), so every text names him in the nominative
 REQUEST_SENT = (  # a stranger's /start: what this is, and that the request went — one message
@@ -79,7 +100,10 @@ CONSENT = (
     + "\n".join(CONSENT_POINTS)
     + f"\n\n{CONSENT_TAIL}"
 )
-CONSENT_FULL = (
+# {messages}, {files}: the guest's ceilings a day, the owner's settings (services/ceilings), filled with {owner}.
+# «Счётчики» is people_stats (numbers only, the day's sums over three people or more, kept after /forget as no one's
+# data); 5 МБ is media/files.IMAGE_LIMIT, the test ties them
+CONSENT_FULL = (  # «Подробнее»: each point led by a bold word
     "Это планер: кидаешь дела, фото и дедлайны своими словами — бот раскладывает и напоминает.\n"
     "{owner} пустил тебя. Подробно о данных:\n"
     "• <b>Сервер.</b> Бот работает на его сервере, и технически он может прочитать твой план; гарантия, что не "
@@ -101,7 +125,7 @@ CONSENT_FULL = (
     "Согласен — жми кнопку, без неё бот молчит."
 )
 # a guest who agreed before the terms' last change (TERMS): this line once, after the deploy, no new «Согласен»
-TERMS = 3
+TERMS = 3  # 2: «Счётчики» and the caps; 3: the days the app was opened
 TERMS_SEEN = "state:terms"  # his base: the terms he has read, set at «Согласен» and when the line is out
 TERMS_NEWS = ("Новое в условиях: {owner} видит твоё имя и только числа — сколько записей, вопросов, ошибок, — но не "
               "тексты; общие числа по трём и больше людям, без имён, остаются и после /forget. В день — до "
@@ -111,6 +135,7 @@ TERMS_NEWS_APP = ("Новое в условиях: {owner} видит ещё н�
                   "бот прислал. Тексты он по-прежнему не видит.")
 NEWS_OF = {2: TERMS_NEWS, 3: TERMS_NEWS_APP}  # each change's line, said in order to who read the terms before it
 MORE = "acc:more"  # «Подробнее» under the consent: the same message becomes CONSENT_FULL
+# what «Пустить» sends instead of the wall of terms; the terms wait in the app, or here
 LET_IN = "{owner} пустил тебя.\nОткрой daylik: условия и настройка утра, это минута."
 LET_IN_NO_APP = ("{owner} пустил тебя.\nУсловия и настройка утра — в приложении: кнопка daylik слева от поля "
                  "ввода.")
@@ -234,6 +259,9 @@ class Access:
         self.starting = {u.user_id for u in self.users.values() if u.active and u.revoked_at is None}
 
     async def start_people(self) -> None:
+        """Every active person's context, one by one: in the background at start, while the owner's polling already
+        runs. Each under his decision lock: a revoke or an unblock pressed meanwhile
+        goes before or after his start, never in the middle."""
         for uid in sorted(self.starting):
             try:
                 async with self._lock(uid):
@@ -327,6 +355,7 @@ class Access:
         return await entry.invite_open(self, uid)
 
     async def setup_line(self, uid: int) -> int | None:
+        """The id of his welcome while it carries «Настроить утро», else None."""
         ctx = self.tenants.get(uid)
         return await setup.line(ctx) if ctx is not None else None
 
@@ -390,6 +419,7 @@ class Access:
         await decisions.go_on(self, ctx)
 
     async def start_copy(self, ctx: AppContext, msg_id: int) -> None:
+        """His /start answered again: one live copy, the one before goes."""
         await entry.replace(self, ctx, "start", msg_id)
 
     async def go_on(self, ctx: AppContext) -> None:

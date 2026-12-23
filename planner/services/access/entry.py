@@ -1,3 +1,9 @@
+"""One live message per step of the way in. A step that sends its own deletes
+the one it replaces, in that order (a failure leaves two, never none). Kept by id in the base, so a restart between
+the send and the delete still deletes at the next send: «заявка ушла» in the common table (he has no base before
+«Согласен», repo/users.py), the welcome and his /start copy in his own kv. Never deleted: the consent, the summary,
+anything he wrote (the consent's id is kept all the same: consent_sent). A delete is a try: refused (48 hours, gone,
+blocked) — a debug line, no retry, no word to anyone."""
 
 from __future__ import annotations
 
@@ -45,6 +51,9 @@ async def request_sent(acc: Access, uid: int, msg_id: int | None) -> None:
 
 
 async def consent_sent(acc: Access, uid: int, msg_id: int | None) -> None:
+    """The consent (or its repeat) is out: its id is kept in the same table — «заявка ушла» is gone by then — so
+    «Согласен» in the Mini App marks it as the chat's button does. A repeat replaces the one before it (one
+    message, no copies); forgotten once he agrees or is turned away."""
     if msg_id is None:
         return
     old = await acc.repo.request_line(uid)
@@ -54,6 +63,8 @@ async def consent_sent(acc: Access, uid: int, msg_id: int | None) -> None:
 
 
 async def invite(acc: Access, uid: int) -> None:
+    """The owner let him in. The short «пустили» with «Открыть daylik» and «Здесь, в чате» (no address: the words
+    about the menu button and the chat button only); after «Здесь, в чате» a repeat is the consent itself."""
     from planner.services.access import (
         CONSENT, HERE_TEXT, HERE, LET_IN, LET_IN_NO_APP, LETIN, consent_kb, kb)
     from planner.webapp import menu

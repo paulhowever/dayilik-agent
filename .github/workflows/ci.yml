@@ -1,0 +1,33 @@
+# Every push and pull request: ruff, the tests (offline, no key and no Telegram) and pyright against its baseline.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Install (locked, with dev tools)
+        run: uv sync --frozen
+      - name: ruff
+        run: uv run ruff check .
+      - name: pytest in random order (the line above the result names the seed to rerun it)
+        run: uv run pytest -q -p no:cacheprovider -p randomly
+      - name: pyright against the baseline
+        run: uv run python -m scripts.typecheck
+      - name: the terminal demo answers
+        run: printf 'купить молоко\n/undo\n' | uv run dayilik chat --offline

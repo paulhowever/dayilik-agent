@@ -1,0 +1,12 @@
+{
+ "planner/bot/quiet.py::reportAttributeAccessIssue": 3,
+ "planner/cal/client.py::reportAttributeAccessIssue": 1,
+ "planner/cal/client.py::reportCallIssue": 2,
+ "planner/features/media/transcribe.py::reportMissingImports": 1,
+ "planner/llm/gigachat_provider.py::reportReturnType": 1,
+ "planner/repo/cards.py::reportArgumentType": 12,
+ "planner/repo/journal.py::reportArgumentType": 17,
+ "planner/text/dates.py::reportArgumentType": 2,
+ "tests/fakes.py::reportArgumentType": 1,
+ "tests/fakes.py::reportCallIssue": 2
+}

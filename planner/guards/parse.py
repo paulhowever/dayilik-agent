@@ -89,6 +89,9 @@ def type_he_said(kind: ItemType, line: str, title: str, *, dated: bool, timed: b
 
 @corrects
 def raw_deadline(title: str, line: str) -> str:
+    """A card's «Soft deadline 8 нояб.» copied into a study title is the task, then which deadline.
+
+    Saves: a title that repeats the raw line of the course page."""
     name = deadlines.task_title(title) if deadlines.raw_line(title) else ""
     return deadlines.his_format(name, deadlines.deadline_kind(line))[:200] if name else title
 

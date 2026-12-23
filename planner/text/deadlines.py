@@ -1,3 +1,5 @@
+"""A study task as he writes it: «<задание>, мягкий дд» / «…, хард дд» — the subject lives in the item's field
+and the date in its term, so a card's raw «Soft deadline 8 нояб. 2026 г.,» never stays in a title."""
 
 from __future__ import annotations
 
@@ -6,6 +8,8 @@ from collections.abc import Iterable
 
 from planner.text.deeds import _URL_RE
 
+# A card's own deadline line («Soft deadline 8 нояб. 2026 г., 23:59 GMT+3»): to the end of its clause
+# (a date or a time follows the word: «deadline scheduling» in a title is no card's line)
 _RAW_RE = re.compile(r"[;,.\s]*\b(?:(?:soft|hard)\s+)?deadline\s*:?\s*\d[^;]*", re.IGNORECASE)
 _SAID_RE = re.compile(r"[;,\s]*(?<![\wё])(?:(?:мягк|ж[её]стк)\w*\s+(?:дд|дедлайн\w*)|хард(?:\s+(?:дд|дедлайн\w*))?)"
                       r"(?![\wё])", re.IGNORECASE)
@@ -44,6 +48,7 @@ def first_url(text: str) -> str | None:
 
 
 def raw_line(title: str) -> bool:
+    """A card's deadline line copied into a title («…; Soft deadline 8 нояб.»)."""
     return bool(_RAW_RE.search(title))
 
 

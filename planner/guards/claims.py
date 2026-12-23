@@ -24,6 +24,14 @@ ANY_TURN = {
               "дополняю внесу вношу").split(),
     "bare": [*_DONE, "принято"],
 }
+# Only in a turn where he asked for a change: answering «что на завтра?» or «что я закрыл?», «теперь у тебя три дела»
+# and «закрыто два дела» read the plan. A state word anywhere («Клк перенесён», «Теперь клк в itmo»), whatever change
+# he asked for, unless a count right after it reads the plan («Сегодня закрыто два дела.»; not «уже»: «Клк уже
+# перенесён.» lies as well).
+# And a done word as a clause of its own with more said after it («Готово, клк на 27.10.», «Ок, всё записано.»;
+# «Сделал, …», «Клк на 27.10 — готово.»), not «Готово к пятнице: …» or «Сделано три дела». Whatever follows it:
+# «Готово, но я ничего не менял.» is refused with «Готово, но не менял время.» (an accepted cost: no
+# word list tells an honest caveat from a lie). No «принято» there: «Принято, жду.» waits.
 UNDER_CHANGE = {
     "state": ("перенес[её]н перемещ[её]н обновл[её]н удал[её]н сохран[её]н убран исправл[её]н изменен изменён "
               "закрыт внес[её]н снят").split(),
@@ -49,6 +57,8 @@ DONE_BARE_RE = re.compile(rf"^\W*{_any(ANY_TURN['bare'])}(?:\s+в\s+план)?\W
 DONE_STATE_RE = re.compile(rf"(?<!не )\b{_any(UNDER_CHANGE['state'])}[оаы]?\b|(?<!не )\bтеперь\b", re.I)
 _WORD = _any(UNDER_CHANGE["lead"])
 _LEAD = rf"{_WORD}(?:\s+в\s+план)?"
+# First in the sentence («Готово, клк на 27.10.», «Сделано: …»), or last, after a dash, a colon or a comma («Клк на
+# 27.10 — готово.», «Клк на 27.10, готово, но проверь.»)
 DONE_LEAD_RE = re.compile(rf"^\W*(?:(?:ок|окей|да|хорошо|ладно)\W+)?(?:вс[её]\s+)?"
                           rf"(?:{_LEAD}\s*(?:[,;!.…]|[—–-]\s|$)|{_WORD}\s*:)"
                           rf"|[—–:,-]\s*(?:вс[её]\s+)?{_LEAD}(?:\W*$|\s*[,;]\s*(?:но|если|однако)\b)", re.I)

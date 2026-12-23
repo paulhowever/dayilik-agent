@@ -193,13 +193,14 @@ class PlanLine:
     own: str
 
 
+# «⚠️ вс, 8 нояб · дд» copied without its «•»: a line that begins with its day needs none
 _DAY_LINE_RE = re.compile(rf"^(?P<before>[^·\n]*?)(?P<left>(?:⚠️?\s*)?(?:{'|'.join(WEEKDAY_SHORT)}), "
                           r"\d{1,2} [а-яё]+\.?(?: 20\d\d)?(?:, \d{1,2}:\d\d)?)\s+·\s+(?P<right>.*)")
 _QUOTES_RE = re.compile(r"[«»“”\"]")
 
 
 def plan_line(line: str) -> PlanLine | None:
-    line = _QUOTES_RE.sub("", line)
+    line = _QUOTES_RE.sub("", line)  # «⚠️ вс, 8 нояб · дд» - закрой: his quotes around the pasted line
     m = QUOTED_RE.match(line) or _DAY_LINE_RE.match(line)
     if m is None:
         return None

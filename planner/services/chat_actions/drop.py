@@ -1,3 +1,5 @@
+"""«удали отчёт», «убери это из плана»: the item off the plan with «Да»; and «🔁 это …» under a receipt whose news is
+an item of the plan on another day («коллок через 2 недели» while «клк по матану» is on 20.10)."""
 
 from __future__ import annotations
 
@@ -108,6 +110,7 @@ async def same_items(ctx: AppContext, created: list[Item]) -> list[tuple[Item, I
 
 
 async def same_button(ctx: AppContext, new: Item, old: Item) -> InlineKeyboardButton:
+    """«🔁 это «клк по матану» → вт, 27 окт»: pressed, the old item moves to the new day and the new one goes."""
     action_id = await ctx.db.execute("INSERT INTO chat_actions (kind, arg, created_at) VALUES (?, ?, ?)",
                                      ("same", f"{old.id} {new.id}", ctx.clock.now().isoformat()))
     day = _day(ctx, new)

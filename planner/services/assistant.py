@@ -691,6 +691,7 @@ def _not_twins(lines: str, named: str, title: str, drawn: tuple[str, ...] = ()) 
 
 async def date_reply(ctx: AppContext, question: str, dated: tuple[str, chat_actions.Proposed | None], *,
                      chat_id: int, thread_id: int | None, reply_to: int | None) -> int:
+    """«на 27е» after «на какое число?» (chat_actions.date_answer): the move with «Да», no model."""
     text, proposed = dated
     await ctx.metrics.note("assistant", "action" if proposed is not None else "question")
     kb = await chat_actions.propose(ctx, proposed) if proposed is not None else None

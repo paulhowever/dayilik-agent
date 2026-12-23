@@ -35,7 +35,7 @@ async def chat_text(ctx: AppContext, msg: IncomingMessage, *, quoted: str | None
     where = {"chat_id": msg.chat_id, "thread_id": msg.thread_id}
     if msg.reply_to_msg_id is None and (dated := await chat_actions.date_answer(ctx, msg.text)) is not None:
         await assistant.date_reply(ctx, msg.text, dated, reply_to=msg.msg_id, **where)
-        return
+        return  # «на 27е» after «на какое число?»: the move, no model
     if msg.reply_to_msg_id is not None:
         await chat_actions.end_ask(ctx)
     if msg.reply_to_msg_id is not None and (await dispatch_reply(ctx, msg, chat=True)

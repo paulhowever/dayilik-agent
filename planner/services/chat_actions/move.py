@@ -57,11 +57,14 @@ def move_asked(text: str) -> tuple[str | None, bool] | None:
     return (topic, undated) if topic or undated else None
 
 
+# A day as he or the model says it: «27.10», «27 октября», «27е», «27-го», «27 число», «на 27» — never a time
+# («15:30»), an amount («2 часа», «1.5 часа») or a part of a longer number.
 _NUM_RE = re.compile(r"(?<![\d:.,])(\d{1,2})(?:\.(\d{1,2})(?:\.(\d{2,4}))?)?(?![\d:.,])"
                      r"(?:\s*-?\s*(е|го|ое|ого)\b)?(?:\s+([а-я]+))?")
 _UNITS_RE = re.compile(r"час|мин|сек|раз|дн|ден|недел|мес|год|лет|руб|шт|пар|чел|балл|км|кг|процент")
 _ON_RE = re.compile(r"(?:^|\s)на\s*$")
 NAMED_DAYS = ("сегодня", "завтра", "послезавтра")
+# a day to move to, said in his own request: «поставь его на 27е», «перенесли клк на пт», «с 20 на 27»
 MOVE_VERB_RE = re.compile(r"\b(?:постав|перенес|перенос|сдвин|передвин|перекин|двин)\w*")
 SET_DAY_RE = re.compile(MOVE_VERB_RE.pattern + r"(?:\s+\S+){0,4}?"
                         r"\s+на\s+(?P<day>.+)$")
@@ -76,6 +79,7 @@ ASK_FILLERS = {"на", "давай", "его", "ее", "это", "перенес
 
 
 def _day_of_month(n: int, today: date) -> date | None:
+    """«27е»: the nearest 27th that is not in the past (a month without a 31st is skipped)."""
     if not 1 <= n <= 31:
         return None
     for k in range(13):
@@ -124,6 +128,7 @@ def day_spans(text: str, today: date) -> list[tuple[date, int, int]]:
 
 
 def parse_day(text: str, today: date) -> date | None:
+    """The first day in text: the model's «27.10», «27 октября», «пт», a stored «27е_число»."""
     spans = day_spans(text.replace("_", " "), today)
     return spans[0][0] if spans else None
 
@@ -156,6 +161,7 @@ def _cut(low: str, spans: list[tuple[int, int]]) -> str:
 
 
 def where(topic: str | None, undated: bool, day: date | None = None) -> str:
+    """«в itmo», «без даты», «на вт, 27 окт», «в itmo, без даты»."""
     return ", ".join([*([f"в {topic}"] if topic else []), *([f"на {fmt_day(day)}"] if day else []),
                       *(["без даты"] if undated else [])])
 
@@ -204,6 +210,9 @@ def _proposal(ctx: AppContext, item: Item, topic: str | None, undated: bool, day
 
 
 async def move_question(ctx: AppContext, p: Proposed, question: str = "") -> tuple[str, Proposed | None]:
+    """«Перенести? …» for the item the model's words name — or, when he says «это», «туда» and they name none,
+    the item of the last receipt (the model retells it in its own words) — or what to say instead. A day the
+    model left out is taken from his own «поставь на 27е»; a move to a day prefers the items that have one."""
     topic, undated, word, words = _move_arg(p.arg)
     today = ctx.clock.today()
     day = parse_day(word, today) if word not in (NO_DAY, WHEN) else None
@@ -238,6 +247,8 @@ async def move_question(ctx: AppContext, p: Proposed, question: str = "") -> tup
 
 
 async def date_answer(ctx: AppContext, text: str) -> tuple[str, Proposed | None] | None:
+    """«на 27е» right after «на какое число?»: the move of that item, with no model; None — not such an answer.
+    Any next message ends the question (services/chat calls this first)."""
     asked = await ctx.kv.get(ASK_KEY)
     if not isinstance(asked, dict):
         return None

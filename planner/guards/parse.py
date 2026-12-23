@@ -36,7 +36,10 @@ def header_day(day: date | None, plan: date | None, line: str) -> date | None:
 
 @corrects
 def writing_day(day: date | None, sent: date, line: str) -> date | None:
-    return None if day is not None and (sent - day).days > 7 and not has_explicit_date(line) else day
+    if day is None or (sent - day).days <= 7 or has_explicit_date(line):
+        return day
+    near = (roll_forward_if_past(day, sent, line) - sent).days <= 14
+    return day if near and names_day(line) else None
 
 
 @corrects

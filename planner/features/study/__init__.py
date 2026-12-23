@@ -14,9 +14,9 @@ from aiogram.filters import Command, CommandObject
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from planner.features.base import Feature
-from planner.features.group import pairs, relay
-from planner.features.group.layer import STUDY_LAYER, StudyLayer
-from planner.features.study import deeds
+from planner.features.study import deeds, pairs
+from planner.features.study.lines import line as work_line
+from planner.features.study.snapshot import STUDY_LAYER, StudyLayer
 from planner.services.access import named
 from planner.services.agenda import local_day
 from planner.services import hints, layer_ask
@@ -152,7 +152,7 @@ async def work(ctx: AppContext) -> list[Item]:
 async def morning_section(ctx: AppContext, day: date, shown: frozenset[int]) -> str | None:
     """His classes of the day and the group's study work due today or tomorrow; None on a day with neither."""
     lines = [lesson_line(ctx.clock, i) for i in await lessons(ctx, day)]
-    lines += [relay.line(ctx, i) for i in await work(ctx)
+    lines += [work_line(ctx, i) for i in await work(ctx)
               if i.start_at is not None and day <= local_day(ctx, i.start_at) <= day + timedelta(days=1)]
     if not lines:
         return None
@@ -162,7 +162,7 @@ async def morning_section(ctx: AppContext, day: date, shown: frozenset[int]) -> 
 async def day_section(ctx: AppContext, day: date) -> list[str]:
     """His /day and /week (services/days): the classes of that day and the group's work due on it."""
     lines = [lesson_line(ctx.clock, i) for i in await lessons(ctx, day)]
-    return lines + [relay.line(ctx, i) for i in await work(ctx)
+    return lines + [work_line(ctx, i) for i in await work(ctx)
                     if i.start_at is not None and local_day(ctx, i.start_at) == day]
 
 

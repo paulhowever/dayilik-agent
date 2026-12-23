@@ -62,6 +62,9 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 _DEFAULT = object()
+# What the owner's context hands to another person's (ctx.extras keys): the study layer, the one window into his base
+# (features/study/snapshot.py, set by the group feature), and the markets' one poll of the sources for the process
+# (the markets feature MarketsHub: quotes and feeds, never his watchlist, thresholds or base).
 SHARED_EXTRAS = ("study_layer", "markets_hub")
 
 

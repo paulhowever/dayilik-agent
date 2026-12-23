@@ -12,8 +12,8 @@ from datetime import timedelta
 from html import escape
 from typing import TYPE_CHECKING
 
-from planner.features.group import relay
-from planner.features.group.pairs import current, week_blocks
+from planner.features.study.lines import open_items
+from planner.features.study.pairs import current, week_blocks
 from planner.models import ItemStatus, ItemType
 from planner.services.agenda import hhmm, local_day, occurrences
 from planner.services.dedupe import unique
@@ -86,7 +86,7 @@ async def deeds_text(ctx: AppContext, *, important: bool = False) -> str:
     skip = _SKIP | {"me"} if ctx.forum else _SKIP  # the forum's «me» topic
     blocks = []
     dated = await _deadlines(ctx)
-    events = [(local_day(ctx, i.start_at), i) for i in await relay.open_items(ctx)
+    events = [(local_day(ctx, i.start_at), i) for i in await open_items(ctx)
               if i.type == ItemType.EVENT and i.start_at is not None]  # his study events (not my.itmo's classes)
     dated = current(ctx.clock, sorted([r for r in [*dated, *events] if kept(r[1])],
                                       key=lambda r: (r[0], hhmm(ctx, r[1]) or "", importance.rank(r[1].meta))))

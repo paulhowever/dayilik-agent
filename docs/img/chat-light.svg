@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 430 394" width="430" height="394" role="img" aria-label="A talk with the bot in a terminal: an item added, moved after a question, and undone">
+<rect x="0.5" y="0.5" width="429" height="393" rx="10" fill="#ffffff" stroke="#e7e7e7"/>
+<text x="20" y="30" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#666666" text-anchor="start" xml:space="preserve">$ uv run dayilik chat</text>
+<text x="20" y="70" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="13" font-weight="600" fill="#191919" text-anchor="start" xml:space="preserve">&gt; сдать отчёт по практике до пятницы</text>
+<text x="20" y="90" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#191919" text-anchor="start" xml:space="preserve">📌 сдать отчёт по практике · до пт 16.10</text>
+<text x="20" y="110" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#666666" text-anchor="start" xml:space="preserve">[1] ✖ Не то  [2] ⏰ Напомнить за день</text>
+<text x="20" y="150" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="13" font-weight="600" fill="#191919" text-anchor="start" xml:space="preserve">&gt; отчёт перенесли на понедельник</text>
+<text x="20" y="170" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#191919" text-anchor="start" xml:space="preserve">Перенести? сдать отчёт по практике · до пт 16.10 →</text>
+<text x="20" y="190" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#191919" text-anchor="start" xml:space="preserve">  на пн, 19 окт</text>
+<text x="20" y="210" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#666666" text-anchor="start" xml:space="preserve">[1] ✅ Да  [2] ✖ Нет</text>
+<text x="20" y="250" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="13" font-weight="600" fill="#191919" text-anchor="start" xml:space="preserve">&gt; 1</text>
+<text x="20" y="270" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#191919" text-anchor="start" xml:space="preserve">(правка) Перенести? сдать отчёт по практике · до</text>
+<text x="20" y="290" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#191919" text-anchor="start" xml:space="preserve">  пт 16.10 → на пн, 19 окт</text>
+<text x="20" y="310" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#191919" text-anchor="start" xml:space="preserve">✅ перенёс: на пн, 19 окт</text>
+<text x="20" y="350" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="13" font-weight="600" fill="#191919" text-anchor="start" xml:space="preserve">&gt; /undo</text>
+<text x="20" y="370" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#191919" text-anchor="start" xml:space="preserve">↩️ Откатил: «сдать отчёт по практике»</text>
+</svg>

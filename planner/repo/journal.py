@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
@@ -33,6 +36,19 @@ def _entry(row: object) -> JournalEntry:
     )
 
 
+_WRITTEN: ContextVar[list[int] | None] = ContextVar("journal_written", default=None)
+
+
+@contextmanager
+def written() -> Iterator[list[int]]:
+    ids: list[int] = []
+    token = _WRITTEN.set(ids)
+    try:
+        yield ids
+    finally:
+        _WRITTEN.reset(token)
+
+
 class JournalRepo:
     def __init__(self, db: Database, clock: Clock) -> None:
         self.db = db
@@ -47,7 +63,7 @@ class JournalRepo:
         after: dict[str, Any] | None,
         actor: str = "user",
     ) -> int:
-        return await self.db.execute(
+        row_id = await self.db.execute(
             "INSERT INTO journal (ts, group_id, action, item_id, before, after, actor) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (
                 self.clock.now().isoformat(), group_id, action, item_id,
@@ -56,6 +72,14 @@ class JournalRepo:
                 actor,
             ),
         )
+        if (ids := _WRITTEN.get()) is not None:
+            ids.append(row_id)
+        return row_id
+
+    async def rows(self, ids: list[int]) -> list[JournalEntry]:
+        marks = ", ".join("?" for _ in ids)
+        rows = await self.db.fetchall(f"SELECT * FROM journal WHERE id IN ({marks}) ORDER BY id", tuple(ids))
+        return [_entry(r) for r in rows]
 
     async def last_group(self, item_id: int | None = None) -> str | None:
         """Latest group that can still be undone, optionally one that touched the given item. A plain /undo is

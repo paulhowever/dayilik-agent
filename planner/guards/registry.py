@@ -22,6 +22,9 @@ REGISTRY: dict[str, Guard] = {}
 # Both per task: a measurement that runs without a guard never touches a message handled at the same time.
 _OFF: ContextVar[frozenset[str]] = ContextVar("guards_off", default=frozenset())
 _FIRED: ContextVar[tuple[list[str], ...]] = ContextVar("guards_fired", default=())
+# (name, what the guard was given, what it gave back), for a trace in memory (services/trace)
+Change = tuple[str, tuple[object, ...], object]
+_CHANGED: ContextVar[list[Change] | None] = ContextVar("guards_changed", default=None)
 
 
 def _register(check: Callable[..., object]) -> str:
@@ -32,9 +35,11 @@ def _register(check: Callable[..., object]) -> str:
     return name
 
 
-def _fired(name: str) -> None:
+def _fired(name: str, given: tuple[object, ...], back: object) -> None:
     for names in _FIRED.get():
         names.append(name)
+    if (changed := _CHANGED.get()) is not None:
+        changed.append((name, given, back))
 
 
 def corrects[T, **P](check: Callable[Concatenate[T, P], T]) -> Callable[Concatenate[T, P], T]:
@@ -48,7 +53,7 @@ def corrects[T, **P](check: Callable[Concatenate[T, P], T]) -> Callable[Concaten
             return value
         right = check(value, *args, **kwargs)
         if right != value:
-            _fired(name)
+            _fired(name, (value, *args), right)
         return right
     return guard
 
@@ -61,7 +66,7 @@ def refuses[**P](check: Callable[P, bool]) -> Callable[P, bool]:
     def guard(*args: P.args, **kwargs: P.kwargs) -> bool:
         if name in _OFF.get() or not check(*args, **kwargs):
             return False
-        _fired(name)
+        _fired(name, args, True)
         return True
     return guard
 
@@ -75,6 +80,18 @@ def recording() -> Iterator[list[str]]:
         yield fired
     finally:
         _FIRED.reset(token)
+
+
+@contextmanager
+def changes() -> Iterator[list[Change]]:
+    """Inside: every guard that fired, with what it was given and what it gave back. His text is in it: for memory
+    only, never a log or a table."""
+    changed: list[Change] = []
+    token = _CHANGED.set(changed)
+    try:
+        yield changed
+    finally:
+        _CHANGED.reset(token)
 
 
 @contextmanager

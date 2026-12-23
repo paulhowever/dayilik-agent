@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -107,6 +108,32 @@ class Provider(Protocol):
     paid: bool
 
     async def complete(self, req: LLMRequest) -> dict[str, Any]: ...
+
+
+@dataclass(frozen=True)
+class Call:
+    """One request to a provider, for a trace in memory (services/trace): numbers and the answer's typed fields, never
+    the request. answer None: it failed."""
+
+    task: str
+    provider: str
+    usage: dict[str, Any]
+    ms: int
+    answer: dict[str, Any] | None
+
+
+_OBSERVED: ContextVar[list[Call] | None] = ContextVar("llm_observed", default=None)
+
+
+@contextmanager
+def observed() -> Iterator[list[Call]]:
+    """Inside: the calls made to providers, in order."""
+    calls: list[Call] = []
+    token = _OBSERVED.set(calls)
+    try:
+        yield calls
+    finally:
+        _OBSERVED.reset(token)
 
 
 def redact_content(content: Any) -> Any:
@@ -289,10 +316,12 @@ class LLM:
                 raise BudgetExceeded(f"{self.paid_daily_limit} paid calls used today")
             await self.usage.incr(self.clock.today(), name)
             req.usage = None
+            answer, started = None, time.monotonic()
             timer = asyncio.timeout_at(deadline)
             try:
                 async with timer:
-                    return await self.providers[name].complete(req)
+                    answer = await self.providers[name].complete(req)
+                    return answer
             except TimeoutError as exc:
                 if timer.expired():  # the next provider would only start past the deadline
                     log.warning("paid provider %s: %s past the %.0f s deadline", name, req.task, CALL_DEADLINE)
@@ -303,6 +332,9 @@ class LLM:
                 log.warning("paid provider %s failed for %s: %s", name, req.task, type(exc).__name__)
                 failed.append((name, exc))
             finally:  # a truncated or broken answer spent its tokens too
+                if (calls := _OBSERVED.get()) is not None:
+                    ms = round((time.monotonic() - started) * 1000)
+                    calls.append(Call(req.task, name, dict(req.usage or {}), ms, answer))
                 await self._count_tokens(name, req)
         if all(isinstance(exc, PoolExhausted) for _, exc in failed):
             raise PoolExhausted(f"paid providers have no tokens left: {[n for n, _ in failed]}")

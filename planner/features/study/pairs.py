@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 from html import escape
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from planner.features.study.lines import open_items
 from planner.models import ItemType
 from planner.services.agenda import active_between, local_day
+from planner.settings import SettingSpec, is_known
 from planner.text.agenda_lines import dated_lines, due_line, lesson_line, title
 from planner.text.dates import MONTH_SHORT, fmt_day, week_monday
 from planner.text.study_query import Query, matches, parse_study_query
@@ -31,15 +32,29 @@ HORIZON = 14  # the days of classes there are: my.itmo syncs DAYS_AHEAD, the stu
 LIMIT = 3800  # a Telegram message is 4096 characters; the rest of /dd is cut with a count
 
 
+def words(value: Any) -> list[str]:
+    """A list setting typed by hand: words, a comma or a space between them."""
+    raw = value if isinstance(value, list) else str(value or "").replace(",", " ").split()
+    return [str(v).strip().lower() for v in raw if str(v).strip()]
+
+
+# The setting of the feature that shows these lists to a chat; read here, listed there.
+GROUP_HIDE = SettingSpec("group_hide", [], words, doc="пары с этими словами не показывать в беседе")
+
+
+async def _hide(ctx: AppContext) -> list[str]:
+    return [str(w).lower() for w in await ctx.kv.get(GROUP_HIDE.key) or []] if is_known(GROUP_HIDE.key) else []
+
+
 async def hidden(ctx: AppContext, item: Item) -> bool:
     """A class the groupmates never see (group_hide: by default English, their groups differ)."""
-    return any(str(w).lower() in item.title.lower() for w in await ctx.kv.get("group_hide") or [])
+    return any(w in item.title.lower() for w in await _hide(ctx))
 
 
 async def lessons_between(ctx: AppContext, start: date, end: date) -> dict[date, list[Item]]:
     """This context's classes of the days [start, end) (my.itmo, without group_hide), by day, in one read."""
     days: dict[date, list[Item]] = {}
-    hide = [str(w).lower() for w in await ctx.kv.get("group_hide") or []]
+    hide = await _hide(ctx)
     for day, i in await active_between(ctx, start, end):
         if i.meta.get("schedule_key") == "myitmo" and i.start_at is not None \
                 and not any(w in i.title.lower() for w in hide):

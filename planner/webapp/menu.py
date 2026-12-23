@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from importlib.util import find_spec
 from typing import TYPE_CHECKING, Any, Protocol
 
 import httpx
@@ -27,7 +28,8 @@ TIMEOUT = 5.0
 GUEST_COMMANDS = [("day", "сегодня и завтра"), ("week", "неделя вперёд"), ("undo", "отменить последнее"),
                   ("help", "что я умею")]
 OWNER_COMMANDS = [("day", "сегодня и завтра"), ("dd", "дедлайны, дела без даты и заметки"), ("pairs", "пары группы"),
-                  ("markets", "рынки сейчас"), ("undo", "отменить последнее"), ("help", "что я умею")]
+                  *([("markets", "рынки сейчас")] if find_spec("planner.features.markets") else []),  # its own command
+                  ("undo", "отменить последнее"), ("help", "что я умею")]
 
 
 class CommandsTg(Protocol):

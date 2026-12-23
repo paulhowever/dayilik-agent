@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 from datetime import date, timedelta
 from html import escape
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from contextlib import suppress
 
@@ -51,11 +51,6 @@ STUDY_LINE = "/study — пары и дедлайны группы: их вкл�
 DD_LINE = "/dd — твои дедлайны, дела без даты и заметки"  # his /help: /dd is his own list first (deeds)
 # his chat model, once he joined (assistant_section)
 TOLD = "Учёба его группы (пары и дедлайны группы, не его дела: не записывай, не переноси и не удаляй их):"
-
-
-def _words(value: Any) -> list[str]:
-    raw = value if isinstance(value, list) else str(value or "").replace(",", " ").split()
-    return [str(v).strip().lower() for v in raw if str(v).strip()]
 
 
 def _squeeze(text: str) -> str:
@@ -198,7 +193,7 @@ async def assistant_section(ctx: AppContext, _talk: str) -> str | None:
 
 async def hide_text(ctx: AppContext, args: str) -> str:
     words = list(await ctx.kv.get("study_hide") or [])
-    new = [w for w in _words(args) if w not in words]
+    new = [w for w in pairs.words(args) if w not in words]
     if new:
         words += new
         await save_setting(ctx, "study_hide", words)  # journaled: /undo takes the hide back
@@ -263,7 +258,7 @@ ASKED = layer_ask.Layer("study", "пары группы", "🎓 дать пар�
 
 
 async def unhide_text(ctx: AppContext, args: str) -> str:
-    gone = {_squeeze(w) for w in _words(args)} | {_squeeze(args)}  # a word, or a whole subject a button hid
+    gone = {_squeeze(w) for w in pairs.words(args)} | {_squeeze(args)}  # a word, or a whole subject a button hid
     await save_setting(ctx, "study_hide",
                        [w for w in await ctx.kv.get("study_hide") or [] if _squeeze(w) not in gone])
     return await hide_text(ctx, "")
@@ -273,7 +268,7 @@ class StudyFeature(Feature):
     name = "study"
 
     def settings(self) -> list[SettingSpec]:
-        return [SettingSpec("study_hide", [], _words, doc="пары с этими словами не показывать (свои предметы)",
+        return [SettingSpec("study_hide", [], pairs.words, doc="пары с этими словами не показывать (свои предметы)",
                             kind="rows", screen="study", row="text"),
                 SettingSpec(JOINED, False, parse_flag, doc="пары и дедлайны группы владельца (включает владелец)",
                             editable=False)]  # the owner's /users turns it on; /settings never lists it

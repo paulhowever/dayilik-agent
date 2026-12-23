@@ -40,7 +40,10 @@ def _any(words: Iterable[str]) -> str:
     return "(?:" + "|".join(words) + ")"
 
 
-CLAIM_RE = re.compile(r"…"
+# «ты её уже убрал», «ты сам его закрыл»: his deed, with only such light words between
+HIS_RE = re.compile(r"\bты(?:\s+(?:уже|же|сам[аи]?|е[её]|его|их|это|эт[оу]т?|вчера|сегодня|недавно|раньше|давно))*"
+                    r"\s+$", re.I)
+CLAIM_RE = re.compile(r"(?<!не )(?<!он )(?<!бы )\b"
                       rf"(?:{_any(ANY_TURN['past'])}л[аи]?|{'|'.join(ANY_TURN['first'])})\b", re.I)
 DONE_BARE_RE = re.compile(rf"^\W*{_any(ANY_TURN['bare'])}(?:\s+в\s+план)?\W*$", re.I)
 DONE_STATE_RE = re.compile(rf"(?<!не )\b{_any(UNDER_CHANGE['state'])}[оаы]?\b|(?<!не )\bтеперь\b", re.I)
@@ -56,6 +59,10 @@ DID_RE = re.compile(rf"…{_any(_NO_DEED)}\b)"
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+|\n")  # not on the dot of «24.11»
 
 
+def _claims(sentence: str) -> bool:
+    return any(not HIS_RE.search(sentence[:m.start()]) for m in CLAIM_RE.finditer(sentence))
+
+
 def _states(sentence: str) -> bool:
     """A state word in the sentence says a deed is done, unless a count of items follows it."""
     return any(not READ_AFTER_RE.match(sentence[m.end():]) for m in DONE_STATE_RE.finditer(sentence))
@@ -65,7 +72,7 @@ def _states(sentence: str) -> bool:
 def claims_deed(text: str, question: str = "") -> bool:
     text = re.sub(r"«[^»]*»", "", text)
     asked = bool(question) and not no_deed(question)
-    return any(CLAIM_RE.search(one) or DONE_BARE_RE.search(one)
+    return any(_claims(one) or DONE_BARE_RE.search(one)
                or (asked and (DONE_LEAD_RE.search(one) or _states(one)
                               or DID_RE.search(one.lower().replace("ё", "е"))))
                for one in _SENTENCE_RE.split(text) if not one.rstrip().endswith("?"))

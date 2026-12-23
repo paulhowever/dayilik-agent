@@ -53,7 +53,7 @@ COMMANDS = frozenset({
     "gym_archive", "gym_plan", "help", "hide", "homework", "import", "itmo", "mail", "markets", "memory", "month",
     "mute", "myitmo", "pairs", "portfolio", "q", "review", "rhythm", "routines", "settings", "slots", "sounds",
     "sport", "start", "status", "study", "subj", "subjects", "tickets", "today", "topic", "topics", "undo", "unhide",
-    "unmute", "users", "watch", "week", "what", "whoami", "wishlist",
+    "unmute", "users", "watch", "week", "what", "whoami", "why", "wishlist",
 })
 BUTTONS = frozenset({
     "acc", "c", "cap", "co", "forum", "gr", "help", "hw", "ia", "l", "m", "mail", "mem", "oc", "of", "p", "phr", "r",

@@ -24,14 +24,15 @@ from aiogram.types import InlineKeyboardMarkup
 from planner import guards
 from planner.guards import claims_deed
 from planner.llm.base import BudgetExceeded, CallDeadline, LLMError, PoolExhausted, ProviderUnavailable
+from planner.models import IncomingMessage, Item, ItemStatus, ItemType
 from planner.services import capture, chat_actions, hints, history, parse, plan_check, plan_input, rights, subjects
 from planner.services.dedupe import OPEN
-from planner.models import IncomingMessage, Item, ItemStatus, ItemType
+from planner.text import importance, tone
 from planner.text.answer import Numbered, Pick, picked, render
 from planner.text.asked import no_deed
 from planner.text.dates import WEEKDAY_UPPER, fmt_day
-from planner.text import importance, tone
 from planner.text.html import to_html
+from planner.text.ru import clip
 from planner.text.study import when as study_when
 from planner.topics import IGNORED_ROLES, NO_LLM_ROLES
 
@@ -477,7 +478,8 @@ async def build_content(ctx: AppContext, question: str, turns: list[tuple[str, s
 
 # the reply, the action, the news to record, and the news the action pushed out (one intent per message: said)
 Asked = tuple[str, chat_actions.Proposed | None, capture.Wanted | None, str | None]
-LINE_NOT_RECORDED = "…"
+LINE_NOT_RECORDED = "Не записал: «{lines}»{more}. Пришли отдельно."
+LEFT_LINES = 3
 SECOND_NOT_RECORDED = "Второе не записал: «{lines}» — пришли его отдельным сообщением."
 
 
@@ -740,6 +742,13 @@ def said_done(text: str, item: Item) -> bool:
     return False
 
 
+def _left(lines: list[str]) -> str:
+    """The first of the lines not recorded and how many more there are: a long paste must fit into one message."""
+    first = "; ".join(clip(x, capture.TITLE_CHARS, squash=True) for x in lines[:LEFT_LINES])
+    more = f" и ещё {len(lines) - LEFT_LINES}" if len(lines) > LEFT_LINES else ""
+    return LINE_NOT_RECORDED.format(lines=escape(first), more=more)
+
+
 async def _record(ctx: AppContext, msg: IncomingMessage, wanted: capture.Wanted, html: str, *,
                   beside: bool = False) -> int:
     """News: maybe — the answer with «📌 В план»; yes — written now, the answer (if he also asked something) and
@@ -753,14 +762,16 @@ async def _record(ctx: AppContext, msg: IncomingMessage, wanted: capture.Wanted,
     moves = [await chat_actions.move_button(ctx, i, wanted.topic) for i in capture.strays(rec.kept, wanted.topic)]
     same = [await chat_actions.drop.same_button(ctx, new, old)  # «коллок» news of «клк по матану»
             for new, old in await chat_actions.drop.same_items(ctx, rec.created) if not said_done(msg.text, old)]
-    left = LINE_NOT_RECORDED.format(lines=escape("; ".join(rec.skipped))) if guards.skipped_line(rec.skipped) else ""
+    left = _left(rec.skipped) if guards.skipped_line(rec.skipped) else ""
     receipt_id = await capture.send_receipt(ctx, msg, rec, topic=wanted.topic, lines=wanted.lines,
                                             extra=[*moves, *same], left=left)
     if receipt_id is not None:  # with an answer too: the next turn must know where it went
         receipt = capture.receipt_text(ctx, rec.created, rec.kept, topic=wanted.topic if moves else None,
                                        shorts=await subjects.shorts(ctx))
-        await _remember(ctx, msg.chat_id, msg.thread_id, "assistant", re.sub(r"<[^>]+>", "", receipt))
+        told = f"{receipt}\n{left}".strip()
+        await _remember(ctx, msg.chat_id, msg.thread_id, "assistant", re.sub(r"<[^>]+>", "", told))
     if receipt_id is None and left and (beside or answer_id is not None):  # which of his requests was missed
+        await _remember(ctx, msg.chat_id, msg.thread_id, "assistant", _plain(left))
         return await ctx.tg.send(left, **where)
     if receipt_id is None and answer_id is None and not rec.created and not rec.consumed:
         return await ctx.tg.send(NOTHING_RECORDED if ctx.forum else NOTHING_RECORDED_PERSON, **where)

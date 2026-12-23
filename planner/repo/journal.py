@@ -36,12 +36,14 @@ def _entry(row: object) -> JournalEntry:
     )
 
 
-_WRITTEN: ContextVar[list[int] | None] = ContextVar("journal_written", default=None)
+_WRITTEN: ContextVar[list[tuple[JournalRepo, int]] | None] = ContextVar("journal_written", default=None)
 
 
 @contextmanager
-def written() -> Iterator[list[int]]:
-    ids: list[int] = []
+def written() -> Iterator[list[tuple[JournalRepo, int]]]:
+    """Inside: (journal, id) of the rows added: ids are one base's, and a message may write into another person's.
+    A trace reads them back: a rolled back row is not there."""
+    ids: list[tuple[JournalRepo, int]] = []
     token = _WRITTEN.set(ids)
     try:
         yield ids
@@ -73,7 +75,7 @@ class JournalRepo:
             ),
         )
         if (ids := _WRITTEN.get()) is not None:
-            ids.append(row_id)
+            ids.append((self, row_id))
         return row_id
 
     async def rows(self, ids: list[int]) -> list[JournalEntry]:

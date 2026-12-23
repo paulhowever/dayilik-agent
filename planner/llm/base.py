@@ -118,6 +118,7 @@ class Call:
     task: str
     provider: str
     usage: dict[str, Any]
+    by: object  # the LLM asked: another person's has his own
     ms: int
     answer: dict[str, Any] | None
 
@@ -334,7 +335,7 @@ class LLM:
             finally:  # a truncated or broken answer spent its tokens too
                 if (calls := _OBSERVED.get()) is not None:
                     ms = round((time.monotonic() - started) * 1000)
-                    calls.append(Call(req.task, name, dict(req.usage or {}), ms, answer))
+                    calls.append(Call(req.task, name, dict(req.usage or {}), self, ms, answer))
                 await self._count_tokens(name, req)
         if all(isinstance(exc, PoolExhausted) for _, exc in failed):
             raise PoolExhausted(f"paid providers have no tokens left: {[n for n, _ in failed]}")

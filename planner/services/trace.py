@@ -16,7 +16,7 @@ from aiogram.types import InlineKeyboardMarkup
 
 from planner import guards
 from planner.llm.base import Call, observed
-from planner.repo.journal import JournalEntry, written
+from planner.repo.journal import JournalEntry, JournalRepo, written
 from planner.topics import PLAN_POST
 
 if TYPE_CHECKING:
@@ -131,11 +131,11 @@ async def following(ctx: AppContext, trace: Trace, *, pressed: tuple[str, str] |
         _SENT.reset(token)
 
 
-async def _collect(ctx: AppContext, trace: Trace, calls: list[Call], fired: list[guards.Change], ids: list[int],
-                   sent: list[Sent], pressed: tuple[str, str] | None) -> None:
-    trace.calls += calls
+async def _collect(ctx: AppContext, trace: Trace, calls: list[Call], fired: list[guards.Change],
+                   ids: list[tuple[JournalRepo, int]], sent: list[Sent], pressed: tuple[str, str] | None) -> None:
+    trace.calls += [c for c in calls if c.by is ctx.llm]  # the person's own model and base, nobody else's
     trace.fired += fired
-    trace.rows += await ctx.journal.rows(ids)
+    trace.rows += await ctx.journal.rows([i for journal, i in ids if journal is ctx.journal])
     trace.sent += [s for s in sent if s.chat_id == trace.chat_id]
     if pressed is not None:
         label, data = pressed

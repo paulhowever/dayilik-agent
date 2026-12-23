@@ -116,6 +116,9 @@ def _row(row: JournalEntry) -> str:
     if "title" not in after:  # a setting
         return f"Поменял настройку {after.get('key')}."
     title = f"«{short(after['title'])}»"
+    if row.action == "undo":  # the row holds what it restored, not what was before
+        became = WRITTEN.get(str(after.get("status")))
+        return f"Отменил прошлое изменение: {title}" + (f", {became}." if became else ".")
     if before is None:
         return f"Записал: {title}" + (f", {_day(after)}." if after.get("start_at") else ".")
     changed = []
@@ -127,7 +130,7 @@ def _row(row: JournalEntry) -> str:
         changed.append(WRITTEN.get(str(after.get("status")), f"статус {after.get('status')}"))
     if before.get("topic") != after.get("topic"):
         changed.append(f"тема {before.get('topic')} → {after.get('topic')}")
-    return f"Изменил {title}: {', '.join(changed) or row.action}."
+    return f"Изменил {title}" + (f": {', '.join(changed)}." if changed else ".")
 
 
 def _model(calls: list[Call]) -> str:

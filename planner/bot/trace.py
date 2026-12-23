@@ -41,9 +41,7 @@ def _begun(event: Any, data: dict[str, Any]) -> tuple[trace.Trace, tuple[str, st
     old = trace.find(ctx, chat.id, query.message.message_id)
     if old is None:
         return None
-    markup = query.message.reply_markup
-    label = next((b.text for row in (markup.inline_keyboard if markup else []) for b in row
-                  if b.callback_data == query.data), query.data)
+    label = next((text for sent in old.sent for text, data in sent.buttons if data == query.data), query.data)
     return old, (label, query.data)
 
 

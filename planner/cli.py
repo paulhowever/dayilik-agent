@@ -1,3 +1,15 @@
+"""`dayilik chat`: the bot in a terminal, without Telegram.
+
+A line typed here becomes a Telegram update and goes through the production dispatcher; what the bot would send to
+Telegram is printed instead (ConsoleSession). Without a model the answers come from planner/demo/answers.json, the
+clock stands still and the plan lives in a temporary folder; with a model (ANTHROPIC_API_KEY, GIGACHAT_AUTH_KEY, or
+OPENAI_BASE_URL with OPENAI_MODEL; the environment or .env) it answers and the plan stays in data/chat. --live asks
+for a model and stops without one. No reminders: the scheduler is not run.
+
+`dayilik trace`: the way of one message through the planner, printed (planner/trace_cli.py).
+
+`dayilik eval`: the evaluation in evals/, which the repository has and an installed copy may not.
+"""
 
 from __future__ import annotations
 
@@ -207,6 +219,10 @@ def main(argv: list[str] | None = None) -> None:
     mode = talk.add_mutually_exclusive_group()
     mode.add_argument("--offline", action="store_true", help="recorded answers even when a model is set")
     mode.add_argument("--live", action="store_true", help="a real model, never the recorded answers")
+    from planner import trace_cli  # here: it takes the terminal's session from this module
+
+    show = commands.add_parser("trace", help="the way of one message through the planner, on a demo plan")
+    trace_cli.add_options(show)
     test = commands.add_parser("eval", help="what wrong answers of a model do to the plan, with the guards and without")
     command, missing = None, ""
     try:
@@ -219,6 +235,8 @@ def main(argv: list[str] | None = None) -> None:
         if command is None:
             test.error(f"no evals/ here, run it from the repository ({missing})")
         return command.run(test, args)
+    if args.command == "trace":
+        return trace_cli.run(show, args)
     logging.basicConfig(level=logging.ERROR)
     live = live_settings()
     if args.live and not has_model(live):

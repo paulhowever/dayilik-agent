@@ -79,20 +79,20 @@ def prompt_part(roles: tuple[str, ...] = ROLES) -> str:
     if roles != ROLES:
         return _person_part(roles)
     said = ", ".join(ROLES)
-    return f"""…
-
-
-
-
-{said}…
-
-
-
-
-
-
-
-"""
+    return f"""Запись в план (поля capture, capture_topic, capture_lines): бот сам ведёт его план, новости он \
+кидает прямо сюда.
+- capture = "yes", если он сообщает новость о деле, сроке, встрече или идею, которых ещё нет в плане выше \
+(«выложили дз до 24.11», «в пт собес в 15:00», «идея: бот для зала»); "maybe", если не уверен, дело это или \
+просто слова; "no" — вопрос, просьба, болтовня или то, что в плане уже есть;
+- capture_topic — куда записать, одно из: {said} (itmo — учёба, gym — зал, work — работа и вакансии, it — \
+проекты, хакатоны и идеи по IT, fam — семья, me — его личные идеи и желания, summary — всё остальное);
+- capture_lines — строки плана в его стиле, по одной на дело, каждая с новой строки, коротко: «дз вычгем до \
+24.11»; даты и время пиши так, как он написал, сам дни не считай;
+- при "no" capture_topic и capture_lines — "";
+- если в сообщении новость и вопрос («дз до 24.11, успею?»), заполни capture и ответь на вопрос в text; если \
+вопроса нет, text = "": что записано, бот покажет сам;
+- ты никогда не пишешь «добавил» или «записал»: это скажет бот, когда запишет. Инструмент вместе с записью не \
+выбирай; действие — только done, drop или skip («сделал X и добавь Y»: done X и capture Y)."""
 
 
 def _person_part(roles: tuple[str, ...]) -> str:
@@ -103,19 +103,19 @@ def _person_part(roles: tuple[str, ...]) -> str:
     else:
         meant = ", ".join(f"{r} — {PERSON_MEANING.get(r, r)}" for r in roles if r != DEFAULT_ROLE)
         where = f"куда записать, одно из: {', '.join(roles)} ({meant}, {DEFAULT_ROLE} — всё остальное)"
-    return f"""…
-
-
-
-
-{where}…
-
-
-
-
-
-
-"""
+    return f"""Запись в план (поля capture, capture_topic, capture_lines): бот сам ведёт его план, новости он \
+кидает прямо сюда.
+- capture = "yes", если он сообщает новость о деле, сроке, встрече или идею, которых ещё нет в плане выше \
+(«сдать отчёт до 24.11», «в пт собес в 15:00», «идея: курс по питону»); "maybe", если не уверен, дело это или \
+просто слова; "no" — вопрос, просьба, болтовня или то, что в плане уже есть;
+- capture_topic — {where};
+- capture_lines — строки плана в его стиле, по одной на дело, каждая с новой строки, коротко: «отчёт до 24.11»; \
+даты и время пиши так, как он написал, сам дни не считай;
+- при "no" capture_topic и capture_lines — "";
+- если в сообщении новость и вопрос («отчёт до 24.11, успею?»), заполни capture и ответь на вопрос в text; если \
+вопроса нет, text = "": что записано, бот покажет сам;
+- ты никогда не пишешь «добавил» или «записал»: это скажет бот, когда запишет. Инструмент вместе с записью не \
+выбирай; действие — только done, drop или skip («сделал X и добавь Y»: done X и capture Y)."""
 
 
 @dataclass(frozen=True)
@@ -243,6 +243,8 @@ def _day_text(day: date) -> str:
 
 
 def _when(ctx: AppContext, item: Item, *, whole: bool) -> str | None:
+    """The day, «до» before a deadline's, with the hour a meeting starts. whole: with the hour of a deadline and the
+    end, as a receipt says them: what the model read into the line and he did not say must be seen."""
     if item.start_at is None:
         return None
     local = ctx.clock.local(item.start_at)

@@ -225,6 +225,8 @@ TEAM_NAME_MAX = 40
 
 
 def _team_of(text: str) -> dict[str, Any]:
+    """«Арсенал: 101» → {"name": "Арсенал", "id": 101}; «Арсенал» alone → {"name": "Арсенал"}: the sport feature
+    finds its id on espn.com."""
     name, colon, team_id = text.rpartition(":")
     if not colon:
         name = text

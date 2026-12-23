@@ -58,7 +58,7 @@ MANY_HINT = ("В этой квитанции несколько пунктов: 
              "тогда напиши дела по одному.")
 UNDONE = "↩️ убрал"
 WHICH = "Какой предмет?"  # under a study item without one
-SHARE_ACTION, UNSHARE_ACTION = f"sh:{share.GROUPMATES}", f"un:{share.GROUPMATES}"
+SHARE_ACTION, UNSHARE_ACTION = f"sh:{share.GROUPMATES}", f"un:{share.GROUPMATES}"  # services/share: one circle
 SHARE_TO, SHARE_OFF = "→ группе", "✓ группе · убрать"
 SHARED, TAKEN_BACK = "Теперь и группе", "Теперь только у тебя"
 NOT_TAKEN, STILL_THERE = "Беседа не взяла, нажми ещё раз", "Из беседы не убралось, нажми ещё раз"

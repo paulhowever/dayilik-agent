@@ -35,6 +35,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from planner.db import Database
 from planner.repo.users import User, UsersRepo
 from planner.services import ceilings
+from planner.services.access import model_terms
 from planner.services.notify import ping_owner
 from planner.storage import log_tag, user_dir
 
@@ -81,12 +82,18 @@ FORGETTING = "уже удаляю"
 FORGET_ASK = ("Удалить всё твоё — план, заметки, историю — сразу и без возврата? Копии на сервере и вне его через "
               "14 дней станут нечитаемыми; имя, @ник и id останутся в копиях общей базы до "
               "шести месяцев. Архив перед этим — /export.")
+# The terms about data, the short text and the full one under «Подробнее». Each claim is true in
+# code: one base per person (storage.py); a look goes through deploy/peek.sh into his access_log, he is told the reason
+# (services/access_log); the model by the provider in use (model_terms); a receipt keeps the message for 90 days, edit
+# lines 30, the dialog a day (housekeeping); copies sealed with his own key, keys gone in 14 days; /bug sends what he
+# picked. tests/test_access.py ties the numbers to the scripts and the code.
+# The terms in parts: the chat glues them into CONSENT, the app's /api/status sends the parts (one text, no copy)
 CONSENT_INTRO = "Это планер: кидаешь дела, фото и дедлайны своими словами — бот раскладывает и напоминает."
 CONSENT_HEAD = "Коротко о данных"
 CONSENT_POINTS = (
     "• Твои дела живут в отдельной базе, только твоей.",
     "• {owner} в неё не заходит — а если откроет для починки, ты увидишь это сам, с причиной.",
-    "…",
+    "• {model}",
     "• {owner} видит твоё имя и только числа — сколько записей, вопросов, ошибок, — но не тексты. Общие числа по трём "
     "и больше людям, без имён, остаются и после /forget.",
     "• В день — до {messages} сообщений и {files} фото или файлов, PDF — до 5 МБ.",
@@ -111,8 +118,7 @@ CONSENT_FULL = (  # «Подробнее»: each point led by a bold word
     "остаются пункты плана и напоминания, то, что ты просил запомнить, строки для правок 30 дней и разговор за "
     "сутки. Если он откроет твою базу для "
     "починки, ты получишь строку с причиной; список — в /memory. Это обещание: обойти его технически можно.\n"
-    "…"
-    "…"
+    "• <b>Модель.</b> {model_full} Мини-приложение может идти через Cloudflare.\n"
     "• <b>Счётчики.</b> {owner} видит твоё имя, @ник и только числа: сколько дней ты пользуешься ботом и в скольких "
     "открывал приложение, на какой день записал первое дело, сколько записей и из них со сроком, сколько "
     "утренних планов бот прислал, сколько вопросов, токенов и ошибок, — но не тексты. Общие числа за день по "
@@ -300,6 +306,8 @@ class Access:
         for what in ceilings.SETTING:  # the caps as the owner set them now, never a number written in the text
             if f"{{{what}}}" in text:
                 text = text.replace(f"{{{what}}}", str(await ceilings.of(self.main, what)))
+        if "{model" in text:
+            text = model_terms.fill(text, model_terms.readers(self.main.llm))
         return named(text, str(await self.main.kv.get("owner_name") or ""))
 
     async def named_text(self, text: str) -> str:

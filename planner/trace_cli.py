@@ -39,6 +39,8 @@ NOTHING = (None, "", "none", "no", [])
 # A refusing guard gives no value back: what it was given → what became of it
 REFUSED: dict[str, Callable[[tuple[Any, ...]], tuple[object, str]]] = {
     "claims_deed": lambda a: (a[0], "removed"),
+    "unlike_the_plan": lambda a: (a[0], "removed"),
+    "skipped_line": lambda a: ("; ".join(a[0]), "not recorded"),
     "kept_fact": lambda a: ("no action", "remember"),
     "second_request": lambda a: ("the news beside the action", "not recorded"),
     "news_of_a_move": lambda a: ("a new item", "a move of the one in the plan"),
@@ -208,7 +210,7 @@ def _route(t: trace.Trace) -> str:
 def render(t: trace.Trace) -> list[str]:
     calls = f"{len(t.calls)} call{'' if len(t.calls) == 1 else 's'}"
     proposal = [line for c in t.calls for line in _proposal(c)]
-    guards = [_guard(*change) for change in t.fired]
+    guards = list(dict.fromkeys(_guard(*change) for change in t.fired))
     asked = [line for s in t.asked() for line in (s.text, " ".join(f"[{label}]" for label, _ in s.buttons))]
     pressed = [f"{', '.join(t.pressed)} (this command presses it)"] if t.pressed else []
     rows = [_journal(row) for row in t.rows]

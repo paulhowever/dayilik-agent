@@ -40,6 +40,12 @@ def full(value: object) -> str:
     return f"{value:%d.%m.%Y}" if isinstance(value, date) else short(value)
 
 
+def _skipped(lines: list[str]) -> str:
+    if len(lines) == 1:
+        return f"модель не увидела дела в строке «{short(lines[0])}»: она не записана"
+    return f"модель не увидела дел в строках «{short('; '.join(lines))}»: они не записаны"
+
+
 # The guard's name → what the code did, of what the guard was given (`a`) and gave back (`r`)
 GUARDS: dict[str, Callable[[tuple[Any, ...], Any], str]] = {
     "title_in_his_words": lambda a, r: f"название вернул к твоим словам: «{short(a[0])}» → «{short(r)}»",
@@ -51,8 +57,10 @@ GUARDS: dict[str, Callable[[tuple[Any, ...], Any], str]] = {
     "week_is_no_day": lambda a, r: f"«на этой неделе» — не день, убрал {short(a[0])}",
     "type_he_said": lambda a, r: f"тип взял из твоих слов: {TYPES.get(a[0], a[0])} → {TYPES.get(r, r)}",
     "raw_deadline": lambda a, r: f"название заменил: «{short(a[0])}» → «{short(r)}»",
-    "hedged_deed": lambda a, r: "…",
+    "hedged_deed": lambda a, r: "модель сомневалась, а это дело на названный день: не стал переспрашивать",
     "claims_deed": lambda a, r: f"модель написала «{short(a[0])}», а ничего не сделано: эту фразу убрал",
+    "unlike_the_plan": lambda a, r: (f"модель ответила «{short(a[0])}…{short(a[1])}…"
+                                     "…"),
     "kept_fact": lambda a, r: "модель пропустила «запомни»: предложил запомнить сам",
     "second_request": lambda a, r: "в сообщении было два дела: второе не записал и сказал об этом",
     "news_of_a_move": lambda a, r: "это не новое дело, а перенос старого: предложил перенос",
@@ -61,6 +69,7 @@ GUARDS: dict[str, Callable[[tuple[Any, ...], Any], str]] = {
     "item_twice": lambda a, r: "модель дала одно дело дважды: оставил одно",
     "piece_of_a_deed": lambda a, r: f"«{short(a[0])}» — кусок другого дела, а не отдельное",
     "lost_line": lambda a, r: "модель пропустила строку: записал её как есть",
+    "skipped_line": lambda a, r: _skipped(list(a[0])),
 }
 
 
@@ -150,9 +159,11 @@ def told(trace: Trace) -> str:
     """HTML for Telegram."""
     lines = [f"Ты написал: «{short(trace.said)}»", ""]
     lines += _calls(trace.calls, trace.at.year) if trace.calls else ["Без модели: это разобрал код."]
+    fixed = []
     for name, given, back in trace.fired:
         said = GUARDS.get(name)
-        lines.append(f"Код поправил: {said(given, back) if said else f'проверка {name} не пропустила ответ модели'}.")
+        fixed.append(f"Код поправил: {said(given, back) if said else f'проверка {name} не пропустила ответ модели'}.")
+    lines += dict.fromkeys(fixed)  # two items with the same wrong day: one line
     lines += [f"Спросил кнопкой: «{short(s.text)}»" for s in trace.asked()]
     lines += [f"Ты нажал «{label}»." for label in trace.pressed]
     lines += [_row(row) for row in trace.rows] or ["План не менял."]

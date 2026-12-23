@@ -49,10 +49,15 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     made = {name: report.results(run_all(name, jobs=args.jobs)) for name in names}
     for name in names:
         print(f"The {name} set\n{report.table(made[name])}\n")
+    print(f"The guards before the fixes and now\n{report.compare(_of(report.BEFORE, names), made)}\n")
     if args.write:
         report.RESULTS.write_text(report.document({n: made.get(n) or kept[n] for n in SETS}), encoding="utf-8")
     elif any(made[name] != kept[name] for name in names):
         parser.exit(1, "These are not the numbers of evals/results.json: --write saves them.\n")
+
+
+def _of(path: Path, names: list[str]) -> dict[str, dict]:
+    return {name: made for name, made in report.load(path).items() if name in names}
 
 
 def live_model(parser: argparse.ArgumentParser) -> tuple[live.MakeLLM, str]:

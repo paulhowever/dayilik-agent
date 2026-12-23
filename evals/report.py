@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from math import sqrt
 from pathlib import Path
 from typing import Any
@@ -160,3 +160,41 @@ def table(made: dict[str, Any]) -> str:
     if idle:
         lines.append(f"Guards no fault here reaches: {', '.join(idle)}.")
     return "\n".join([*lines, ABOUT])
+
+
+def _runs(made: dict[str, Any], fault: str | None = None) -> dict[tuple[str, str], str]:
+    """The outcome with the guards of every run with a fault, or of one fault."""
+    return {(name, task): both.split(" | ")[0] for name, tasks in made["runs"].items() for task, both in tasks.items()
+            if name != RIGHT_ANSWER and fault in (None, name)}
+
+
+def _change(before: dict[str, Any], now: dict[str, Any]) -> str:
+    """How much the silent share fell, the same runs before and after."""
+    old, new = _runs(before), _runs(now)
+    tasks: dict[str, list[tuple[int, int]]] = {}
+    for run in old:
+        tasks.setdefault(run[1], []).append((old[run] == SILENT, new[run] == SILENT))
+    return _points(drop([(sum(a for a, _ in t), sum(b for _, b in t), len(t)) for t in tasks.values()]))
+
+
+def compare(before: dict[str, dict[str, Any]], now: dict[str, dict[str, Any]]) -> str:
+    """The guards before the fixes and after them, both with the guards on; the rows whose silent share changed."""
+    sets = list(before)
+
+    def cells(row: str, one: Callable[[dict[str, Any]], str]) -> str:
+        return f"{row:<18}" + "  |".join(f"{one(before[s]):>16}{one(now[s]):>15}" for s in sets).rstrip()
+
+    def silent(fault: str) -> Callable[[dict[str, Any]], str]:
+        return lambda made: percent(made["faults"][fault]["with"]["share"][SILENT])
+    changed = [f for f in FAULTS if any(f in before[s]["faults"] and before[s]["faults"][f]["with"][SILENT]
+                                        != now[s]["faults"][f]["with"][SILENT] for s in sets)]
+    lines = [(f"{'':<18}" + "  |".join(f"{f'the {s} set':^31}" for s in sets)).rstrip(),
+             f"{'silent, of':<18}" + "  |".join(f"{'before':>16}{'after':>15}" for _ in sets)]
+    rule = "-" * len(lines[1])
+    lines += [rule, *(cells(f, silent(f)) for f in changed), rule,
+              cells("all the faults", lambda m: percent(m["total"]["with"]["share"][SILENT])),
+              cells("  right", lambda m: percent(m["total"]["with"]["share"][RIGHT])),
+              cells("  wrong plan", lambda m: percent(m["total"]["with"]["share"]["wrong_plan"])),
+              cells("good answers", lambda m: f"{m['good_answers']['with'][RIGHT]} of {m['good_answers']['answers']}"),
+              "", *(f"The {s} set: the silent share fell by {_change(before[s], now[s])}." for s in sets)]
+    return "\n".join(lines)

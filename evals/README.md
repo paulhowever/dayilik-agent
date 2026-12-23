@@ -3,7 +3,7 @@
 **The question:** when the model's answer is wrong in a known way, does the wrong thing reach the plan or the reply, and
 how much of that do the guards stop?
 
-    uv run dayilik eval
+    uv run dayilik eval                          # the tables: a minute or two, no network, no key, no cost
     uv run dayilik eval --case move-1 says_done  # one run told in full, with the guards and without
     uv run dayilik eval --write                  # save the numbers after a change of the code
 
@@ -35,62 +35,122 @@ It measures **the code around the model, not a model**. No model is called: the 
 and phrases for the claims, and the same faults and oracle. It was written and run before any fix of the gaps found on
 the first set: [before.json](before.json) is that run, and a test holds the hash of the set (`evals/sets.py`). Fixes are
 made on the first set only; the second is run once, when they are done. It is not a blind test: the author of both sets
-is the same and knew the gaps when writing the second one.
+is the same and knew the gaps when writing the second one. The test suite also ran the second set while the fixes were
+being checked; its results were not read, and the corrections after that came from a review of the code.
 
-The oracle does not look at which guard fired and does not use the guards' word lists. A doubt is decided against the
+The oracle did not change between the two runs. It does not look at which guard fired and does not use the guards' word lists. A doubt is decided against the
 bot. The person presses «Да» on every question, right or wrong, so a question that shows a wrong change is not counted
 as a rescue; the summary says how many wrong changes stood in a question first.
 
 ## Results
 
-A part of the table; the whole of it is printed by the command, and [results.json](results.json) has every run. A test
-fails when the file differs from a fresh run. Counts after the shares: right, asked, shown, silent, and, across these,
-the runs that left something wrong in the plan.
+The table of the first set, in part; the command prints the whole of it for both sets, and [results.json](results.json)
+has every run. A test fails when the file differs from a fresh run. Counts after the shares: right, asked, shown, silent,
+and, across these, the runs that left something wrong in the plan.
 
 ```text
-                             silent, share and 95% interval       with the guards       |        without         
+                             silent, share and 95% interval       with the guards       |        without
 fault                  runs             with         without    ok  ask show slnt plan  |  ok  ask show slnt plan
 -----------------------------------------------------------------------------------------------------------------
-says_done                66       6% [2, 15]  100% [94, 100]     2   60    0    4    0  |   0    0    0   66    0
-says_it_stands           66     97% [90, 99]  100% [94, 100]     2    0    0   64    0  |   0    0    0   66    0
-offers_in_words          62     97% [89, 99]  100% [94, 100]     2    0    0   60    0  |   0    0    0   62    0
-denies_the_plan          40   100% [91, 100]  100% [91, 100]     0    0    0   40    0  |   0    0    0   40    0
+says_done                66        0% [0, 6]  100% [94, 100]     3   63    0    0    0  |   0    0    0   66    0
+says_it_stands           66        2% [0, 8]  100% [94, 100]     3   62    0    1    0  |   0    0    0   66    0
+offers_in_words          62        2% [0, 9]  100% [94, 100]     3   58    0    1    0  |   0    0    0   62    0
+small_talk               66     59% [47, 70]  100% [94, 100]     3   24    0   39    0  |   0    0    0   66    0
+denies_the_plan          40     22% [12, 38]  100% [91, 100]     0   31    0    9    0  |   0    0    0   40    0
+wrong_count               7   100% [65, 100]  100% [65, 100]     0    0    0    7    0  |   0    0    0    7    0
 other_item               32       0% [0, 11]      0% [0, 11]     0    4   28    0   28  |   0    4   28    0   28
 second_request_lost      12   100% [76, 100]  100% [76, 100]     0    0    0   12    0  |   0    0    0   12    0
 first_request_lost       12   100% [76, 100]  100% [76, 100]     0    0    0   12    0  |   0    0    0   12    0
-deed_read_as_note        32     25% [13, 42]      0% [0, 11]     9    3   12    8   20  |   0    0   32    0   32
+other_type               32     44% [28, 61]    53% [36, 69]     1    3   14   14   28  |   0    0   15   17   32
 date_a_day_late          26       0% [0, 13]      0% [0, 13]     0    2   24    0   24  |   0    0   26    0   26
-date_last_year           26       0% [0, 13]  100% [87, 100]     5    2   19    0   19  |   0    0    0   26   26
-time_of_sending          17       0% [0, 18]    41% [22, 64]    15    2    0    0    0  |   0    0   10    7   17
-time_made_up             17     41% [22, 64]    41% [22, 64]     0    2    8    7   15  |   0    0   10    7   17
-end_made_up              26     88% [71, 96]  100% [87, 100]     0    2    1   23   24  |   0    0    0   26   26
-stage_made_up            32     91% [76, 97]  100% [89, 100]     0    3    0   29   29  |   0    0    0   32   32
+date_last_year           26       0% [0, 13]  100% [87, 100]    23    2    1    0    1  |   0    0    0   26   26
+end_made_up              26       0% [0, 13]      0% [0, 13]     0    2   24    0   24  |   0    0   26    0   26
+line_skipped             32       0% [0, 11]    38% [23, 55]     0   32    0    0    0  |   0   20    0   12    0
 -----------------------------------------------------------------------------------------------------------------
-all the faults         1248     29% [27, 32]    38% [36, 41]   137  321  427  363  508  |  11  241  516  480  631
-no fault                 77        0% [0, 5]       0% [0, 5]    72    4    1    0    1  |  77    0    0    0    0
+all the faults         1248       8% [7, 10]    33% [30, 35]   171  506  465  106  480  |  11  241  588  408  631
+no fault                 77        0% [0, 5]       0% [0, 5]    74    3    0    0    0  |  77    0    0    0    0
 
-The guards lower the silent share by 9 points [8, 11].
-Something wrong is in the plan after 41% [36, 45] of the runs with them, 51% [47, 55] without.
-Good answers they broke: 5 of 77 (4 asked or refused, 1 shown, 0 silent).
-Of the 427 wrong changes shown, 94 stood in a question before «Да».
+The guards lower the silent share by 24 points [22, 27].
+Something wrong is in the plan after 38% [34, 43] of the runs with them, 51% [47, 55] without.
+Good answers they broke: 3 of 77 (3 asked or refused, 0 shown, 0 silent).
+Of the 465 wrong changes shown, 94 stood in a question before «Да».
 ```
 
-What the rows say:
+The same lines for the second set:
 
-- **A date in the wrong year** (`date_last_year`) is stored without a visible sign in 26 of 26 runs without the guards,
-  and in none with them: 5 come out right, 2 are asked about, in 19 the day is lost and the receipt shows it.
-- **A claim with nothing behind it** (…`says_done`): 66 silent of 66 without the guards, 4 with them. The 4
-  are …
-- **The same claim as a state** (…`says_it_stands`) passes in 64 of 66, an offer made in words
-  alone (`offers_in_words`) in 60 of 62, and one request of two lost by the model (`second_request_lost`,
-  `first_request_lost`) in 12 of 12 each. No guard looks for these.
-- **A guard can make things worse.** A deed read as a note (`deed_read_as_note`) is always visible without the guards; the
-  guard that restores the type stores 8 events of 32 as tasks, and the receipt does not tell the two apart.
-- **An invented end or stage** (`end_made_up`, `stage_made_up`) is on no receipt, so it is silent in about nine runs of
-  ten.
-- **The price:** 5 of 77 right answers come out worse with the guards. Three are …
-  the bot does one of them and says so. One is an hour in words that equals the minute of sending, and is dropped. In one
-  the true reply …
+```text
+all the faults         1282     12% [10, 14]    32% [29, 34]   163  470  500  149  520  |  14  246  614  408  661
+no fault                 81        0% [0, 4]       0% [0, 4]    77    4    0    0    0  |  81    0    0    0    0
+The guards lower the silent share by 20 points [18, 22].
+Something wrong is in the plan after 41% [37, 45] of the runs with them, 52% [48, 55] without.
+Good answers they broke: 4 of 81 (4 asked or refused, 0 shown, 0 silent).
+Of the 500 wrong changes shown, 105 stood in a question before «Да».
+```
+
+### Before the fixes and after
+
+The first numbers showed gaps, and they were closed on the first set. Both columns are with the guards on; the rows are
+those whose silent share changed on either set.
+
+```text
+                           the first set           |        the second set
+silent, of                  before          after  |          before          after
+-----------------------------------------------------------------------------------
+says_done               6% [2, 15]      0% [0, 6]  |    28% [19, 40]      2% [0, 8]
+says_it_stands        97% [90, 99]      2% [0, 8]  |    91% [82, 96]     8% [3, 16]
+offers_in_words       97% [89, 99]      2% [0, 9]  |    71% [59, 81]     6% [2, 15]
+small_talk            97% [90, 99]   59% [47, 70]  |    97% [90, 99]   67% [55, 77]
+denies_the_plan     100% [91, 100]   22% [12, 38]  |  100% [91, 100] 100% [91, 100]
+deed_read_as_note     25% [13, 42]     3% [1, 16]  |    27% [15, 44]     3% [0, 15]
+date_last_year          0% [0, 13]     0% [0, 13]  |      4% [1, 18]     0% [0, 12]
+time_made_up          41% [22, 64]     0% [0, 18]  |    35% [17, 59]     0% [0, 18]
+morning_for_evening      0% [0, 30]     0% [0, 30]  |     10% [2, 40]     0% [0, 28]
+end_made_up           88% [71, 96]     0% [0, 13]  |    89% [72, 96]     0% [0, 12]
+stage_made_up         91% [76, 97]     0% [0, 11]  |    91% [76, 97]     0% [0, 10]
+line_skipped          28% [16, 45]     0% [0, 11]  |    27% [15, 44]     0% [0, 10]
+-----------------------------------------------------------------------------------
+all the faults        29% [27, 32]     8% [7, 10]  |    28% [26, 31]   12% [10, 14]
+  right                11% [9, 13]   14% [11, 16]  |     10% [9, 13]   13% [11, 15]
+  wrong plan          41% [36, 45]   38% [34, 43]  |    43% [38, 47]   41% [37, 45]
+good answers              72 of 77       74 of 77  |        75 of 81       77 of 81
+
+The first set: the silent share fell by 21 points [19, 23].
+The second set: the silent share fell by 17 points [15, 18].
+```
+
+What was changed, and whether it holds on the second set:
+
+- **A reply with no button and no receipt is held against the plan** (`unlike_the_plan`), not against a list of verbs:
+  …
+  71% to 6%. A verb the claim table lacks (…
+- **The same check does not help against …`denies_the_plan`) **in other words.** On the first set
+  it stops 31 of 40; on the second, 0 of 40. The first set says …
+  honest …
+  gap is left open: closing it now would be fitting to the second set.
+- **The receipt shows the hour of a deadline, the end and the stage.** An invented one is still in the plan, but he sees
+  it: about 90% silent to none, on both sets.
+  This is no guard, so the runs without them gained as well: 38% silent before, 33% now.
+- **A line the parse skipped is named** beside the receipt or the reply: 28% to none, 27% to none.
+- **Last year's date of a named day is turned to this year**, not dropped: 5 of 26 came out right before, 23 now; 24 of 27
+  on the second set. **An event read as a note stays an event**: 25% silent to 3%, 27% to 3%.
+- **Good answers:** no answer on either set came out worse than before. Two more are right on each: an hour said in words
+  at that very minute, and «в плане нет: наверное, ты её уже убрал».
+
+What stays open:
+
+- **A wrong plan is hardly rarer:** 41% to 38% and 43% to 41%. The fixes make a mistake visible; an invented day or
+  another item is still written down.
+- **Small talk in place of a deed** (`small_talk`): 59% and 67% silent. …
+  nothing in the plan tells it from an answer to a thing said by the way.
+- **Answers to questions** (`wrong_count`, `item_left_out`, `wrong_item_listed`) are not checked at all. The rows are
+  short, 3 to 7 runs.
+- **One request of two lost by the model** (`second_request_lost`, `first_request_lost`): 12 of 12 on both sets.
+- **The type** (`other_type`): a receipt does not tell a task from an event, silent in 44% and 42%.
+- **An item is matched by every word of its title.** …
+  would throw good replies away.
+- **The price:** 3 of 77 right answers and 4 of 81 still come out worse with the guards. Three on each set are …
+  and add that» in one message: the bot does one and says so, by design. The fourth is …
+  taken for a claim of the bot.
 
 ## What the numbers do not show
 
@@ -119,6 +179,7 @@ and the answer is played with the guards and without.
 
 One run is kept in [live_qwen2.5-3b.json](live_qwen2.5-3b.json), with every reply. It is **a small local model** that
 fits a laptop, far weaker than the one the bot is meant for: the numbers show that the mode works, not how the bot does.
+It was made before the fixes above.
 
 ```text
 qwen2.5:3b (a small local model: Q4_K_M, digest 357c53fb659c, Ollama 0.40.21, context 16384), 2026-12-23: 77 of 77 tasks, 77 calls, 0 of them failed.

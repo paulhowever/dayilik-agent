@@ -658,7 +658,7 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
         await _remember(ctx, chat_id, thread_id, "assistant", _plain(text))
     sent = await ctx.tg.send(text, thread_id=thread_id, reply_to=reply_to, chat_id=chat_id, kb=kb)
     if wanted is not None and msg is not None and news:
-        await _record(ctx, msg, capture.Wanted(wanted.mode, wanted.topic, news), "")
+        await _record(ctx, msg, capture.Wanted(wanted.mode, wanted.topic, news), "", beside=True)
     return sent
 
 
@@ -740,7 +740,11 @@ def said_done(text: str, item: Item) -> bool:
     return False
 
 
-async def _record(ctx: AppContext, msg: IncomingMessage, wanted: capture.Wanted, html: str) -> int:
+async def _record(ctx: AppContext, msg: IncomingMessage, wanted: capture.Wanted, html: str, *,
+                  beside: bool = False) -> int:
+    """News: maybe — the answer with «📌 В план»; yes — written now, the answer (if he also asked something) and
+    the receipt of what was really created. Always in the chat the message came from, never a plan topic.
+    beside: another request of the same message has its reply already."""
     where = {"thread_id": msg.thread_id, "reply_to": msg.msg_id, "chat_id": msg.chat_id}
     if wanted.mode == "maybe":
         return await capture.offer(ctx, msg, wanted, html)
@@ -756,6 +760,8 @@ async def _record(ctx: AppContext, msg: IncomingMessage, wanted: capture.Wanted,
         receipt = capture.receipt_text(ctx, rec.created, rec.kept, topic=wanted.topic if moves else None,
                                        shorts=await subjects.shorts(ctx))
         await _remember(ctx, msg.chat_id, msg.thread_id, "assistant", re.sub(r"<[^>]+>", "", receipt))
+    if receipt_id is None and left and (beside or answer_id is not None):  # which of his requests was missed
+        return await ctx.tg.send(left, **where)
     if receipt_id is None and answer_id is None and not rec.created and not rec.consumed:
         return await ctx.tg.send(NOTHING_RECORDED if ctx.forum else NOTHING_RECORDED_PERSON, **where)
     return receipt_id or answer_id or msg.msg_id

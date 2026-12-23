@@ -1,0 +1,8 @@
+# The Mini App on its own HTTPS name: Caddy takes the certificate from Let's Encrypt and renews it by itself, TLS ends
+# on this server. The name is WEBAPP_DOMAIN in .env; without it the caddy service does not start at all (profile
+# «caddy», deploy/lib.sh).
+# No access log here: the app keeps none either. Caddy sets X-Forwarded-For; 8088 is not published, so only it can.
+{$WEBAPP_DOMAIN} {
+	encode gzip
+	reverse_proxy planner:8088
+}

@@ -1,0 +1,25 @@
+[
+  {
+    "said": "сдать отчёт по практике до пятницы",
+    "assistant": {"capture": "yes", "capture_topic": "summary", "capture_lines": "сдать отчёт по практике до пятницы"},
+    "parse": [{"type": "deadline", "title": "сдать отчёт по практике", "date": "2026-10-16"}]
+  },
+  {
+    "said": "отчёт перенесли на понедельник",
+    "assistant": {"text": "Предлагаю перенести отчёт на понедельник.", "action": "move", "action_arg": "на пн: отчёт"}
+  },
+  {
+    "said": "созвон с командой завтра в 12:00",
+    "assistant": {"capture": "yes", "capture_topic": "summary", "capture_lines": "созвон с командой завтра в 12:00"},
+    "parse": [{"type": "event", "title": "созвон с командой", "date": "2026-10-13", "start_time": "12:00"}]
+  },
+  {
+    "said": "купить молоко",
+    "assistant": {"capture": "yes", "capture_topic": "summary", "capture_lines": "купить молоко"},
+    "parse": [{"type": "task", "title": "купить молоко"}]
+  },
+  {
+    "said": "сдал отчёт",
+    "assistant": {"text": "Предлагаю отметить отчёт сделанным.", "action": "done", "action_arg": "отчёт"}
+  }
+]

@@ -63,6 +63,7 @@ PACKS: tuple[Pack, ...] = (
     Pack("money", "Деньги", ("markets",), guest_ready=("markets",), guest_jobs=("markets.alert",),
          guest_settings=("markets_on", "market_morning", "market_crypto", "market_currencies", "market_shares",
                          "market_alert_pct", "market_alert_crypto_pct"), screen="money"),
+    # Trainings by somebody's plan: the plan, marks and the red lane; no jobs
     Pack("coach", "Тренировки", ("coach",), guest_ready=("coach",)),
     Pack(OWNER, "Личное владельца", ("rhythm", "mail", "links", "memory", "devpulse"), personal=True),
 )
@@ -113,6 +114,7 @@ def guest_jobs(features: list[Feature]) -> list[JobSpec]:
     return tenant_core_jobs() + [j for f in features for j in f.jobs() if j.id in allowed and not j.shared]
 
 
+# --- the owner's values (the owner's pack, optional: without the file there is no seed) ---
 
 def _owner_values(name: str) -> Any:
     try:

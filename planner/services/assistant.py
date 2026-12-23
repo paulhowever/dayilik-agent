@@ -303,6 +303,7 @@ def _pick(item: Item, day: date | None) -> Pick:
 
 async def facts(ctx: AppContext) -> str:
     kv = await ctx.kv.all()
+    # The training time is a gym habit: said when the person has gym days
     lines = [f"- тренировки обычно в {kv.get('training_time')}"] if kv.get("gym_days") else []
     if kv.get("lab_day"):
         lines.append(f"- лабы делает по дню: {kv['lab_day']}")

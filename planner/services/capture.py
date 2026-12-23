@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from planner import guards
-from planner.models import IncomingMessage, Item, ItemStatus, ItemType
+from planner.models import IncomingMessage, Item, ItemStatus, ItemType, Stage, stage_label
 from planner.services import hints, parse_misses, plan_input, share, subjects
 from planner.text import importance
 from planner.text.dates import WEEKDAY_SHORT
@@ -242,14 +242,21 @@ def _day_text(day: date) -> str:
     return f"{WEEKDAY_SHORT[day.weekday()]} {day:%d.%m}"
 
 
-def _when(ctx: AppContext, item: Item) -> str | None:
+def _when(ctx: AppContext, item: Item, *, whole: bool) -> str | None:
     if item.start_at is None:
         return None
     local = ctx.clock.local(item.start_at)
-    day = _day_text(local)
-    if item.type == ItemType.DEADLINE:
-        return f"до {day}"
-    return day if item.all_day else f"{day} {local:%H:%M}"
+    day, deadline = _day_text(local), item.type == ItemType.DEADLINE
+    text = f"до {day}" if deadline else day
+    if not item.all_day and (whole or not deadline):
+        text += f" {local:%H:%M}"
+    if whole and item.end_at is not None:
+        end = ctx.clock.local(item.end_at)
+        if end.date() != local.date():
+            text += f" – {_day_text(end)}" + ("" if item.all_day else f" {end:%H:%M}")
+        elif not item.all_day:
+            text += f"–{end:%H:%M}"
+    return text
 
 
 def line(ctx: AppContext, item: Item, *, topic: bool = True, topic_name: bool = True,
@@ -262,7 +269,7 @@ def line(ctx: AppContext, item: Item, *, topic: bool = True, topic_name: bool = 
     named = ctx.owner.chat_id is not None and topic_name
     role = escape(item.topic or DEFAULT_ROLE) if named else ""
     rule = str(item.meta.get("rrule") or "")
-    when = _when(ctx, item)
+    when = _when(ctx, item, whole=topic)
     if rule:  # a series says how often, not the date it starts at
         at = ctx.clock.local(item.start_at) if item.start_at and not item.all_day else None
         when = describe(rule) + (f" {at:%H:%M}" if at else "")
@@ -280,9 +287,11 @@ def line(ctx: AppContext, item: Item, *, topic: bool = True, topic_name: bool = 
     if item.meta.get("fallback"):  # another person's dated by his reply: the day shows (the owner's as it was)
         dated = [when] if when and (rule or not ctx.forum) else []
         return f"📌 как есть: «{title}»" + "".join(f" · {x}" for x in [*dated, *([role] if role else []), *low])
+    stage = [stage_label(item.stage)] if item.stage and item.stage != Stage.DO else []  # «сделать» goes unsaid
     said = (shorts or {}).get(item.subject or "")
     subject = [escape(said)] if said and said.lower() not in item.title.lower() else []  # «📌 яз · дз 2 · …»
-    return "📌 " + " · ".join([*subject, title, *([when] if when else []), *([role] if role else []), *low])
+    return "📌 " + " · ".join([*subject, title, *([when] if when else []), *stage, *([role] if role else []),
+                             *low])
 
 
 def strays(kept: list[Item], topic: str) -> list[Item]:

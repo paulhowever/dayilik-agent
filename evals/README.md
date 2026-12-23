@@ -90,7 +90,7 @@ Of the 500 wrong changes shown, 105 stood in a question before «Да».
 ### Before the fixes and after
 
 The first numbers showed gaps, and they were closed on the first set. Both columns are with the guards on; the rows are
-those whose silent share changed on either set.
+those where the silent share changed on either set.
 
 ```text
                            the first set           |        the second set

@@ -53,12 +53,17 @@ _MAX_LOCKS = 500
 
 @dataclass
 class Recorded:
+    """What one message did to the plan: the items it created, the open items its lines matched (kept as they
+    are) and the journal group to undo it with (None when nothing was written). consumed: a feature or the
+    glossary took the message (a vacancy card, a wishlist link): it answered itself. skipped: the lines the parse
+    found no deed in."""
 
     created: list[Item] = field(default_factory=list)
     kept: list[Item] = field(default_factory=list)
     group_id: str | None = None
     fallback: str | None = None
     consumed: bool = False
+    skipped: list[str] = field(default_factory=list)
 
 
 class Intake:
@@ -159,9 +164,10 @@ class Intake:
         to_parse = [n for _, n in diff.changed + retry] + diff.added
         drafts_by_seg: dict[int, list[Draft]] = {}
         fallback: str | None = None
+        skipped: list[str] = []
         if to_parse:
             result = await self.ctx.parser.parse(msg, new, to_parse)
-            fallback = result.fallback
+            fallback, skipped = result.fallback, result.skipped
             await self._notice_fallback(fallback)
             for d in result.drafts:
                 # a groupmate's line (quiet) is written only as the model dated it: never «как есть», undated
@@ -213,7 +219,7 @@ class Intake:
             await self.ctx.bus.publish(ItemEvent("occurrence_done", item))
         if closed:  # the praise feature listens; the bus never lets a handler break the edit
             await self.ctx.bus.publish(LinesClosed(msg.topic, closed))
-        return Recorded(new_items, adopted, g.id if g.changes else None, fallback)
+        return Recorded(new_items, adopted, g.id if g.changes else None, fallback, skipped=skipped)
 
     # --- helpers --------------------------------------------------------------
 

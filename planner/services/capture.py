@@ -373,11 +373,15 @@ async def edit_receipt(ctx: AppContext, msg_id: int, text: str, *, chat_id: int,
 
 async def send_receipt(ctx: AppContext, src: IncomingMessage, rec: Recorded, *, topic: str, lines: str = "",
                        head: str | None = None, extra: list[InlineKeyboardButton] | None = None,
-                       to: tuple[int | None, int | None] | None = None) -> int | None:
+                       to: tuple[int | None, int | None] | None = None, left: str = "") -> int | None:
+    """The receipt under src: one line per item created, «Не то» to undo them. Lines that matched an open item
+    are said as such; extra: the buttons that move those of another topic (one row each). Nothing when nothing
+    was recorded. left: what is said under it of the lines that were not. to: (chat, thread) of a receipt away
+    from src (src is a groupmate's message, recorded quietly: no cards there, so the receipt is always sent)."""
     if not rec.created and not rec.kept:
         return None
     text = receipt_text(ctx, rec.created, rec.kept, head, topic=topic if extra else None,
-                        shorts=await subjects.shorts(ctx))
+                        shorts=await subjects.shorts(ctx)) + (f"\n{left}" if left else "")
     where: dict[str, Any] = ({"chat_id": to[0], "thread_id": to[1]} if to is not None
                              else {"thread_id": src.thread_id, "reply_to": src.msg_id, "chat_id": src.chat_id})
     rows = [[b] for b in extra or []]

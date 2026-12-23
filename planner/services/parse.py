@@ -7,7 +7,7 @@ import re
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -167,6 +167,7 @@ class Draft:
 class ParseResult:
     drafts: list[Draft]
     fallback: str | None = None  # "budget", "pools" or "error" when the LLM was not used
+    skipped: list[str] = field(default_factory=list)  # lines the model says hold no deed, and nothing was made of
 
 
 def _parse_date(value: Any) -> date | None:
@@ -299,7 +300,8 @@ class Parser:
             for d in drafts:
                 if d.segment.idx == idx:
                     d.item.meta.setdefault("url", url)
-        return ParseResult(drafts)
+        made = {d.segment.idx for d in drafts}
+        return ParseResult(drafts, skipped=[s.text for s in targets if s.idx in skipped and s.idx not in made])
 
     async def _terms(self) -> tuple[dict[str, str], dict[str, list[str]]]:
         if self.terms is not None:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
+
 from planner.guards.registry import corrects, refuses
 from planner.text.deeds import deed_for_a_day, is_plain_note
 
@@ -40,6 +42,14 @@ def news_twin(twins: str) -> bool:
 
     Saves: «закрой дз по матану», closed and at once written into the plan anew."""
     return bool(twins)
+
+
+@refuses
+def skipped_line(lines: Collection[str]) -> bool:
+    """A line the chat model gave to record and the parse skipped is named under the receipt. lines: those with no item.
+
+    Saves: «купить гуашь и сварить варенье» with a receipt for the first alone."""
+    return bool(lines)
 
 
 @corrects

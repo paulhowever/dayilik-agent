@@ -12,7 +12,7 @@ looked up by the caller.
 """
 
 from planner.guards.chat import (
-    WITH_NEWS, hedged_deed, kept_fact, news_of_a_move, news_twin, note_in_his_words, second_request,
+    WITH_NEWS, hedged_deed, kept_fact, news_of_a_move, news_twin, note_in_his_words, second_request, skipped_line,
 )
 from planner.guards.claims import claims_deed, unlike_the_plan
 from planner.guards.parse import (
@@ -24,6 +24,6 @@ from planner.guards.registry import REGISTRY, Guard, off, recording
 __all__ = [
     "REGISTRY", "WITH_NEWS", "Guard", "claims_deed", "header_day", "hedged_deed", "item_twice", "kept_fact",
     "last_year", "lost_line", "news_of_a_move", "news_twin", "note_in_his_words", "off", "piece_of_a_deed",
-    "raw_deadline", "recording", "second_request", "sending_time", "title_in_his_words", "type_he_said",
+    "raw_deadline", "recording", "second_request", "sending_time", "skipped_line", "title_in_his_words", "type_he_said",
     "unlike_the_plan", "unnamed_today", "week_is_no_day", "writing_day",
 ]

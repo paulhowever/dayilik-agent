@@ -477,6 +477,7 @@ async def build_content(ctx: AppContext, question: str, turns: list[tuple[str, s
 
 # the reply, the action, the news to record, and the news the action pushed out (one intent per message: said)
 Asked = tuple[str, chat_actions.Proposed | None, capture.Wanted | None, str | None]
+LINE_NOT_RECORDED = "…"
 SECOND_NOT_RECORDED = "Второе не записал: «{lines}» — пришли его отдельным сообщением."
 
 
@@ -748,8 +749,9 @@ async def _record(ctx: AppContext, msg: IncomingMessage, wanted: capture.Wanted,
     moves = [await chat_actions.move_button(ctx, i, wanted.topic) for i in capture.strays(rec.kept, wanted.topic)]
     same = [await chat_actions.drop.same_button(ctx, new, old)  # «коллок» news of «клк по матану»
             for new, old in await chat_actions.drop.same_items(ctx, rec.created) if not said_done(msg.text, old)]
+    left = LINE_NOT_RECORDED.format(lines=escape("; ".join(rec.skipped))) if guards.skipped_line(rec.skipped) else ""
     receipt_id = await capture.send_receipt(ctx, msg, rec, topic=wanted.topic, lines=wanted.lines,
-                                            extra=[*moves, *same])
+                                            extra=[*moves, *same], left=left)
     if receipt_id is not None:  # with an answer too: the next turn must know where it went
         receipt = capture.receipt_text(ctx, rec.created, rec.kept, topic=wanted.topic if moves else None,
                                        shorts=await subjects.shorts(ctx))

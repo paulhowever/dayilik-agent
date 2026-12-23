@@ -161,8 +161,8 @@ def greeting(settings: Settings, clock: Clock, *, recorded: bool, own: bool = Fa
         return (f"{who} План — в папке {settings.data_dir}.\n"
                 "Кнопка — её номер, отмена — /undo, выход — /quit.")
     said = "\n".join(f"  {s['said']}" for s in load())
-    return (f"…{clock.now():%d.%m.%Y %H:%M}…"
-            f"…{said}\n"
+    return (f"Демо без модели и сети: ответы придуманы заранее, в том виде, в каком их даёт модель, часы стоят на "
+            f"{clock.now():%d.%m.%Y %H:%M} (пн), план исчезнет после выхода.\nОтветы есть на:\n{said}\n"
             "Кнопка — её номер, отмена — /undo, команды — /help, выход — /quit.")
 
 

@@ -111,6 +111,8 @@ async def _window(ctx: AppContext, lessons: Lessons | None) -> dict[date, list[I
 
 async def _read(ctx: AppContext, arg: str, classes: dict[date, list[Item]], work: list[Item],
                 glossary: dict[str, str], examples: str) -> Query | str:
+    """The argument as a query of these classes and this work, or a hint for one that names no day and no
+    subject: a subject is only a class or a work they have, so the owner's glossary words never are."""
     names = sorted({" ".join(i.title.split()) for found in classes.values() for i in found}, key=str.lower)
     query = parse_study_query(arg, ctx.clock.today(), [*names, *(i.title for i in work)], glossary)
     if query.rest or (query.days is None and query.subject is None):  # a word it did not read: never a guess

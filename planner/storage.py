@@ -28,6 +28,7 @@ log = logging.getLogger(__name__)
 USERS = "users"
 DB_NAME = "planner.db"
 BACKUP_KEY = "backup.key"  # a person's own key for his backup copies (ensure_backup_key)
+# The owner's files that used to sit in data/ next to the base.
 OWNER_FILES = ("about.md", "itmo_tokens.json", "course_site_session.json")
 TWO_BASES_SEEN = ".two_bases_reported"  # in data/backups/: the old base's mtime the owner was last told about
 

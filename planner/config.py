@@ -56,6 +56,8 @@ class Settings(BaseSettings):
 
     # Storage / time
     tz: str = "Europe/Moscow"
+    # The base before the move to data/users/<OWNER_ID>/planner.db (planner/storage.py): only read once, to move it.
+    # The bases in use are always under data_dir.
     db_path: str = "data/planner.db"
     data_dir: str = "data"
 

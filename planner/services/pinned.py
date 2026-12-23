@@ -24,7 +24,7 @@ async def sync_pinned(ctx: AppContext) -> bool:
     if pin is None or not pin.message.text:
         return False
     if not ctx.owner.is_owner(pin.author_id):
-        return False
+        return False  # only the owner's plan, never a bot or someone else's pin
     msg = pin.message
     topic = await ctx.topics.role_for(msg.thread_id)
     if topic not in ("summary", "itmo"):

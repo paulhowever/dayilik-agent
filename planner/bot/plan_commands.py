@@ -25,6 +25,7 @@ FAILED = "🤔"  # as services/plan_input: the message stays, not understood
 
 
 class PlanTopicCommands(BaseMiddleware):
+    """Inside the access check (it picks the ctx): only the owner's context in his planner group."""
 
     async def __call__(
         self,

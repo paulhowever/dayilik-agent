@@ -111,6 +111,8 @@ async def owner_lines(ctx: AppContext | None) -> list[str]:
 
 
 async def ask(ctx: AppContext, key: str) -> str | None:
+    """His request (his own context: the uid is the signed one); None when it is open now, else why not: unknown
+    (no such layer here, or the owner's context), on (his already), asked (open already)."""
     layer = ctx.layer_asks.get(key)
     if layer is None or ctx.runs_instance or ctx.owner.id is None:
         return "unknown"

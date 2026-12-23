@@ -40,7 +40,7 @@ async def chat_text(ctx: AppContext, msg: IncomingMessage, *, quoted: str | None
         await chat_actions.end_ask(ctx)
     if msg.reply_to_msg_id is not None and (await dispatch_reply(ctx, msg, chat=True)
                                             or await capture_edits.on_reply(ctx, msg)):
-        return
+        return  # a time on «Время», a day and a time on «Собес», «пт» on a receipt: the handler, not the model
     if (await ctx.intake.route(msg))[1]:
         return  # a feature's own message by code (a trainee's workout mark, the coach feature): no model
     text = msg.text

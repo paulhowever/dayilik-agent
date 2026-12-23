@@ -1,3 +1,18 @@
+"""The owner's message in itmo when the plan is the bot's (setting plan_source = board): input, the same as a
+message in «бот». summary he only reads: with the board its updates reach
+no handler (bot/usage.IgnoredTopics), so `takes` sees itmo only.
+
+The text goes to «бот» first, as a quote (the bot's own message there), and the chat path runs on that quote as
+if he had written it in «бот»: the assistant, the capture with its receipt and «Не то», the actions with «Да».
+The items are the quote's, so nothing hangs on his message, and the text is safe in «бот» before anything else
+happens. Once a receipt of what was recorded is out, his message is deleted: the topic keeps only the bot's plan
+message. Anything else (an answer,
+«Да / Нет», «📌 В план», a failure) leaves it where it is, with 🤔; a press of «📌 В план» that records takes it away
+then.
+
+An old plan message — one the bot already keeps (a line snapshot, the glossary) — is edited line by line as before
+(services/intake); a glossary written in itmo is still the glossary. In plan_source = pin none of this runs.
+"""
 
 from __future__ import annotations
 

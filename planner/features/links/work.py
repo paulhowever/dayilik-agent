@@ -209,6 +209,7 @@ async def vacancy_action(
 
 
 def parse_when(text: str, today: date) -> tuple[date, TimeInput] | None:
+    """'завтра 11:00', 'пт 14:30–15:30', a date with a time, or a bare date (all day)."""
     t = " ".join(text.strip().lower().split())
     head, _, tail = t.rpartition(" ")
     if head:

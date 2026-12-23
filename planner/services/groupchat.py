@@ -102,7 +102,7 @@ async def post_id(ctx: AppContext, text: str, *, defer: bool = True) -> int | No
         return None
     try:
         return await _send(ctx, chat, text)
-    except Exception:
+    except Exception:  # the chat refusing never breaks the owner's ping or the job that called
         log.exception("group: post failed")
         return None
 

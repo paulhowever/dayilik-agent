@@ -170,6 +170,9 @@ def _expand(token: str, glossary: Mapping[str, str]) -> str:
 
 def parse_study_query(text: str, today: date, subjects: Iterable[str],
                       glossary: Mapping[str, str] | None = None) -> Query:
+    """subjects: the names of the classes and the work the caller can show (the study layer); a word is a subject
+    only when it names one of them, so a glossary entry of the owner's (a doctor, a friend) never is one.
+    glossary: the abbreviations of the base the question is asked in (the owner's seed is in his base)."""
     words = glossary or {}
     tokens = _tokens(text)
     used = [False] * len(tokens)

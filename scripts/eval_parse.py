@@ -1,3 +1,25 @@
+"""Compare paid LLM providers on planner messages (acceptance: >= 18 of 20 messages right).
+
+Usage:
+    uv run python -m scripts.eval_parse samples.jsonl                      # every configured provider
+    uv run python -m scripts.eval_parse samples.jsonl --providers anthropic
+    uv run python -m scripts.eval_parse samples.jsonl --subjects subjects.json   # his list, as the bot has it
+
+One JSON object per line:
+    {"text": "...", "date": "2026-09-24T15", "topic": "summary",
+     "expect": [{"title": "справка", "type": "task", "date": "2026-09-21", "time": null}]}
+
+`expect` is optional: without it the cards are only printed. An expected card matches one parsed card whose
+title contains `title` (case-insensitive), each card once; it is correct when type, date and time (HH:MM or null)
+agree. A card nobody expected is an error. A message is right (strict) when every expected card is right and
+there is nothing more; `"expect": []` says the message must give no cards at all.
+
+`"subject"` in an expected card is strict — the my.itmo name of his subject exactly, or
+null for none — «матан» is wrong where «Математический анализ» is expected. Its own count is in the
+total. `--subjects` is the setting `state:subjects` ({name: [words]}, as /export or the server has it): the parse
+gets his closed list, as the bot does; without it the model writes any subject.
+Keys come from .env as for the bot. The messages are personal: keep samples.jsonl out of git.
+"""
 
 from __future__ import annotations
 

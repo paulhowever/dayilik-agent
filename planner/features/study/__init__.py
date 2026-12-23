@@ -1,3 +1,13 @@
+"""Another person's study layer: his classes and the group's study work, in his private chat.
+
+What he sees is what the groupmates' chat shows (snapshot.py, the StudyLayer the owner's group feature fills), minus the
+subjects he hides himself (study_hide: English and PE differ per person). No model: built by code, like the chat's.
+The layer is the owner's GROUP's: a guest gets it only once the owner adds him (study_group in the guest's base, set by
+the owner's button on his /users row, st:on; guests are never asked and never join themselves); until then
+nothing of it is shown. The owner's st:off or the guest's own /study takes it away. In the owner's context
+it answers his /pairs and /dd from his own plan,
+which already has the classes (links.itmo, group). A guest's /dd is his own list first, joined or not (deeds.py).
+"""
 
 from __future__ import annotations
 
@@ -63,7 +73,7 @@ async def _not_main(_event: object, ctx: AppContext) -> bool:
     return not ctx.runs_instance
 
 
-async def _main(_event: object, ctx: AppContext) -> bool:
+async def _main(_event: object, ctx: AppContext) -> bool:  # the owner's context
     return ctx.runs_instance
 
 

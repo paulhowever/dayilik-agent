@@ -63,6 +63,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "push_limit": 6,
     "itmo_day": None,
     "ask_mood": True,
+    # Evening = a check of the owner's plan: classes/trainings as «было», tasks with «Сделано» only,
+    # nothing moved by the bot, «Не забыли?» for bot-known events missing from the plan. Off: full review.
     "evening_check": True,
     "glossary_msg_id": None,
     "gym_days": [],

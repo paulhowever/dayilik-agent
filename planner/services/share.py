@@ -87,6 +87,8 @@ async def _set(ctx: AppContext, items: list[Item], circle: str, on: bool, action
 
 async def share(ctx: AppContext, items: list[Item], circle: str, *, group_id: str | None = None,
                 background: bool = False) -> list[Item]:
+    """Mark the items as the circle's (once: a second call changes nothing). group_id joins the owner's action;
+    background: a job's group (/undo skips it)."""
     return await _set(ctx, items, circle, True, "share", group_id=group_id, background=background)
 
 

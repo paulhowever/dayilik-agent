@@ -21,6 +21,7 @@ GENERIC = frozenset({"дз", "домашка", "домашнее", "задани
 ENDINGS = frozenset({"ами", "ями", "ого", "его", "ому", "ему", "ыми", "ими", "ией", "иям", "иях", "ием"})
 MAX_WORDS = 30  # a subject's list
 WORD_CHARS = 30
+# Russian letters in Latin as a name is written in Telegram (Фёдор Щукин → Fyodor Shchukin); variants meet in _key
 LATIN = dict(zip("абвгдеёжзийклмнопрстуфхцчшщъыьэюя", ["a", "b", "v", "g", "d", "e", "e", "zh", "z", "i", "y", "k", "l",
                                                       "m", "n", "o", "p", "r", "s", "t", "u", "f", "h", "ts", "ch",
                                                       "sh", "shch", "", "y", "", "e", "yu", "ya"], strict=True))
@@ -103,6 +104,7 @@ def translit(text: str) -> str:
 
 
 def _surname_in(surname: str, said: Sequence[str]) -> bool:
+    """The surname or its case form («Щукина», «Щукиным»), in Russian or in Latin («Shchukin»)."""
     latin = _key(translit(surname))
     return any(w.startswith(surname) and len(w) - len(surname) <= 3
                or _key(w).startswith(latin) and len(_key(w)) - len(latin) <= 2 for w in said)

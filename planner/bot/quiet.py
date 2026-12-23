@@ -1,3 +1,14 @@
+"""Quiet topics: the bot never posts into the owner's topics (summary and itmo always, plus the setting).
+
+Every outgoing send* request aimed at a quiet topic is redirected to the bot's feed (role `feed`) when it is
+bound, else to the bot topic (role `bot`, or General when there is none); the answer to his command typed there
+goes to the bot topic (ANSWER_IN_BOT, bot/plan_commands). This sits on the HTTP session, so no
+feature or handler can bypass it. Reactions and edits of old messages are left alone. The one exception: a
+SendMessage made inside topics.plan_post(role) into that very topic, the board's live plan message.
+
+GroupOutput does the same for the groupmates' chat (GROUP_CHAT_ID): a send there goes out only inside
+topics.group_post() (the group feature and services/groupchat set it); anything else is dropped and logged.
+"""
 
 from __future__ import annotations
 

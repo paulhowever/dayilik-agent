@@ -51,7 +51,7 @@ async def main() -> None:
     )
     # Before any base is opened: the owner's data moves from data/ to data/users/<OWNER_ID>/ once (backup first).
     layout, problem = prepare_owner(settings, now=Clock(settings.tz).now())
-    try:
+    try:  # the instance owner's group, when he bound one (the registry), over PLANNER_CHAT_ID of .env
         settings.planner_chat_id = await owner_chat(settings)
     except Exception:  # the .env value as it is: the registry is a bonus at start
         log.exception("reading the owner's chat from the registry failed")

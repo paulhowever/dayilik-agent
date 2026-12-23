@@ -117,9 +117,12 @@ CORE_JOBS = [
     JobSpec("core.vault", _vault_job, interval_seconds=600, after_start=_vault_job),
     JobSpec("core.access", _access_job, schedule="10:00"),
 ]
+# Another person's only: the owner's base has no «Кто заглядывал» to tell.
 PERSON_JOBS = [JobSpec("core.looks", _looks_job, interval_seconds=3600)]
 
 
+# A tenant's core jobs: his outbox, reminders, cleanup and the looks he is told of. The rest are the process's
+# (heartbeat) or the owner's integrations (calendar, pinned plan, vault).
 TENANT_CORE = ("core.outbox", "core.reminders", "core.housekeeping")
 
 
@@ -171,6 +174,8 @@ class Scheduler:
         return run
 
     async def _report(self, key: str | None, job_id: str, line: str, *, once_a_day: bool = False) -> None:
+        """One line in «бот» about a failing job (once a day per job, no message texts) and when it recovers. The
+        owner's at once; the guests' are gathered for REPORT_DELAY (report_people)."""
         try:
             if key is not None:
                 today = self.ctx.clock.today().isoformat()

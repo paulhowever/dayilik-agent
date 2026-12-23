@@ -1,3 +1,8 @@
+"""«Кто заглядывал»: each look of the owner's side into a person's data is a row
+of his own base — who (the owner or a maintainer), when, what kind (his ticket's file, his base, a backup), the
+reason and the ticket number. Never a text of his. A ticket is written here when its file leaves for the owner
+(services/tickets); a look by hand goes through deploy/peek.sh, which writes the row, and the bot tells him the line
+outside his quiet hours (tell). The owner's base has no such list: only another person's is shown."""
 
 from __future__ import annotations
 

@@ -27,6 +27,8 @@ def when(clock: Clock, item: Item) -> str:
 
 
 def work_url(item: Item) -> str | None:
+    """The work's page on its course site: meta.url of an item read from there (homework), meta.hw.url of the
+    owner's line glued to one."""
     url = item.meta.get("url") or (item.meta.get("hw") or {}).get("url")
     return url if isinstance(url, str) and url.startswith(("https://", "http://")) else None
 

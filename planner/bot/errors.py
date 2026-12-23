@@ -1,3 +1,14 @@
+"""A handler that fails is not silent: the error goes to the log, and the owner gets one short line in «бот».
+
+Jobs already report their failures (scheduler); this does the same for update handlers. The line names only the
+exception type (no message text), at most once an hour per type, through the notifier (quiet hours, mutes), into
+the owner's «бот» topic: never into the groupmates' chat, whatever chat the update came from. A pressed button
+gets its answer, so its spinner stops.
+
+When the update was another person's (a guest's own context), he gets one line too, through his own messenger into
+his own private chat: no type, no text, at most once an hour per (person, type). The owner's failure has no
+second line, and nothing goes to a removed person or into the groupmates' chat.
+"""
 
 from __future__ import annotations
 

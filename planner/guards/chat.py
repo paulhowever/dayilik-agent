@@ -20,6 +20,9 @@ def kept_fact(action: object | None, asked: object | None) -> bool:
 
 @refuses
 def second_request(kind: str) -> bool:
+    """One intent a message: news beside a move, a setting or a fact is not recorded, and he is told so.
+
+    Saves: «перенеси клк на пт и купить хлеб»: both at once, of which one had its «Да»."""
     return kind not in WITH_NEWS
 
 

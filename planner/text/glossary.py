@@ -1,3 +1,5 @@
+"""Abbreviation glossary: 'матан = математический анализ' lines from the pinned itmo message. The owner's
+abbreviations are not here: they are his pack's seed (the owner's pack, OWNER_GLOSSARY)."""
 
 from __future__ import annotations
 

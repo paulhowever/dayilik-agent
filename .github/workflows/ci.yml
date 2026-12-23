@@ -31,3 +31,5 @@ jobs:
         run: uv run python -m scripts.typecheck
       - name: the terminal demo answers
         run: printf 'купить молоко\n/undo\n' | uv run dayilik chat --offline
+      - name: the evaluation gives the committed numbers (evals/README.md)
+        run: uv run dayilik eval

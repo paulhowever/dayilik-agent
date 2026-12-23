@@ -35,12 +35,17 @@ def short(value: object) -> str:
     return said if len(said) <= LINE else said[:LINE - 1] + "…"
 
 
+def full(value: object) -> str:
+    """A day with its year: a guard of the year takes 15.10.2025 for a day, and «15.10» would read as the right one."""
+    return f"{value:%d.%m.%Y}" if isinstance(value, date) else short(value)
+
+
 # The guard's name → what the code did, of what the guard was given (`a`) and gave back (`r`)
 GUARDS: dict[str, Callable[[tuple[Any, ...], Any], str]] = {
     "title_in_his_words": lambda a, r: f"название вернул к твоим словам: «{short(a[0])}» → «{short(r)}»",
     "header_day": lambda a, r: f"день взял из заголовка списка: {short(a[0])} → {short(r)}",
-    "writing_day": lambda a, r: f"убрал давний день, которого в строке нет: {short(a[0])}",
-    "last_year": lambda a, r: f"дата была в прошлом: {short(a[0])} → {short(r)}",
+    "writing_day": lambda a, r: f"убрал давний день, которого в строке нет: {full(a[0])}",
+    "last_year": lambda a, r: f"дата была в прошлом: {full(a[0])} → {short(r)}",
     "sending_time": lambda a, r: f"убрал время {short(a[0])}: это минута, когда ты писал",
     "unnamed_today": lambda a, r: "убрал сегодняшний день: ты его не называл",
     "week_is_no_day": lambda a, r: f"«на этой неделе» — не день, убрал {short(a[0])}",
@@ -78,17 +83,18 @@ def _proposed(answer: dict[str, Any]) -> str:
     return "; ".join(parts)
 
 
-def _parsed(item: dict[str, Any]) -> str:
+def _parsed(item: dict[str, Any], year: int) -> str:
     day = item.get("date")
     try:
-        day = short(date.fromisoformat(day)) if day else None
+        read = date.fromisoformat(day) if day else None
+        day = (short(read) if read.year == year else full(read)) if read else None
     except ValueError:  # a broken date of the model: said as it came
         day = short(day)
     when = f"{day} {item.get('start_time') or ''}".strip() if day else "без даты"
     return f"«{short(item.get('title'))}» — {TYPES.get(str(item.get('type')), 'дело')}, {when}"
 
 
-def _calls(calls: list[Call]) -> list[str]:
+def _calls(calls: list[Call], year: int) -> list[str]:
     lines = []
     for call in calls:
         if call.answer is None:
@@ -96,7 +102,7 @@ def _calls(calls: list[Call]) -> list[str]:
         elif call.task == "assistant":
             lines.append(f"Модель предложила: {_proposed(call.answer)}.")
         elif call.task == "parse":
-            items = [_parsed(i) for i in call.answer.get("items") or [] if isinstance(i, dict)]
+            items = [_parsed(i, year) for i in call.answer.get("items") or [] if isinstance(i, dict)]
             lines += [f"Модель прочитала: {'; '.join(items)}."] if items else []
     return lines
 
@@ -143,7 +149,7 @@ def _model(calls: list[Call]) -> str:
 def told(trace: Trace) -> str:
     """HTML for Telegram."""
     lines = [f"Ты написал: «{short(trace.said)}»", ""]
-    lines += _calls(trace.calls) if trace.calls else ["Без модели: это разобрал код."]
+    lines += _calls(trace.calls, trace.at.year) if trace.calls else ["Без модели: это разобрал код."]
     for name, given, back in trace.fired:
         said = GUARDS.get(name)
         lines.append(f"Код поправил: {said(given, back) if said else f'проверка {name} не пропустила ответ модели'}.")

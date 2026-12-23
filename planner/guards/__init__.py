@@ -1,3 +1,15 @@
+"""The guards: the model proposes, the code decides.
+
+A guard overrules an answer of the model that is well formed and wrong: a day he never named, a deed only claimed.
+Each is a function here with one line of purpose and an example it saves; REGISTRY lists them all. `recording()`
+tells a caller which fired on a message. `off()` lets a test or a measurement see the answer without one; in the
+bot every guard is always on.
+
+Not here, and with no switch: checks of the answer's form (a broken date, an unknown field) and of what the model
+may touch at all (another person's topics, a link that is not his), each where the answer is
+read or carried out. A guard reads values, never the context: what needs the plan is
+looked up by the caller.
+"""
 
 from planner.guards.chat import (
     WITH_NEWS, hedged_deed, kept_fact, news_of_a_move, news_twin, note_in_his_words, second_request,

@@ -201,13 +201,24 @@ async def _typed() -> str | None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="dayilik", description="A planner bot; `chat` talks to it in the terminal.")
+    parser = argparse.ArgumentParser(prog="dayilik", description="A planner bot in the terminal.")
     commands = parser.add_subparsers(dest="command", required=True)
     talk = commands.add_parser("chat", help="talk to the bot here, without Telegram")
     mode = talk.add_mutually_exclusive_group()
     mode.add_argument("--offline", action="store_true", help="recorded answers even when a model is set")
     mode.add_argument("--live", action="store_true", help="a real model, never the recorded answers")
+    test = commands.add_parser("eval", help="what wrong answers of a model do to the plan, with the guards and without")
+    command, missing = None, ""
+    try:
+        from evals import command
+        command.add_options(test)
+    except ImportError as exc:  # evals/ is not next to the package: `chat` works without it
+        missing = str(exc)
     args = parser.parse_args(argv)
+    if args.command == "eval":
+        if command is None:
+            test.error(f"no evals/ here, run it from the repository ({missing})")
+        return command.run(test, args)
     logging.basicConfig(level=logging.ERROR)
     live = live_settings()
     if args.live and not has_model(live):

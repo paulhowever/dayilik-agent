@@ -18,12 +18,13 @@ from typing import TYPE_CHECKING
 from planner.services import assistant, chat_actions, reminders, share, subjects
 from planner.services.capture import (
     MANY_HINT, SHARED, UNDONE, WHICH, answer_subject, asks, capture_row, edit_receipt, enabled, gone_toast,
-    is_plain_note, lock, owned_items, receipt_row, receipt_text, recorded_kb, set_share, undo_capture,
+    lock, owned_items, receipt_row, receipt_text, recorded_kb, set_share, undo_capture,
 )
 from planner.services.replies import UNDO_WORDS, claim, mark_handled, reply_to_card
 from planner.models import ItemType
 from planner.text import importance
 from planner.text.dates import TimeInput, parse_date_input, parse_time_input
+from planner.text.deeds import is_plain_note
 from planner.topics import NOTE_ROLES
 
 if TYPE_CHECKING:

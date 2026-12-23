@@ -1,0 +1,63 @@
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+
+from planner.guards.registry import refuses
+from planner.text.asked import no_deed
+
+_DONE = "готово сделано выполнено записано добавлено сохранено удалено перенесено обновлено".split()
+# In any turn: the model's past tense (a stem before «л[аи]?»), its promise or «doing it now» in the first person
+# («добавлю», «перекладываю»), and a done word as a sentence of its own («Готово.», «Принято.»).
+ANY_TURN = {
+    "past": ("перемести записа добави удали убра измени поменя дописа переложи исправи поправи сохрани закры отмети "
+             "скры запомни постави сня обнови отредактирова продублирова созда отредачи подправи дополни "
+             "закину выполни").split(),
+    "first": ("внес внёс перенес перенёс внесл[аи] перенесл[аи] напомню добавлю добавляю допишу дописываю запишу "
+              "записываю перенесу переношу перемещу перемещаю перекладываю переложу удалю удаляю уберу убираю изменю "
+              "меняю поменяю исправлю исправляю поправлю поправляю подправлю сохраню сохраняю закрою закрываю отмечу "
+              "отмечаю скрою скрываю запомню запоминаю поставлю сниму обновлю обновляю отредактирую дополню "
+              "дополняю внесу вношу").split(),
+    "bare": [*_DONE, "принято"],
+}
+UNDER_CHANGE = {
+    "state": ("перенес[её]н перемещ[её]н обновл[её]н удал[её]н сохран[её]н убран исправл[её]н изменен изменён "
+              "закрыт внес[её]н снят").split(),
+    "lead": [*_DONE, "сделал[аи]?"],
+}
+# A plan read aloud, not a deed: a count of items within a few words after the state word, no «и» or comma between
+# («Закрыто два дела.», «Закрыт на этой неделе только один пункт.»)
+_COUNT = (r"(?:\d+|один|одно|одна|два|две|три|четыре|пять|шесть|семь|восемь|девять|десять|оба|обе|несколько)\s+"
+          r"(?:\w+\s+)?(?:дел[оа]?|пункт\w*|задач\w*)\b")
+READ_AFTER_RE = re.compile(rf"^(?:\s+(?!и\b|а\b)[\w.]+){{0,4}}?\s+{_COUNT}", re.I)
+
+
+def _any(words: Iterable[str]) -> str:
+    return "(?:" + "|".join(words) + ")"
+
+
+CLAIM_RE = re.compile(r"…"
+                      rf"(?:{_any(ANY_TURN['past'])}л[аи]?|{'|'.join(ANY_TURN['first'])})\b", re.I)
+DONE_BARE_RE = re.compile(rf"^\W*{_any(ANY_TURN['bare'])}(?:\s+в\s+план)?\W*$", re.I)
+DONE_STATE_RE = re.compile(rf"(?<!не )\b{_any(UNDER_CHANGE['state'])}[оаы]?\b|(?<!не )\bтеперь\b", re.I)
+_WORD = _any(UNDER_CHANGE["lead"])
+_LEAD = rf"{_WORD}(?:\s+в\s+план)?"
+DONE_LEAD_RE = re.compile(rf"^\W*(?:(?:ок|окей|да|хорошо|ладно)\W+)?(?:вс[её]\s+)?"
+                          rf"(?:{_LEAD}\s*(?:[,;!.…]|[—–-]\s|$)|{_WORD}\s*:)"
+                          rf"|[—–:,-]\s*(?:вс[её]\s+)?{_LEAD}(?:\W*$|\s*[,;]\s*(?:но|если|однако)\b)", re.I)
+_SENTENCE_RE = re.compile(r"(?<=[.!?])\s+|\n")  # not on the dot of «24.11»
+
+
+def _states(sentence: str) -> bool:
+    """A state word in the sentence says a deed is done, unless a count of items follows it."""
+    return any(not READ_AFTER_RE.match(sentence[m.end():]) for m in DONE_STATE_RE.finditer(sentence))
+
+
+@refuses
+def claims_deed(text: str, question: str = "") -> bool:
+    text = re.sub(r"«[^»]*»", "", text)
+    asked = bool(question) and not no_deed(question)
+    return any(CLAIM_RE.search(one) or DONE_BARE_RE.search(one)
+               or (asked and (DONE_LEAD_RE.search(one) or _states(one)))
+               for one in _SENTENCE_RE.split(text) if not one.rstrip().endswith("?"))

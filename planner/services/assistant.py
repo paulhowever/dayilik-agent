@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from datetime import date, datetime, timedelta
@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, Any
 
 from aiogram.types import InlineKeyboardMarkup
 
+from planner import guards
+from planner.guards import claims_deed
 from planner.llm.base import BudgetExceeded, CallDeadline, LLMError, PoolExhausted, ProviderUnavailable
 from planner.services import capture, chat_actions, hints, history, parse, plan_input, rights, subjects
 from planner.services.dedupe import OPEN
@@ -72,46 +74,6 @@ NOTE_CHARS = 200
 NOTES_LIMIT_FULL = 20
 NOTE_CHARS_FULL = 500
 NOTES_DAYS = 90
-_DONE = "готово сделано выполнено записано добавлено сохранено удалено перенесено обновлено".split()
-# In any turn: the model's past tense (a stem before «л[аи]?»), its promise or «doing it now» in the first person
-# («добавлю», «перекладываю»), and a done word as a sentence of its own («Готово.», «Принято.»).
-ANY_TURN = {
-    "past": ("перемести записа добави удали убра измени поменя дописа переложи исправи поправи сохрани закры отмети "
-             "скры запомни постави сня обнови отредактирова продублирова созда отредачи подправи дополни "
-             "закину выполни").split(),
-    "first": ("внес внёс перенес перенёс внесл[аи] перенесл[аи] напомню добавлю добавляю допишу дописываю запишу "
-              "записываю перенесу переношу перемещу перемещаю перекладываю переложу удалю удаляю уберу убираю изменю "
-              "меняю поменяю исправлю исправляю поправлю поправляю подправлю сохраню сохраняю закрою закрываю отмечу "
-              "отмечаю скрою скрываю запомню запоминаю поставлю сниму обновлю обновляю отредактирую дополню "
-              "дополняю внесу вношу").split(),
-    "bare": [*_DONE, "принято"],
-}
-UNDER_CHANGE = {
-    "state": ("перенес[её]н перемещ[её]н обновл[её]н удал[её]н сохран[её]н убран исправл[её]н изменен изменён "
-              "закрыт внес[её]н снят").split(),
-    "lead": [*_DONE, "сделал[аи]?"],
-}
-# A plan read aloud, not a deed: a count of items within a few words after the state word, no «и» or comma between
-# («Закрыто два дела.», «Закрыт на этой неделе только один пункт.»)
-_COUNT = (r"(?:\d+|один|одно|одна|два|две|три|четыре|пять|шесть|семь|восемь|девять|десять|оба|обе|несколько)\s+"
-          r"(?:\w+\s+)?(?:дел[оа]?|пункт\w*|задач\w*)\b")
-READ_AFTER_RE = re.compile(rf"^(?:\s+(?!и\b|а\b)[\w.]+){{0,4}}?\s+{_COUNT}", re.I)
-
-
-def _any(words: Iterable[str]) -> str:
-    return "(?:" + "|".join(words) + ")"
-
-
-CLAIM_RE = re.compile(r"…"
-                      rf"(?:{_any(ANY_TURN['past'])}л[аи]?|{'|'.join(ANY_TURN['first'])})\b", re.I)
-DONE_BARE_RE = re.compile(rf"^\W*{_any(ANY_TURN['bare'])}(?:\s+в\s+план)?\W*$", re.I)
-DONE_STATE_RE = re.compile(rf"(?<!не )\b{_any(UNDER_CHANGE['state'])}[оаы]?\b|(?<!не )\bтеперь\b", re.I)
-_WORD = _any(UNDER_CHANGE["lead"])
-_LEAD = rf"{_WORD}(?:\s+в\s+план)?"
-DONE_LEAD_RE = re.compile(rf"^\W*(?:(?:ок|окей|да|хорошо|ладно)\W+)?(?:вс[её]\s+)?"
-                          rf"(?:{_LEAD}\s*(?:[,;!.…]|[—–-]\s|$)|{_WORD}\s*:)"
-                          rf"|[—–:,-]\s*(?:вс[её]\s+)?{_LEAD}(?:\W*$|\s*[,;]\s*(?:но|если|однако)\b)", re.I)
-_SENTENCE_RE = re.compile(r"(?<=[.!?])\s+|\n")  # not on the dot of «24.11»
 NOT_DONE = ("Этого я не делал: сам план не меняю. Перенести пункт — ответь на его квитанцию «в itmo» или «без "
             "даты», или напиши «перенеси … в itmo» и нажми «Да»; убрать записанное — «Не то» под квитанцией. "
             "Закреп с планом правишь ты сам.")
@@ -228,19 +190,6 @@ ROLE = """Ты — ассистент внутри личного Telegram-бо�
 - оформление — только HTML-теги Telegram: <b>жирный</b> для заголовков и дней, <i>курсив</i> для пометок,
   <code>моноширинный</code> для кода и команд; списки — строками с «•»; 1–2 уместных эмодзи можно;
   длинный план — блоками по дням с пустой строкой между ними; без markdown (звёздочек, решёток)."""
-
-
-def _states(sentence: str) -> bool:
-    """A state word in the sentence says a deed is done, unless a count of items follows it."""
-    return any(not READ_AFTER_RE.match(sentence[m.end():]) for m in DONE_STATE_RE.finditer(sentence))
-
-
-def claims_deed(text: str, question: str = "") -> bool:
-    text = re.sub(r"«[^»]*»", "", text)
-    asked = bool(question) and not no_deed(question)
-    return any(CLAIM_RE.search(one) or DONE_BARE_RE.search(one)
-               or (asked and (DONE_LEAD_RE.search(one) or _states(one)))
-               for one in _SENTENCE_RE.split(text) if not one.rstrip().endswith("?"))
 
 
 def _swap(text: str, start: str, end: str, new: str) -> str:
@@ -514,7 +463,6 @@ async def build_content(ctx: AppContext, question: str, turns: list[tuple[str, s
 
 
 Asked = tuple[str, chat_actions.Proposed | None, capture.Wanted | None, str | None]
-WITH_NEWS = frozenset({"done", "drop", "skip"})
 SECOND_NOT_RECORDED = "Второе не записал: «{lines}» — пришли его отдельным сообщением."
 
 
@@ -579,8 +527,9 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
     lines = Numbered((), picks)
     refs: list[Any] = got if isinstance(got, list) and picked(got, lines) else []
     proposed = chat_actions.normalize(str(data.get("action") or ""), str(data.get("action_arg") or ""))
-    if proposed is None:
-        proposed = chat_actions.remember_asked(question)
+    asked_fact = chat_actions.remember_asked(question)
+    if guards.kept_fact(proposed, asked_fact):
+        proposed = asked_fact
     tools = bool(await ctx.kv.get("history_tools")) and proposed is None  # on in the owner's seed
     query = history.from_answer(data, await history.history_topics(ctx)) if tools else None
     if query is not None:  # the model asked for a tool: the answer comes from the found lines
@@ -590,10 +539,10 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
         return html, None, None, None
     wanted = capture.from_answer(data, await ctx.plan_roles(), said=said or question) if capture_on else None
     dropped = None
-    if proposed is not None and wanted is not None and proposed.kind not in WITH_NEWS:  # the news is not lost
+    if proposed is not None and wanted is not None and guards.second_request(proposed.kind):  # the news is not lost
         dropped, wanted = wanted.lines or None, None
     moved = await chat_actions.moved_news(ctx, question, wanted.lines) if proposed is None and wanted else None
-    if moved is not None:
+    if guards.news_of_a_move(moved):
         proposed, wanted = moved, None
     if proposed is None and claims_deed(text, question):  # the receipt or nothing: never the model's word
         text = "" if wanted is not None else await not_done(ctx)
@@ -672,11 +621,13 @@ async def reply(ctx: AppContext, question: str, *, chat_id: int, thread_id: int 
             await hints.give_back(ctx, button)
     news = ""
     if wanted is not None and msg is not None:
-        item_id = re.match(r"\d+", proposed.arg) if proposed is not None and proposed.kind in WITH_NEWS else None
+        item_id = re.match(r"\d+", proposed.arg) if proposed is not None and proposed.kind in guards.WITH_NEWS else None
         item = await ctx.items.get(int(item_id[0])) if item_id else None  # «85:close», «85 2026-11-10 -»
         drawn = tuple(_words(f"{i.title} {study_when(ctx.clock, i)}") for i in await ctx.items.query(statuses=OPEN)
                       if i.start_at is not None)
         news, twins = _not_twins(wanted.lines, named, item.title if item is not None else "", drawn)
+        if twins and not guards.news_twin(twins):
+            news, twins = wanted.lines, ""
         dropped = twins or dropped  # never lost without a word: a line taken for the deed itself is said
     if dropped:
         text = "\n".join(t for t in (text, SECOND_NOT_RECORDED.format(lines=escape(dropped))) if t)

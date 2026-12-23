@@ -90,6 +90,10 @@ def mentions_when(text: str) -> bool:
     return has_explicit_date(text) or bool(_WHEN_RE.search(text))
 
 
+def is_plain_note(src_text: str, lines: str) -> bool:
+    return not (mentions_when(lines) or _ASK_TASK_RE.search(src_text))
+
+
 # Words that only say when: a line of nothing else («19:00», «в 18:30», «12 ноября») is no deed.
 _WHEN_ONLY = {"в", "во", "к", "с", "до", "на", "от", "и", *MONTH_OF, *MONTH_SHORT, *WEEKDAY_SHORT}
 # «вечером позвонить», «к вечеру», «с утра» name today as much as «сегодня» does.

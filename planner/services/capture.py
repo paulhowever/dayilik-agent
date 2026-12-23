@@ -25,11 +25,11 @@ from typing import TYPE_CHECKING, Any
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from planner import guards
 from planner.models import IncomingMessage, Item, ItemStatus, ItemType
 from planner.services import hints, parse_misses, plan_input, share, subjects
 from planner.text import importance
 from planner.text.dates import WEEKDAY_SHORT
-from planner.text.deeds import _ASK_TASK_RE, deed_for_a_day, mentions_when
 from planner.text.repeat import describe
 from planner.text.ru import clip
 from planner.text.subjects import named_in
@@ -131,8 +131,7 @@ def from_answer(data: dict[str, Any], roles: tuple[str, ...] = ROLES, *, said: s
     mode = str(data.get("capture") or "").strip().lower()
     if mode not in MODES:
         return None
-    if mode == "maybe" and deed_for_a_day(said):
-        mode = "yes"
+    mode = guards.hedged_deed(mode, said)
     topic = str(data.get("capture_topic") or "").strip().lower()
     topic = ALIASES.get(topic, topic)
     topic = topic if topic in roles else DEFAULT_ROLE
@@ -189,16 +188,12 @@ async def enabled(ctx: AppContext) -> bool:
     return bool(await ctx.kv.get("asks_capture"))
 
 
-def is_plain_note(src_text: str, lines: str) -> bool:
-    return not (mentions_when(lines) or _ASK_TASK_RE.search(src_text))
-
-
 async def record(ctx: AppContext, src: IncomingMessage, topic: str, lines: str, *, quiet: bool = False,
                  twins_in: Callable[[Item], bool] | None = None) -> Recorded:
     """The lines as a message of `topic` under src's id (a plain note keeps src's whole text). The model's lines
     are new text: the strikes of the original do not apply to them. quiet: no cards, no reaction on src.
     twins_in: only an item it takes counts as already in the plan (the groupmates' chat reads the answer)."""
-    if topic in NOTE_ROLES and is_plain_note(src.text, lines):
+    if topic in NOTE_ROLES and guards.note_in_his_words(src.text, lines):
         rec = await ctx.intake.capture(replace(src, topic=topic, reply_to_msg_id=None), quiet=quiet, twins_in=twins_in)
     else:
         rec = await ctx.intake.capture(replace(src, topic=topic, text=lines, struck=[], reply_to_msg_id=None),

@@ -69,3 +69,13 @@ def claims_deed(text: str, question: str = "") -> bool:
     return any(CLAIM_RE.search(one) or DONE_BARE_RE.search(one)
                or (asked and (DONE_LEAD_RE.search(one) or _states(one)))
                for one in _SENTENCE_RE.split(text) if not one.rstrip().endswith("?"))
+
+
+# «не могу», «не перенёс», «не закрыта»: the reply itself says it was not done; not «не висит», «не будет», which say
+# how the plan stands and are checked against it
+HONEST_RE = re.compile(r"\bне\s+(?!\w+(?:[иеёаяую]т|тся)\b)[а-яё]{3,}", re.I)
+
+
+@refuses
+def unlike_the_plan(text: str, unmet: str) -> bool:
+    return bool(unmet) and "?" not in text and not HONEST_RE.search(text)

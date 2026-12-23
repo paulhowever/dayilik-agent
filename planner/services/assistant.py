@@ -24,7 +24,7 @@ from aiogram.types import InlineKeyboardMarkup
 from planner import guards
 from planner.guards import claims_deed
 from planner.llm.base import BudgetExceeded, CallDeadline, LLMError, PoolExhausted, ProviderUnavailable
-from planner.services import capture, chat_actions, hints, history, parse, plan_input, rights, subjects
+from planner.services import capture, chat_actions, hints, history, parse, plan_check, plan_input, rights, subjects
 from planner.services.dedupe import OPEN
 from planner.models import IncomingMessage, Item, ItemStatus, ItemType
 from planner.text.answer import Numbered, Pick, picked, render
@@ -564,6 +564,9 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
         proposed, wanted = moved, None
     if proposed is None and claims_deed(text, question):  # the receipt or nothing: never the model's word
         text = "" if wanted is not None else await not_done(ctx)
+    elif (proposed is None and wanted is None and not refs
+          and guards.unlike_the_plan(text, await plan_check.unmet(ctx, question, text))):
+        text = await not_done(ctx)
     if not text and not refs and proposed is None and wanted is None:
         return "хм, модель промолчала. переформулируй?", None, None, None
     cut = MAX_LEAD if refs else MAX_ANSWER

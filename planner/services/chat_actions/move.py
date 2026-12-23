@@ -62,7 +62,8 @@ _NUM_RE = re.compile(r"(?<![\d:.,])(\d{1,2})(?:\.(\d{1,2})(?:\.(\d{2,4}))?)?(?![
 _UNITS_RE = re.compile(r"час|мин|сек|раз|дн|ден|недел|мес|год|лет|руб|шт|пар|чел|балл|км|кг|процент")
 _ON_RE = re.compile(r"(?:^|\s)на\s*$")
 NAMED_DAYS = ("сегодня", "завтра", "послезавтра")
-SET_DAY_RE = re.compile(r"…"
+MOVE_VERB_RE = re.compile(r"\b(?:постав|перенес|перенос|сдвин|передвин|перекин|двин)\w*")
+SET_DAY_RE = re.compile(MOVE_VERB_RE.pattern + r"(?:\s+\S+){0,4}?"
                         r"\s+на\s+(?P<day>.+)$")
 # news that something of the plan moved: «перенесли», «перенесён», «перенос», not his own «перенёс сайт» (a deed)
 # or «перенесу» (a promise)

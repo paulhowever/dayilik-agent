@@ -12,7 +12,7 @@ the Mini App. Python 3.12, aiogram 3, SQLite through aiosqlite, APScheduler, htt
 | `planner/services` | the core: intake, the chat assistant, capture, the actions, reminders, access, the trace |
 | `planner/features/<name>` | plugins: the plan board, links, media, memory, the timed messages, the timetable, study |
 | `planner/guards` | the checks on a model's answer, and their registry |
-| `planner/llm` | the providers, the answer schemas, redaction on the way out, recorded answers for the demo |
+| `planner/llm` | the providers, the answer schemas, redaction on the way out, made-up answers for the demo |
 | `planner/repo` | every SQL statement: items, the journal, settings, dialog turns, users |
 | `planner/text` | pure helpers with no I/O: dates, Russian grammar, HTML, links |
 | `planner/webapp` | the Mini App: a small HTTP server and static files |
@@ -42,10 +42,12 @@ through hooks it registers at start and through an event bus.
      (`services/parse.py`) turns them into items: type, title, date, time, importance. The parse guards correct
      values (a date of last year, the minute of sending taken for an hour, a reworded title) or ask. Items are
      written, and the receipt is built from the rows written. With `capture` maybe, the answer gets a «📌 В план»
-     button and nothing is written before the press.
+     button and nothing is written before the press. When the person edits a message whose news is recorded, the
+     lines are asked anew and its items are updated or dropped with no question; the receipt shows the result in
+     place (`services/capture_edits.py`).
    - *An action on an item* (`services/chat_actions`): the model names one of nine kinds and its argument. Code finds
      the item, validates the argument and sends a question with «Да / Нет». The press applies it.
-6. **The journal.** Every write to an item goes through `repo/items.py` together with a journal row (action, item,
+6. **The journal.** Every write to an item goes through `services/actions.py` together with a journal row (action, item,
    before, after, group) in the same transaction. `/undo` reverts the latest group and refuses when the item has
    changed since.
 7. **The trace** (`services/trace.py`) keeps, in memory and until a restart, what happened on the way:
@@ -59,9 +61,10 @@ one undated item with its text as the title.
 ## The guards
 
 `planner/guards/registry.py` is a list. A guard is registered with a decorator that says whether it *corrects* a value
-or *refuses* an answer, with one line of purpose and one example. The registry counts how often each fires, records
-the firings of one message for the trace (the last 50 messages of a person, in memory), and has `off()`, which the evaluation uses to run the same answer through
-the same code without them. `tests/test_guards.py` has the examples as tests.
+or *refuses* an answer, with one line of purpose and one example. The registry notes the firings of one message for
+the trace (the last 50 messages of a person, in memory: nothing counts them over time), and has `off()`, which the
+evaluation uses to run the same answer through the same code without them. A guard can be one line; the rules it
+calls may sit in a service, as `services/plan_check.py` does behind `unlike_the_plan`. `tests/test_guards.py` has the examples as tests.
 
 ## Data
 
@@ -81,8 +84,8 @@ person's own messages do not pass the gate. Items with no date are never brought
 ## The terminal
 
 `dayilik chat` builds the same dispatcher over a fake Telegram and a temporary database, and feeds it lines from the
-keyboard. Without a key the model is `planner/llm/recorded.py`: a file of answers recorded for five messages, and a
-fixed clock. `dayilik eval` uses the same dispatcher with scripted answers. So the demo, the evaluation and the bot run
+keyboard. Without a key the model is `planner/llm/recorded.py`: a file of answers made up for a few demo messages, in the shape
+a model gives them, and a fixed clock. `dayilik eval` uses the same dispatcher with scripted answers. So the demo, the evaluation and the bot run
 the same handlers; only the model and Telegram are replaced.
 
 ## Tests

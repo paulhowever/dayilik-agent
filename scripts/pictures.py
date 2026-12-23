@@ -142,7 +142,7 @@ def evals(t: Theme, made: dict[str, Any], title: str) -> str:
 def flow(t: Theme) -> str:
     steps = [
         ("A message", "from Telegram, or typed in a terminal", False),
-        ("The model proposes", "a typed answer: what to record, or which action", False),
+        ("The model proposes", "JSON under a schema: what to record, or which action", False),
         (f"{len(guards.REGISTRY)} guards", "code corrects a value or refuses the answer", True),
         ("The code decides", "a new item is recorded; a change waits for «Да»", True),
         ("The plan and the journal", "SQLite: each change is a row that /undo takes back", True),

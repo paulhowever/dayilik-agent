@@ -4,16 +4,19 @@
 
 **A planner bot for Telegram that keeps a person's plan from plain messages. The model proposes; the code decides.**
 
-A language model reads a message and returns a typed proposal: what to record, or which action on which item of the
-plan. It has no way to write to the plan. Code checks the proposal with 21 guards, records a new item or asks «Да»
-(yes) before it changes an old one, writes a journal row with every change and builds the receipt from what was
-written, so `/undo` can take a change of the plan back.
+A language model reads a message and returns a structured proposal (JSON under a schema): what to record, or which
+action on which item of the plan. It has no way to write to the plan. Code checks the proposal with 21 guards, records
+news as new items, asks …
+row with every change and builds the receipt from what was written, so `/undo` can take a change of the plan back.
 
-**Measured:** `uv run dayilik eval` puts 51 known kinds of mistake into right model answers and counts the runs that end
-*silent*: a false reply, a lost request, or a wrong change the person is not shown. On the second of two task sets,
-written before the last round of fixes, that is 32% of 1282 runs with the guards off and 12% [10, 14] with them on.
-These are synthetic faults in the code around a model, not the error rate of a model in use, and some faults still pass
-every time ([the evaluation](#the-evaluation)).
+**Measured:** `uv run dayilik eval` takes a right model answer, makes it wrong in one of 51 named ways, sends it through
+the bot's code with the guards on and with them off, and counts the runs that end *silent*: a false reply, a lost
+request, or a wrong change the person is not shown. When the answer says …
+that is 67 of 67 runs without the guards and 1 of 67 with them. Over all the faults of the second task set it is 32% of
+1282 runs without the guards and 12% with them, but that sum leans on one family: four faults where the reply is words
+with no action make 208 of the 259 runs of difference, and for 42 of the 51 faults the count is the same either way.
+The faults are synthetic and were listed by the project itself. This measures the code around a model, not the error
+rate of a model in use ([the evaluation](#the-evaluation)).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/chat-dark.svg">
@@ -30,8 +33,8 @@ uv run dayilik trace --case move-1 says_done  # a wrong model answer on its way 
 uv run dayilik eval
 ```
 
-All three run with no key, no network and no Telegram: the first two on recorded model answers, the third with no model
-at all. They need [uv](https://docs.astral.sh/uv/), which fetches Python 3.12 and the packages on the first run.
+All three run with no key, no network and no Telegram: the first two on model answers made up for the demo, in the
+shape a model gives them, the third with no model at all. They need [uv](https://docs.astral.sh/uv/), which fetches Python 3.12 and the packages on the first run.
 
 In daily use by its author, a student at ITMO University, since October 2026. The bot speaks Russian.
 
@@ -53,8 +56,9 @@ In daily use by its author, a student at ITMO University, since October 2026. Th
    that exists is first shown as a question with …
 5. **The plan and the journal** are tables of one SQLite file per person. An item and its journal row are written in one
    transaction. `/undo` reverts the latest group of rows.
-6. **The receipt** is built from the items really written. The model never gets to say …
-   that claims a deed with nothing behind it is replaced.
+6. **The receipt** is built from the items really written. The prompt tells the model never to say …
+   (recorded) or …
+   anyway with nothing behind it, the claim is removed.
 
 `dayilik trace` prints this path for one message. Here the model answers «Перенёс» (moved) and proposes no action:
 
@@ -79,13 +83,15 @@ reply      Не записал: напиши дело одной строкой,
            ответь на квитанцию «без даты», убрать записанное — «Не то» под ней.
 ```
 
-Without the guard the person would read …`/why`
-tells the same about the last message. The parts and their files are in [docs/architecture.md](docs/architecture.md).
+Without the guard the person would read …
+claim is gone, but the reply that takes its place is advice on adding an item: it does not say that the lab was not
+moved. In Telegram, `/why` tells the operator the same about the last message. The parts and their files are in [docs/architecture.md](docs/architecture.md).
 
 ## The guards
 
-A guard is a function with one line of purpose and one example of what it saves; the registry lists them, counts how
-often each fires and can switch them off for a measurement. In the bot they are always on.
+A guard is a function with one line of purpose and one example of what it saves; the registry lists them, notes which
+of them fired on a message and can switch them off for a measurement. In the bot they are always on. Their firings are
+kept in memory for the trace of the latest messages and are not counted over time.
 
 | guard | what it stops |
 |---|---|
@@ -98,7 +104,9 @@ often each fires and can switch them off for a measurement. In the bot they are 
 | `second_request` | …
 
 They are rules over Russian text and over the values of the answer, not a second model. They cost no calls, and they
-have blind spots that the evaluation counts.
+have blind spots that the evaluation counts. The number counts named places where code overrules an answer, not how much
+each checks: some guards are one line, and behind `unlike_the_plan` is a file of rules
+([planner/services/plan_check.py](planner/services/plan_check.py)).
 
 ## The evaluation
 
@@ -113,8 +121,10 @@ how much of that do the guards stop?
 - **The outcome** is read from the database and the journal, then from what the person was shown: *right*, *asked*
   (nothing wrong done, a question or a refusal instead), *shown* (a wrong change, and the reply shows it) or *silent*.
 
-There are two task sets. The guards were fixed against the first only. The second has other plans, wordings and days;
-it was written and run before those fixes, and a test holds its hash.
+There are two task sets. The first was run, the guards were fixed against what it showed, and both sets were run
+again. The second has other plans, wordings and days. It was made after the first run and before any fix, on the same
+day, and a test holds its hash. It has the same 51 faults, so it is new in wording and not in kinds of mistake. The row
+…
 
 <!-- evals: totals -->
 | | first set | second set |
@@ -122,14 +132,17 @@ it was written and run before those fixes, and a test holds its hash.
 | tasks | 77 | 81 |
 | runs | 1248 | 1282 |
 | silent, with the guards | 8% [7, 10] | 12% [10, 14] |
+| silent, with the guards before the fixes | 29% [27, 32] | 28% [26, 31] |
 | silent, without them | 33% [30, 35] | 32% [29, 34] |
 | the difference | 24 points [22, 27] | 20 points [18, 22] |
+| right, with the guards | 14% [11, 16] | 13% [11, 15] |
+| right, without them | 1% [0, 2] | 1% [1, 2] |
 | something wrong in the plan, with the guards | 38% [34, 43] | 41% [37, 45] |
 | something wrong in the plan, without them | 51% [47, 55] | 52% [48, 55] |
 | right answers made worse by the guards | 3 of 77 | 4 of 81 |
 
-Shares with 95% intervals. *Silent* is a false reply, a lost request or a wrong change the person is not shown. The
-picture shows the second set: every fault where the guards change the silent share or leave half of it or more.
+Shares with 95% intervals. *Silent* is a false reply, a lost request or a wrong change the person is not shown;
+*right* is the plan as it should be and a true reply. The picture shows the second set: every fault where the guards change the silent share or leave half of it or more.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/evals-dark.svg">
@@ -159,7 +172,15 @@ What the tables say:
 - **The guards make a mistake visible more often than they keep it out.** The silent share falls by 20 points on the
   second set; the share of runs that leave something wrong in the plan falls from 52% to 41%. A date a day late is
   still written down, and the receipt shows it.
-- **Claims with nothing behind them are caught,** in the past tense, as a state and as an offer in words.
+- **Claims with nothing behind them are caught,** in the past tense, as a state and as an offer in words. This is
+  most of the result: for 42 of the 51 faults of the second set the silent count is the same with the guards and
+  without.
+- **A caught mistake becomes a question or a refusal, not a right answer.** With the guards 13% of the runs of the
+  second set end right and 37% end *asked*. A refusal does not always say what was not done, as in the trace above.
+- **Half of the difference was made by the fixes.** Before them the guards lowered the silent share of the second set
+  from 38% to 28%; after them, from 32% to 12%. The share without the guards fell too, because one fix, a fuller
+  receipt, is not a guard. The evaluation found what the guards missed, and the fixes were then written against this
+  same list of faults.
 - **Open gaps.** One request of two lost by the model passes in every run. A request answered with small talk passes in
   two runs of three. Answers to questions (a wrong count, a wrong item listed) are not checked at all. A check that
   stops …
@@ -171,7 +192,16 @@ What the numbers do not show:
 
 - **Not an error rate.** Each fault is applied as often as it fits a task, not as often as a real model makes it.
 - **Not a blind test.** The faults were listed from the answer schema and from habits models are known for, after the
-  guards had been written. Some rows are what a guard was made for. The second set has the same author as the first.
+  guards had been written. Some rows are what a guard was made for. The second set was made the same way as the first,
+  with its gaps already known.
+- **The intervals are narrower than the evidence.** The runs of one fault share a few wordings: `small_talk`,
+  `denies_the_plan` and `wrong_count` have one phrase each in a set. A row is closer to a handful of trials than to its
+  number of runs, and `denies_the_plan` shows it.
+- **…
+  ship. The difference says what these checks do, not that the design is better than another.
+- **No model and no real use.** No hosted model has been run through the tasks. No numbers from daily use are
+  published: the bot keeps no count of guard firings. The false alarms are counted on right answers of the same making
+  as the tasks, not on real replies.
 - **No person wrote or checked the tasks.** Messages, plans, right answers and faults come from templates and a
   language model, and the subjects are invented. Real messages are messier.
 - **One mistake at a time,** one person, one text message in a private chat. Photos, voice, groups and topics are not
@@ -212,12 +242,12 @@ server with OpenAI's chat completions, a local one included:
 LLM_ORDER=openai OPENAI_BASE_URL=http://localhost:11434/v1 OPENAI_MODEL=qwen2.5:3b uv run dayilik chat --live
 ```
 
-The structured answer is asked for as a JSON schema, then as JSON, then by the prompt alone, whichever the server
-takes; every answer is checked against the schema. A daily ceiling counts the calls of any provider.
+From such a server the structured answer is asked for as a JSON schema, then as JSON, then by the prompt alone,
+whichever the server takes; every answer is checked against the schema. A daily ceiling counts the calls of any provider.
 
 **A 3B model connects and cannot plan.** One run of `qwen2.5:3b` through the same tasks is kept in the repository:
 18 of 77 tasks right with the guards and 30 silent. It shows that the wiring works, not how the bot does with the model
-it is used with. No run of a larger model is published here.
+it is used with. No hosted model has been run through the tasks, so there is no such number for the default model.
 
 
 ```bash

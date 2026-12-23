@@ -2,7 +2,7 @@
 
 What was chosen, why, and what was not. Decisions 4 to 11 were written down on the day they were made, with what was
 rejected then; the dates are those days. Decisions 1 to 3 are what the project started from: no record of them was
-kept, and what stands under …
+kept, and what stands under «not chosen» there is the reasoning of the design, not a history of attempts.
 
 ## 1. The model proposes, the code decides
 
@@ -34,7 +34,8 @@ the line, is this date in the past with no year said, does the text claim a deed
 - **Why:** a rule is a few lines, has an example that is a test, costs no call and fails the same way every time, so
   its blind spots can be counted. The evaluation counts them.
 - **Not chosen:** *a model that judges each answer.* It doubles the calls on every message, and it is the same kind of
-  thing as what it checks: it can pass a false claim in a new wording, and that cannot be tested ahead.
+  thing as what it checks: it can pass a false claim in a new wording. It was not tried. The evaluation could run one
+  through the same tasks, and that comparison has not been made.
 - **The price:** the rules know Russian wordings. A phrase they have not seen passes, and a true sentence that looks
   like a claim is refused. Both are measured: the `denies_the_plan` row and the right answers made worse.
 
@@ -48,7 +49,7 @@ records the second with its own receipt. For `move`, a setting and a fact the fi
   For a move the rule stays, because news beside a move is nearly always the move told twice.
 - **Not chosen:** *a list of steps in one answer.* It is a larger schema, and every step needs its own question,
   receipt and undo. *The rule kept as it was:* the complaint would stay.
-- **The price** shows in the evaluation: three right answers of each set come out worse for it, all of them …
+- **The price** shows in the evaluation: three right answers of each set come out worse for it, all of them «move this
   and add that».
 - **Think again when** answers get a list of steps, or twins of the action slip into the plan often.
 
@@ -59,7 +60,7 @@ their dates and links, the way the `/day` and `/dd` commands do.
 
 - **Why:** a model that retells a plan renames things and shifts dates.
 - **Not chosen:** *the model picks a function with parameters* (classes on a date, deadlines of a subject): with no
-  data in front of it, it cannot answer …
+  data in front of it, it cannot answer «what comes after physics». *The model writes the lines or the HTML:* the
   errors of retelling stay.
 - **What stays open:** which numbers the model picks is not checked. The evaluation shows it: a wrong item listed or
   a wrong count passes.
@@ -69,7 +70,7 @@ their dates and links, the way the `/day` and `/dd` commands do.
 The morning plan, the evening review, the deadline warnings and the reminders read dated items only. An item with no
 date is in `/dd`, on the board and in answers to a direct question.
 
-- **Why:** the author's rule: what has no deadline is not reminded of. A weekly list of items …
+- **Why:** the author's rule: what has no deadline is not reminded of. A weekly list of items «hanging with no date»
   existed; it was switched off that day and removed two days later.
 - **Removed with it:** the draft of the week no longer puts undated items on a free day.
 

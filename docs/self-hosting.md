@@ -9,7 +9,7 @@ language model: a hosted one by key, or a local one.
 uv run dayilik chat
 ```
 
-No key and no Telegram: recorded answers for five messages, a temporary database. `uv run dayilik chat --live` talks to
+No key and no Telegram: answers made up for a few demo messages, a temporary database. `uv run dayilik chat --live` talks to
 the model of your `.env` instead.
 
 ## The smallest setup: a private chat
@@ -105,7 +105,7 @@ Migrations run at start. A backup before an update is `deploy/localbackup.sh`.
 ## Limits to know
 
 - **Russian, and Moscow time.** The texts and the prompts are Russian, and the prompts name `Europe/Moscow`.
-- **One process, SQLite.** It serves a household, not a thousand people.
+- **One process, SQLite.** It is built for a handful of people.
 - **Other people** get in only by a request you approve, each with their own database file. You can read their data
   on your server, and the consent text they accept says so. That text also names the model's provider and what it
   keeps: read it in `planner/services/access` and make it true for your setup before you let anyone in.

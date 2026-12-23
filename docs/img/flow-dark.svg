@@ -6,7 +6,7 @@
 <text x="36" y="64" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#9c9c9c" text-anchor="start" xml:space="preserve">from Telegram, or typed in a terminal</text>
 <rect x="20" y="100" width="400" height="58" rx="8" fill="#191919" stroke="#474747" stroke-width="1"/>
 <text x="36" y="124" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#efefef" text-anchor="start" xml:space="preserve">The model proposes</text>
-<text x="36" y="144" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#9c9c9c" text-anchor="start" xml:space="preserve">a typed answer: what to record, or which action</text>
+<text x="36" y="144" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#9c9c9c" text-anchor="start" xml:space="preserve">JSON under a schema: what to record, or which action</text>
 <line x1="220" y1="80" x2="220" y2="97" stroke="#9c9c9c" stroke-width="1.5" marker-end="url(#a)"/>
 <rect x="20" y="180" width="400" height="58" rx="8" fill="#1d2632" stroke="#338ced" stroke-width="1.5"/>
 <text x="36" y="204" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#efefef" text-anchor="start" xml:space="preserve">21 guards</text>

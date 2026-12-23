@@ -14,6 +14,20 @@ _EMPTY_HINT = {
 Path_ = tuple[str, ...]
 
 
+def closed(node: Any) -> Any:
+    """The schema with every object closed (additionalProperties: false): the APIs answer 400 to an open one.
+
+    Nothing else changes (the SDK's transform_schema chokes on type lists like ["string", "null"])."""
+    if isinstance(node, list):
+        return [closed(x) for x in node]
+    if not isinstance(node, dict):
+        return node
+    out = {k: closed(v) for k, v in node.items()}
+    if (out.get("type") == "object" or "properties" in out) and "additionalProperties" not in out:
+        out["additionalProperties"] = False
+    return out
+
+
 def _allow_empty(node: dict[str, Any]) -> None:
     if node.get("type") == "string" and "enum" in node and "" not in node["enum"]:
         node["enum"] = [*node["enum"], ""]

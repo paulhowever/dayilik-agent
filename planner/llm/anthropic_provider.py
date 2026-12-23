@@ -21,6 +21,7 @@ from planner.llm.base import (
     parse_json_object,
 )
 from planner.llm.gigachat_provider import MAX_ATTACHMENTS
+from planner.llm.schema import closed
 
 log = logging.getLogger(__name__)
 
@@ -39,17 +40,6 @@ def _content(content: Any) -> Any:
             if files > MAX_ATTACHMENTS:
                 continue
         out.append(block)
-    return out
-
-
-def _closed(node: Any) -> Any:
-    if isinstance(node, list):
-        return [_closed(x) for x in node]
-    if not isinstance(node, dict):
-        return node
-    out = {k: _closed(v) for k, v in node.items()}
-    if (out.get("type") == "object" or "properties" in out) and "additionalProperties" not in out:
-        out["additionalProperties"] = False
     return out
 
 
@@ -97,7 +87,7 @@ class AnthropicProvider:
         return self.model
 
     async def complete(self, req: LLMRequest) -> dict[str, Any]:
-        output_config: dict[str, Any] = {"format": {"type": "json_schema", "schema": _closed(req.schema)}}
+        output_config: dict[str, Any] = {"format": {"type": "json_schema", "schema": closed(req.schema)}}
         if req.effort:
             output_config["effort"] = req.effort
         response = await self._create(req, output_config)

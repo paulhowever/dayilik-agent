@@ -34,6 +34,9 @@ def words_of(text: str) -> list[str]:
 
 
 def same_word(a: str, b: str) -> bool:
+    """One word in two forms («обучению», «обучение», «рядами», «рядов»): one stem of 3+ letters, and what is left of
+    each word is an ending — up to two letters, or one of the three-letter endings. Short words («svo», «ipa») only as
+    they are. Not «стата» and «стационарность», «теорию» and «теорема»."""
     if a == b:
         return True
     if min(len(a), len(b)) < 4:

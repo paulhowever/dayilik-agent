@@ -11,6 +11,8 @@ from planner.bot.errors import build_error_handler
 from planner.bot.middleware import AccessMiddleware, InFlightMiddleware, SeenUpdates
 from planner.bot.plan_commands import PlanTopicCommands
 from planner.bot.quiet import GroupOutput, QuietTopics
+from planner.bot.trace import TraceSends, TraceUpdates
+from planner.bot.trace import build_router as build_trace_router
 from planner.bot.usage import IgnoredTopics, UsageMiddleware
 
 if TYPE_CHECKING:
@@ -26,6 +28,7 @@ OBSERVERS = ("message", "edited_message", "callback_query", "my_chat_member")
 def install_session_middlewares(bot: Bot, ctx: AppContext) -> None:
     bot.session.middleware(QuietTopics(ctx))  # never post into summary/itmo
     bot.session.middleware(GroupOutput(ctx))  # the groupmates' chat: the study layer's own sends only
+    bot.session.middleware(TraceSends())  # what answered a traced message (services/trace)
 
 
 def only_where_on(router: Router, feature: Feature) -> Router:
@@ -54,9 +57,11 @@ def build_dispatcher(ctx: AppContext, tenants: Tenants | None = None) -> Dispatc
     dp.update.outer_middleware(IgnoredTopics())  # docs and the like: no handler ever sees them
     dp.update.outer_middleware(UsageMiddleware())  # inside the access check: the person's own context is chosen
     dp.update.outer_middleware(PlanTopicCommands())  # his command in summary/itmo: answered in «бот», then deleted
+    dp.update.outer_middleware(TraceUpdates())  # the way of his message, in memory: /why
     for gate in gates:  # chats of a feature's own (the groupmates' chat) before any owner command
         dp.include_router(gate)
     dp.include_router(handlers_core.build_router())  # commands first, so features never swallow them
+    dp.include_router(build_trace_router())  # /why, the owner's alone
     dp.include_router(handlers_access.build_router())  # /users and the request cards; a person's /export, /forget
     dp.include_router(handlers_asks.build_router())  # a guest asks for a layer, the owner's card answers
     for feature in ctx.features:

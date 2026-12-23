@@ -11,27 +11,22 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
+from planner import guards
 from planner.llm.base import BudgetExceeded, LLMError, PoolExhausted
 from planner.models import IncomingMessage, Item, ItemStatus, ItemType, Stage
 from planner.text.dates import (
     WEEKDAY_SHORT,
     calendar_block,
-    has_explicit_date,
     message_stamp,
     week_monday,
     normalize_times,
     strip_trailing_time,
     plan_day_date,
-    roll_forward_if_past,
 )
 from planner.text.deeds import (
     _ASK_TASK_RE,
     _DD_RE,
-    _PART_OF_DAY_RE,
-    _WEEK_RE,
     _droppable,
-    _names_time,
-    _not_a_deed,
     _words,
     bare_when,
     is_remark,
@@ -39,9 +34,8 @@ from planner.text.deeds import (
     link_line,
     mentions_when,
     names_day,
-    user_words_title,
 )
-from planner.text import deadlines, importance
+from planner.text import importance
 from planner.text.glossary import glossary_prompt
 from planner.text.repeat import is_interval_deed, parse_repeat, strip_repeat
 from planner.text.segment import Segment
@@ -292,7 +286,7 @@ class Parser:
         skipped = {i for i in raw_skipped if isinstance(i, int)} if isinstance(raw_skipped, list) else set()
         # A line the model silently dropped (neither an item nor skipped) still gets a plain card.
         covered = {d.segment.idx for d in drafts} | skipped
-        missing = [s for s in targets if s.idx not in covered]
+        missing = [s for s in targets if guards.lost_line(s.idx, covered)]
         if msg.topic in NOTE_ROLES:  # a note the model skipped is still his note: never lost («бот» news into it)
             drafts += self.note_drafts(msg, [s for s in targets if s.idx in skipped
                                              and s.idx not in {d.segment.idx for d in drafts}])
@@ -441,28 +435,19 @@ class Parser:
                 item.type = ItemType(raw.get("type"))
             except ValueError:
                 item.type = ItemType.TASK
-            item.title = user_words_title(str(raw.get("title") or ""), seg.text, first=seg.idx not in titled)[:200]
+            title = str(raw.get("title") or "").strip()
+            item.title = guards.title_in_his_words(title, seg.text, first=seg.idx not in titled)[:200]
             titled.add(seg.idx)
 
-            day = _parse_date(raw.get("date"))
             plan = self._plan_date(msg, seg)
-            if plan is not None and (day is None or not has_explicit_date(seg.text)):
-                day = plan
-            if day is not None and plan is None:
-                if (msg_day - day).days > 7 and not has_explicit_date(seg.text):
-                    day = None
-                else:
-                    day = roll_forward_if_past(day, msg_day, seg.text)
-            start_t = _parse_time(raw.get("start_time"))
-            if (start_t is not None and start_t == sent.time().replace(second=0, microsecond=0)
-                    and not _names_time(seg.text, start_t)):
-                start_t = None
-            if (day == msg_day and plan is None and start_t is None and not names_day(seg.text)
-                    and not _PART_OF_DAY_RE.search(seg.text)):
-                day = None
-            if (day is not None and plan is None and start_t is None and _WEEK_RE.search(seg.text)
-                    and not names_day(seg.text)):
-                day = None
+            day = guards.header_day(_parse_date(raw.get("date")), plan, seg.text)
+            start_t = guards.sending_time(_parse_time(raw.get("start_time")),
+                                          sent.time().replace(second=0, microsecond=0), seg.text)
+            if plan is None:
+                day = guards.writing_day(day, msg_day, seg.text)
+                day = guards.last_year(day, msg_day, seg.text)
+                day = guards.unnamed_today(day, msg_day, start_t, seg.text)
+                day = guards.week_is_no_day(day, start_t, seg.text)
             end_t = _parse_time(raw.get("end_time"))
             end_day = _parse_date(raw.get("end_date"))
             if day is not None:
@@ -495,12 +480,12 @@ class Parser:
                 drafts += self._one_note(msg, seg, noted)  # undated in it/work/me: the text itself, once
                 continue
             if msg.topic not in NOTE_ROLES:
-                self._named_type(seg, item, notes=self.roles is not None)
-            if (item.topic == "itmo" or item.subject) and deadlines.raw_line(item.title) \
-                    and (name := deadlines.task_title(item.title)):
-                item.title = deadlines.his_format(name, deadlines.deadline_kind(seg.text))[:200]
+                item.type = guards.type_he_said(item.type, seg.text, item.title, dated=item.start_at is not None,
+                                                notes=self.roles is not None)
+            if item.topic == "itmo" or item.subject:
+                item.title = guards.raw_deadline(item.title, seg.text)
             key = (seg.idx, item.title.casefold(), item.start_at, item.end_at)
-            if key not in seen:
+            if not guards.item_twice(key, seen):
                 seen.add(key)
                 drafts.append(Draft(seg, item, confidence))
         self._importance(drafts)
@@ -529,24 +514,13 @@ class Parser:
                 item.meta[importance.KEY] = level
 
     @staticmethod
-    def _named_type(seg: Segment, item: Item, *, notes: bool = False) -> None:
-        kept = notes and item.type == ItemType.NOTE and item.start_at is None
-        if _ASK_TASK_RE.search(seg.text) or (item.type == ItemType.NOTE and not kept):  # a plan topic holds deeds
-            item.type = ItemType.TASK
-        elif _DD_RE.search(seg.text) and item.start_at is not None and item.type in (ItemType.TASK, ItemType.EVENT):
-            item.type = ItemType.DEADLINE
-        elif (item.type == ItemType.DEADLINE and deadlines.is_a_test_day(item.title, seg.text)
-              and not _DD_RE.search(seg.text)):
-            item.type = ItemType.EVENT
-
-    @staticmethod
     def _drop_pieces(drafts: list[Draft]) -> list[Draft]:
         per_seg: dict[int, int] = {}
         for d in drafts:
             per_seg[d.segment.idx] = per_seg.get(d.segment.idx, 0) + 1
         kept: list[Draft] = []
         for d in drafts:
-            if not _not_a_deed(d.item.title, d.segment.text, per_seg[d.segment.idx] > 1):
+            if not guards.piece_of_a_deed(d.item.title, d.segment.text, per_seg[d.segment.idx] > 1):
                 kept.append(d)
                 continue
             main = next((k for k in kept if k.segment.idx == d.segment.idx), None)

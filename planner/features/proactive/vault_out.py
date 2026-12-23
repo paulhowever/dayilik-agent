@@ -1,3 +1,12 @@
+"""The reverse flow: closed days, weeks and months as markdown in data/vault_out, which the owner's Mac pulls
+into his vault's raw/planner.
+
+Only what the code already counts for the evening, the week and the month: plan lines and numbers, never a
+model's retelling. Never: docs and the other ignored topics, football, markets, the groupmates' chat. A period is
+written once it is closed (a day at 04:00 the next morning) and re-rendered for RECHECK_DAYS after: a file is
+rewritten, with a new `updated`, only when its text changed (an /undo of yesterday, a late day score), so the
+vault's /ingest sees a new version of the same source.
+"""
 
 from __future__ import annotations
 

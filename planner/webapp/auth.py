@@ -28,6 +28,7 @@ def _hash(fields: dict[str, str], bot_token: str) -> str:
 
 
 def sign_init_data(fields: dict[str, str], bot_token: str) -> str:
+    """initData as Telegram would sign it: for tests and a local run, never on a request's path."""
     return urlencode({**fields, "hash": _hash(fields, bot_token)})
 
 

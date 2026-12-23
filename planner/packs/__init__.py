@@ -30,7 +30,7 @@ class Pack:
     features: tuple[str, ...]
     guest_ready: tuple[str, ...] = ()  # features checked on another person's context (tests/test_tenants.py)
     guest_jobs: tuple[str, ...] = ()  # the jobs of those features a guest gets
-    personal: bool = False
+    personal: bool = False  # the owner's alone, never a guest's
     guest_settings: tuple[str, ...] = ()  # keys a guest of this pack changes (words: text/guest_settings)
     screen: str = ""  # the Mini App screen of its keys (itmo → study)
 

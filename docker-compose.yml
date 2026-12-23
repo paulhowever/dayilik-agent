@@ -1,0 +1,79 @@
+# Server: docker compose up -d --build   (long polling; inbound 80 and 443 only with the caddy profile, below)
+services:
+  planner:
+    build:
+      context: .
+      args:
+        VOICE: ${VOICE:-0}   # VOICE=1 in .env for voice messages, video notes and transcripts (model in data/hf)
+    container_name: planner-bot
+    restart: unless-stopped
+    env_file: .env
+    # Run as the host user so the mounted ./data stays writable.
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    stop_grace_period: 120s  # > lifecycle.GRACE (95 s): a message in the LLM (up to 90 s) is finished, not cut
+    # ~250 MiB at idle, whisper (VOICE=1) adds ~0.6 GB: a runaway decode is OOM-killed and restarted
+    # instead of starving its neighbours.
+    mem_limit: 1536m
+    environment:
+      TZ: Europe/Moscow
+      # Mini App (planner/webapp): the server listens inside the containers' network only, no
+      # port is published; the tunnel below carries it out. WEBAPP_URL in .env (a permanent address) wins the tunnel.
+      WEBAPP_HOST: 0.0.0.0
+      WEBAPP_PORT: "8088"
+      WEBAPP_TUNNEL: tunnel:2000
+    volumes:
+      - ./data:/app/data
+    # journald, not json-file: the log outlives the container, which every deploy recreates (json-file went with it,
+    # and the reason of a failure with it). docker compose logs still reads it; older lines:
+    #   journalctl CONTAINER_NAME=planner-bot --since -2d
+    # The host's journald caps it (SystemMaxUse).
+    logging:
+      driver: journald
+      options:
+        tag: planner-bot
+
+  # Cloudflare's quick tunnel to the Mini App: no account, no open port, a new *.trycloudflare.com address on each
+  # start. The bot reads it from the metrics (GET tunnel:2000/quicktunnel, planner/webapp/menu.py) every 5 minutes and
+  # moves the «⚙️ Настройки» buttons; the metrics port stays inside the containers' network.
+  tunnel:
+    image: cloudflare/cloudflared:2026.10.7
+    container_name: planner-tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --metrics 0.0.0.0:2000 --url http://planner:8088
+    mem_limit: 128m
+    depends_on:
+      - planner
+    logging:
+      driver: journald
+      options:
+        tag: planner-tunnel
+
+  # The Mini App on a permanent HTTPS name: Caddy with Let's Encrypt
+  # on 80 and 443, the name is WEBAPP_DOMAIN in .env (deploy/Caddyfile). Off by default: the «caddy» profile, which
+  # autoupdate.sh turns on only when WEBAPP_DOMAIN is set (deploy/lib.sh compose_profiles), so without it no port opens
+  # and no certificate is asked for. The tunnel above stays until WEBAPP_URL is set.
+  caddy:
+    image: caddy:2.11.9
+    container_name: planner-caddy
+    profiles: [caddy]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      WEBAPP_DOMAIN: ${WEBAPP_DOMAIN:-}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # named volumes: a recreated container keeps its certificate and account, instead of asking Let's Encrypt again
+      # (it limits how often)
+      - caddy_data:/data
+      - caddy_config:/config
+    mem_limit: 128m
+    logging:
+      driver: journald
+      options:
+        tag: planner-caddy
+
+volumes:
+  caddy_data:
+  caddy_config:

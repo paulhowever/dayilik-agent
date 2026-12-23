@@ -140,14 +140,14 @@
     return add(el("div", "row" + (cls ? " " + cls : "")), label, right);
   }
 
-  function hours(v) { return String(v || "").replace("-", "–"); }  // …
+  function hours(v) { return String(v || "").replace("-", "–"); }  // «23:30–08:00», no spaces at the dash
 
-  function grouped(n) { return String(n).replace(/\B(?=(\d{3})+$)/g, "\u00a0"); }  // …
+  function grouped(n) { return String(n).replace(/\B(?=(\d{3})+$)/g, "\u00a0"); }  // «40 000»
 
-  function pct(n) { return n + "\u00a0%"; }  // …
+  function pct(n) { return n + "\u00a0%"; }  // «67 %», a no-break space, the same everywhere
 
   // A row of the main screen: its emoji is a column of 28 px, the word starts on one line with the others;
-  // the value and …
+  // the value and «›» end on the right edge, the whole row opens the screen
   function goRow(words, value, open) {
     var cut = words.indexOf(" ");
     var r = row(words.slice(cut + 1), null, add(el("div", "value more"), el("span", null, value), el("span", "arrow", " ›")), "go");
@@ -191,7 +191,7 @@
       if (state.screen !== name) return;
       if ([].concat(all).some(function (res) { return !res.ok; })) return lost();
       draw(all);
-    }, function (e) { if (!e || e.message !== "stop") lost(); });  // …
+    }, function (e) { if (!e || e.message !== "stop") lost(); });  // «stop» is a 401: the whole page says so
   }
 
   // --- main: the sections answer «когда пишу», «что знаю», «откуда беру», «кто здесь»; a row he lacks is not drawn
@@ -411,7 +411,7 @@
     box.replaceChildren.apply(box, [pick].concat(parts.filter(Boolean)));
   }
 
-  function cross(drop) {  // …
+  function cross(drop) {  // «✕» of a row, its zone 44×44 on the right edge
     var b = el("button", "x", "✕");
     b.setAttribute("aria-label", "убрать");
     b.addEventListener("click", drop);
@@ -426,7 +426,7 @@
 
   function dropPair(pairs, i) {  // ✕ of a pair: classes saved without it, one change «Отменить» takes back
     var gone = pairs[i];
-    // …
+    // «was»: the list this ✕ was pressed on; a change since (the chat, another tab) is 409, not overwritten
     var rest = pairs.filter(function (_, j) { return j !== i; });
     api("/api/settings", { key: "classes", value: rest, was: pairs }).then(function (res) {
       if (res.ok || res.status === 409) {
@@ -702,6 +702,8 @@
 
   function githubOf(p) { return p.tasks && p.tasks.github && !p.tasks.github.error ? p.tasks.github : null; }
 
+  // «Задачи»: the board of «План daylik» in four numbers — merged within the week, PRs being worked on, PRs
+  // that wait for a merge, open issues — the open PRs by name, then the night's queue; GitHub's refusal is one line
   var BOARD = [["merged_week", "влито за неделю", "b-done"], ["drafts", "в работе", "b-work"],
     ["ready", "ждут слияния", "b-wait"], ["issues", "бэклог", "b-back"]];
 
@@ -1275,7 +1277,7 @@
     i.type = type;
     i.value = value === null || value === undefined ? "" : value;
     if (hint) i.placeholder = hint;
-    if (type === "text") {  // as wide as what it holds, 3 to 12 signs; CSS cuts a longer one with …
+    if (type === "text") {  // as wide as what it holds, 3 to 12 signs; CSS cuts a longer one with «…»
       var fit = function () { i.style.setProperty("--signs", Math.max(3, Math.min(12, (i.value || hint || "").length))); };
       i.addEventListener("input", fit);
       fit();
@@ -1309,7 +1311,7 @@
         day.addEventListener("change", function () { on = [day.value]; whole(null, day); });
         return add(el("div"), day, el("span", null, " "), at);
       }
-      var picks = el("div", "week");  // several days (…'s order
+      var picks = el("div", "week");  // several days («mon,thu»): a chip each, the week's order
       DAYS.forEach(function (d) {
         var chip = el("button", "chip" + (on.indexOf(d[0]) >= 0 ? " on" : ""), d[1]);
         chip.addEventListener("click", function () {
@@ -1331,7 +1333,7 @@
       pick.addEventListener("change", function () { save(pick.value, pick); });
       return pick;
     }
-    if (f.kind === "int" && Math.abs(value) > 999) {  // a number over 999 is a field, …
+    if (f.kind === "int" && Math.abs(value) > 999) {  // a number over 999 is a field, «40 000», not a stepper
       var big = input("text", grouped(value), function (text, from) {
         var digits = text.replace(/\s/g, "");
         save(/^\d+$/.test(digits) ? Number(digits) : text, from);  // not a number: the key's rule says why
@@ -1359,11 +1361,11 @@
 
   function plain(value, save) {
     if (!Array.isArray(value)) return input("text", value, save, "пусто");  // an empty field is seen
-    // A list is shown joined and sent back as a list, never as text: a rule that splits a string on …
-    // would keep …
+    // A list is shown joined and sent back as a list, never as text: a rule that splits a string on «;» (myitmo_hide)
+    // would keep «a, b» as one item. Items holding a comma use «;» between them.
     var semi = value.some(function (x) { return String(x).indexOf(",") >= 0; });
     var joined = value.join(semi ? "; " : ", "), box;
-    if (joined.length > 12) {  // a long list wraps under its title and is read whole, not cut with …
+    if (joined.length > 12) {  // a long list wraps under its title and is read whole, not cut with «…»
       box = el("textarea", "line full");  // .full: under the row, as the chips and the rows are
       box.value = joined;
       box.rows = 2;  // where the field does not size itself by its text
@@ -1371,7 +1373,7 @@
       return box;
     }
     function put(text, from) {
-      if (text.trim().toLowerCase() === "off") return save("off", from);  // …
+      if (text.trim().toLowerCase() === "off") return save("off", from);  // «off» clears a list, as in chat; the server maps it to []
       var sep = text.indexOf(";") >= 0 ? ";" : ",";
       save(text.split(sep).map(function (x) { return x.trim(); }).filter(Boolean), from);
     }
@@ -1539,7 +1541,7 @@
     });
   }
 
-  // the control goes back to what the server holds; a time pair or a …
+  // the control goes back to what the server holds; a time pair or a «days time» schedule gets its half
   function restore(inputEl, key) {
     if (!inputEl) return;
     var old = state.values[key];
@@ -1740,7 +1742,7 @@
     if (h && h[kind]) h[kind](how);
   }
 
-  function hhmm(t) { return t.replace(/^0/, ""); }  // …
+  function hhmm(t) { return t.replace(/^0/, ""); }  // «8:00», as the screen says a time
 
   // A block of the chat's message: its bold word and the lines under it
   function block(title, lines) {

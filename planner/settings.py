@@ -49,6 +49,9 @@ class SettingSpec:
             object.__setattr__(self, "title", first or self.key)
 
 
+# Runtime settings editable with /settings. Times are MSK.
+# Neutral values for anyone's instance; one's own live in the owner's pack and fill his base once
+# (the owner's pack).
 DEFAULT_SETTINGS: dict[str, Any] = {
     "morning_time": "10:00",
     "deadlines_time": "10:05",  # right after the morning plan
@@ -58,7 +61,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "mail_time": "mon,thu 10:30",
     "mail_watch": True,  # every 15 minutes: job letters and interviews come at once as a ping, not in the digest
     "rhythm_question_time": "20:00",
-    "rhythm": False,
+    "rhythm": False,  # rhythm's own questions and Sunday portrait (/rhythm and /import still answer)
     "quiet_hours": "23:30-08:00",
     "push_limit": 6,
     "itmo_day": None,
@@ -87,8 +90,11 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # Fixed classes. every: "week" = weekly recurring event; "irregular" = every 2-3 weeks, asked on Sunday.
     "classes": [],
     "weekly_rhythm_time": "sun 18:30",
+    # The bot never posts into these topics; its messages go to the bot topic (role bot, else General).
     "quiet_topics": ["summary", "itmo", "it", "work", "me", "gym", "docs"],
     "bot_topic": "bot",
+    # Markets (numbers only): CoinGecko coin ids, Bank of Russia currency codes, MOEX TQBR tickers. markets_on: the
+    # person's switch, off until he turns it on: no morning section, alert or /markets
     "markets_on": False,
     "market_morning": True,
     "market_crypto": ["bitcoin", "ethereum"],
@@ -96,6 +102,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "market_shares": [],
     "market_alert_pct": 5,
     "market_alert_crypto_pct": 8,
+    # Football: the Champions League plus one's own teams (ESPN team ids), dates only, no pings; off until he turns it
+    # on (a plan has no matches nobody asked for)
     "sport": False,
     "myitmo_hide": [],  # my.itmo lessons not to show, e.g. «чт python лаба» (all words in the title, weekday)
     # The owner's link for a class, over the one my.itmo gives: «Общее языкознание (лекция)» (or the subject alone,

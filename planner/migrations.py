@@ -149,6 +149,8 @@ WHERE topic IN ('docs', 'reminds', 'yt', 'eng', 'lve', 'check_list', 'bot', 'pri
 AND (SELECT m.topic FROM messages m WHERE m.chat_id = items.source_chat_id AND m.msg_id = items.source_msg_id)
     IN ('summary', 'itmo', 'gym', 'work', 'it', 'fam', 'me');"""
 
+# Obsidian pages the owner's Mac sends to data/vault (white list only): the index the vault
+# tool searches. The files are the truth; repo/vault.py re-reads the ones whose mtime changed.
 VAULT_PAGES = """CREATE VIRTUAL TABLE IF NOT EXISTS vault_pages USING fts5(
     title, aliases, body, path UNINDEXED, kind UNINDEXED, updated UNINDEXED, mtime UNINDEXED,
     tokenize = 'unicode61 remove_diacritics 2'

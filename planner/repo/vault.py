@@ -1,3 +1,9 @@
+"""The owner's Obsidian pages on the server (data/vault, sent from his Mac): an FTS5 index
+re-read by mtime and the search the vault tool runs (services/history.py).
+
+Only the white list ever reaches data/vault: the Mac's script drops people, sources and private pages before
+rsync. The files are the truth; the index follows them (a page removed on the Mac leaves the index too).
+"""
 
 from __future__ import annotations
 

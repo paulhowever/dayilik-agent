@@ -191,8 +191,8 @@ What stays open:
 The right answers of the two sets are all to requests and questions about the plan. They could not show that the first
 version of the fixes replaced true replies in ordinary talk: «Пожалуйста!» to thanks for a move, a joke, a text for
 somebody, «уже стоит на пятницу» of an item that is there already. The third part ([talk.py](talk.py)) is 150 such
-messages of 17 kinds, each with a true reply. It was written and frozen by its hash after a review had found the
-mistake and before the guards were changed for it, and only its totals were read after that.
+messages of 17 kinds, each with a true reply. It was written and frozen by its hash when the mistake was known and
+before the guards were changed for it, and only its totals were read after that.
 For publication one word in one line was replaced afterwards, so the hash in
 [sets.py](sets.py) is of the text published here.
 

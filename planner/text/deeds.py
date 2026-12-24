@@ -64,6 +64,14 @@ _DAY_WORD_RE = re.compile(
 _TODAY_SLANG_RE = re.compile(r"(?<![а-яё])(?:с[её]дня|щас|до\s+конца\s+дня)(?![а-яё])", re.IGNORECASE)
 
 
+# «в прошлую пятницу», «вчера», «сдал в пятницу»: a day gone by
+_GONE_RE = re.compile(r"\b(?:прошл\w+|вчера|позавчера|назад|\w{2,}(?:л|ла|ло|ли|лся|лась|лись))\b")
+
+
+def of_the_past(text: str) -> bool:
+    return bool(_GONE_RE.search(text.lower().replace("ё", "е")))
+
+
 def names_day(text: str) -> bool:
     """A date or a day word in the text itself (a time or «собес» alone names no day); «сёдня», «щас» name today."""
     return has_explicit_date(text) or bool(_DAY_WORD_RE.search(text)) or bool(_TODAY_SLANG_RE.search(text))
@@ -78,6 +86,39 @@ _LEAD_WHEN = {"седня", "щас", "конца", "дня", "утром", "д�
 
 def has_infinitive(text: str) -> bool:
     return any(w not in _NOT_INFINITIVE and _INFINITIVE_RE.fullmatch(w) for w in text.lower().replace("ё", "е").split())
+
+
+_HOUR_WORDS = {"час": 1, "часу": 1, "два": 2, "двум": 2, "двух": 2, "три": 3, "трем": 3, "трех": 3, "четыре": 4,
+               "четырем": 4, "четырех": 4, "пять": 5, "пяти": 5, "шесть": 6, "шести": 6, "семь": 7, "семи": 7,
+               "восемь": 8, "восьми": 8, "девять": 9, "девяти": 9, "десять": 10, "десяти": 10, "одиннадцать": 11,
+               "одиннадцати": 11, "двенадцать": 12, "двенадцати": 12}
+
+# A thing he comes to at its hour. A word right after a preposition is what a deed is about («отчёт о встрече»,
+# «билеты на концерт»); a doctor is met after one («к врачу»)
+_MEETING_RE = re.compile(
+    r"встреч[аиу]|созвон\w{0,2}|звон(?:ок|ки)|собес\w*|интервью|собрани[ея]|совещани[ея]|планерк[аиу]|митап|прием|визит|"
+    r"консультаци[яиюй]|пар[аыу]|лекци[яию]|семинары?|практик[аиу]|кр|контрольн\w+|экзамены?|зачеты?|коллок\w*|"
+    r"коллоквиумы?|клк|защит[аыу]|уроки?|заняти[ея]|тренировк[аиу]|трен|зал|йог[аиу]|бассейн|матч|игр[аыу]|турнир|"
+    r"репетици[яию]|концерты?|спектакл[ьи]|кино|выставк[аиу]|экскурси[яию]|примерк[аиу]|маникюр|стрижк[аиу]|"
+    r"вечеринк[аиу]|праздник|свадьб[аыу]|обед|ужин|завтрак|поезд|рейс|самолет|автобус|вылет")
+_DOCTOR_RE = re.compile(r"\bк(?:о)?\s+(?:\w+\s+)?(?:врач|доктор|стоматолог|зубн|окулист|терапевт|хирург|психолог|"
+                        r"парикмахер|мастер|репетитор|нотариус|юрист)\w*")
+_PREPOSITIONS = {"в", "во", "к", "ко", "о", "об", "обо", "на", "для", "по", "с", "со", "из", "от", "до", "за", "про",
+                 "перед", "после", "без", "у", "под", "при"}
+# «к 18:00», «до 18», «к шести»: a term, not the hour a thing begins
+_TERM_RE = re.compile(r"\b(?:к|до)\s+(?:\d{1,2}(?:[:.]\d{2})?(?![\d.])|полуночи\b|полудню\b|"
+                      rf"(?:{'|'.join(_HOUR_WORDS)})\b)")
+
+
+def is_meeting(title: str) -> bool:
+    """«созвон с редактором», «к врачу»; not «отчёт о встрече», not «дз по физике», not «хлеб»."""
+    words = _words(title)
+    return bool(_DOCTOR_RE.search(" ".join(words))) or any(
+        _MEETING_RE.fullmatch(w) and (n == 0 or words[n - 1] not in _PREPOSITIONS) for n, w in enumerate(words))
+
+
+def by_an_hour(line: str) -> bool:
+    return bool(_TERM_RE.search(line.lower().replace("ё", "е")))
 
 
 def deed_for_a_day(text: str) -> bool:
@@ -182,18 +223,23 @@ _SPOKEN_RE = re.compile(r"(?<![\d.:])(\d{1,2})(?:[:.](\d{2}))?\s*(?:ч\w*\s+)?(�
 _NOON = {"полдень": time(12), "полдня": time(12), "полночь": time(0)}
 
 
-_HOUR_WORDS = {"час": 1, "часу": 1, "два": 2, "двум": 2, "двух": 2, "три": 3, "трем": 3, "трех": 3, "четыре": 4,
-               "четырем": 4, "четырех": 4, "пять": 5, "пяти": 5, "шесть": 6, "шести": 6, "семь": 7, "семи": 7,
-               "восемь": 8, "восьми": 8, "девять": 9, "девяти": 9, "десять": 10, "десяти": 10, "одиннадцать": 11,
-               "одиннадцати": 11, "двенадцать": 12, "двенадцати": 12}
 # «в десять утра», «к семи», «в три часа дня»
-_HOUR_WORD_RE = re.compile(rf"…{'|'.join(_HOUR_WORDS)}…"
-                           r"…")
+_HOUR_WORD_RE = re.compile(rf"\b(в|к|с|до|на)\s+({'|'.join(_HOUR_WORDS)})\b(\s+час\w*)?"
+                           r"(?:\s+(утра|дня|вечера|ночи)\b)?(?:\s*[^\w\s]|\s+(\w+)|\s*$)")
+# what stands after an hour and never after a count or a mark
+_AFTER_HOUR = {"в", "во", "к", "ко", "с", "со", "у", "до", "на", "и", "или", "по", "из", "от", "за", "не", "мне",
+               "надо", "нужно", "будет", "пойти", "сегодня", "завтра", "послезавтра"}
 
 
 def _in_words(low: str) -> set[time]:
+    """The hours said in words; with no part of the day both of them. «в два магазина» is a count and «на пять» a
+    mark: with no «час» and no part of the day the hour is known by the word after it."""
     said: set[time] = set()
-    for word, part in _HOUR_WORD_RE.findall(low.replace("ё", "е")):
+    for before, word, unit, part, after in _HOUR_WORD_RE.findall(low.replace("ё", "е")):
+        alone = not after or after in _AFTER_HOUR or bool(
+            _MEETING_RE.fullmatch(after) or _DAY_WORD_RE.fullmatch(after) or has_infinitive(after))
+        if not part and (before == "на" or not (unit or alone)):
+            continue
         hour = _HOUR_WORDS[word]
         if part:
             hour += 12 if part in ("дня", "вечера") and hour < 12 else -12 if hour == 12 and part != "дня" else 0

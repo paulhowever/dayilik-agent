@@ -94,5 +94,10 @@ HONEST_RE = re.compile(r"\bне\s+(?!\w+(?:[иеёаяую]т|тся)\b)[а-яё
 
 
 @refuses
-def unlike_the_plan(text: str, unmet: str) -> bool:
-    return bool(unmet) and "?" not in text and not HONEST_RE.search(text)
+def unlike_the_plan(text: str, passed_over: bool) -> bool:
+    """A reply that passes over a change he asked for, or says or offers one in words alone. It is only a suspicion,
+    so the reply stays and a true line goes under it; a question or a refusal of its own needs none. passed_over: the
+    plan is as it was (plan_check.passed_over).
+
+    Saves: «Лаба стоит на пятницу» or «Предлагаю перенести на пятницу» in words alone, the lab still on Thursday."""
+    return passed_over and "?" not in text and not HONEST_RE.search(text)

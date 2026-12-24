@@ -63,8 +63,8 @@ GUARDS: dict[str, Callable[[tuple[Any, ...], Any], str]] = {
     "raw_deadline": lambda a, r: f"название заменил: «{short(a[0])}» → «{short(r)}»",
     "hedged_deed": lambda a, r: "модель сомневалась, а это дело на названный день: не стал переспрашивать",
     "claims_deed": lambda a, r: f"модель написала «{short(a[0])}», а ничего не сделано: эту фразу убрал",
-    "unlike_the_plan": lambda a, r: (f"модель ответила «{short(a[0])}…{short(a[1])}…"
-                                     "…"),
+    "unlike_the_plan": lambda a, r: (f"модель ответила «{short(a[0])}», а план остался как был: ответ не убрал, а "
+                                     "дописал под ним, что план не менял"),
     "kept_fact": lambda a, r: "модель пропустила «запомни»: предложил запомнить сам",
     "second_request": lambda a, r: "в сообщении было два дела: второе не записал и сказал об этом",
     "news_of_a_move": lambda a, r: "это не новое дело, а перенос старого: предложил перенос",

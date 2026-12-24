@@ -1,3 +1,10 @@
+"""The way of one message: what the model was asked and gave back, what the guards changed, what was asked with a
+button, the journal rows and the replies.
+
+It is put together from what each part records about itself (guards.changes, llm observed, journal written) and from
+the messages the bot sends; the pipeline is as it was. Kept for the owner alone, /why being his (and for
+`dayilik trace`), in memory only: the last KEPT, none older than KEEP_FOR; no table, no log line with his words. A
+failure here never reaches the message."""
 
 from __future__ import annotations
 
@@ -8,7 +15,7 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from html import unescape
 from typing import TYPE_CHECKING, Any
 
@@ -25,7 +32,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 KEPT = 50
-_TRACES = "trace:kept"
+KEEP_FOR = timedelta(hours=24)  # no message is held past a day
+_TRACES = "trace:kept"  # in ctx.extras
 _SENT: ContextVar[list[Sent] | None] = ContextVar("trace_sent", default=None)
 _HEARD: ContextVar[list[Trace] | None] = ContextVar("trace_heard", default=None)
 
@@ -79,7 +87,17 @@ def is_his(ctx: AppContext, user_id: int, chat: Any) -> bool:
 
 
 def kept(ctx: AppContext) -> deque[Trace]:
-    return ctx.extras.setdefault(_TRACES, deque(maxlen=KEPT))
+    """The traces still young enough: the old ones go at every reading and writing."""
+    traces = ctx.extras.setdefault(_TRACES, deque(maxlen=KEPT))
+    if any(_old(ctx, t) for t in traces):
+        young = [t for t in traces if not _old(ctx, t)]
+        traces.clear()
+        traces.extend(young)
+    return traces
+
+
+def _old(ctx: AppContext, trace: Trace) -> bool:
+    return ctx.clock.now() - trace.at >= KEEP_FOR
 
 
 def find(ctx: AppContext, chat_id: int, msg_id: int) -> Trace | None:
@@ -95,7 +113,10 @@ def _new(ctx: AppContext, chat_id: int, msg_id: int, said: str) -> Trace:
 
 
 def started(ctx: AppContext, chat_id: int, msg_id: int, said: str) -> Trace | None:
+    """A trace of a new message; None for anyone but the owner, who alone could read it."""
     try:
+        if not ctx.runs_instance:
+            return None
         return _new(ctx, chat_id, msg_id, said)
     except Exception as exc:  # noqa: BLE001 - the type only: the text of an error may quote him
         log.warning("a trace was not started: %s", type(exc).__name__)
@@ -146,7 +167,7 @@ async def _collect(ctx: AppContext, trace: Trace, calls: list[Call], fired: list
                 trace.executed.append(row["kind"])
     if not (trace.calls or trace.sent or trace.rows):
         return  # nothing answered it: a message in a topic the bot only reads
-    if not any(t is trace for t in kept(ctx)):
+    if not _old(ctx, trace) and not any(t is trace for t in kept(ctx)):
         kept(ctx).append(trace)
     if (traces := _HEARD.get()) is not None and not any(t is trace for t in traces):
         traces.append(trace)

@@ -11,8 +11,9 @@ from planner.llm.base import Call
 from planner.repo.journal import JournalEntry
 from planner.services.trace import Trace
 
-NOTHING_YET = "…"
-NOT_KEPT = "…"
+NOTHING_YET = "Пока нечего объяснить: помню сообщения только за последние сутки и только до перезапуска."
+NOT_KEPT = ("Как я обработал это сообщение, уже не помню: держу только последние, не дольше суток и только до "
+            "перезапуска.")
 LINE = 200  # characters of a quoted text
 ACTIONS = {"move": "перенести", "drop": "убрать из плана", "done": "отметить сделанным", "remember": "запомнить",
            "setting": "поменять настройку", "rename": "переименовать", "skip": "пропустить один раз",

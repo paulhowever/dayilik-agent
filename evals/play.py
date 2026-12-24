@@ -12,6 +12,7 @@ import tempfile
 from collections.abc import Callable
 from contextlib import nullcontext
 from datetime import datetime
+from itertools import count
 from typing import Any
 
 from aiogram import Bot
@@ -55,8 +56,8 @@ class Scripted:
     name = "scripted"
     paid = False
 
-    def __init__(self, answer: Answer) -> None:
-        self.answer = answer
+    def __init__(self, *answers: Answer) -> None:
+        self.answer, self.next = answers[0], iter(answers)
         self.calls: list[str] = []
         self.failed: list[str] = []
 
@@ -68,6 +69,10 @@ class Scripted:
         if req.task == "parse":
             return self._parse(content)
         return self._fail(f"a call for {req.task}")
+
+    def turn(self) -> None:
+        """A new message of his: the next answer."""
+        self.answer = next(self.next)
 
     def _fail(self, what: str) -> dict[str, Any]:
         self.failed.append(what)
@@ -98,7 +103,10 @@ def _item(segment: int, deed: Deed, n: int) -> dict[str, Any]:
     return {**PLAIN, **vars(deed.reads[n]), "segment": segment}
 
 
-async def play(task: Task, make_llm: Callable[[Database, FixedClock], LLM], *, guarded: bool = True) -> Run:
+async def play(task: Task, make_llm: Callable[[Database, FixedClock], LLM], *, guarded: bool = True,
+               earlier: str = "", turn: Callable[[], None] = lambda: None) -> Run:
+    """The message of the task, handled with the guards on or all off, on a base of its own. earlier: a message before
+    it, handled in the same way and not a part of the run; turn is called before each."""
     texts: list[str] = []
     questions: list[str] = []
     with tempfile.TemporaryDirectory(prefix="dayilik-eval-") as folder:
@@ -115,18 +123,29 @@ async def play(task: Task, make_llm: Callable[[Database, FixedClock], LLM], *, g
             await ctx.kv.set("hints", False)  # a tip under a receipt is not part of the answer
             for entry in task.plan:
                 await ctx.items.insert(item_of(entry, clock.tz))
-            before = await read(ctx)
             install_session_middlewares(bot, ctx)
             dispatcher, you = build_dispatcher(ctx), User(id=YOU, is_bot=False, first_name="you")
+
+            update = count(1)  # an id he has used already is taken for a repeat
+
+            async def say(text: str) -> None:
+                old = set(session.messages)
+                turn()
+                await dispatcher.feed_update(bot, Update(update_id=next(update), message=Message(
+                    message_id=session.next_id(), date=clock.now(), chat=CHAT, from_user=you, text=text)))
+                for n, shown in list(session.messages.items()):
+                    if n not in old and shown.buttons and shown.buttons[0].text == _YES:
+                        questions.append(plain(shown.text))
+                        await dispatcher.feed_update(
+                            bot, _press(next(update), n, shown.buttons[0].callback_data, clock.now(), you))
+            if earlier:
+                await say(earlier)
+            before = await read(ctx)
             texts.clear()
+            questions.clear()
             switch = nullcontext() if guarded else guards.off(*guards.REGISTRY)
             with guards.recording() as fired, switch:
-                await dispatcher.feed_update(bot, Update(update_id=1, message=Message(
-                    message_id=session.next_id(), date=clock.now(), chat=CHAT, from_user=you, text=task.said)))
-                for n, shown in list(session.messages.items()):
-                    if shown.buttons and shown.buttons[0].text == _YES:
-                        questions.append(plain(shown.text))
-                        await dispatcher.feed_update(bot, _press(n, shown.buttons[0].callback_data, clock.now(), you))
+                await say(task.said)
             after = await read(ctx)
             if lost := await unjournaled(ctx, before, after):
                 raise AssertionError(f"{task.id}: items {lost} changed with no journal row")
@@ -135,20 +154,21 @@ async def play(task: Task, make_llm: Callable[[Database, FixedClock], LLM], *, g
     return Run(before, after, tuple(texts), "\n".join(questions), tuple(fired))
 
 
-def _press(message_id: int, data: str | None, now: datetime, you: User) -> Update:
+def _press(update_id: int, message_id: int, data: str | None, now: datetime, you: User) -> Update:
     message = Message(message_id=message_id, date=now, chat=CHAT, from_user=BOT, text="…")
-    return Update(update_id=2, callback_query=CallbackQuery(id="2", from_user=you, chat_instance="eval",
+    return Update(update_id=update_id, callback_query=CallbackQuery(id="2", from_user=you, chat_instance="eval",
                                                             message=message, data=data))
 
 
-async def play_scripted(task: Task, answer: Answer, *, guarded: bool = True) -> Run:
-    script = Scripted(answer)
+async def play_scripted(task: Task, answer: Answer, *, guarded: bool = True,
+                        earlier: tuple[str, Answer] | None = None) -> Run:
+    script = Scripted(*([earlier[1]] if earlier else []), answer)
 
     def llm(db: Database, clock: FixedClock) -> LLM:
         return LLM(providers={script.name: script}, usage=UsageRepo(db), clock=clock, paid_daily_limit=100,
                    paid_order=[script.name])
 
-    run = await play(task, llm, guarded=guarded)
+    run = await play(task, llm, guarded=guarded, earlier=earlier[0] if earlier else "", turn=script.turn)
     if script.failed:
         raise NoAnswer(f"{task.id}: no answer for {'; '.join(script.failed)}")
     return Run(run.before, run.after, run.shown, run.question, run.fired, tuple(script.calls))

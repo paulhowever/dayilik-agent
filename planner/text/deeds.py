@@ -121,6 +121,22 @@ def by_an_hour(line: str) -> bool:
     return bool(_TERM_RE.search(line.lower().replace("ё", "е")))
 
 
+# A line of a list that is no deed of its own when nothing says what to do or when
+_HEADING_RE = re.compile(r"…"
+                         r"планы?\s+(?:на|дня|недели))\b")
+_SERVICE_WORDS = {"запиши", "запишите", "добавь", "добавьте", "внеси", "вот", "это", "еще", "также", "спасибо",
+                  "привет", "пожалуйста", "план", "список", "в", "мне", "мой", "и"}
+
+
+def names_no_deed(line: str) -> bool:
+    words = _words(line)
+    if not words or line.rstrip().endswith(":") or bare_when(line) or all(w in _SERVICE_WORDS for w in words):
+        return True
+    if has_infinitive(line) or mentions_when(line):
+        return False
+    return len(words) == 1 or _HEADING_RE.match(" ".join(words)) is not None
+
+
 def deed_for_a_day(text: str) -> bool:
     """«щас полить цветы», «завтра в 9 купить молоко»: a day named and, past the words of when, an infinitive
     first — a plain deed, never a question. The model's «maybe» on these is a hedge."""

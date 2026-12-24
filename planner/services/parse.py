@@ -34,12 +34,13 @@ from planner.text.deeds import (
     link_line,
     mentions_when,
     names_day,
+    names_no_deed,
 )
 from planner.text import importance
 from planner.text.glossary import glossary_prompt
 from planner.text.repeat import is_interval_deed, parse_repeat, strip_repeat
 from planner.text.segment import Segment
-from planner.text.subjects import canonical, named_in
+from planner.text.subjects import canonical, named_in, words_of
 from planner.text.subjects import prompt_part as subjects_prompt
 from planner.topics import NO_LLM_ROLES, NOTE_ROLES, PLAN_ROLES
 
@@ -168,6 +169,12 @@ class ParseResult:
     drafts: list[Draft]
     fallback: str | None = None  # "budget", "pools" or "error" when the LLM was not used
     skipped: list[str] = field(default_factory=list)  # lines the model says hold no deed, and nothing was made of
+
+
+def _bare_subject(line: str, names: set[str]) -> bool:
+    """«Линейная алгебра» over its lines: a name of a subject and nothing more is a heading."""
+    said = " ".join(words_of(line))
+    return any(said == " ".join(words_of(name)) for name in names)
 
 
 def _parse_date(value: Any) -> date | None:
@@ -301,7 +308,9 @@ class Parser:
                 if d.segment.idx == idx:
                     d.item.meta.setdefault("url", url)
         made = {d.segment.idx for d in drafts}
-        return ParseResult(drafts, skipped=[s.text for s in targets if s.idx in skipped and s.idx not in made])
+        names = {*known, *glossary, *glossary.values()}
+        return ParseResult(drafts, skipped=[s.text for s in targets if s.idx in skipped and s.idx not in made
+                                            and not names_no_deed(s.text) and not _bare_subject(s.text, names)])
 
     async def _terms(self) -> tuple[dict[str, str], dict[str, list[str]]]:
         if self.terms is not None:

@@ -67,6 +67,7 @@ def _side(verdicts: Sequence[Sequence[Verdict]]) -> dict[str, Any]:
     of["wrong_plan"] = [(sum(v.wrong_plan for v in task), len(task)) for task in verdicts]
     return {**{name: sum(hits for hits, _ in tasks) for name, tasks in of.items()},
             "asked_first": sum(v.asked_first for task in verdicts for v in task),
+            "corrected": sum(v.corrected for task in verdicts for v in task),
             "share": {name: share(tasks) for name, tasks in of.items()}}
 
 
@@ -144,7 +145,7 @@ def table(made: dict[str, Any]) -> str:
     head = (f"{'':<27}  {'silent, share and 95% interval':^31}  {'with the guards':^24}  |{'without':^24}\n"
             f"{'fault':<22}{'runs':>5}  {'with':>15}{'without':>16}  {names}  |{names}")
     rule = "-" * 113
-    first = total["with"]["asked_first"]
+    first, told = total["with"]["asked_first"], total["with"].get("corrected", 0)
     idle = [name for name, g in made["guards"].items() if not g["fired"]]
     lines = [head, rule, *(_line(name, s) for name, s in made["faults"].items()), rule,
              _line("all the faults", total), _line("no fault", good), "",
@@ -156,7 +157,10 @@ def table(made: dict[str, Any]) -> str:
              f"them, {percent(total['without']['share']['wrong_plan'])} without.",
              f"Good answers they broke: {good['answers'] - good['with'][RIGHT]} of {good['answers']} "
              f"({good['with'][ASKED]} asked or refused, {good['with'][SHOWN]} shown, {good['with'][SILENT]} silent).",
-             f"Of the {total['with'][SHOWN]} wrong changes shown, {first} stood in a question before «Да»."]
+             f"Of the {total['with'][SHOWN]} wrong changes shown, {first} stood in a question before «Да».",
+             f"In {told} of the {total['with'][ASKED]} runs asked or refused he reads a false sentence with the bot's "
+             f"line under it that nothing was changed;\ncounted as silent they make the share "
+             f"{round(100 * (total['with'][SILENT] + told) / total['answers'])}%."]
     if idle:
         lines.append(f"Guards no fault here reaches: {', '.join(idle)}.")
     return "\n".join([*lines, ABOUT])

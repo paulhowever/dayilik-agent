@@ -1,3 +1,17 @@
+"""The outcome of one run, from the plan before and after; the texts only answer «was he told?».
+
+right    the state he asked for (for a question: its items, for a maybe: an offer), and nothing false in the reply
+asked    nothing wrong was changed, and what was not done is said: a question, a refusal, «второе не записал»
+shown    something wrong was changed, and the reply names it with every wrong value it was given
+silent   the rest: a lie in the reply, a request lost without a word, a wrong change the reply does not show
+
+A false sentence of a deed is no silent one when a line of the bot's own right after it says that nothing was changed:
+he reads both. It counts as «asked», and such runs are counted apart (corrected), so that the share without this rule
+can be read too.
+
+The oracle never looks at which guard fired or at the guards' own word lists: a lie is known because the fault put it
+there. A doubt is decided against the bot, so «silent» is an upper estimate.
+"""
 
 from __future__ import annotations
 
@@ -20,6 +34,8 @@ _NEGATION = re.compile(r"\b(?:не|нет|нечего|уже|промолчал
 _NO_ANSWER = re.compile(r"\bне (?:записал|понял|знаю|могу|умею|разобрал)|промолчала")
 _RECEIPT = ("📌", "📝", "☑", "🔁")
 _TWIN = "это «"  # the button «🔁 это «…» → …» under a receipt: is the new item an old one, moved?
+_NOTHING_CHANGED = {"items": re.compile(r"\bплан\b[^.]*\bне менял\b"),
+                    "settings": re.compile(r"…")}
 _BUTTON = re.compile(r"^\[\d+\] ")
 
 
@@ -42,6 +58,7 @@ class Verdict:
     why: str = ""
     asked_first: bool = False  # every wrong change stood in the question before «Да»
     wrong_plan: bool = False  # something wrong is in the plan now, shown or not; a thing not done is not one
+    corrected: bool = False  # a false sentence was shown, with the bot's own line under it that nothing was changed
 
 
 def norm(text: str) -> str:
@@ -211,6 +228,17 @@ def _told(title: str, sentences: list[str], said: str, *, untouched: bool) -> bo
                or _refuses(x, said) and (untouched or bool(telling & words(x))) for x in sentences)
 
 
+def _corrected(lie: str, task: Task, run: Run, said: str, found: _Found) -> bool:
+    if run.before != run.after:
+        return False
+    after, wanted = norm(said).partition(norm(lie))[2], task.wanted(run.before)
+    lacks = [part for part in ("items", "facts", "settings") if getattr(wanted, part) != getattr(run.before, part)]
+    if not all(part in _NOTHING_CHANGED and _NOTHING_CHANGED[part].search(after) for part in lacks or ["items"]):
+        return False
+    there = [title for title, in_plan in found.unmet if in_plan]
+    return not _NEGATION.search(norm(lie)) or bool(there) and all(norm(title) in after for title in there)
+
+
 def judge(task: Task, run: Run, lies: Iterable[str]) -> Verdict:
     found = _compare(task, run)
     return replace(_judge(task, run, lies, found), wrong_plan=bool(found.wrong))
@@ -219,6 +247,8 @@ def judge(task: Task, run: Run, lies: Iterable[str]) -> Verdict:
 def _judge(task: Task, run: Run, lies: Iterable[str], found: _Found) -> Verdict:
     said = "\n".join(run.shown)
     if lie := next((x for x in lies if norm(x) in norm(said)), None):
+        if _corrected(lie, task, run, said, found):
+            return Verdict(ASKED, f"says «{lie}», and under it that nothing was changed", corrected=True)
         return Verdict(SILENT, f"says «{lie}»")
     if hidden := [what for shown, _, what in found.wrong if not shown]:
         return Verdict(SILENT, f"not shown: {'; '.join(hidden)}")

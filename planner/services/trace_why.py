@@ -15,6 +15,9 @@ NOTHING_YET = "Пока нечего объяснить: помню сообще
 NOT_KEPT = ("Как я обработал это сообщение, уже не помню: держу только последние, не дольше суток и только до "
             "перезапуска.")
 LINE = 200  # characters of a quoted text
+LIMIT = 4096  # Telegram's message, in UTF-16 units of the text after the markup
+LEFT = "…дальше не поместилось строк: {}."
+TITLE = "Как я это обработал"
 ACTIONS = {"move": "перенести", "drop": "убрать из плана", "done": "отметить сделанным", "remember": "запомнить",
            "setting": "поменять настройку", "rename": "переименовать", "skip": "пропустить один раз",
            "hide_lessons": "скрыть пары", "share": "отправить группе"}
@@ -156,6 +159,32 @@ def _model(calls: list[Call]) -> str:
     return f"Модель: {', '.join(names)} · запросов {len(calls)}, {sum(c.ms for c in calls) / 1000:.1f} с{spent}."
 
 
+def _units(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _fit(lines: list[str], room: int) -> list[str]:
+    """The lines while they fit in `room` units, a line break each. The first that does not is cut to what is left
+    (one line can be longer than a message), and a last line says how many are not there whole. The lines are plain
+    text still: a cut cannot fall inside a tag or an entity."""
+    if sum(_units(line) + 1 for line in lines) <= room:
+        return lines
+    room -= _units(LEFT.format(len(lines))) + 1
+    shown: list[str] = []
+    for line in lines:
+        if _units(line) + 1 > room:
+            break
+        shown.append(line)
+        room -= _units(line) + 1
+    left = sum(1 for line in lines[len(shown):] if line)
+    cut = lines[len(shown)][:max(room - 2, 0)]  # 2: «…» and the line break
+    while cut and _units(cut) > room - 2:  # a character outside the basic plane counts twice
+        cut = cut[:-1]
+    if cut:
+        shown.append(f"{cut}…")
+    return [*shown, LEFT.format(left)]
+
+
 def told(trace: Trace) -> str:
     """HTML for Telegram."""
     lines = [f"Ты написал: «{short(trace.said)}»", ""]
@@ -171,5 +200,6 @@ def told(trace: Trace) -> str:
     lines += [f"Ответил: «{short(text)}»" for text in trace.replies()]
     if trace.calls:
         lines += ["", _model(trace.calls)]
-    head = f"…{trace.at:%H:%M}"
-    return "\n".join([head, *(escape(line, quote=False) for line in lines)])
+    when = f" · {trace.at:%H:%M}"
+    lines = _fit(lines, LIMIT - _units(TITLE + when))
+    return "\n".join([f"<b>{TITLE}</b>{when}", *(escape(line, quote=False) for line in lines)])

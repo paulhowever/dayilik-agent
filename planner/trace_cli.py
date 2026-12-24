@@ -39,7 +39,7 @@ NOTHING = (None, "", "none", "no", [])
 # A refusing guard gives no value back: what it was given → what became of it
 REFUSED: dict[str, Callable[[tuple[Any, ...]], tuple[object, str]]] = {
     "claims_deed": lambda a: (a[0], "removed"),
-    "unlike_the_plan": lambda a: (a[0], "removed"),
+    "unlike_the_plan": lambda a: (a[0], "kept, a line added under it"),
     "skipped_line": lambda a: ("; ".join(a[0]), "not recorded"),
     "kept_fact": lambda a: ("no action", "remember"),
     "second_request": lambda a: ("the news beside the action", "not recorded"),

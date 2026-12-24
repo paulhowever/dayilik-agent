@@ -50,9 +50,10 @@ through hooks it registers at start and through an event bus.
 6. **The journal.** Every write to an item goes through `services/actions.py` together with a journal row (action, item,
    before, after, group) in the same transaction. `/undo` reverts the latest group and refuses when the item has
    changed since.
-7. **The trace** (`services/trace.py`) keeps, in memory and until a restart, what happened on the way:
-   the route, each model call with its duration, the proposal, the guards that fired, the journal rows, the reply.
-   `/why` tells it in Russian; `dayilik trace` prints it in a terminal.
+7. **The trace** (`services/trace.py`) keeps what happened on the way: the route, each model call with its duration,
+   the proposal, the guards that fired, the journal rows, the reply. `/why` tells it to the owner in Russian;
+   `dayilik trace` prints it in a terminal. It holds the words of the message, so it is made for the owner's messages
+   only, stays in memory, lasts a day at most (the last 50) and is gone at a restart.
 
 A model call can fail. The providers of `LLM_ORDER` are tried in order under one deadline; a JSON answer that does not
 fit the schema is asked for once more. With no provider left, or past the daily ceiling of calls, a message is kept as
@@ -62,10 +63,10 @@ one undated item with its text as the title.
 
 `planner/guards/registry.py` is a list. A guard is registered with a decorator that says whether it *corrects* a value
 or *refuses* an answer (`unlike_the_plan` only adds a line under it), with one line of purpose and one example. The
-registry notes the firings of one message for the trace (the last 50 messages of a person, in memory: nothing counts
-them over time), and has `off()`, which the evaluation uses to run the same answer through the same code without them. A
-guard can be one line; the rules it calls may sit in a service, as `services/plan_check.py` does behind
-`unlike_the_plan`. `tests/test_guards.py` has the examples as tests.
+registry notes the firings of one message for the trace (nothing counts them over time), and has `off()`, which the
+evaluation uses to run the same answer through the same code without them. A guard can be one line; the rules it calls
+may sit in a service, as `services/plan_check.py` does behind `unlike_the_plan`. `tests/test_guards.py` has the examples
+as tests.
 
 ## Data
 

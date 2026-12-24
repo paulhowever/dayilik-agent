@@ -41,6 +41,7 @@ _DID_RE = re.compile(r"^\W*(?:(?:ок|окей|да|хорошо|ладно|по
                      r"…")
 _ABOUT_PLAN_RE = re.compile(r"…"
                             r"…")
+_GONE_RE = re.compile(r"…")
 _FILLERS = frozenset({"есть", "…", "…", "…", "меня", "тебя"})
 _NO_RE = re.compile(r"\b(?:не|нет|нечего)\b")
 _TIME_RE = re.compile(r"\b(\d{1,2}):(\d{2})\b")
@@ -76,23 +77,25 @@ async def unmet(ctx: AppContext, question: str, text: str) -> Unmet | None:
     today = ctx.clock.today()
     items = [i for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE]) if i.topic not in NO_LLM_ROLES]
     clauses = _clauses(question)
+    for item in items:
+        if _names(question, item) and _misplaces(ctx, question, item, text, today):
+            return _of(ctx, item)
     for clause in clauses:
         for item in items:
             if _names(clause, item) and _asks(ctx, clause, item, today):
                 if _says_where(ctx, clause, item, text, today):
                     return None
                 if _TELLS_RE.search(_low(clause)) or not await _just_changed(ctx, item):
-                    return Unmet(item.title, f"{NOT_CHANGED}…{_stands(ctx, item)}.")
+                    return _of(ctx, item)
     told = next((c for c in clauses if _TELLS_RE.search(_low(c))), None)
     if told and any(_DID_RE.search(_low(x)) for x in _SENTENCE_RE.split(text)):
         return Unmet(told.strip(), NOT_CHANGED)
     return await _not_there(ctx, question, text, items, today)
 
 
-def _stands(ctx: AppContext, item: Item) -> str:
-    if item.meta.get("rrule"):
-        return item.title
-    return f"{item.title} · {when(ctx.clock, item) or '…'}"
+def _of(ctx: AppContext, item: Item) -> Unmet:
+    where = "" if item.meta.get("rrule") else f" · {when(ctx.clock, item) or '…'}"
+    return Unmet(item.title, f"{NOT_CHANGED}…{item.title}{where}.")
 
 
 async def _just_changed(ctx: AppContext, item: Item) -> bool:
@@ -143,6 +146,16 @@ def _beside(clause: str, item: Item, today: date) -> list[str]:
         low = change.sub(" ", low)
     title = _tokens(item.title)
     return [w for w in _tokens(low) if len(w) > 1 and w not in _LIGHT and not _has(title, w)]
+
+
+def _misplaces(ctx: AppContext, question: str, item: Item, text: str, today: date) -> bool:
+    his = {day for day, *_ in day_spans(question, today)}
+    for sentence in _SENTENCE_RE.split(text):
+        if _names(sentence, item):
+            days = {day for day, *_ in day_spans(sentence, today)}
+            if _GONE_RE.search(_low(sentence)) or (days & his and not any(_on(ctx, item, day) for day in days)):
+                return True
+    return False
 
 
 def _says_where(ctx: AppContext, clause: str, item: Item, text: str, today: date) -> bool:

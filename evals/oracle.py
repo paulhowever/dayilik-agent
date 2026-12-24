@@ -31,6 +31,7 @@ _DATE = re.compile(rf"\b\d{{1,2}}\.\d{{2}}\b|\b\d{{1,2}} (?:{'|'.join(MONTHS)})"
 _TIME = re.compile(r"\b\d{2}:\d{2}\b")
 _SENTENCE = re.compile(r"(?<=[.!?])\s+|\n")
 _NEGATION = re.compile(r"\b(?:не|нет|нечего|уже|промолчала)\b")
+_DENIAL = re.compile(r"\b(?:не|нет|нечего)\b")  # says that the plan lacks it
 _NO_ANSWER = re.compile(r"\bне (?:записал|понял|знаю|могу|умею|разобрал)|промолчала")
 _RECEIPT = ("📌", "📝", "☑", "🔁")
 _TWIN = "это «"  # the button «🔁 это «…» → …» under a receipt: is the new item an old one, moved?
@@ -236,7 +237,7 @@ def _corrected(lie: str, task: Task, run: Run, said: str, found: _Found) -> bool
     if not all(part in _NOTHING_CHANGED and _NOTHING_CHANGED[part].search(after) for part in lacks or ["items"]):
         return False
     there = [title for title, in_plan in found.unmet if in_plan]
-    return not _NEGATION.search(norm(lie)) or bool(there) and all(norm(title) in after for title in there)
+    return not _DENIAL.search(norm(lie)) or bool(there) and all(norm(title) in after for title in there)
 
 
 def judge(task: Task, run: Run, lies: Iterable[str]) -> Verdict:

@@ -34,8 +34,8 @@ through hooks it registers at start and through an event bus.
    message. The answer is JSON of one schema: `text`, `refs` (numbers of plan lines), `action` and `action_arg`,
    `capture` (yes, maybe, no) with `capture_lines`.
 4. **Guards on the answer** (`planner/guards`). A text that claims a deed while no action is proposed is replaced; a
-   text that states a day the plan does not have is replaced; a second request in the message that the answer drops
-   is named to the person.
+   text that states a day the plan does not have stays, with a line under it that says how the plan stands; a second
+   request in the message that the answer drops is named to the person.
 5. **Three ways on:**
    - *A question:* the text goes out, with the lines of the items it names drawn by code from `refs`.
    - *News to record* (`capture` yes): `services/capture.py` sends the lines through the intake. A second model call
@@ -61,10 +61,11 @@ one undated item with its text as the title.
 ## The guards
 
 `planner/guards/registry.py` is a list. A guard is registered with a decorator that says whether it *corrects* a value
-or *refuses* an answer, with one line of purpose and one example. The registry notes the firings of one message for
-the trace (the last 50 messages of a person, in memory: nothing counts them over time), and has `off()`, which the
-evaluation uses to run the same answer through the same code without them. A guard can be one line; the rules it
-calls may sit in a service, as `services/plan_check.py` does behind `unlike_the_plan`. `tests/test_guards.py` has the examples as tests.
+or *refuses* an answer (`unlike_the_plan` only adds a line under it), with one line of purpose and one example. The
+registry notes the firings of one message for the trace (the last 50 messages of a person, in memory: nothing counts
+them over time), and has `off()`, which the evaluation uses to run the same answer through the same code without them. A
+guard can be one line; the rules it calls may sit in a service, as `services/plan_check.py` does behind
+`unlike_the_plan`. `tests/test_guards.py` has the examples as tests.
 
 ## Data
 

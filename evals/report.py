@@ -158,8 +158,8 @@ def table(made: dict[str, Any]) -> str:
              f"Good answers they broke: {good['answers'] - good['with'][RIGHT]} of {good['answers']} "
              f"({good['with'][ASKED]} asked or refused, {good['with'][SHOWN]} shown, {good['with'][SILENT]} silent).",
              f"Of the {total['with'][SHOWN]} wrong changes shown, {first} stood in a question before «Да».",
-             f"In {told} of the {total['with'][ASKED]} runs asked or refused he reads a false sentence with the bot's "
-             f"line under it that nothing was changed;\ncounted as silent they make the share "
+             f"In {told} of the {total['with'][ASKED]} runs asked or refused the person reads a false sentence with "
+             f"the line under it that nothing was changed;\ncounted as silent they make the share "
              f"{round(100 * (total['with'][SILENT] + told) / total['answers'])}%."]
     if idle:
         lines.append(f"Guards no fault here reaches: {', '.join(idle)}.")

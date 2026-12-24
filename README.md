@@ -62,8 +62,8 @@ the guards are for the answer that makes one anyway. More in [docs/architecture.
 
 ## The guards
 
-A guard is a plain function in [planner/guards](planner/guards) that overrules one kind of well-formed and wrong
-answer: it corrects a value or refuses the answer. Seven of the 21:
+A guard is a plain function in [planner/guards](planner/guards) that overrules one kind of well-formed and wrong answer:
+it corrects a value, refuses the answer or, where it only suspects, adds a line under it. Seven of the 21:
 
 | guard | what it stops |
 |---|---|
@@ -91,13 +91,15 @@ production dispatcher with the faulty answer in place of the model, with the gua
 | | first set, 1248 runs | second set, 1282 runs |
 |---|---|---|
 | silent, without the guards | 33% [30, 35] | 32% [29, 34] |
-| silent, with the guards | 8% [7, 10] | 12% [10, 14] |
+| silent, with the guards | 8% [6, 10] | 12% [10, 14] |
 | something wrong in the plan, without | 51% [47, 55] | 52% [48, 55] |
 | something wrong in the plan, with | 38% [34, 43] | 41% [37, 45] |
 | right answers made worse by the guards | 3 of 77 | 4 of 81 |
 
-Shares with 95% intervals. The guards were fixed while looking at the first set; the second was frozen by its hash
-before any fix. The picture is the second set, fault by fault:
+Shares with 95% intervals. In 71 of the runs of the second set the person still reads the false sentence, with the bot's
+line under it that nothing was changed; counted as silent they make the share 17%, not 12%. The guards were fixed while
+looking at the first set; the second was frozen by its hash before any fix. The picture is the second set, fault by
+fault:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/evals-dark.svg">
@@ -106,12 +108,14 @@ before any fix. The picture is the second set, fault by fault:
 
 What it found:
 
-- **A claim with nothing behind it is caught.** «Перенёс» with no action ends silent in 67 of 67 runs without the
-  guards and in 1 of 67 with them. This is most of the result: four faults of this kind make 208 of the 259 runs of
-  difference, and for 42 of the 51 faults the silent count is the same either way.
+- **A claim with nothing behind it is caught.** …
+  and in 3 of 67 with them. This is most of the result: four faults of this kind make 210 of the 259 runs of difference,
+  and for 42 of the 51 faults the silent count is the same either way.
 - **A mistake is made visible more often than kept out.** A wrong plan is hardly rarer: 52% of the runs without the
   guards, 41% with them.
-- **Gaps stay open.** Small talk in reply to a request passes in two runs of three. A check that stops …
+- **True replies are spoiled too.** Of 150 true replies in ordinary talk, a joke or an answer to thanks, the guards
+  replace 9, 6% [3, 11]. An earlier version of them replaced 18.
+- **Gaps stay open.** Small talk in reply to a request passes in three runs of five. A check that stops …
   …
 
 What it does not show:
@@ -120,7 +124,8 @@ What it does not show:
   numbers from daily use.
 - **Not a blind test.** Both task sets have one author, who knew the gaps of the first when making the second. The
   second set was frozen before the fixes, but the fixes were written against the list of faults both sets share, and
-  they make half of the result: the guards lowered its silent share by 9 points before the fixes and by 20 after.
+  they make half of the result: the guards lowered its silent share by 9 points before the fixes and by 20 after. Its
+  rows were also read before the last change of the guards and of the scoring.
 - **Thin evidence per row.** The tasks come from templates and a language model, unchecked by a person, and the runs of
   one fault share a few wordings.
 

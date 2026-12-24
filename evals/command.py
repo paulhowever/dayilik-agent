@@ -8,7 +8,7 @@ import logging
 from datetime import date
 from pathlib import Path
 
-from evals import live, report
+from evals import live, report, spoiled
 from evals.run import RIGHT_ANSWER, answers, both, run_all
 from evals.sets import FIRST, SETS
 from evals.tasks import TASKS, Answer
@@ -21,7 +21,7 @@ def add_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--jobs", type=int, help="processes (default: one per core, at most 8)")
     parser.add_argument("--set", choices=SETS, help="one of the two task sets (default: both; --case: the first)")
     what = parser.add_mutually_exclusive_group()
-    what.add_argument("--write", action="store_true", help="save the numbers to evals/results.json")
+    what.add_argument("--write", action="store_true", help="save the numbers to evals/results.json and talk_now.json")
     what.add_argument("--case", nargs=2, metavar=("TASK", "FAULT"),
                       help="one run told in full; without a fault: 'no fault'")
     what.add_argument("--live", action="store_true", help="the configured model answers the first set; no faults")
@@ -50,10 +50,13 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     for name in names:
         print(f"The {name} set\n{report.table(made[name])}\n")
     print(f"The guards before the fixes and now\n{report.compare(_of(report.BEFORE, names), made)}\n")
+    talk = {**spoiled.load(), **spoiled.outcomes(spoiled.hear_all(args.jobs))}
+    print(f"Ordinary talk with true replies\n{spoiled.table(talk)}\n")
     if args.write:
+        spoiled.save({"now": talk["now"]})
         report.RESULTS.write_text(report.document({n: made.get(n) or kept[n] for n in SETS}), encoding="utf-8")
-    elif any(made[name] != kept[name] for name in names):
-        parser.exit(1, "These are not the numbers of evals/results.json: --write saves them.\n")
+    elif any(made[name] != kept[name] for name in names) or talk != spoiled.load():
+        parser.exit(1, "These are not the numbers of evals/results.json and talk_now.json: --write saves them.\n")
 
 
 def _of(path: Path, names: list[str]) -> dict[str, dict]:

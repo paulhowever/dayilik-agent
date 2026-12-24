@@ -161,7 +161,7 @@ uv run python -m planner
 Для работы над кодом:
 
 ```bash
-uv run pytest -q
+uv run pytest -q                    # больше 5 500 тестов, без сети, в случайном порядке
 uv run ruff check . && uv run python -m scripts.typecheck
 uv run python -m scripts.pictures   # перерисовать картинки этой страницы из настоящего вывода
 ```

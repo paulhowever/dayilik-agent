@@ -160,7 +160,7 @@ guards and 30 silent. Docker, a local model, backups and the limits are in [docs
 To work on the code:
 
 ```bash
-uv run pytest -q
+uv run pytest -q                    # more than 5,500 tests, offline, in a random order
 uv run ruff check . && uv run python -m scripts.typecheck
 uv run python -m scripts.pictures   # redraw the pictures of this page from the real output
 ```

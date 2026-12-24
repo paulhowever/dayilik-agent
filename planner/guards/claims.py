@@ -62,10 +62,6 @@ _LEAD = rf"{_WORD}(?:\s+в\s+план)?"
 DONE_LEAD_RE = re.compile(rf"^\W*(?:(?:ок|окей|да|хорошо|ладно)\W+)?(?:вс[её]\s+)?"
                           rf"(?:{_LEAD}\s*(?:[,;!.…]|[—–-]\s|$)|{_WORD}\s*:)"
                           rf"|[—–:,-]\s*(?:вс[её]\s+)?{_LEAD}(?:\W*$|\s*[,;]\s*(?:но|если|однако)\b)", re.I)
-DID_RE = re.compile(r"^\W*(?:(?:ок|окей|да|хорошо|ладно|понял|готово)\W+)?"
-                    r"…"
-                    r"…"
-                    r"…")
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+|\n")  # not on the dot of «24.11»
 
 
@@ -80,11 +76,15 @@ def _states(sentence: str) -> bool:
 
 @refuses
 def claims_deed(text: str, question: str = "") -> bool:
+    """The answer says «I did it» in some sentence; a question or a plan line in «quotes» is not a claim. A state
+    word or a leading done word counts only when `question` asked for a change (not a question or chatter); a state
+    word with a count after it reads the plan.
+
+    Saves: «Готово, перенёс» with nothing changed and nothing proposed."""
     text = re.sub(r"«[^»]*»", "", text)
     asked = bool(question) and not no_deed(question)
     return any(_claims(one) or DONE_BARE_RE.search(one)
-               or (asked and (DONE_LEAD_RE.search(one) or _states(one)
-                              or DID_RE.search(one.lower().replace("ё", "е"))))
+               or (asked and (DONE_LEAD_RE.search(one) or _states(one)))
                for one in _SENTENCE_RE.split(text) if not one.rstrip().endswith("?"))
 
 

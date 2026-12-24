@@ -2,31 +2,58 @@
 from __future__ import annotations
 
 import re
-from datetime import date
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from planner.models import Item, ItemStatus
+from planner.services.agenda import occurrences
 from planner.services.chat_actions.done import _same_word, says_close
 from planner.services.chat_actions.drop import REMOVE_RE, _tokens, date_off, removes
 from planner.services.chat_actions.move import MOVE_VERB_RE, MOVED_RE, day_spans
 from planner.services.rights import SETTINGS_ALLOWED
 from planner.text.asked import no_deed
+from planner.text.study import when
 from planner.topics import NO_LLM_ROLES
 
 if TYPE_CHECKING:
     from planner.context import AppContext
 
+NOT_CHANGED = "План этим сообщением не менял."
+SETTING_NOT_CHANGED = "…"
 _CLAUSE_RE = re.compile(r"…")
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+|\n")
+_TELLS_RE = re.compile(r"(?<!не )\b(?:перенеси|переставь|поставь|сдвинь|передвинь|подвинь|перекинь|отложи|закрой|удали|"
+                       r"…")
 _OVER_RE = re.compile(r"…")
+_OFF_RE = re.compile(r"…")
 _PAST_RE = re.compile(r"…")
 _INFINITIVE_RE = re.compile(r"…")
+_LIGHT = frozenset({"уже", "…", "все", "давай", "лучше", "надо", "нужно", "…", "можно", "…", "пожалуйста",
+                    "вчера", "сегодня", "только", "этой", "эту", "неделе", "неделю", "…", "план", "…",
+                    "…", "…", "…", "срок", "…", "дедлайн", "…", "без", "со", "мне"})
+_FOR_WORDS_RE = re.compile(r"^\W*(?:(?:а|ну|пожалуйста|бот|слушай|можешь)\W+)*"
+                           r"(?:расскажи|напиши|придумай|сочини|составь|переведи|объясни|поясни|посоветуй|подскажи|дай|"
+                           r"…")
+_DID_RE = re.compile(r"^\W*(?:(?:ок|окей|да|хорошо|ладно|понял|готово)\W+)?"
+                     r"…"
+                     r"…"
+                     r"…")
 _ABOUT_PLAN_RE = re.compile(r"…"
                             r"…")
 _FILLERS = frozenset({"есть", "…", "…", "…", "меня", "тебя"})
 _NO_RE = re.compile(r"\b(?:не|нет|нечего)\b")
 _TIME_RE = re.compile(r"\b(\d{1,2}):(\d{2})\b")
 SMALL = 4  # a shorter word names nothing on its own
+_CLOSES_RE = re.compile(r"…")
+JUST = timedelta(hours=1)
+
+
+@dataclass(frozen=True)
+class Unmet:
+
+    name: str
+    line: str
 
 
 def _low(text: str) -> str:
@@ -43,25 +70,36 @@ def _names(text: str, item: Item) -> bool:
     return any(len(w) >= SMALL for w in title) and all(_has(said, w) for w in title)
 
 
-def _asks_plainly(clause: str, item: Item) -> bool:
-    low = _low(clause)
-    if (removes(clause) or date_off(clause) or says_close(clause) or MOVED_RE.search(low) or MOVE_VERB_RE.search(low)
-            or _OVER_RE.search(low)):
-        return True
-    verbs = [w for w in _tokens(item.title)[:1] if _INFINITIVE_RE.fullmatch(w)]
-    return any(_PAST_RE.fullmatch(w) and _same_word(w, v) for w in _tokens(clause) for v in verbs)
-
-
-async def unmet(ctx: AppContext, question: str, text: str) -> str:
-    if no_deed(question) or not text:
-        return ""
+async def unmet(ctx: AppContext, question: str, text: str) -> Unmet | None:
+    if no_deed(question) or not text or _FOR_WORDS_RE.search(_low(question)):
+        return None
     today = ctx.clock.today()
     items = [i for i in await ctx.items.query(statuses=[ItemStatus.ACTIVE]) if i.topic not in NO_LLM_ROLES]
-    for clause in _clauses(question):
+    clauses = _clauses(question)
+    for clause in clauses:
         for item in items:
-            if _names(clause, item) and _passed_over(ctx, clause, item, text, today):
-                return item.title
+            if _names(clause, item) and _asks(ctx, clause, item, today):
+                if _says_where(ctx, clause, item, text, today):
+                    return None
+                if _TELLS_RE.search(_low(clause)) or not await _just_changed(ctx, item):
+                    return Unmet(item.title, f"{NOT_CHANGED}…{_stands(ctx, item)}.")
+    told = next((c for c in clauses if _TELLS_RE.search(_low(c))), None)
+    if told and any(_DID_RE.search(_low(x)) for x in _SENTENCE_RE.split(text)):
+        return Unmet(told.strip(), NOT_CHANGED)
     return await _not_there(ctx, question, text, items, today)
+
+
+def _stands(ctx: AppContext, item: Item) -> str:
+    if item.meta.get("rrule"):
+        return item.title
+    return f"{item.title} · {when(ctx.clock, item) or '…'}"
+
+
+async def _just_changed(ctx: AppContext, item: Item) -> bool:
+    since = ctx.clock.now() - JUST
+    return item.id is not None and any(
+        not e.undone and not e.group_id.startswith("job:") and datetime.fromisoformat(e.ts) >= since
+        for e in await ctx.journal.for_item(item.id))
 
 
 def _clauses(question: str) -> list[str]:
@@ -75,19 +113,47 @@ def _clauses(question: str) -> list[str]:
     return parts
 
 
-def _passed_over(ctx: AppContext, clause: str, item: Item, text: str, today: date) -> bool:
-    own = ctx.clock.local(item.start_at).date() if item.start_at else None
+def _on(ctx: AppContext, item: Item, day: date) -> bool:
+    if item.start_at is None:
+        return False
+    if item.meta.get("rrule"):
+        return day in occurrences(ctx, item, day, day + timedelta(days=1))
+    return ctx.clock.local(item.start_at).date() == day
+
+
+def _takes_off(clause: str, item: Item) -> bool:
+    low = _low(clause)
+    verbs = [w for w in _tokens(item.title)[:1] if _INFINITIVE_RE.fullmatch(w)]
+    return bool(removes(clause) or date_off(clause) or says_close(clause) or _OVER_RE.search(low) or _OFF_RE.search(low)
+                or any(_PAST_RE.fullmatch(w) and _same_word(w, v) for w in _tokens(clause) for v in verbs))
+
+
+def _asks(ctx: AppContext, clause: str, item: Item, today: date) -> bool:
+    low, days = _low(clause), {day for day, *_ in day_spans(clause, today)}
+    off = _takes_off(clause, item)
+    if not off and days and all(_on(ctx, item, day) for day in days):
+        return False
+    return bool(_TELLS_RE.search(low)) or (bool(off or days or MOVED_RE.search(low) or MOVE_VERB_RE.search(low))
+                                           and not _beside(clause, item, today))
+
+
+def _beside(clause: str, item: Item, today: date) -> list[str]:
+    low = _bare(clause, today).replace("…", " ")
+    for change in (_OFF_RE, _OVER_RE, MOVED_RE, MOVE_VERB_RE, REMOVE_RE, _CLOSES_RE):
+        low = change.sub(" ", low)
+    title = _tokens(item.title)
+    return [w for w in _tokens(low) if len(w) > 1 and w not in _LIGHT and not _has(title, w)]
+
+
+def _says_where(ctx: AppContext, clause: str, item: Item, text: str, today: date) -> bool:
     his, said = ({day for day, *_ in day_spans(x, today)} for x in (clause, text))
-    if own in said and own not in his:
-        return False
-    if _asks_plainly(clause, item):
-        return True
-    if not his or (his == {own} and not item.meta.get("rrule")):
-        return False
-    return bool(his & said) or _names(text, item) or _NO_RE.search(_low(text)) is not None
+    true = {day for day in said if _on(ctx, item, day)}
+    echo = {day for day in said & his if day not in true}
+    return bool(true - his) or bool(true and not echo and not _takes_off(clause, item))
 
 
-async def _not_there(ctx: AppContext, question: str, text: str, items: list[Item], today: date) -> str:
+async def _not_there(ctx: AppContext, question: str, text: str, items: list[Item],
+                     today: date) -> Unmet | None:
     his = [w for w in _tokens(_bare(question, today)) if len(w) >= SMALL]
     for sentence in _SENTENCE_RE.split(text):
         low = _low(sentence)
@@ -98,11 +164,11 @@ async def _not_there(ctx: AppContext, question: str, text: str, items: list[Item
         shared = [w for w in words if _has(his, w)]
         if shared and (len(shared) > 1 or len(shared) == len(words)):
             if not any(all(_has(_tokens(i.title), w) for w in shared) for i in items):
-                return " ".join(shared)
+                return Unmet(" ".join(shared), NOT_CHANGED)
         hours = _hours(sentence) & _hours(question)
         if hours and not hours & await _known_hours(ctx, items):
-            return " ".join(sorted(hours))
-    return ""
+            return Unmet(" ".join(sorted(hours)), SETTING_NOT_CHANGED)
+    return None
 
 
 def _bare(text: str, today: date) -> str:

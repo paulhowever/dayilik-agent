@@ -565,16 +565,18 @@ async def _ask(ctx: AppContext, question: str, *, chat_id: int, thread_id: int |
     moved = await chat_actions.moved_news(ctx, question, wanted.lines) if proposed is None and wanted else None
     if guards.news_of_a_move(moved):
         proposed, wanted = moved, None
+    under = None
     if proposed is None and claims_deed(text, question):  # the receipt or nothing: never the model's word
         text = "" if wanted is not None else await not_done(ctx)
-    elif (proposed is None and wanted is None and not refs
-          and guards.unlike_the_plan(text, await plan_check.unmet(ctx, question, text))):
-        text = await not_done(ctx)
+    elif proposed is None and wanted is None and not refs:
+        under = await plan_check.unmet(ctx, question, text)
     if not text and not refs and proposed is None and wanted is None:
         return "хм, модель промолчала. переформулируй?", None, None, None
     cut = MAX_LEAD if refs else MAX_ANSWER
     if len(text) > cut:
         text = text[:cut].rsplit(" ", 1)[0] + "…"
+    if under is not None and guards.unlike_the_plan(text, under.name):
+        text += f"\n\n{under.line}"
     html = to_html(text)
     if refs:  # a list from the plan: its lines drawn by code, as /day and /dd draw them
         html = render(html, refs, lines, ctx.clock, limit=LIMIT, html=True) or html

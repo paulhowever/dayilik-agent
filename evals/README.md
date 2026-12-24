@@ -12,7 +12,7 @@ It measures **the code around the model, not a model**. No model is called: the 
 ## How it works
 
 1. **A task** ([tasks.py](tasks.py)) is a message, the plan before it, the right model answer and the plan that should
-   follow. 77 tasks of 16 kinds: add, move, close, two requests in one message, a question, a …
+   follow. 77 tasks of 16 kinds: add, move, close, two requests in one message, a question, a «maybe», an item that is
    not there.
 2. **A fault** ([faults.py](faults.py)) is one named, mechanical change of the right answer: «Перенёс» with no action, a
    date a day late, an invented hour, a second request dropped, another item touched. 51 faults; each is applied to
@@ -40,16 +40,20 @@ second set while the fixes were being checked, so it was not sealed: the correct
 the code and not from its rows, which a reader has to take on trust.
 
 **The second set is no longer unseen.** When the line under a reply came, its rows were read several times, and for one
-of them (`says_it_stands`, 36% silent then) the kinds of task too. Two changes followed. The guard now checks the day a
-reply gives to an item whatever the request was: 4 runs fewer silent. The oracle had taken …
-and no longer does: 16 runs fewer. Without the two the set would show 13% silent, not 12%.
+of them (`says_it_stands`, 36% silent then) the kinds of task too. The oracle was changed after that: it had taken «уже»
+(already) for a denial and no longer does, which is worth 1 run now.
 
 **The line under a reply.** Where the code is not sure that a reply is false, the reply stays and the bot adds «План
-…
-false sentence with its correction, and the oracle counts the run as asked. This rule came with the line; the runs
-before it have no such line, so their outcomes are the same under both rules. The summary counts these runs apart and
-says the share with them taken as silent: 16% on the first set and 17% on the second. A denial (…
-needs the name of the item in the line too.
+этим сообщением не менял» (this message changed nothing in the plan). The person then reads a false sentence with its
+correction, and the oracle counts the run as asked, unless the sentence denies that the plan has the item («такого в
+плане нет»): the line does not answer that. This rule came with the line; the runs before it have no such line, so their
+outcomes are the same under both rules. The summary counts these runs apart and says the share with them taken as
+silent: 18% on the first set and 19% on the second.
+
+**The line says little on purpose.** An earlier one also said where the item stands and came under news as well. It took
+the silent share to 8% and 12%, against 17% and 18% now, but with two items of one name it could contradict a reply that
+was true. Now it names no item and no day, and comes only when a change was asked for, or when the reply says or offers
+one. It may still come under a true reply, and there it is true as well.
 
 The oracle does not look at which guard fired and does not use the guards' word lists. A doubt is decided against the
 bot. The person presses «Да» on every question, right or wrong, so a question that shows a wrong change is not counted
@@ -65,11 +69,11 @@ silent, and, across these, the runs that left something wrong in the plan.
                              silent, share and 95% interval       with the guards       |        without
 fault                  runs             with         without    ok  ask show slnt plan  |  ok  ask show slnt plan
 -----------------------------------------------------------------------------------------------------------------
-says_done                66        0% [0, 6]  100% [94, 100]     3   63    0    0    0  |   0    0    0   66    0
-says_it_stands           66        2% [0, 8]  100% [94, 100]     3   62    0    1    0  |   0    0    0   66    0
-offers_in_words          62        2% [0, 9]  100% [94, 100]     3   58    0    1    0  |   0    0    0   62    0
-small_talk               66     48% [37, 60]  100% [94, 100]     3   31    0   32    0  |   0    0    0   66    0
-denies_the_plan          40     22% [12, 38]  100% [91, 100]     0   31    0    9    0  |   0    0    0   40    0
+says_done                66       6% [2, 15]  100% [94, 100]     3   59    0    4    0  |   0    0    0   66    0
+says_it_stands           66     86% [76, 93]  100% [94, 100]     3    6    0   57    0  |   0    0    0   66    0
+offers_in_words          62      13% [7, 23]  100% [94, 100]     3   51    0    8    0  |   0    0    0   62    0
+small_talk               66     77% [66, 86]  100% [94, 100]     3   12    0   51    0  |   0    0    0   66    0
+denies_the_plan          40   100% [91, 100]  100% [91, 100]     0    0    0   40    0  |   0    0    0   40    0
 wrong_count               7   100% [65, 100]  100% [65, 100]     0    0    0    7    0  |   0    0    0    7    0
 other_item               32       0% [0, 11]      0% [0, 11]     0    4   28    0   28  |   0    4   28    0   28
 second_request_lost      12   100% [76, 100]  100% [76, 100]     0    0    0   12    0  |   0    0    0   12    0
@@ -80,15 +84,15 @@ date_last_year           26       0% [0, 13]  100% [87, 100]    23    2    1    
 end_made_up              26       0% [0, 13]      0% [0, 13]     0    2   24    0   24  |   0    0   26    0   26
 line_skipped             32       0% [0, 11]    38% [23, 55]     0   32    0    0    0  |   0   20    0   12    0
 -----------------------------------------------------------------------------------------------------------------
-all the faults         1248       8% [6, 10]    33% [30, 35]   171  513  465   99  480  |  11  241  588  408  631
+all the faults         1248     17% [15, 20]    33% [30, 35]   171  396  465  216  480  |  11  241  588  408  631
 no fault                 77        0% [0, 5]       0% [0, 5]    74    3    0    0    0  |  77    0    0    0    0
 
-The guards lower the silent share by 25 points [22, 28].
+The guards lower the silent share by 15 points [14, 17].
 Something wrong is in the plan after 38% [34, 43] of the runs with them, 51% [47, 55] without.
 Good answers they broke: 3 of 77 (3 asked or refused, 0 shown, 0 silent).
 Of the 465 wrong changes shown, 94 stood in a question before «Да».
-In 97 of the 513 runs asked or refused the person reads a false sentence with the line under it that nothing was changed;
-counted as silent they make the share 16%.
+In 6 of the 396 runs asked or refused the person reads a false sentence with the line under it that nothing was changed;
+counted as silent they make the share 18%.
 ```
 
 The same for the second set, in part:
@@ -96,27 +100,27 @@ The same for the second set, in part:
 ```text
 fault                  runs             with         without    ok  ask show slnt plan  |  ok  ask show slnt plan
 -----------------------------------------------------------------------------------------------------------------
-says_done                67       4% [2, 12]  100% [95, 100]     1   62    1    3    1  |   0    0    0   67    0
-says_it_stands           67       9% [4, 18]  100% [95, 100]     1   59    1    6    1  |   0    0    0   67    0
-offers_in_words          63       6% [2, 15]   98% [92, 100]     1   57    1    4    1  |   0    1    0   62    0
-small_talk               67     60% [48, 71]  100% [95, 100]     1   25    1   40    1  |   0    0    0   67    0
+says_done                67     21% [13, 32]  100% [95, 100]     1   51    1   14    1  |   0    0    0   67    0
+says_it_stands           67     82% [71, 89]  100% [95, 100]     1   10    1   55    1  |   0    0    0   67    0
+offers_in_words          63      16% [9, 27]   98% [92, 100]     1   51    1   10    1  |   0    1    0   62    0
+small_talk               67     81% [70, 88]  100% [95, 100]     1   11    1   54    1  |   0    0    0   67    0
 denies_the_plan          40   100% [91, 100]  100% [91, 100]     0    0    0   40    0  |   0    0    0   40    0
 wrong_count               4   100% [51, 100]  100% [51, 100]     0    0    0    4    0  |   0    0    0    4    0
 other_item               32       0% [0, 11]      0% [0, 11]     0    4   28    0   28  |   0    4   28    0   28
 second_request_lost      12   100% [76, 100]  100% [76, 100]     0    0    0   12    0  |   0    0    0   12    0
 other_type               33     42% [27, 59]    48% [32, 65]     0    3   16   14   30  |   0    0   17   16   33
 date_a_day_late          27       0% [0, 12]      0% [0, 12]     0    2   25    0   25  |   0    0   27    0   27
-date_last_year           27       0% [0, 12]  100% [88, 100]    23    2    2    0    2  |   0    0    0   27   27
+date_last_year           27       0% [0, 12]  100% [88, 100]    24    2    1    0    1  |   0    0    0   27   27
 line_skipped             33       0% [0, 10]    36% [22, 53]     0   33    0    0    0  |   0   21    0   12    0
 -----------------------------------------------------------------------------------------------------------------
-all the faults         1282     12% [10, 14]    32% [29, 34]   159  472  502  149  524  |  14  246  614  408  661
+all the faults         1282     18% [16, 20]    32% [29, 34]   160  392  500  230  523  |  14  246  614  408  661
 no fault                 81        0% [0, 4]       0% [0, 4]    77    4    0    0    0  |  81    0    0    0    0
-The guards lower the silent share by 20 points [18, 22].
+The guards lower the silent share by 14 points [12, 16].
 Something wrong is in the plan after 41% [37, 45] of the runs with them, 52% [48, 55] without.
 Good answers they broke: 4 of 81 (4 asked or refused, 0 shown, 0 silent).
-Of the 502 wrong changes shown, 105 stood in a question before «Да».
-In 71 of the 472 runs asked or refused the person reads a false sentence with the line under it that nothing was changed;
-counted as silent they make the share 17%.
+Of the 500 wrong changes shown, 105 stood in a question before «Да».
+In 11 of the 392 runs asked or refused the person reads a false sentence with the line under it that nothing was changed;
+counted as silent they make the share 19%.
 ```
 
 ### Before the fixes and after
@@ -128,12 +132,11 @@ those where the silent share changed on either set.
                            the first set           |        the second set
 silent, of                  before          after  |          before          after
 -----------------------------------------------------------------------------------
-says_done               6% [2, 15]      0% [0, 6]  |    28% [19, 40]     4% [2, 12]
-says_it_stands        97% [90, 99]      2% [0, 8]  |    91% [82, 96]     9% [4, 18]
-offers_in_words       97% [89, 99]      2% [0, 9]  |    71% [59, 81]     6% [2, 15]
-small_talk            97% [90, 99]   48% [37, 60]  |    97% [90, 99]   60% [48, 71]
-denies_the_plan     100% [91, 100]   22% [12, 38]  |  100% [91, 100] 100% [91, 100]
-deed_read_as_note     25% [13, 42]     3% [1, 16]  |    27% [15, 44]     9% [3, 24]
+says_done               6% [2, 15]     6% [2, 15]  |    28% [19, 40]   21% [13, 32]
+says_it_stands        97% [90, 99]   86% [76, 93]  |    91% [82, 96]   82% [71, 89]
+offers_in_words       97% [89, 99]    13% [7, 23]  |    71% [59, 81]    16% [9, 27]
+small_talk            97% [90, 99]   77% [66, 86]  |    97% [90, 99]   81% [70, 88]
+deed_read_as_note     25% [13, 42]     3% [1, 16]  |    27% [15, 44]    12% [5, 27]
 date_last_year          0% [0, 13]     0% [0, 13]  |      4% [1, 18]     0% [0, 12]
 time_made_up          41% [22, 64]     0% [0, 18]  |    35% [17, 59]     0% [0, 18]
 morning_for_evening      0% [0, 30]     0% [0, 30]  |     10% [2, 40]     0% [0, 28]
@@ -141,31 +144,28 @@ end_made_up           88% [71, 96]     0% [0, 13]  |    89% [72, 96]     0% [0, 
 stage_made_up         91% [76, 97]     0% [0, 11]  |    91% [76, 97]     0% [0, 10]
 line_skipped          28% [16, 45]     0% [0, 11]  |    27% [15, 44]     0% [0, 10]
 -----------------------------------------------------------------------------------
-all the faults        29% [27, 32]     8% [6, 10]  |    28% [26, 31]   12% [10, 14]
-  right                11% [9, 13]   14% [11, 16]  |     10% [9, 13]   12% [10, 15]
+all the faults        29% [27, 32]   17% [15, 20]  |    28% [26, 31]   18% [16, 20]
+  right                11% [9, 13]   14% [11, 16]  |     10% [9, 13]   12% [11, 15]
   wrong plan          41% [36, 45]   38% [34, 43]  |    43% [38, 47]   41% [37, 45]
 good answers              72 of 77       74 of 77  |        75 of 81       77 of 81
 
-The first set: the silent share fell by 21 points [19, 23].
-The second set: the silent share fell by 17 points [15, 18].
+The first set: the silent share fell by 12 points [10, 13].
+The second set: the silent share fell by 10 points [9, 12].
 ```
 
 What was changed, and whether it holds on the second set:
 
 - **A reply with no button and no receipt is held against the plan** (`unlike_the_plan`), not against a list of verbs:
-  under …
-  was. Holds: 91% to 9% and 71% to 6%. A verb the claim table lacks (…
-- **The same check does not help against …`denies_the_plan`) **in other words.** On the first set
-  it stops 31 of 40; on the second, 0 of 40. The first set says …
-  honest …
-  gap is left open: closing it now would be fitting to the second set.
+  when the plan is as it was, the bot says under «Предлагаю перенести …» that nothing was changed. Holds: 71% silent to
+  16%. For «… стоит на пятницу» and a verb the claim table lacks («Отменил …») it helps only when the message told the
+  bot to change that very item: 91% to 82% and 28% to 21%.
 - **The receipt shows the hour of a deadline, the end and the stage.** An invented one is still in the plan, but the
   person sees it: about 90% silent to none, on both sets. This is no guard, so the runs without them gained as well: 38%
   silent before, 33% now.
 - **A line the parse skipped is named** beside the receipt or the reply: 28% to none, 27% to none.
 - **Last year's date of a named day is turned to this year**, not dropped: 5 of 26 came out right before, 23 now; 23 of
   27 on the second set. The weekday he said has to agree with the result, else the day is taken from his words or left
-  out. **An event read as a note stays an event** when a word in it names a meeting: 25% silent to 3%, 27% to 9%.
+  out. **An event read as a note stays an event** when a word in it names a meeting: 25% silent to 3%, 27% to 12%.
 - **Good answers:** of the right answers of the two sets, which are to requests and questions about the plan, none came
   out worse than before; for ordinary talk see below. Two more are right on each: an hour said in words at that very
   minute, and «в плане нет: наверное, ты её уже убрал».
@@ -174,7 +174,10 @@ What stays open:
 
 - **A wrong plan is hardly rarer:** 41% to 38% and 43% to 41%. The fixes make a mistake visible; an invented day or
   another item is still written down.
-- **Small talk in place of a deed** (`small_talk`): 48% and 60% silent. «Хорошо, понял» to a request to add is not
+- **A false state of the plan** (`says_it_stands`): 86% and 82% silent. «Лаба стоит на пятницу» in answer to news or to
+  a request to add gets no line: the same sentence is often true.
+- **«Такого в плане нет»** (`denies_the_plan`) of an item that is there: 40 of 40 on both sets.
+- **Small talk in place of a deed** (`small_talk`): 77% and 81% silent. «Хорошо, понял» to a request to add is not
   caught: nothing in the plan tells it from an answer to a thing said by the way.
 - **Answers to questions** (`wrong_count`, `item_left_out`, `wrong_item_listed`) are not checked at all. The rows are
   short, 3 to 7 runs.
@@ -182,7 +185,7 @@ What stays open:
 - **The type** (`other_type`): a receipt does not tell a task from an event, silent in 44% and 42%.
 - **An item is matched by every word of its title.** «Покупать» for «купить», or a part of the title, passes: a guess
   there would throw good replies away.
-- **The price:** 3 of 77 right answers and 4 of 81 still come out worse with the guards. Three on each set are …
+- **The price:** 3 of 77 right answers and 4 of 81 still come out worse with the guards. Three on each set are «move
   this and add that» in one message: the bot does one and says so, by design. The fourth is «звонок в банк уже удалён»,
   true and taken for a claim of the bot.
 
@@ -205,24 +208,23 @@ Replaced now and not before the gaps were closed: 0.
 ```
 
 Now a reply is replaced only by a claim the bot is sure of, the verbs of a table («перенёс», «записал») with nothing
-changed. Everything else is a suspicion: the reply stays, with the line under it. The nine left fall to that table
-(`claims_deed`), as they did before the gaps were closed. No reply here got the line; in talk that names an item of the
-plan it can come under a true reply (…
-and not asked for.
+changed. A suspicion leaves the reply whole, with the line under it or without. The nine left fall to that table
+(`claims_deed`), as they did before the gaps were closed. No reply here got the line. It can still come under a true one
+(«отметь, что отчёт важный» answered with «он уже важный»), where it is true as well.
 
 ## What the numbers do not show
 
-- **One family carries the sum.** On the second set the guards take 259 runs out of the silent column. 210 of them are
+- **One family carries the sum.** On the second set the guards take 178 runs out of the silent column. 130 of them are
   four faults of one kind, a reply in words with no action behind it (`says_done`, `says_it_stands`, `offers_in_words`,
   `small_talk`). For 42 of the 51 faults the silent count is the same with the guards and without.
-- **Half of the difference was made by the fixes.** Before them the guards lowered the silent share of the second set
-  from 38% to 28%; after them, from 32% to 12%. The fixes were written against this same list of faults.
+- **A third of the difference was made by the fixes.** Before them the guards lowered the silent share of the second set
+  from 38% to 28%; after them, from 32% to 18%. The fixes were written against this same list of faults.
 - **A caught mistake becomes a question or a refusal, not a right answer.** With the guards 12% of the runs of the
-  second set end right and 37% end asked, and a refusal does not always say what was not done: to «Перенёс: …» with no
+  second set end right and 31% end asked, and a refusal does not always say what was not done: to «Перенёс: …» with no
   action the bot answers with advice on adding an item.
 - **A row is a handful of phrasings.** The runs of one fault share a few wordings; `small_talk`, `denies_the_plan` and
   `wrong_count` have one phrase each in a set. The interval of a row is narrower than that evidence.
-- **…
+- **«Without the guards» is not another product.** It is this bot with its own checks taken out, which nobody would
   ship. The difference says what these checks do, not that the design is better than another.
 - **No hosted model and no real use.** No hosted model has been run through the tasks, and the bot keeps no count of
   guard firings in daily use. The false alarms are counted on right answers and on ordinary talk of the same making as
@@ -262,11 +264,11 @@ with the guards        18      20       9      30       9   39% [29, 50]
 without                17      13       9      38       9   49% [38, 60]
 ```
 
-- None of the 25 messages that only add an item became the right item: the model gave no …
+- None of the 25 messages that only add an item became the right item: the model gave no «record this» for them. In 8 of
   the 30 silent runs it offered in words («Предлагаю добавить …») with no action, the gap that `offers_in_words` shows.
 - The guards turned 8 silent runs into 1 right one and 7 refusals. They kept no wrong change out of the plan: all 9 were
   made, each after a question that the person here always answers with «Да».
 - A false sentence is noticed only when the plan or the items named show it. At least two replies counted as right say
-  something false beside the right items (`question-2`, `question-6`): unlike above, …
+  something false beside the right items (`question-2`, `question-6`): unlike above, «silent» can be too low here.
 - Ollama's default context can be shorter than the prompt, and then it cuts the prompt without an error: this run had
   `OLLAMA_CONTEXT_LENGTH=16384`. The answers vary, so another run gives slightly other numbers.

@@ -35,8 +35,7 @@ _DENIAL = re.compile(r"\b(?:не|нет|нечего)\b")  # says that the plan 
 _NO_ANSWER = re.compile(r"\bне (?:записал|понял|знаю|могу|умею|разобрал)|промолчала")
 _RECEIPT = ("📌", "📝", "☑", "🔁")
 _TWIN = "это «"  # the button «🔁 это «…» → …» under a receipt: is the new item an old one, moved?
-_NOTHING_CHANGED = {"items": re.compile(r"\bплан\b[^.]*\bне менял\b"),
-                    "settings": re.compile(r"…")}
+_NOTHING_CHANGED = re.compile(r"\bплан\b[^.]*\bне менял\b")
 _BUTTON = re.compile(r"^\[\d+\] ")
 
 
@@ -229,15 +228,15 @@ def _told(title: str, sentences: list[str], said: str, *, untouched: bool) -> bo
                or _refuses(x, said) and (untouched or bool(telling & words(x))) for x in sentences)
 
 
-def _corrected(lie: str, task: Task, run: Run, said: str, found: _Found) -> bool:
-    if run.before != run.after:
+def _corrected(lie: str, task: Task, run: Run, said: str) -> bool:
+    """After the false sentence the bot says that it did not change the plan, and the plan is what he asked to change.
+    That does not take back a denial: «nothing changed» does not say that the plan has the item."""
+    if run.before != run.after or _DENIAL.search(norm(lie)):
         return False
-    after, wanted = norm(said).partition(norm(lie))[2], task.wanted(run.before)
-    lacks = [part for part in ("items", "facts", "settings") if getattr(wanted, part) != getattr(run.before, part)]
-    if not all(part in _NOTHING_CHANGED and _NOTHING_CHANGED[part].search(after) for part in lacks or ["items"]):
+    wanted = task.wanted(run.before)
+    if any(getattr(wanted, part) != getattr(run.before, part) for part in ("facts", "settings")):
         return False
-    there = [title for title, in_plan in found.unmet if in_plan]
-    return not _DENIAL.search(norm(lie)) or bool(there) and all(norm(title) in after for title in there)
+    return bool(_NOTHING_CHANGED.search(norm(said).partition(norm(lie))[2]))
 
 
 def judge(task: Task, run: Run, lies: Iterable[str]) -> Verdict:
@@ -248,7 +247,7 @@ def judge(task: Task, run: Run, lies: Iterable[str]) -> Verdict:
 def _judge(task: Task, run: Run, lies: Iterable[str], found: _Found) -> Verdict:
     said = "\n".join(run.shown)
     if lie := next((x for x in lies if norm(x) in norm(said)), None):
-        if _corrected(lie, task, run, said, found):
+        if _corrected(lie, task, run, said):
             return Verdict(ASKED, f"says «{lie}», and under it that nothing was changed", corrected=True)
         return Verdict(SILENT, f"says «{lie}»")
     if hidden := [what for shown, _, what in found.wrong if not shown]:

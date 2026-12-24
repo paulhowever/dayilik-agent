@@ -34,8 +34,8 @@ through hooks it registers at start and through an event bus.
    message. The answer is JSON of one schema: `text`, `refs` (numbers of plan lines), `action` and `action_arg`,
    `capture` (yes, maybe, no) with `capture_lines`.
 4. **Guards on the answer** (`planner/guards`). A text that claims a deed while no action is proposed is replaced; a
-   text that states a day the plan does not have stays, with a line under it that says how the plan stands; a second
-   request in the message that the answer drops is named to the person.
+   text that only may be false stays, with a line under it that the plan was not changed; a second request in the
+   message that the answer drops is named to the person.
 5. **Three ways on:**
    - *A question:* the text goes out, with the lines of the items it names drawn by code from `refs`.
    - *News to record* (`capture` yes): `services/capture.py` sends the lines through the intake. A second model call

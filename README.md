@@ -30,7 +30,7 @@ No key, no network, no Telegram; only [uv](https://docs.astral.sh/uv/). The pict
 | silent mistakes in 1282 test runs | share, 95% interval |
 |---|---|
 | without the guards | 32% [29, 34] |
-| with the guards | 12% [10, 14] |
+| with the guards | 18% [16, 20] |
 
 Each run gives the bot a model answer broken on purpose in one of 51 known ways; a mistake is *silent* when the person
 is not shown it. So this measures the code around a model, not how often a model errs. The tasks, the rest of the
@@ -68,7 +68,7 @@ it corrects a value, refuses the answer or, where it only suspects, adds a line 
 | guard | what it stops |
 |---|---|
 | `claims_deed` | «Готово, перенёс» (done, moved) with nothing changed and nothing proposed |
-| `unlike_the_plan` | …
+| `unlike_the_plan` | «Лаба стоит на пятницу» (the lab is on Friday) after a request to move it, with nothing moved: the reply stays, and a line under it says that the plan was not changed |
 | `last_year` | «кр 5 янв» (a test on 5 Jan) written in October and put on last January |
 | `sending_time` | «завтра купить хлеб» (buy bread tomorrow), sent at 11:00, put on tomorrow 11:00 |
 | `title_in_his_words` | «отчёт сдать» (hand in the report) turned into «защита отчёта» (the report's defence), a title the person never wrote |
@@ -91,13 +91,13 @@ production dispatcher with the faulty answer in place of the model, with the gua
 | | first set, 1248 runs | second set, 1282 runs |
 |---|---|---|
 | silent, without the guards | 33% [30, 35] | 32% [29, 34] |
-| silent, with the guards | 8% [6, 10] | 12% [10, 14] |
+| silent, with the guards | 17% [15, 20] | 18% [16, 20] |
 | something wrong in the plan, without | 51% [47, 55] | 52% [48, 55] |
 | something wrong in the plan, with | 38% [34, 43] | 41% [37, 45] |
 | right answers made worse by the guards | 3 of 77 | 4 of 81 |
 
-Shares with 95% intervals. In 71 of the runs of the second set the person still reads the false sentence, with the bot's
-line under it that nothing was changed; counted as silent they make the share 17%, not 12%. The guards were fixed while
+Shares with 95% intervals. In 11 of the runs of the second set the person still reads the false sentence, with the bot's
+line under it that nothing was changed; counted as silent they make the share 19%, not 18%. The guards were fixed while
 looking at the first set; the second was frozen by its hash before any fix. The picture is the second set, fault by
 fault:
 
@@ -108,15 +108,16 @@ fault:
 
 What it found:
 
-- **A claim with nothing behind it is caught.** …
-  and in 3 of 67 with them. This is most of the result: four faults of this kind make 210 of the 259 runs of difference,
-  and for 42 of the 51 faults the silent count is the same either way.
+- **A claim with nothing behind it is mostly caught.** «Перенёс» with no action ends silent in 67 of 67 runs without the
+  guards and in 14 of 67 with them. This is most of the result: four faults of this kind make 130 of the 178 runs of
+  difference, and for 42 of the 51 faults the silent count is the same either way.
 - **A mistake is made visible more often than kept out.** A wrong plan is hardly rarer: 52% of the runs without the
   guards, 41% with them.
 - **True replies are spoiled too.** Of 150 true replies in ordinary talk, a joke or an answer to thanks, the guards
   replace 9, 6% [3, 11]. An earlier version of them replaced 18.
-- **Gaps stay open.** Small talk in reply to a request passes in three runs of five. A check that stops …
-  …
+- **Gaps stay open.** In reply to a request, small talk passes in four runs of five, and so does …
+  said of a lab that is not. «Такого в плане нет» (no such thing in the plan) of an item that is there always passes. A
+  stricter check stopped more of them and contradicted true replies; it was taken out.
 
 What it does not show:
 
@@ -124,7 +125,7 @@ What it does not show:
   numbers from daily use.
 - **Not a blind test.** Both task sets have one author, who knew the gaps of the first when making the second. The
   second set was frozen before the fixes, but the fixes were written against the list of faults both sets share, and
-  they make half of the result: the guards lowered its silent share by 9 points before the fixes and by 20 after. Its
+  they make a third of the result: the guards lowered its silent share by 9 points before the fixes and by 14 after. Its
   rows were also read before the last change of the guards and of the scoring.
 - **Thin evidence per row.** The tasks come from templates and a language model, unchecked by a person, and the runs of
   one fault share a few wordings.

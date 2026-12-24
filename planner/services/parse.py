@@ -309,8 +309,10 @@ class Parser:
                     d.item.meta.setdefault("url", url)
         made = {d.segment.idx for d in drafts}
         names = {*known, *glossary, *glossary.values()}
-        return ParseResult(drafts, skipped=[s.text for s in targets if s.idx in skipped and s.idx not in made
-                                            and not names_no_deed(s.text) and not _bare_subject(s.text, names)])
+        last = max(made, default=-1)
+        return ParseResult(drafts, skipped=[
+            s.text for s in targets if s.idx in skipped and s.idx not in made
+            and not names_no_deed(s.text, over_lines=s.idx < last) and not _bare_subject(s.text, names)])
 
     async def _terms(self) -> tuple[dict[str, str], dict[str, list[str]]]:
         if self.terms is not None:

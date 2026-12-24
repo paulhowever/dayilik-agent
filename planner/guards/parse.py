@@ -63,14 +63,18 @@ def last_year(day: date | None, sent: date, line: str) -> date | None:
 
 
 def _day_of_his_words(ahead: date, sent: date, line: str) -> date | None:
+    """ahead, when it agrees with the day word of the line; else the day of that word. Of two days in one line («к
+    понедельнику прочитать, обсудим в среду») the deed's own is not known, so there is none."""
     low = line.lower().replace("ё", "е")
     words = [w for w in re.findall(r"[а-я]+", low) if w in _NAMED or weekday_index(w) is not None]
     if not words:  # «щас» is today; a line with no day word at all is writing_day's
         return ahead if ahead == sent or not names_day(line) else None
     days = {parse_date_input(w, sent, ahead=True) for w in words}
-    if ahead in days or any(weekday_index(w) == ahead.weekday() for w in words):
+    if len(days) > 1:
+        return None
+    if ahead in days or weekday_index(words[0]) == ahead.weekday():
         return ahead
-    return days.pop() if len(days) == 1 and not re.search(r"\bследующ|\bчерез\b", low) else None
+    return days.pop() if not re.search(r"\bследующ|\bчерез\b", low) else None
 
 
 @corrects

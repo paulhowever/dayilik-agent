@@ -108,6 +108,7 @@ _PREPOSITIONS = {"в", "во", "к", "ко", "о", "об", "обо", "на", "д
 # «к 18:00», «до 18», «к шести»: a term, not the hour a thing begins
 _TERM_RE = re.compile(r"\b(?:к|до)\s+(?:\d{1,2}(?:[:.]\d{2})?(?![\d.])|полуночи\b|полудню\b|"
                       rf"(?:{'|'.join(_HOUR_WORDS)})\b)")
+_SPAN_RE = re.compile(rf"\bс\s+(?:\d{{1,2}}(?:[:.]\d{{2}})?|{'|'.join(_HOUR_WORDS)})\s+до\b")
 
 
 def is_meeting(title: str) -> bool:
@@ -118,23 +119,37 @@ def is_meeting(title: str) -> bool:
 
 
 def by_an_hour(line: str) -> bool:
-    return bool(_TERM_RE.search(line.lower().replace("ё", "е")))
+    """«к 18:00», «до шести»; not the end of a span («с 10 до 18»)."""
+    low = line.lower().replace("ё", "е")
+    return bool(_TERM_RE.search(low)) and not _SPAN_RE.search(low)
 
 
 # A line of a list that is no deed of its own when nothing says what to do or when
 _HEADING_RE = re.compile(r"(?:спис(?:ок|ки)|покупки|дела|задачи|продукты|темы|заметки|разное|итого|важное|срочное|"
                          r"планы?\s+(?:на|дня|недели))\b")
+# for whom or for when the lines under it are; «к врачу», «на стрижку» are deeds
+_FOR_THE_LINES_RE = re.compile(r"для(?: [а-я]+){1,2}|на (?:эти |следующие )?(?:выходные|каникулы|праздники|"
+                               r"…")
 _SERVICE_WORDS = {"запиши", "запишите", "добавь", "добавьте", "внеси", "вот", "это", "еще", "также", "спасибо",
                   "привет", "пожалуйста", "план", "список", "в", "мне", "мой", "и"}
 
 
-def names_no_deed(line: str) -> bool:
+def names_no_deed(line: str, *, over_lines: bool = False) -> bool:
+    """A heading («список на праздник», «Покупки:», «Дела на завтра»), a word alone («физика»: the parse takes a bare
+    subject for a heading), a day alone or words said to the bot. A verb or a day beside them makes a deed of it.
+    over_lines: other lines stand under this one, so «для мамы» is their heading."""
     words = _words(line)
     if not words or line.rstrip().endswith(":") or bare_when(line) or all(w in _SERVICE_WORDS for w in words):
         return True
+    said = " ".join(words)
+    heading = _HEADING_RE.match(said)
+    if heading and bare_when(said[heading.end():]):
+        return True
     if has_infinitive(line) or mentions_when(line):
         return False
-    return len(words) == 1 or _HEADING_RE.match(" ".join(words)) is not None
+    if over_lines and _FOR_THE_LINES_RE.fullmatch(said):
+        return True
+    return len(words) == 1 or heading is not None
 
 
 def deed_for_a_day(text: str) -> bool:

@@ -10,7 +10,7 @@
 A language model reads a message and answers in JSON: what to record, or which action on which item. It cannot write
 to the plan. Code checks the answer with 21 guards, asks «Да» (yes) before any change the model proposes to an item
 already in the plan, and writes the receipt from what was really recorded, not from the model's words. The failure it
-is built against: the model says …
+is built against: the model says «done» and nothing was done.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/chat-dark.svg">
@@ -115,7 +115,7 @@ What it found:
   guards, 41% with them.
 - **True replies are spoiled too.** Of 150 true replies in ordinary talk, a joke or an answer to thanks, the guards
   replace 9, 6% [3, 11]. An earlier version of them replaced 18.
-- **Gaps stay open.** In reply to a request, small talk passes in four runs of five, and so does …
+- **Gaps stay open.** In reply to a request, small talk passes in four runs of five, and so does «the lab is on Friday»
   said of a lab that is not. «Такого в плане нет» (no such thing in the plan) of an item that is there always passes. A
   stricter check stopped more of them and contradicted true replies; it was taken out.
 
@@ -135,7 +135,7 @@ Every row, the numbers before the fixes and the other limits are in [evals/READM
 **The same question about other agents.** [FalseDone](https://github.com/paulhowever/falsedone), a separate study,
 asks it of 8,450 published runs of τ²-bench, a public benchmark of tool-using agents, with 17 code checks. Looking for
 the claimed change in the tool log of the run, the nearest thing there to `claims_deed`, caught 3.9% of the false
-…
+«done»: in 98% of them something was changed, only not the right thing. A check of this kind is narrow, there as here.
 
 ## What the bot does
 
@@ -182,10 +182,11 @@ The numbers, the tables, the trace and the pictures of this page are checked aga
 ## Where the history comes from
 
 This repository is a cleaned export of a private one, where the bot has been developed since 25 October 2026. The
-commits keep their dates and their order, and a message is cut to its subject line. The integrations with the author's
-own accounts, the design notes and the plans are left out. The tests and the deploy scripts appear only in their final
-version, an old version of a file keeps only the comments and Russian strings the final code still has, and some
-example words differ from the private ones on purpose. So an old commit may not run as it did.
+commits keep their dates and their order. A message is cut to its subject line, and some subjects were reworded. The
+integrations with the author's own accounts, the design notes and the plans are left out. The tests and the deploy
+scripts appear only in their final version, an old version of a file keeps only the comments and Russian strings the
+final code still has, and some example words differ from the private ones on purpose. So an old commit may not run as it
+did.
 
 **Documents:** [architecture](docs/architecture.md) · [design decisions](docs/decisions.md) ·
 [threat model](docs/threat-model.md) · [self-hosting](docs/self-hosting.md) · [the evaluation](evals/README.md) ·

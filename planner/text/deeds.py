@@ -122,7 +122,7 @@ def by_an_hour(line: str) -> bool:
 
 
 # A line of a list that is no deed of its own when nothing says what to do or when
-_HEADING_RE = re.compile(r"…"
+_HEADING_RE = re.compile(r"(?:спис(?:ок|ки)|покупки|дела|задачи|продукты|темы|заметки|разное|итого|важное|срочное|"
                          r"планы?\s+(?:на|дня|недели))\b")
 _SERVICE_WORDS = {"запиши", "запишите", "добавь", "добавьте", "внеси", "вот", "это", "еще", "также", "спасибо",
                   "привет", "пожалуйста", "план", "список", "в", "мне", "мой", "и"}
